@@ -26,22 +26,27 @@ Team plugins keeps them in git repositories, one per team, and brings them into 
 
 ## Compared with Cursor's team marketplaces
 
-Cursor has its own way to share plugins with a team: team marketplaces, set up in Cursor's dashboard
-(https://cursor.com/docs/plugins). Team plugins reads the same plugin format (`.cursor-plugin/`), so a repository
-already imported as a team marketplace works as it is (enable each plugin from one place only). The workflow differs:
+Cursor has two ways of its own to share plugins from a repository (https://cursor.com/docs/plugins): a team
+marketplace, set up in Cursor's dashboard, and **Import from Disk** in Cursor's **Customize**, where each person imports
+their own clone. Team plugins reads the same plugin format (`.cursor-plugin/`), so a repository already used either way
+works as it is (enable each plugin from one place only). The workflows differ:
 
-| | Cursor's team marketplaces | Team plugins |
-| --- | --- | --- |
-| Setting it up | In Cursor's dashboard, on Teams and Enterprise plans (one team marketplace on Teams; only admins on Enterprise) | Anyone with the repository URL adds it in the view; follow as many repositories as you like |
-| Where the repository lives | GitHub, GitLab, Bitbucket or Azure DevOps | Any git server your git can reach, self-hosted and on-premises included, or a folder on disk or a network share |
-| Updates | Automatic for GitHub with the Cursor GitHub App installed on the repository; otherwise someone clicks **Refresh** | Every machine pulls in the background (every hour by default, or **Sync now**) with your own git credentials; nothing to install on the repository |
-| What changed | Not documented | A notification says who changed what; new and updated items are marked; each change opens as a diff against the version you last saw |
-| What you enable | Whole plugins (MCP servers can be switched off) | Whole plugins or single skills, rules, commands, agents, MCP servers and hook groups, with an estimate of their context cost |
-| Per project | Each person installs a plugin for a project or for themselves | A project lists the plugins it needs in its committed `.vscode/settings.json`, for everyone who opens it |
-| Improving a shared skill | A member publishes a personal skill to the team's Default marketplace (one skill per plugin), then syncs their later edits | Edit any team item where you use it, or ask the agent to; then commit and push, or push to a branch and open a pull request on your git host |
-| Writing plugins | Start from Cursor's template repository; test it in `~/.cursor/plugins/local` after a reload | Drafts, scaffolds, rename, share a project item, create a team repository from what you already have; problems that would make Cursor drop an item are flagged in the view and before a push |
+| | Team marketplace | Import from Disk | Team plugins |
+| --- | --- | --- | --- |
+| Setting it up | In Cursor's dashboard, on Teams and Enterprise plans (one team marketplace on Teams; only admins on Enterprise) | Each person clones the repository and imports the folder; on Enterprise, only if an admin turned on **Allow Local Plugin Imports** (off by default) | Anyone with the repository URL adds it in the view; follow as many repositories as you like |
+| Where the repository lives | GitHub, GitLab, Bitbucket or Azure DevOps | Any git server, cloned by each person | Any git server your git can reach, self-hosted and on-premises included, or a folder on disk or a network share; the extension keeps the clone |
+| Updates | Cursor fetches new versions at startup and when the window gets focus; the marketplace follows the repository automatically for GitHub with the Cursor GitHub App, otherwise when someone clicks **Refresh** | The import is a pinned copy. To update, each person pulls their clone with git, removes the marketplace in Cursor, adds it again, reloads the window and ticks their plugins again | Every machine pulls in the background (every hour by default, or **Sync now**) with your own git credentials; nothing to install on the repository |
+| What changed | Nothing shown (a feature request, says Cursor's staff) | Nothing shown | A notification says who changed what; new and updated items are marked; each change opens as a diff against the version you last saw |
+| What you enable | Whole plugins (MCP servers can be switched off) | Whole plugins (MCP servers can be switched off) | Whole plugins or single skills, rules, commands, agents, MCP servers and hook groups, with an estimate of their context cost |
+| Per project | Each person installs a plugin for a project or for themselves | Each person installs a plugin for a project or for themselves | A project lists the plugins it needs in its committed `.vscode/settings.json`, for everyone who opens it |
+| Improving a shared skill | A member publishes a personal skill to the team's Default marketplace (one skill per plugin), then syncs their later edits | The import copies the files, so you test an edit in Cursor's copy, then carry each changed file back to your clone by hand (nothing lists which files changed) and push with git; the edit reaches you, like your teammates, only through the update above | Edit any team item where you use it, or ask the agent to: the edit lands in the clone the agent already uses, and **Local changes** lists every changed file with its diff; then commit and push, or push to a branch and open a pull request on your git host |
+| Writing plugins | Start from Cursor's template repository; test it in `~/.cursor/plugins/local` after a reload | Start from Cursor's template repository; test it in `~/.cursor/plugins/local` after a reload | Drafts, scaffolds, rename, share a project item, create a team repository from what you already have; problems that would make Cursor drop an item are flagged in the view and before a push |
 
-Cursor's team marketplaces fit better when you need:
+A clone placed in `~/.cursor/plugins/local` instead is read as it is (a `git pull` by hand, then a window reload), but
+it applies to every project, and a link there to a clone elsewhere on disk is skipped. Import from Disk needs nothing
+installed, which suits trying a plugin out on your own.
+
+A team marketplace fits better when you need:
 
 - plugins an admin makes required for everyone, or access limited to groups from your identity provider;
 - the plugins in Cursor's hosted cloud agents: an extension runs only in the editor;
