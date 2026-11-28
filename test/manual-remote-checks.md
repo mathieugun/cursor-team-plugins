@@ -5,7 +5,7 @@ Only the cases below need a real server and the real ssh or credential manager. 
 credentials, wrong URL and branch, offline, valid repository, protected and read-only pushes) and by
 `scripts/live-test.js` (messages and buttons in an isolated Cursor). Check these by hand before a release that changes
 the remote code, with a throw-away repository on a real server (GitHub, GitLab, Azure DevOps) and a Cursor window that
-follows it through `teamPlugins.repositories` (never `teamPlugins.repoUrl`, gone since 0.5). Each case: setup, action,
+follows it through `teamPlugins.repositories` (never the 0.4 setting `teamPlugins.repoUrl`, which is only migrated to `teamPlugins.repositories` on start). Each case: setup, action,
 expected result, the fix, the result after **Sync now**, how to restore. In a message the buttons are listed after the
 text; the log is **Output > Team Plugins**.
 

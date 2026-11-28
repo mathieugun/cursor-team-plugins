@@ -295,9 +295,6 @@ enables are drawn in the project colour with a **P** badge; a plugin that the pr
 badge without the colour. Unticking an item the project enables switches it off and removes it from the project's list
 too: commit `.vscode/settings.json` to share that. Each Cursor window shows its own project's plugins.
 
-Project lists written by 0.4 (ids without a repository, such as `review`) keep working: they are read as
-`<repository>:<id>`.
-
 The colour is the theme colour `teamPlugins.projectItemForeground` (purple by default; change it with
 `workbench.colorCustomizations`). Colour and badge follow the `explorer.decorations.colors` and
 `explorer.decorations.badges` settings; the item's tooltip always says when the project enables it. Like coloured files
@@ -409,7 +406,7 @@ team's.
 - Nothing is ever written outside the repository: a destination that leads outside it (a `..` in
   `metadata.pluginRoot`, or a link to another folder or file) is refused before anything is written.
 
-An edited `marketplace.json` or `mcp.json` is rewritten with two-space indentation.
+An edited `marketplace.json` is rewritten with two-space indentation; an edited `mcp.json` keeps its comments and layout.
 
 ## Staying up to date
 
@@ -419,7 +416,7 @@ versions.
 
 After an update, the notification says who changed what ("Alice updated code-review"). The view marks items with
 committed additions or updates since you last looked (`new` or `updated` after the item's kind, a coloured `N` or
-`M`). It shows counts on the plugin and repository rows and a number on the view's icon. **What changed** (in the
+`M`, in the theme colours `teamPlugins.newItemForeground` and `teamPlugins.updatedItemForeground`). It shows counts on the plugin and repository rows and a number on the view's icon. **What changed** (in the
 notification, on a repository's right-click menu, or in the command palette) lists committed additions, updates and
 removals and opens each one's diff against the version you last saw. **Show changes** on an item does the same, or
 shows its last change when it has no mark. Opening an item's diff or its file marks it seen. **Mark all as seen**
@@ -481,36 +478,44 @@ terminal where git and SSH can ask their questions; then click **Sync now**.
 | No answer for 2 minutes | git was waiting for a question: Open terminal, answer it, Sync now. |
 | The server refused the push | A protected branch or no write access: **Open a pull request** pushes your changes to a new branch and opens the page to propose them. With no write access at all, ask for it (pull requests from a fork are not supported). |
 
-## Upgrading from 0.4
-
-- Your settings move on their own: `teamPlugins.repoUrl` and `teamPlugins.branch` become an entry of
-  `teamPlugins.repositories`, and `teamPlugins.localRepoPath` an entry of `teamPlugins.localRepositories`.
-- The clone of 0.4 is reused for the entry with the same URL, local changes included.
-- Your selections (`enabled`, `excluded`) are rewritten to ids with the repository name (`review` becomes
-  `<repository>:review`) once the repository is read.
-- A project's `projectPlugins` written by 0.4 keeps working; it is rewritten the next time you add or remove an item of
-  the project.
-- The partial copies of partly enabled plugins are built again in new folders, once.
-
 ## Known limitations
 
-- Keys with a passphrase are not supported for SSH; use a key without one for the team server.
-- Commands or agents in subfolders always come with their plugin, as do commands, agents or MCP servers of a plugin
-  whose `plugin.json` sets their paths. Plugins from GitHub or URL sources in `marketplace.json` are skipped.
-- Conflicts are never merged by the extension: you choose to push your changes to a branch, or discard them.
+- SSH keys with a passphrase are not supported, and an agent started in a terminal (`ssh-agent`) is not visible to
+  Cursor either: use a key without a passphrase for the team server.
+- Marketplace entries whose `source` is not a folder of the repository (GitHub or URL sources) are skipped.
+- When a plugin's `plugin.json` sets its own `commands`, `agents` or `mcpServers` paths, the view doesn't list those
+  items: they always come with the plugin, which reads the declared paths. For `skills` and `rules`, the view lists the
+  default folders only.
+- Commands and agents in subfolders of `commands/` or `agents/` are not listed on their own: they always come with
+  their plugin.
+- Hooks are selected as one group: a single hook event can't be left out.
+- A server whose configuration changes (its `args`, for example) keeps running with the old one until the window is
+  reloaded. An unticked server stops about 30 seconds after it leaves the list.
+- In a partly enabled plugin, the copy of `mcp.json` is generated without comments, and edits made there never reach
+  the repository: edit it in the team repository.
+- Conflicts are never merged by the extension: a file changed on both sides is settled by choosing one version, and a
+  team commit that clashes with your local changes is settled by pushing your changes to a branch or discarding them.
 - Commit and push includes every local change; there is no per-file choice.
 - Renaming a repository (the `name` of its `marketplace.json`) keeps the choices of the people who already follow it;
   someone who starts following it later has to add a project's items once more.
 - A rename doesn't update references to the old name inside other files (a skill that names another, a rule that links
   a file).
-- Two branches of one repository can't be followed at the same time.
-- Two plugins in folders of the same name (in different repositories): the second is registered as
-  `<folder>-<repository>`, and the agent knows it under that name.
+- Two branches of one repository can't be followed at the same time: the second entry shows `listed twice`.
+- Two URLs of one repository that differ only in the case of the path are two repositories, with two clones.
 - **Remove repository** keeps the clone in the extension's storage.
 - Drafts are only on this machine and are not backed up: move a plugin to a repository to keep it safe.
-- Writing a plugin rewrites the formatting of the `marketplace.json` or `mcp.json` it edits.
+- Writing a plugin rewrites the formatting of `marketplace.json` (the layout of `mcp.json` is kept).
 - Share with team copies only rules, skills, commands and agents (not the MCP servers of `.cursor/mcp.json`, nor
   `AGENTS.md`); links from the item to other project files are copied as they are and may break.
+- On Windows, a case-only rename made in a plugin's copy (`readme.md` to `README.md`) reaches the clone, but git there
+  doesn't record it: the repository keeps the old spelling.
+- In a partly enabled plugin, a link that points outside the repository, is broken or loops is left out of the copy
+  (see the log).
+- A clone of a local or network-share path that copies for more than 2 minutes without output is stopped.
+- The pull request page is built for GitHub, GitLab and Azure DevOps. Other hosts give one only when the server prints
+  it on the push, and the Azure DevOps link format has not been checked on a real Azure DevOps repository yet.
+- Cursor's agent reads the problems of the Problems panel through its lint tool. Cursor's code shows that path, but it
+  has not been confirmed live yet.
 - Create team repository reads only the `.cursor` folder at the root of a project (not those of subfolders), not
   `.cursorrules`, `.claude/` folders or `AGENTS.md`, and only the open folders, `~/.cursor` and the folders you pick:
   not the projects of other windows. It leaves out hooks and the other files of a `.cursor` folder, the drafts, and
@@ -520,7 +525,8 @@ terminal where git and SSH can ask their questions; then click **Sync now**.
   command runs (it is deleted at the end; leftovers after 24 hours), and the `mcp.json` backups of Replace the
   originals hold the whole files, the other servers' values included.
 - An MCP server is credited to whoever last changed its plugin's MCP file.
-- Who last changed an item is read from the last 1000 commits.
+- Who last changed an item is read from the last 1000 commits. Content behind a symlinked skill folder is not seen by the
+  update summary.
 - The context cost counts only the team plugins' skills and rules: not the tool definitions of MCP servers, the
   descriptions of agents, commands, nor your project's own rules and skills and your user rules; the text Cursor adds
   around each description is not counted, and `globs` on a skill is ignored (the skill counts by its description).

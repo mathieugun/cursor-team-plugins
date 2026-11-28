@@ -627,9 +627,10 @@ interface to maintain for a one-off command).
 - Marketplace entries whose source is not a folder of the repository (GitHub or URL sources) are skipped.
 - Custom component paths declared in `plugin.json` are read for hooks. A kind whose paths it declares (`commands`, `agents`,
   `mcpServers`) is not selectable: its files always come with the plugin (Cursor then reads those paths instead of the
-  default folder or files); custom paths for skills and rules stay unread as well.
-- Commands and agents in subfolders of `commands/` or `agents/` are not selectable: they always come with the plugin
-  (as nested rules).
+  default folder or files). For `skills` and `rules` the catalog still lists the default folders, and the declared paths
+  are not read (`catalog.js`, `customPaths`).
+- Commands and agents in subfolders of `commands/` or `agents/` are not listed (`filesWithExt` reads the top level only):
+  they always come with the plugin, since Cursor loads those folders recursively.
 - The selector applies to the entire Hooks group. Plugin assets stay available whenever the plugin is registered.
 - An MCP file with some servers left out is generated in the partial copy (rewritten as `JSON.stringify(..., 2)`): it
   only goes from the repository to the copy. An edit or deletion made there never reaches the repository; an edited one
@@ -643,8 +644,7 @@ interface to maintain for a one-off command).
   errors inside nested maps beyond a plain `key: value`). A rule without a description that is neither `alwaysApply`
   nor glob-attached and a command without a description are not flagged. A skill folder that differs from its `name`
   and relative links to missing files are not checked. Hooks, scripts and other assets get only the conflict marker
-  check, and only in changed files at push time. `lib/authoring.js` (Add MCP server) and `lib/rename.js` still parse MCP
-  files strictly: on a file with comments they fail as before (rewriting would drop the comments). Diagnostics and
+  check, and only in changed files at push time. Diagnostics and
   `ReadLints` were not probed in a Remote-SSH window. The problems of a repository that is not loaded (listed twice,
   hidden by name) are not shown or published.
 - With a local repository outside a `.cursor/plugins` folder, Cursor may list the skills among the rules; the agent
