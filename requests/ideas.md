@@ -11,21 +11,16 @@ picked.
 Ranked for adoption. Two people must say yes before the walkthrough even starts: the **champion**, who creates and
 fills the team repository, and each **teammate**, who installs the extension and must see why it's worth it. The
 walkthrough assumes a team repository URL already exists. Request 26 covers having no repository yet (create one from
-what you already have); the first pick below covers getting teammates in, and together they make a two-minute demo;
-the second is the gate for an organisation-wide rollout. The update summary, which kept the value visible after day
-one, is request 15; the check before pushing, which keeps an adopted repository healthy, is request 16.
+what you already have); request 29 (invite link and presets) covers getting teammates in, and together they make a
+two-minute demo; the first pick below is the gate for an organisation-wide rollout. The update summary, which kept
+the value visible after day one, is request 15; the check before pushing, which keeps an adopted repository healthy,
+is request 16.
 
-1. **Invite link and presets.** **Copy invite link** gives a
-   `cursor://mathieugun.cursor-team-plugins/add?url=…&preset=…` link (`registerUriHandler`): the champion posts it in
-   the team chat, one click adds the repository and ticks the preset's plugins. `marketplace.json` declares named
-   presets ("backend", "data") and file patterns per plugin (for example `**/*.py`): a new user picks a preset in one
-   click, a matching project suggests the plugin. To probe first: that Cursor routes its `cursor://` scheme to an
-   extension's URI handler, and what happens when the extension isn't installed yet.
-2. **Review executable changes before they run.** When an update changes hooks, MCP servers or scripts, show the diff
+1. **Review executable changes before they run.** When an update changes hooks, MCP servers or scripts, show the diff
    and ask before applying it. Today a team commit reaches everyone's agent with no check. Not a convincer for one
    developer, but what a lead or security team asks before rolling the extension out widely. Follow-up: pin a tag or
    commit, and roll back the last update.
-3. **One repository for Cursor and Claude Code** (to check). Claude Code's plugin format
+2. **One repository for Cursor and Claude Code** (to check). Claude Code's plugin format
    (`.claude-plugin/marketplace.json`, skills, commands, agents, `.mcp.json`) is close to Cursor's: a repository that
    serves both lets a team using both tools adopt it as its one source of truth. Writing both manifests (when creating
    a repository or a plugin) looks cheap; syncing into Claude Code itself is out of scope. First check how far the two
@@ -34,9 +29,9 @@ one, is request 15; the check before pushing, which keeps an adopted repository 
 ## Onboarding follow-ups
 
 - **Set up this project for the team.** Let the maintainer pick the plugins a project needs and review a diff that
-  adds the repository and selection to `.vscode/settings.json` and recommends the extension in
-  `.vscode/extensions.json`. Commit the setup so teammates discover it when they open the project. Builds on
-  **Add to this project**. Verify that Cursor surfaces the extension recommendation in a fresh profile.
+  adds the repository and selection to `.vscode/settings.json`. Commit the setup so teammates discover it when they
+  open the project. Builds on **Add to this project**. Not recommending the extension in `.vscode/extensions.json`:
+  pushing people to install something puts them off rather than convincing them.
 - **Try it with a sample project.** Add a walkthrough option with a small bundled catalog and one sample task. Enable
   a shared review skill and see it used in a new chat without setting up a remote or getting repository access.
 - **Show the contribution workflow in a short README animation.** Do this once **Create a team repository from what
