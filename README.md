@@ -24,6 +24,29 @@ Team plugins keeps them in git repositories, one per team, and brings them into 
   it to a repository; scaffold a skill, rule, command, agent or MCP server in any plugin with one command, or share a
   rule or skill that started in a project.
 
+## Compared with Cursor's team marketplaces
+
+Cursor has its own way to share plugins with a team: team marketplaces, set up in Cursor's dashboard
+(https://cursor.com/docs/plugins). Team plugins reads the same plugin format (`.cursor-plugin/`), so a repository
+already imported as a team marketplace works as it is (enable each plugin from one place only). The workflow differs:
+
+| | Cursor's team marketplaces | Team plugins |
+| --- | --- | --- |
+| Setting it up | In Cursor's dashboard, on Teams and Enterprise plans (one team marketplace on Teams; only admins on Enterprise) | Anyone with the repository URL adds it in the view; follow as many repositories as you like |
+| Where the repository lives | GitHub, GitLab, Bitbucket or Azure DevOps | Any git server your git can reach, self-hosted and on-premises included, or a folder on disk or a network share |
+| Updates | Automatic for GitHub with the Cursor GitHub App installed on the repository; otherwise someone clicks **Refresh** | Every machine pulls in the background (every hour by default, or **Sync now**) with your own git credentials; nothing to install on the repository |
+| What changed | Not documented | A notification says who changed what; new and updated items are marked; each change opens as a diff against the version you last saw |
+| What you enable | Whole plugins (MCP servers can be switched off) | Whole plugins or single skills, rules, commands, agents, MCP servers and hook groups, with an estimate of their context cost |
+| Per project | Each person installs a plugin for a project or for themselves | A project lists the plugins it needs in its committed `.vscode/settings.json`, for everyone who opens it |
+| Improving a shared skill | A member publishes a personal skill to the team's Default marketplace (one skill per plugin), then syncs their later edits | Edit any team item where you use it, or ask the agent to; then commit and push, or push to a branch and open a pull request on your git host |
+| Writing plugins | Start from Cursor's template repository; test it in `~/.cursor/plugins/local` after a reload | Drafts, scaffolds, rename, share a project item, create a team repository from what you already have; problems that would make Cursor drop an item are flagged in the view and before a push |
+
+Cursor's team marketplaces fit better when you need:
+
+- plugins an admin makes required for everyone, or access limited to groups from your identity provider;
+- the plugins in Cursor's hosted cloud agents: an extension runs only in the editor;
+- teammates without git, or without access to the repository (Cursor serves its own copy of a GitHub repository).
+
 ## Install
 
 ### From Cursor's marketplace (recommended)

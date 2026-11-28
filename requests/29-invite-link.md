@@ -1,25 +1,22 @@
-# 29. Invite link and presets
+# 29. Invite link
 
 Picked from `ideas.md` (top pick 1) on 2026-11-28. Not designed yet: this file holds the request, the brainstorm and
 what the probes showed.
 
 ## Request
 
-**Copy invite link** gives a `cursor://mathieugun.cursor-team-plugins/add?url=…&preset=…` link
-(`registerUriHandler`): the champion posts it in the team chat, and one click adds the repository and ticks the
-preset's plugins. `marketplace.json` declares named presets ("backend", "data") and file patterns per plugin (for
-example `**/*.py`): a new user picks a preset in one click, and a matching project suggests the plugin.
+**Copy invite link** gives a `cursor://mathieugun.cursor-team-plugins/add?url=…` link (`registerUriHandler`): the
+champion posts it in the team chat, and one click installs the extension if needed, adds the repository and enables
+its plugins.
+
+Narrowed on 2026-11-28: presets and file patterns per plugin went back to `ideas.md` (Smaller follow-ups). Enabling
+every plugin of the new repository is enough for now. Today **Add repository** ticks nothing: the design decides
+whether only the link enables everything or plain **Add repository** does too.
 
 ## Brainstorm (2026-11-28)
 
 - The link is only worth it if it also installs the extension: if a teammate has to install it first, posting the link
   or the repository URL makes little difference. The probes below show that it does install it.
-- Three parts that stand on their own:
-  1. **Presets in `marketplace.json`**: when a repository is added (however it was found), a quick pick offers its
-     presets. Presets follow the person's role; project lists (`projectPlugins`) follow the codebase, so they don't
-     overlap.
-  2. **File patterns per plugin**: a weaker signal, to suggest plugins in a project that has no list.
-  3. **The invite link**: adds the repository and applies a preset.
 - Rejected: recommending the extension in `.vscode/extensions.json` from **Add to this project**. Pushing people to
   install something puts them off rather than convincing them.
 - Open: chat apps (Slack, Teams) may not make a `cursor://` link clickable, and a browser asks "Open Cursor?" first.
@@ -65,7 +62,7 @@ How Cursor handles a `cursor://<publisher>.<name>/…` link (`extensionUrlHandle
 ## Consequences for the design
 
 - The handler must ask before it adds a repository or enables anything: in the third case Cursor asks nothing before
-  the extension gets the link. The confirmation shows the URL and what the preset enables, MCP servers and hooks in
+  the extension gets the link. The confirmation shows the URL and what it will enable, MCP servers and hooks in
   particular (they run commands).
 - A teammate who clicked the link in a local window and later opens a Remote-SSH window can click it again there to
   get the extension on the remote.

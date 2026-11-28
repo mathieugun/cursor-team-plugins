@@ -11,8 +11,8 @@ picked.
 Ranked for adoption. Two people must say yes before the walkthrough even starts: the **champion**, who creates and
 fills the team repository, and each **teammate**, who installs the extension and must see why it's worth it. The
 walkthrough assumes a team repository URL already exists. Request 26 covers having no repository yet (create one from
-what you already have); request 29 (invite link and presets) covers getting teammates in, and together they make a
-two-minute demo; the first pick below is the gate for an organisation-wide rollout. The update summary, which kept
+what you already have); request 29 (invite link) covers getting teammates in, and together they make a two-minute
+demo; the first pick below is the gate for an organisation-wide rollout. The update summary, which kept
 the value visible after day one, is request 15; the check before pushing, which keeps an adopted repository healthy,
 is request 16.
 
@@ -70,11 +70,33 @@ extension's commands. Add the authoring prompts afterward.
 
 ## Smaller follow-ups
 
+- **Presets in `marketplace.json`** (taken out of request 29 on 2026-11-28: enabling every plugin of a new repository is
+  enough for now). Named sets of plugins ("backend", "data") that follow a person's role: when a repository is added
+  (by the invite link or otherwise), a quick pick offers them. Project lists (`projectPlugins`) follow the codebase, so
+  the two don't overlap. The invite link would then carry `preset=`.
+- **File patterns per plugin** (taken out of request 29 on 2026-11-28). A plugin declares patterns such as `**/*.py`
+  in `marketplace.json`, and a project that matches them and has no `projectPlugins` list suggests the plugin. A weaker
+  signal than a project list.
+- **Check macOS** (no Mac available yet, 2026-11-28). Add `macos-latest` to the CI matrix and do one hand pass in
+  Cursor on a Mac. Never run there: the case-folding code (APFS is case-insensitive by default, like NTFS), the
+  process-group kill of a stopped git, `scripts/live-test.js`.
 - **Author hooks and scripts from the tree.** On a plugin's right-click menu, offer **Add new hook** to choose an
   event and add a command to the plugin's hook configuration. Offer **Add new script** on both plugin and skill
   menus. Create the script in the selected plugin or skill and open it for editing.
-- **MCP server readiness.** Show on an MCP server item what it needs and is missing: an environment variable it
-  references (a token), its command not on PATH (`npx`, `uvx`, `docker`). Today such a server fails silently in Cursor.
+- **MCP server readiness** (reworked 2026-11-28). A server that misses its token or its command fails silently in
+  Cursor, which is the worst first day after an invite. Tokens passed as environment variables (`${env:NAME}` in
+  `env`, `headers` or `url`) are cumbersome: a lasting variable to set, and a Cursor restart before it is seen. Cursor's
+  stdio servers also accept `envFile`, so the team convention can be one file per user outside the repository, such
+  as `"envFile": "${userHome}/.cursor/team.env"`: the shared `mcp.json` holds no secret and each person fills their
+  own file. Remote (HTTP) servers have no `envFile`; most use OAuth, where Cursor shows the sign-in and no token is
+  handled.
+  - Show on an MCP server item what is missing: the `envFile` itself, a name a server references that the file or
+    the environment doesn't hold, its command not on PATH (`npx` needs Node, `uvx` needs uv, `docker`).
+  - Suggest `envFile` with a per-user file in the authoring and Create team repository flows (the latter already
+    removes secrets from scanned servers).
+  - Probe first (Cursor docs, 2026-11-28, don't say): whether `${userHome}` is expanded in `envFile` (the documented
+    interpolation fields are `command`, `args`, `env`, `url` and `headers`), how a relative path is resolved, and
+    whether `envFile` works in a plugin's `mcp.json` and in a Remote-SSH window.
 - Search and filter in the view.
 - **Pick the files to commit**: checkboxes in Local changes, so **Commit and push** leaves half-done edits out.
 - Show in the view the `projectPlugins` entries that match nothing, instead of only in the log (the catalog warnings
@@ -82,8 +104,8 @@ extension's commands. Add the authoring prompts afterward.
 - Sync when the window gets focus again, if the last check is older than a few minutes.
 - Isolated live runs in a Remote-SSH window (not probed).
 - Hiding Cursor's sign-in screen during the isolated live runs.
-- Running `scripts/live-test.js` on Linux or macOS (not checked: the Cursor path and the kill are written for both, but
-  never run).
+- Running `scripts/live-test.js` on Linux (not checked: the Cursor path and the kill are written for it, but never
+  run; macOS: see **Check macOS**).
 - **Refresh cost on a large catalog** (2026-11-27 review). Each apply rereads every catalog synchronously, and each
   skill or rule parses and lints its frontmatter three times (`frontmatterField`, `checkItemText`, `itemContext` in
   `catalog.itemChild`). Measure an apply on a catalog of a few hundred items first; reuse one parse result only if it
