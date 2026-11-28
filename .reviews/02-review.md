@@ -1,6 +1,6 @@
 # Architecture and readability review, 2026-11-28
 
-Reviewed version `0.8.8` at `7ce54cc` by reading the source. The [first review](done/01-review.md) tracks the earlier fixes. Refresh cost already has a measurement proposal in [ideas.md](ideas.md).
+Reviewed version `0.8.8` at `7ce54cc` by reading the source. The [first review](done/01-review.md) tracks the earlier fixes. Refresh cost already has a measurement proposal in [ideas.md](../.requests/ideas.md).
 
 ## Correctness finding
 

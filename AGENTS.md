@@ -68,8 +68,12 @@ only the current version, with no history). Internals, platform notes, detailed 
 - `.github/workflows/release.yml`: on a `v*` tag, requires the shared checks to pass, checks the tag against
   `package.json`, builds the VSIX, fast-forwards `main` with `GITHUB_TOKEN`, makes a GitHub release and publishes to
   Open VSX when the `OVSX_PAT` secret is set (`curl` to `https://open-vsx.org/api/-/publish?token=`).
-- `requests/`: requests being worked on (`NN-<name>.md`) with their plans (`NN-<name>.plan.md`), finished ones in
+- `.requests/`: requests being worked on (`NN-<name>.md`) with their plans (`NN-<name>.plan.md`), finished ones in
   `done/`, ideas not picked yet in `ideas.md` (the `/implement` skill's layout; not packaged).
+- `.reviews/`: code and architecture reviews with findings still open (`NN-<name>.md`, numbered apart from requests),
+  moved to `done/` once every finding is fixed, kept as an idea or declined (not packaged).
+- Requests, plans and reviews name each other by file name only (no folder, no link) and code by its path from the
+  repository root, as plain text, so a move to `done/` breaks nothing. Older documents are not updated.
 
 ## Commands
 

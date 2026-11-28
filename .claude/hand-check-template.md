@@ -1,5 +1,5 @@
 <!-- Template of the hand-check file (see "Live test" in .claude/implement.md). The main session copies it to
-     requests/NN-<name>.live.md (not committed), fills it from the plan's Hand checks once everything under "Ready for
+     .requests/NN-<name>.live.md (not committed), fills it from the plan's Hand checks once everything under "Ready for
      you" is in place, opens it in the file pane and ends its turn. The same file then holds the results.
      Delete these comments and every <placeholder> line that doesn't apply. -->
 # Hand checks: request <NN>, <title>

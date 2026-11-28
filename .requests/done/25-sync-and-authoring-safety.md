@@ -3,7 +3,7 @@
 Follow-up to [request 19](done/19-no-silent-data-loss.md) and [request 20](done/20-safe-authoring-writes.md).
 The review of `b14e794` reproduced the five issues below. Run the
 [reproduction script](25-sync-and-authoring-safety.repro.py) from the repository root with
-`python requests/done/25-sync-and-authoring-safety.repro.py`. It needs Python 3, Node and Git and uses disposable
+`python .requests/done/25-sync-and-authoring-safety.repro.py`. It needs Python 3, Node and Git and uses disposable
 local fixtures. Without `node` on `PATH` it falls back to Cursor's runtime (`ELECTRON_RUN_AS_NODE`). The junction
 cases need permission to create links. The four case-only rename probes run on Windows only.
 Each probe fails while its defect is present. Use `--help` for the individual case names.

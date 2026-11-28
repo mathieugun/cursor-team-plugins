@@ -335,7 +335,7 @@ def main():
         if case not in CASES:
             parser.error(f"unknown case {case!r}")
 
-    # the repository root: the nearest folder above the script that holds package.json (requests/ or requests/done/)
+    # the repository root: the nearest folder above the script that holds package.json (.requests/ or .requests/done/)
     repo = next(p for p in Path(__file__).resolve().parents if (p / "package.json").is_file())
     env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
     env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0")

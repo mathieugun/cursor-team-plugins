@@ -1,7 +1,7 @@
 # implement: cursor-team-plugins specifics
 
-Read by the user-level `/implement` skill. Requests and plans follow the skill's default layout (`requests/`,
-`requests/done/`, ideas in `requests/ideas.md`).
+Read by the user-level `/implement` skill. Requests and plans follow the skill's default layout (`.requests/`,
+`.requests/done/`, ideas in `.requests/ideas.md`; reviews in `.reviews/` and `.reviews/done/`).
 
 ## Checking assumptions
 - Cursor behaviour (plugin API, what gets registered): a throwaway probe extension in the scratchpad, started with
@@ -43,7 +43,7 @@ The install needs the user's OK (it changes the Cursor they use). The team repos
 names in fixtures, settings or test data.
 
 Hand checks (the skill's checklist, step 7): template `.claude/hand-check-template.md`, file
-`requests/NN-<name>.live.md` (not committed). Run `scripts/live-test.js` first; the checklist holds only what the
+`.requests/NN-<name>.live.md` (not committed). Run `scripts/live-test.js` first; the checklist holds only what the
 scenarios can't show.
 - 📋 lines are checked with `live_check.py status --since install` (logs and registrations across reloads), the
   files the plan names, or git.
