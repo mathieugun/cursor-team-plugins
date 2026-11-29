@@ -388,6 +388,49 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   set) the file system has no trash, so the button reads **Delete the original(s)** and deletes for good after a modal
   confirmation (`removeOriginals`).
 
+### Outside team plugins
+
+- `teamPlugins.outside` is a second tree in the Team Plugins container. `OutsideTree` scans on first expansion and
+  visibility changes, explicit Refresh and workspace-folder changes while visible. It holds a memory-only snapshot.
+  `doApply` uses `selection.effective` to update the snapshot's marks while visible. It doesn't reread loose files.
+- `lib/outside.js` reads the open file-backed roots and the extension host's home. The workspace scan covers
+  root `AGENTS.md`, recursive `.cursor/rules/**/*.mdc`, `.cursor/skills/**/SKILL.md`, lowercase `.md` and `.txt`
+  commands, `.md`, `.mdc` and `.markdown` subagents with frontmatter and a body, and `.cursor/mcp.json`.
+  Subagent extensions ignore case. Skill, command and subagent recursion stops at ten subdirectories; rules have no
+  depth limit. Skill and subagent walks skip dot folders and `node_modules`, `__pycache__`, `dist` and `build`. One
+  scan visits at most `MAX_FOLDERS` (2,000) folders across all sources, then adds a "Stopped after" note: the scan is
+  synchronous on the extension host. The Personal scan covers skills, subagents, MCP and commands in local windows.
+  Open uses the source URI's scheme and authority. A source with nothing to list is left out of the tree.
+- Links follow Cursor's loaders (see `docs/code-shape.md`). Rule and skill walks follow directory links wherever
+  they point, including a linked `.cursor` or `.cursor/skills`, and `.cursor/mcp.json` is read through links.
+  Subagent and command walks keep every folder inside the source root; when the kind's folder itself resolves
+  outside, its group shows a ".cursor/<folder> links outside this folder" note. For subagents this matches Cursor
+  (the `subagents_discovery_allow_external_symlinks` gate is off by default); for commands Cursor's behaviour is
+  not probed. Relative paths and root identities distinguish aliases and same-named items. Ancestor physical paths
+  stop cycles. A direct file link can supply a row. Team physical matches use catalog paths and the same relative
+  paths under registered copies.
+- Name matches compare within a kind and use the effective selection, including project requirements and excluding
+  items left out. Rules and skills compare the loose basename or folder label with the team's normalized frontmatter
+  name or stem. Subagents compare their normalized frontmatter names or stems. The loose command key retains
+  its path and multi-root folder prefix, while the team command key uses the filename. MCP compares exact keys.
+  A match describes names or file identities. The inventory has no access to chat precedence or MCP enablement.
+- Loose MCP parsing accepts JSONC and reads only the `mcpServers` table, keeping valid siblings and one fixed error
+  for invalid entries. The tree receives paths and keys plus fixed metadata. It never carries command, URL, arguments,
+  environment, or parser output.
+- Share revalidates the snapshot row and passes the logical path through the regular copying and enablement flow.
+  Nested commands and subagents use the leaf filename. Uppercase agent extensions become lowercase in the plugin.
+  Share materializes a skill's directly linked `SKILL.md`, skips its other internal links, and offers to remove
+  eligible originals. Originals reached through linked parent directories (a linked `.cursor` included) can be
+  shared but stay in place. Share rechecks the parent before deletion. The aggregate `.cursor/skills/SKILL.md` is
+  open-only.
+- The inventory reflects the first-release scope checked against Cursor 3.32.10 (see `docs/code-shape.md` for the
+  probes). It omits Cursor's ancestor and descendant root searches, compatibility paths such as `.claude`, other
+  plugin sources, and per-chat context costs. Remote home paths follow the installed path getters and remote agent
+  loader wiring inspected in 3.32.4 and 3.31.15. A Remote-SSH hand check from Cursor 3.32.10 on a Linux host
+  (2026-11-29) listed and opened project `AGENTS.md`, a rule and a nested skill over `ssh-remote+<host>` with focus
+  kept in the tree, and showed the Personal User Rules and local-window commands notes against the remote
+  `~/.cursor`. Remote personal skills, subagents and MCP rows were not exercised with fixture files.
+
 ### Walkthrough
 
 - `contributes.walkthroughs` has one walkthrough, `gettingStarted` (`WALKTHROUGH_ID`), with four steps and their

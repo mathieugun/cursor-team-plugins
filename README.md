@@ -316,6 +316,31 @@ The colour is the theme colour `teamPlugins.projectItemForeground` (purple by de
 in the Explorer, a selected row shows the selection colour while the view has the focus: the colour comes back when you
 select another row or click elsewhere, and the **P** badge stays visible meanwhile.
 
+## Outside team plugins
+
+Expand **Outside team plugins** below **Plugins** in the **Team Plugins** sidebar, even before you configure a team
+repository. The view lists rules, skills, commands, subagents and MCP servers from the `.cursor` folders at each
+open workspace root and the applicable files in your personal `~/.cursor`. It also includes `AGENTS.md` at each
+workspace root. Personal points you to Cursor Settings for User Rules. In a Remote-SSH window, Personal lists the
+remote home's skills, subagents and MCP servers. Open a local Cursor window for personal commands.
+
+The view doesn't list everything Cursor can load. It leaves out rules and `AGENTS.md` in parent folders of a
+workspace root, `.cursor` folders deeper inside the workspace (in a monorepo, `packages/api/.cursor/rules`, for
+example), `.claude` and similar folders, and plugins from other sources. Like Cursor, it follows linked rule and skill
+folders wherever they point and skips dot folders, `node_modules`, `__pycache__`, `dist` and `build` inside skill and
+subagent folders. A subagent or command folder that links outside the workspace shows a note instead of its items. On
+a very large tree the scan stops after 2,000 folders and says so.
+
+- Click an item to open its original file while keeping focus in the sidebar. The row shows its path and, where
+  known, when Cursor uses it. An MCP row opens the configuration file.
+- **Also in enabled team plugin** means a selected team item of the same kind has a matching name. **Linked to team
+  plugin** means the file resolves to a team item or its registered copy. Hover for the plugin names.
+- Right-click a rule, skill, command or subagent and choose **Share with team...** to copy and enable it in a team
+  plugin. Share copies the contents of a linked `SKILL.md` and offers to remove eligible originals. A file reached
+  through a linked parent folder stays in place. You can open `AGENTS.md`, MCP configs and a `SKILL.md` at the top
+  of `.cursor/skills`.
+- Click **Refresh** in the view's header to reread the files. Reopening the view refreshes it too.
+
 ## Improving a team skill
 
 Ask the agent to change a team skill, as you would any file. The edit always reaches the extension's clone of the team

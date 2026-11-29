@@ -241,6 +241,30 @@
 - A rule's type is decided in Cursor's agent host in the order `alwaysApply` (boolean `true`) > `globs` > `description` >
   manual, skills too (an `alwaysApply` skill is a whole-text rule), and descriptions are cut at 1536 characters; the
   prompt is built server side, so the context cost (`lib/context.js`) is an estimate.
+- The loose IDE discovery probe (Cursor 3.32.10, 2026-11-29) found root `AGENTS.md`, `.mdc` rules and nested
+  `.cursor` skills. Rules and `AGENTS.md` also appeared from ancestors. Descendant roots contributed rules and
+  skills in the Git fixture. Ancestor skills and subagents were absent, and a descendant subagent directory
+  needed its own explicit workspace root. User discovery included personal skills and subagents, with
+  `~/.cursor/rules` absent when the fixture was outside home. Loose skill names come from the folder, including
+  `skills` for `.cursor/skills/SKILL.md`. The loose and plugin loaders kept two logical skill paths to one physical
+  file. Loose subagents use their frontmatter name or normalized leaf stem and a case-insensitive extension test.
+  The default team plugin subagent extension test is case-sensitive. Workbench loose command keys keep subfolders
+  and add the workspace name in multi-root. Team commands use the leaf filename. Replayed file events caused the
+  rule and skill loaders to reread the files. The command service also republished changed content after Refresh.
+- Loose loaders and links (code read of Cursor 3.32.10's `cursor-agent-exec/dist/main.js`, 2026-11-29). Rules:
+  ripgrep over `.cursor/rules` for `**/*.mdc` with `--follow`, so linked folders count wherever they point.
+  Skills and subagents: one async walker, depth 10, that follows links, skips dot folders and `node_modules`,
+  `__pycache__`, `dist` and `build`, and dedupes visited real folders. Skills pass no containment root.
+  Subagents pass the workspace (or home) as containment root unless the server gate
+  `subagents_discovery_allow_external_symlinks` is on (off when it can't be read), so a linked `.cursor/agents`
+  outside the workspace loads nothing. `lib/outside.js` mirrors this per kind; workbench command discovery was not
+  read, so commands stay contained.
+- In isolated Cursor 3.32.10, renaming keys in two project MCP configs and a personal config updated the workbench's
+  three distinct scoped identifiers. Editing arguments of the same personal key also updated its tool. The
+  workbench reads `mcpServers` from JSONC and resolves enablement with internal disabled and policy state.
+  The path getters use the UI home for personal commands and the remote environment home for personal MCP.
+  Personal skills and subagents use the agent-exec host's `os.homedir()` (confirmed in the 3.32.4 and 3.31.15
+  Linux server builds).
 - An empty remote has no default branch before the first push (`ls-remote --symref` prints nothing), and after a push to a
   bare repository whose HEAD names another branch HEAD is dangling and `ls-remote --symref` prints nothing again, so
   a `syncManaged` without a branch would clone nothing: **Create team repository** names the pushed branch in the new

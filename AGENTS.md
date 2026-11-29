@@ -48,7 +48,9 @@ only the current version, with no history). Internals, platform notes, detailed 
   `itemFile`, `createItem`, `splitCommandLine`, `mcpEntry`, `addMcpServer`, `topLevelNameError`, `pluginLocation`,
   `destinationError`, `pluginDirError`, `createPlugin`, `movePlugin`, `renameIds`, `declaredPathsError`, `clashError`), `jsonc` (`tokens`, `addMember`,
   `renameKey`, `removeMember`: edits of JSONC files that keep comments and layout), `share` (`shareKind`, `shareableItem`, `projectItems`,
-  `suggestName`, `shareNameError`, `shareItem`, `renameSkillName`: copying a project item into a plugin), `rename`
+  `suggestName`, `shareNameError`, `shareItem`, `renameSkillName`: copying a project item into a plugin), `outside`
+  (`scan`, `match`, `shareItem`, `canRemoveOriginal`: loose project and personal inventory, team marks and Share),
+  `rename`
   (`renamePlugin`, `renameItem`, `recordRename`: renaming a plugin or an item and recording it in `marketplace.json`),
   `gitCheck` (`checkGit`, `gitCheckMessage`: the Check git command's check and message), `context` (`itemContext`,
   `splitGlobs`, `formatTokens`, `costOf`, `costLines`, `selectionCost`, `statusLines`, `viewDescription`, `itemLine`: the
@@ -71,7 +73,8 @@ only the current version, with no history). Internals, platform notes, detailed 
   `make-test-repo.test.js` checks its catalog, so change the two together. `remote.test.js` with `remote-helpers.js`
   and `fake-ssh.js` runs the remote cases against a fake ssh and a `git http-backend` server, with git isolated from the
   user's config. `live/` (`runner.js`, the scenarios `*.live.js`) needs Cursor's extension host and is not run by
-  `scripts/test.js`. `manual-remote-checks.md` is the short hand checklist for what these can't cover (the real ssh and
+  `scripts/test.js`. `outside.live.js` checks the lazy view, opening, refresh, team marks and Share.
+  `manual-remote-checks.md` is the short hand checklist for what these can't cover (the real ssh and
   credential manager, a protected branch on a real server).
 - `biome.json`: read-only JavaScript correctness checks for `extension.js`, `lib/`, `scripts/` and `test/`.
 - `.githooks/pre-commit`: Python, the same Biome lint as CI before each commit (LF line endings: `.gitattributes`).

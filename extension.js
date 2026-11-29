@@ -8,6 +8,7 @@ const { readCatalog, inside } = require('./lib/catalog');
 const checks = require('./lib/checks');
 const authoring = require('./lib/authoring');
 const share = require('./lib/share');
+const outside = require('./lib/outside');
 const newRepo = require('./lib/newRepo');
 const rename = require('./lib/rename');
 const invite = require('./lib/invite');
@@ -103,6 +104,8 @@ let output;
 let statusItem;
 let treeProvider;
 let treeView;
+let outsideProvider;
+let outsideView;
 let registrar = null;
 let api = null;
 let catalog = { plugins: [], warnings: [] }; // the merged catalog of the repositories that are loaded
@@ -802,6 +805,7 @@ async function doApply() {
   }
   await refreshChanges();
   await refreshUpdates();
+  outsideProvider.updateMatches(eff);
   updateStatus();
 }
 
@@ -1759,6 +1763,150 @@ const CHANGE_ICONS = {
   deleted: 'diff-removed',
   renamed: 'diff-renamed',
 };
+
+class OutsideTree {
+  constructor(storageUri) {
+    this.storageUri = storageUri;
+    this.emitter = new vscode.EventEmitter();
+    this.onDidChangeTreeData = this.emitter.event;
+    this.visible = false;
+    this.groups = [];
+    this.nodes = new Map();
+    this.sources = new Map();
+    this.marks = new Map();
+    this.scans = 0;
+  }
+
+  dispose() {
+    this.emitter.dispose();
+  }
+
+  setVisible(visible) {
+    if (this.visible === visible) {
+      return false;
+    }
+    this.visible = visible;
+    if (visible) {
+      this.scan();
+    }
+    return true;
+  }
+
+  scan() {
+    const remote = Boolean(vscode.env.remoteName);
+    const projects = (vscode.workspace.workspaceFolders || [])
+      .filter(({ uri }) => uri.scheme === 'file' || (remote && uri.scheme === 'vscode-remote'))
+      .map(({ uri, name }) => ({ id: uri.toString(), dir: uri.fsPath, uri, name }));
+    const home = (testMode && process.env.TEAM_PLUGINS_OUTSIDE_FIXTURE_HOME) || os.homedir();
+    const homeFileUri = vscode.Uri.file(home);
+    const remoteUri = [this.storageUri, ...projects.map(({ uri }) => uri)].find((uri) => uri.scheme === 'vscode-remote');
+    const homeUri = remoteUri ? vscode.Uri.from({ scheme: remoteUri.scheme, authority: remoteUri.authority, path: homeFileUri.path }) : homeFileUri;
+    this.sources = new Map([...projects, { id: 'personal', dir: home, uri: homeUri }].map((source) => [source.id, source]));
+    this.groups = outside.scan(projects, home, remote);
+    this.nodes.clear();
+    const index = (nodes) => {
+      for (const node of nodes) {
+        this.nodes.set(node.id, node);
+        if (node.children) {
+          index(node.children);
+        }
+      }
+    };
+    index(this.groups);
+    this.marks = outside.match(this.groups, catalog, selection.effective(catalog, userSelection(), projectList()), registrar?.current ?? new Map());
+    if (testMode) {
+      this.scans++;
+    }
+  }
+
+  refresh() {
+    if (!this.setVisible(Boolean(outsideView?.visible)) && this.visible) {
+      this.scan();
+    }
+    if (this.visible) {
+      this.emitter.fire();
+    }
+  }
+
+  updateMatches(effective) {
+    if (this.visible && outsideView?.visible) {
+      this.marks = outside.match(this.groups, catalog, effective, registrar?.current ?? new Map());
+      this.emitter.fire();
+    }
+  }
+
+  getChildren(node) {
+    if (node) {
+      return this.nodes.get(node.id)?.children || [];
+    }
+    this.setVisible(Boolean(outsideView?.visible));
+    return this.groups;
+  }
+
+  getTreeItem(node) {
+    const states = vscode.TreeItemCollapsibleState;
+    const state = node.children?.length ? node.kind ? states.Collapsed : states.Expanded : states.None;
+    const item = new vscode.TreeItem(node.label, state);
+    item.id = node.id;
+    if (node.kind) {
+      item.iconPath = new vscode.ThemeIcon(TREE_ICONS[node.error ? 'error' : node.kind]);
+    }
+    if (node.file) {
+      const mark = this.marks.get(node.id);
+      const enabled = mark?.enabled.length ? 'Also in enabled team plugin' : '';
+      const linked = mark?.linked.length ? 'Linked to team plugin' : '';
+      const state = node.trigger || (node.error !== node.label ? node.error : '');
+      item.description = [state, enabled, linked, node.rel].filter(Boolean).join(' · ');
+      item.tooltip = [
+        node.rel,
+        node.trigger,
+        node.globs?.join(', '),
+        node.error,
+        enabled && `${enabled}: ${mark.enabled.join(', ')}`,
+        linked && `${linked}: ${mark.linked.join(', ')}`,
+      ].filter(Boolean).join('\n');
+      item.contextValue = node.shareable ? 'outsideShareable' : 'outsideFile';
+      item.command = { command: 'teamPlugins.openOutside', title: 'Open file', arguments: [node.id] };
+    }
+    return item;
+  }
+
+  fileUri(row) {
+    const source = this.sources.get(row.source);
+    return source && vscode.Uri.joinPath(source.uri, ...row.rel.split('/'));
+  }
+
+  async open(id) {
+    const row = this.nodes.get(id);
+    if (!row?.file) {
+      return undefined;
+    }
+    const uri = this.fileUri(row);
+    if (uri && outside.isFile(row.file)) {
+      try {
+        return await vscode.window.showTextDocument(uri, { preview: true, preserveFocus: true });
+      } catch {
+        // The file may have been removed after the last scan or may be unreadable.
+      }
+    }
+    ui.showInformationMessage('Team plugins: could not open the original file.');
+    this.refresh();
+    return undefined;
+  }
+
+  share(id) {
+    const row = this.nodes.get(id);
+    const source = row && this.sources.get(row.source);
+    const item = outside.shareItem(row, source?.dir);
+    if (!item) {
+      ui.showInformationMessage('Team plugins: the file is no longer available to share.');
+      this.refresh();
+      return [];
+    }
+    const uri = this.fileUri(row);
+    return [{ ...item, uri: item.kind === 'skill' ? vscode.Uri.joinPath(uri, '..') : uri }];
+  }
+}
 
 class PluginTree {
   constructor() {
@@ -2958,7 +3106,8 @@ async function itemsToShare(uri, uris) {
 
 // Share with team: copies rules, skills, commands and agents of a .cursor folder into a plugin.
 async function shareCommand(uri, uris) {
-  const items = await itemsToShare(uri, uris);
+  const fromOutside = typeof uri?.outsideRow === 'string';
+  const items = fromOutside ? outsideProvider.share(uri.outsideRow) : await itemsToShare(uri, uris);
   if (items.length === 0) {
     return;
   }
@@ -3085,13 +3234,20 @@ async function shareCommand(uri, uris) {
   } else {
     text = `Copied ${what} to ${plugin.name} in your clone: commit and push it with your own git tools.`;
   }
+  const offerRemove = !fromOutside || shared.every(({ item }) => outside.canRemoveOriginal(item));
+  if (offerRemove) {
+    buttons.push(removeLabel);
+  }
   ui
-    .showInformationMessage(text, ...buttons, removeLabel)
+    .showInformationMessage(text, ...buttons)
     .then(async (choice) => {
       if (choice === 'Commit and push') {
         await vscode.commands.executeCommand('teamPlugins.commitAndPush', { repo: repo.key });
-      } else if (choice === removeLabel) {
-        await removeOriginals(shared, plugin.name, remote);
+      } else if (offerRemove && choice === removeLabel) {
+        await removeOriginals(shared, plugin.name, remote, fromOutside);
+        if (fromOutside) {
+          outsideProvider.refresh();
+        }
       }
     })
     .then(undefined, (err) => log(`cannot offer the closing choices of the share: ${err.message}`));
@@ -3099,7 +3255,7 @@ async function shareCommand(uri, uris) {
 
 // Removes the originals of shared items: to the trash, or in a remote window (no trash there) deleted for good once the
 // user confirmed it in a modal dialog.
-async function removeOriginals(shared, pluginName, remote) {
+async function removeOriginals(shared, pluginName, remote, fromOutside) {
   if (remote) {
     const paths = shared.map(({ item }) => item.src);
     const choice = await ui.showWarningMessage(
@@ -3115,6 +3271,10 @@ async function removeOriginals(shared, pluginName, remote) {
     }
   }
   for (const { item } of shared) {
+    if (fromOutside && !outside.canRemoveOriginal(item)) {
+      ui.showInformationMessage('Team plugins: the original folder changed. It was left in place.');
+      continue;
+    }
     try {
       await vscode.workspace.fs.delete(item.uri, { recursive: true, useTrash: !remote });
       log(`${remote ? 'deleted' : 'moved to the trash'}: ${item.src}`);
@@ -4375,6 +4535,8 @@ function registerCommands(context) {
   reg('teamPlugins.moveDraft', moveDraftCommand);
   reg('teamPlugins.rename', renameCommand);
   reg('teamPlugins.shareWithTeam', shareCommand);
+  reg('teamPlugins.refreshOutside', () => outsideProvider.refresh());
+  reg('teamPlugins.openOutside', (id) => outsideProvider.open(id));
   reg('teamPlugins.createTeamRepository', createTeamRepositoryCommand);
   reg('teamPlugins.commitAndPush', commitAndPushCommand);
   reg('teamPlugins.pushToBranch', pushToBranchCommand);
@@ -5035,6 +5197,25 @@ function testHook(context, uriHandler) {
     handleUri: (raw) => uriHandler.handleUri(vscode.Uri.parse(raw)),
     idle: (opts) => testIdle(opts),
     tree: () => testTree(),
+    outside: () => {
+      const snapshot = (nodes) => nodes.map((node) => {
+        const item = outsideProvider.getTreeItem(node);
+        return {
+          id: item.id,
+          label: item.label,
+          description: item.description,
+          tooltip: item.tooltip,
+          contextValue: item.contextValue,
+          children: snapshot(node.children || []),
+        };
+      });
+      return { scans: outsideProvider.scans, visible: outsideView.visible, nodes: snapshot(outsideProvider.groups) };
+    },
+    openOutside: (id) => {
+      const command = outsideProvider.getTreeItem(outsideProvider.nodes.get(id)).command;
+      return vscode.commands.executeCommand(command.command, ...command.arguments);
+    },
+    shareOutside: (id) => vscode.commands.executeCommand('teamPlugins.shareWithTeam', outsideProvider.nodes.get(id)),
     open: (id) => {
       const node = testFindNode(id);
       const command = node && treeProvider.getTreeItem(node).command;
@@ -5125,6 +5306,17 @@ function activate(context) {
     showCollapseAll: true,
   });
   context.subscriptions.push(treeView);
+  outsideProvider = new OutsideTree(context.globalStorageUri);
+  outsideView = vscode.window.createTreeView('teamPlugins.outside', { treeDataProvider: outsideProvider });
+  context.subscriptions.push(
+    outsideProvider,
+    outsideView,
+    outsideView.onDidChangeVisibility(({ visible }) => {
+      if (outsideProvider.setVisible(visible) && visible) {
+        outsideProvider.emitter.fire();
+      }
+    }),
+  );
   context.subscriptions.push(vscode.window.registerFileDecorationProvider(projectDecorations), decorationEmitter);
   context.subscriptions.push(
     treeView.onDidChangeCheckboxState((e) => {
@@ -5197,7 +5389,10 @@ function activate(context) {
         startTimer();
       }
     }),
-    vscode.workspace.onDidChangeWorkspaceFolders(() => apply()),
+    vscode.workspace.onDidChangeWorkspaceFolders(() => {
+      outsideProvider.refresh();
+      apply();
+    }),
   );
 
   migrateSettings()
