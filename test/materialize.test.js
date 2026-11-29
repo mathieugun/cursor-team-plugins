@@ -563,7 +563,14 @@ test('a partial copy selects nested actions by file and leaves out actions linke
   }
   assert.deepEqual(result.skipped, [{ rel: 'commands/external/outside.markdown', reason: 'link to a path outside the plugin folder' }]);
   fs.writeFileSync(copied('commands/build/keep.markdown'), 'edited command');
-  syncCopy(plugin, ids, holder);
+  const fresh = 'commands/external/new/deep.md';
+  writeFile(result.copyRoot, fresh, 'new command');
+  for (let i = 0; i < 2; i++) {
+    const next = syncCopy(plugin, ids, holder);
+    assert.ok(next.skipped.some((s) => s.rel === fresh && s.reason.includes('outside the plugin folder')));
+    assert.equal(fs.readFileSync(copied(fresh), 'utf8'), 'new command');
+    assert.ok(!fs.existsSync(path.join(repo, 'shared/new')));
+  }
   assert.equal(fs.readFileSync(path.join(plugin.dir, 'commands/build/keep.markdown'), 'utf8'), 'edited command');
 });
 
@@ -582,6 +589,12 @@ test('a reused copy drops unchanged external actions and preserves edited files 
   const holder = path.join(root, 'filtered', holderName(plugin, ids));
   const { copyRoot } = syncCopy(plugin, ids, holder);
   fs.writeFileSync(path.join(copyRoot, 'agents/tools/kept.md'), 'edited in copy');
+  writeFile(plugin.dir, 'agents/tools/kept.md', 'edited in source');
+  const rel = 'agents/tools/kept.md';
+  assert.deepEqual(syncCopy(plugin, ids, holder).conflicts.map((c) => c.rel), [rel]);
+  const shown = conflictVersions(plugin, holder, rel);
+  const record = () => JSON.parse(fs.readFileSync(path.join(holder, '.team-plugins-sync.json'), 'utf8'));
+  const base = record().files[rel];
   const tools = path.join(plugin.dir, 'agents', 'tools');
   fs.renameSync(tools, path.join(root, 'old-tools'));
   junction(path.join(repo, 'shared'), tools);
@@ -590,6 +603,49 @@ test('a reused copy drops unchanged external actions and preserves edited files 
   assert.equal(fs.readFileSync(path.join(copyRoot, 'agents/tools/kept.md'), 'utf8'), 'edited in copy');
   assert.equal(fs.readFileSync(path.join(repo, 'shared/kept.md'), 'utf8'), 'outside version');
   assert.ok(result.skipped.some((s) => s.rel === 'agents/tools/kept.md' && s.reason.includes('outside the plugin folder')));
+  assert.deepEqual(record().conflicts, [rel]);
+  assert.equal(record().files[rel], base);
+  assert.throws(() => resolveConflict(plugin, holder, rel, 'copy', shown), /outside the plugin folder/);
+  unreadable(t, path.join(copyRoot, 'agents', 'tools'));
+  syncCopy(readCatalog(repo).plugins[0], ids, holder);
+  t.mock.restoreAll();
+  assert.deepEqual(record().conflicts, [rel]);
+  assert.equal(record().files[rel], base);
+  writeFile(copyRoot, rel, 'kept');
+  syncCopy(readCatalog(repo).plugins[0], ids, holder);
+  assert.ok(!fs.existsSync(path.join(copyRoot, rel)));
+  assert.deepEqual(record().conflicts, []);
+});
+
+test('conflict resolution refuses a dangling command link and preserves the copy and record', (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  const repo = path.join(root, 'repo');
+  const rel = 'commands/build/run.md';
+  makePlugin(repo, 'p', { extra: { [rel]: 'base' } });
+  const [plugin] = readCatalog(repo).plugins;
+  const holder = path.join(root, 'holder');
+  const ids = ['p/commands/build/run.md'];
+  const { copyRoot } = syncCopy(plugin, ids, holder);
+  const src = writeFile(plugin.dir, rel, 'repository edit');
+  const copy = writeFile(copyRoot, rel, 'copy edit');
+  assert.deepEqual(syncCopy(plugin, ids, holder).conflicts.map((c) => c.rel), [rel]);
+  const shown = conflictVersions(plugin, holder, rel);
+  const record = path.join(holder, '.team-plugins-sync.json');
+  const before = fs.readFileSync(record, 'utf8');
+  fs.unlinkSync(src);
+  const target = path.join(repo, 'missing.md');
+  try {
+    fs.symlinkSync(target, src, 'file');
+  } catch (err) {
+    if (err.code === 'EPERM') return t.skip('file symlinks need privileges');
+    throw err;
+  }
+  assert.throws(() => conflictVersions(plugin, holder, rel), /outside the plugin folder/);
+  assert.throws(() => resolveConflict(plugin, holder, rel, 'copy', { ...shown, source: null }), /outside the plugin folder/);
+  assert.ok(!fs.existsSync(target));
+  assert.equal(fs.readFileSync(copy, 'utf8'), 'copy edit');
+  assert.equal(fs.readFileSync(record, 'utf8'), before);
 });
 
 // setup() plus shared/l/SKILL.md at the repository root, outside the plugin, and p/skills/l linked to it
@@ -1325,6 +1381,30 @@ test('the first copy leaves out two names that differ only in case when the copy
     assert.equal(fs.readFileSync(path.join(repo, 'p/skills/a/n.txt'), 'utf8'), 'lower');
     assert.equal(fs.readFileSync(path.join(repo, 'p/skills/a/N.txt'), 'utf8'), 'upper');
   }
+});
+
+test('an outside-linked command is blocked under the spelling recognized by the copy filesystem', (t) => {
+  const sensitive = caseSensitiveDir(t);
+  const plain = tmpDir();
+  t.after(() => rmDir(plain));
+  if (!sensitive || !caseInsensitive(plain)) {
+    return t.skip('needs a case-sensitive repository folder and a case-insensitive copy folder');
+  }
+  const repo = path.join(sensitive, 'repo');
+  makePlugin(repo, 'p', { skills: ['keep', 'leave'] });
+  writeFile(repo, 'shared/run.md', 'outside command');
+  writeFile(repo, 'shared/support.json', '{}');
+  fs.mkdirSync(path.join(repo, 'p', 'Commands'));
+  junction(path.join(repo, 'shared'), path.join(repo, 'p', 'Commands', 'ext'));
+  const [plugin] = readCatalog(repo).plugins;
+  const holder = path.join(plain, 'holder');
+  const ids = ['p/skills/keep'];
+  const { copyRoot } = syncCopy(plugin, ids, holder);
+  assert.equal(fs.readFileSync(path.join(copyRoot, 'commands/ext/support.json'), 'utf8'), '{}');
+  assert.ok(!fs.existsSync(path.join(copyRoot, 'commands/ext/run.md')));
+  writeFile(copyRoot, 'commands/ext/fresh.md', 'copy edit');
+  assert.ok(syncCopy(plugin, ids, holder).skipped.some((s) => /ext\/fresh\.md$/.test(s.rel)));
+  assert.ok(!fs.existsSync(path.join(repo, 'shared/fresh.md')));
 });
 
 test('a conflict below an unreadable folder stays in the record', (t) => {

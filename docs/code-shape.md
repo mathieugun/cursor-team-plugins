@@ -26,6 +26,9 @@
   The partial copy turns links into real files, so its source scan skips supported command and agent paths that go
   outside the plugin even when the target is inside the repository. Otherwise Cursor could load a copied file for
   which the source catalog had no row. Support files under the same links still follow the usual copy rules.
+  The scan tracks outside directory links even when they have no action files yet, so a new action created in a copy
+  stays there. If a link takes a previously synced action outside the plugin, an edited copy keeps its last synced
+  hash and any pending conflict. Conflict resolution waits until the source path is back inside the plugin.
 - The update summary reads each plugin's committed manifest at `HEAD` once in `readGitData` (keyed by catalog plugin
   folders, not arbitrary nested `plugin.json` files) to confirm committed discovery for declared `skills`/`rules`, detect
   manifest-only or parent-shadowed removals, and attribute those removals via `removalPaths` to the manifest or parent

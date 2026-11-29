@@ -378,7 +378,8 @@ team's.
     layout.
 
   A nested command or agent keeps its folder and extension. Edit just the file's stem in the prompt. A frontmatter
-  `name` matching the old stem follows the rename.
+  `name` matching the old stem follows the rename. Rename is unavailable when a directory link gives the same file
+  multiple selectable paths.
 
   A plugin that is the repository's root folder (`source: "."` in `marketplace.json`) can't be renamed, nor can the
   folder of `metadata.pluginRoot`: Cursor names a plugin after its folder, and renaming either would move the clone or

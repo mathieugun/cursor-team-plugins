@@ -2673,7 +2673,7 @@ async function renameCommand(node) {
   }
   const label = child ? authoring.KINDS[child.kind].label : 'plugin';
   const fullName = child ? child.name : plugin.pluginName;
-  const leafAt = child && (child.kind === 'command' || child.kind === 'agent') ? fullName.lastIndexOf('/') + 1 : 0;
+  const leafAt = rename.namePrefixLength(child?.kind, fullName);
   const oldName = fullName.slice(leafAt);
   const typed = await ui.showInputBox({
     prompt: `New name for the ${label} ${fullName}`,
@@ -2696,7 +2696,7 @@ async function renameCommand(node) {
       }
       const sibling = fullName.slice(0, leafAt) + t;
       return plugin.children.some((c) => c.kind === child.kind && c.name === sibling)
-        ? `${plugin.pluginName} already has a ${label} named ${t}`
+        ? `${plugin.pluginName} already has a ${label} named ${sibling}`
         : null;
     },
   });

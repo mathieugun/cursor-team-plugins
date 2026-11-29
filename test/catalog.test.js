@@ -625,14 +625,15 @@ function linkDir(target, link) {
 
 test('default action folders and nested links discover distinct in-plugin paths and skip loops and external paths', (t) => {
   const root = fixture(t);
-  makePlugin(root, 'p', { extra: { 'support/nested/run.txt': 'run', 'agents/team/assist.md': 'assist' } });
+  makePlugin(root, 'p', { extra: { '..support/nested/run.txt': 'run', 'agents/team/assist.md': 'assist' } });
   writeFile(root, 'shared/outside.md', 'outside');
   const dir = path.join(root, 'p');
-  linkDir(path.join(dir, 'support'), path.join(dir, 'commands'));
-  linkDir(path.join(dir, 'support', 'nested'), path.join(dir, 'support', 'alias'));
+  const support = path.join(dir, '..support');
+  linkDir(support, path.join(dir, 'commands'));
+  linkDir(path.join(support, 'nested'), path.join(support, 'alias'));
   linkDir(path.join(root, 'shared'), path.join(dir, 'agents', 'outside'));
-  const loop = path.join(dir, 'support', 'nested', 'loop');
-  linkDir(dir, loop);
+  const loop = path.join(support, 'nested', 'loop');
+  linkDir(support, loop);
   try {
     const ids = () => readCatalog(root).plugins[0].children.map((c) => c.id);
     const expected = ['p/commands/alias/run.txt', 'p/commands/nested/run.txt', 'p/agents/team/assist.md'];

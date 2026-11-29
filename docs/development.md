@@ -180,7 +180,8 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
 - Commands and agents are owned by their exact file paths below `commands/` and `agents/`. Each can be left out of
   the copy without affecting siblings. A file that is active under a default folder but reached through a link leaving
   the plugin is skipped on the source side. A reused copy drops such a file if it still matches the sync record and
-  preserves a copy edit without writing it back to the link target. MCP servers share a file (`.mcp.json`, `mcp.json`),
+  preserves new actions and copy edits without writing through the link. An edited file retains its sync base and
+  any unresolved conflict until the path can sync again or the copy edit is reverted. MCP servers share a file (`.mcp.json`, `mcp.json`),
   so `readCatalog` records each plugin's `mcpFiles` (file name -> server names) and `mcpPlan` (in `lib/materialize.js`)
   tells what the selection does to each file: no server
   left out, the file is a normal two-way file; every server left out, the file is never copied (handled like an
@@ -348,6 +349,8 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   MCP server key in place in every MCP file that has it. For a nested command or agent, Rename shows the full path
   in the prompt and edits the leaf stem. The file stays with its siblings, which are checked for a clash across that
   kind's supported extensions under the repository lock. Both recorded IDs include the subfolder and extension.
+  Rename refuses a file with multiple selectable paths through directory links because moving that directory entry
+  changes every alias at once.
   Every check comes before the first change and a failure
   puts back what was done. Measured in the isolated Cursor 3.32.4: a registered plugin folder and the items inside
   it can be renamed with `fs.renameSync`, registered or not, so there is no copy-and-delete; the plugin is still

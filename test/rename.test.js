@@ -111,7 +111,7 @@ test('renameItem renames nested commands and agents within their own folders and
       'agents/tools/role.markdown': '---\nname: role\ndescription: D\n---\nrole\n',
       'agents/tools/blocked.mdc': 'sibling',
       'agents/helper.md': 'top level',
-      'commands/build/.md': 'dotfile',
+      'commands/build/.md': '---\nname: ""\n---\ndotfile',
     },
   });
   const rename = (item, name) => renameItem(item, name, { repoDir: root, record: true });
@@ -131,7 +131,7 @@ test('renameItem renames nested commands and agents within their own folders and
     assert.equal(read(dir, newRel), oldText.replace(`name: ${path.posix.basename(item.name)}`, `name: ${name}`));
   }
   assert.equal(rename(itemOf(root, 'command', 'build/'), 'dot').id, 'review/commands/build/dot.md');
-  assert.equal(read(dir, 'commands/build/dot.md'), 'dotfile');
+  assert.equal(read(dir, 'commands/build/dot.md'), '---\nname: ""\n---\ndotfile');
   assert.deepEqual(readJson(root, MARKET).renamed, {
     'review/commands/build/deep/run.txt': 'review/commands/build/deep/ready.txt',
     'review/agents/tools/role.markdown': 'review/agents/tools/helper.markdown',
@@ -417,6 +417,53 @@ test('renameItem refuses an item whose folder is a link to outside the repositor
   const result = renameItem(item, 'new', { repoDir: repo, record: false });
   assert.equal(result.error, 'review/commands/old.md leads outside the repository through a link');
   assert.deepEqual(fs.readdirSync(path.join(root, 'outside', 'commands')), ['old.md']);
+});
+
+test('renameItem rejects stale action paths outside the kind folder and shared directory entries', (t) => {
+  const root = fixture(t);
+  const pluginDir = path.join(root, 'review');
+  makePlugin(root, 'review', { extra: { 'commands/real/run.txt': 'run', 'rules/old.md': 'rule' } });
+  junction(path.join(pluginDir, 'commands', 'real'), path.join(pluginDir, 'commands', 'alias'));
+  for (const name of ['alias/run', 'real/run']) {
+    assert.match(renameItem(itemOf(root, 'command', name), 'new', { repoDir: root }).error, /another path.*directory link/);
+  }
+  const stale = { ...itemOf(root, 'command', 'real/run'), file: path.join(pluginDir, 'rules', 'old.md') };
+  assert.deepEqual(renameItem(stale, 'new', { repoDir: root }), { error: 'The command file must be inside commands/.' });
+  for (const [kind, folder] of [['command', 'commands'], ['agent', 'agents']]) {
+    const file = path.join(pluginDir, folder);
+    fs.mkdirSync(file, { recursive: true });
+    const descriptor = { ...stale, file, kind, name: 'old' };
+    assert.deepEqual(renameItem(descriptor, 'new', { repoDir: root }), { error: `The ${kind} file must be inside ${folder}/.` });
+    assert.ok(fs.statSync(file).isDirectory());
+    assert.ok(!has(pluginDir, 'new'));
+  }
+  assert.equal(read(pluginDir, 'commands/real/run.txt'), 'run');
+  assert.equal(read(pluginDir, 'rules/old.md'), 'rule');
+  writeFile(pluginDir, 'rules/.md', '---\nname:\n---\nrule');
+  assert.equal(renameItem(itemOf(root, 'rule', ''), 'dot', { repoDir: root }).id, 'review/rules/dot.md');
+  assert.equal(read(pluginDir, 'rules/dot.md'), '---\nname:\n---\nrule');
+});
+
+test('renameItem rejects a source link that returns inside the plugin when the destination would be outside', (t) => {
+  const root = fixture(t);
+  const pluginDir = path.join(root, 'review');
+  makePlugin(root, 'review', { extra: { 'commands/in.md': 'body' } });
+  const shared = path.join(root, 'shared');
+  fs.mkdirSync(shared);
+  try {
+    fs.symlinkSync(path.join(pluginDir, 'commands', 'in.md'), path.join(shared, 'run.md'), 'file');
+  } catch (err) {
+    if (err.code === 'EPERM') return t.skip('file symlinks need privileges');
+    throw err;
+  }
+  junction(shared, path.join(pluginDir, 'commands', 'ext'));
+  const file = path.join(pluginDir, 'commands', 'ext', 'run.md');
+  const item = { pluginDir, pluginName: 'review', file, kind: 'command', name: 'ext/run' };
+  assert.deepEqual(renameItem(item, 'new', { repoDir: root }), {
+    error: 'commands/ext/new.md leads outside the plugin folder through a link',
+  });
+  assert.deepEqual(fs.readdirSync(shared), ['run.md']);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'body');
 });
 
 test('renameItem refuses a skill whose SKILL.md is a link to outside the repository', (t) => {
