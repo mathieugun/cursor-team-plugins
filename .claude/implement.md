@@ -258,6 +258,17 @@ under the temp folder, nothing installed) may be run without asking.
   (case-sensitive), array = files only, any extension; `..`, absolute, `://` or a link leaving the plugin skips that
   entry only; de-duplicated by normalised name, first wins. The manifest is the one `lib/hooks.js` `manifestOptions`
   picks.
+- Default commands and agents (Cursor 3.32.10, 2026-11-29, request 31): Node 24 ran `cursor-agent-host/dist/4846.js`
+  module `72467.Y_` on scratch fixtures. Both folders are recursive, including links within the plugin. Targets
+  outside the plugin are skipped and cycles terminate. Extensions are case-sensitive, with `.txt` accepted for
+  commands only. Declared paths, even empty, replace the default folder. The loader visits files before child
+  folders and keeps the first normalized frontmatter name or filename stem. Workbench source also deduplicates
+  commands by filename and sends only selected command bodies with arguments expanded. Subagent bodies and
+  descriptions go into structured request context. Client inspection cannot establish server-side token costs.
+- Isolated Cursor from the Codex test shell (3.32.10, 2026-11-29, request 31): `git clone` can fail with
+  `missing config value GIT_CONFIG_VALUE_0` when Cursor drops empty environment values. Passing the existing
+  numbered config in Git's single-quoted `GIT_CONFIG_PARAMETERS` preserved it. `git config --list --null` matched
+  before launch and all four isolated scenarios passed after the retry.
 
 ## Implementer lessons
 <!-- One line per project-specific mistake seen in review. -->

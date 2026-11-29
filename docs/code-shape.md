@@ -22,6 +22,10 @@
   rewriting `plugin.json`). Under declared `skills`/`rules`, `listFiles` skips files reached through links leaving the
   plugin folder only when Cursor's declared scan would load them, so unrelated repo-internal links (such as `scripts/`)
   stay copied.
+- Default `commands/` and `agents/` discovery follows in-plugin links and retains every logical path for selection.
+  The partial copy turns links into real files, so its source scan skips supported command and agent paths that go
+  outside the plugin even when the target is inside the repository. Otherwise Cursor could load a copied file for
+  which the source catalog had no row. Support files under the same links still follow the usual copy rules.
 - The update summary reads each plugin's committed manifest at `HEAD` once in `readGitData` (keyed by catalog plugin
   folders, not arbitrary nested `plugin.json` files) to confirm committed discovery for declared `skills`/`rules`, detect
   manifest-only or parent-shadowed removals, and attribute those removals via `removalPaths` to the manifest or parent

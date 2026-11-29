@@ -2672,9 +2672,11 @@ async function renameCommand(node) {
     }
   }
   const label = child ? authoring.KINDS[child.kind].label : 'plugin';
-  const oldName = child ? child.name : plugin.pluginName;
+  const fullName = child ? child.name : plugin.pluginName;
+  const leafAt = child && (child.kind === 'command' || child.kind === 'agent') ? fullName.lastIndexOf('/') + 1 : 0;
+  const oldName = fullName.slice(leafAt);
   const typed = await ui.showInputBox({
-    prompt: `New name for the ${label} ${oldName}`,
+    prompt: `New name for the ${label} ${fullName}`,
     value: oldName,
     valueSelection: [0, oldName.length],
     ignoreFocusOut: true,
@@ -2692,7 +2694,8 @@ async function renameCommand(node) {
           ? `${labelOf(repo)} already has a plugin named ${t}`
           : null;
       }
-      return plugin.children.some((c) => c.kind === child.kind && c.name === t)
+      const sibling = fullName.slice(0, leafAt) + t;
+      return plugin.children.some((c) => c.kind === child.kind && c.name === sibling)
         ? `${plugin.pluginName} already has a ${label} named ${t}`
         : null;
     },
@@ -2701,6 +2704,7 @@ async function renameCommand(node) {
     return;
   }
   const newName = typed.trim();
+  const newFullName = fullName.slice(0, leafAt) + newName;
   const record = repo.kind !== 'drafts';
   await flushPartials();
   const result = await enqueue(() => {
@@ -2735,7 +2739,7 @@ async function renameCommand(node) {
   if (repo.kind === 'managed') {
     ui
       .showInformationMessage(
-        `Renamed ${oldName} to ${newName} in ${labelOf(repo)}: it is in the repository's Local changes. Commit and push to share it.`,
+        `Renamed ${fullName} to ${newFullName} in ${labelOf(repo)}: it is in the repository's Local changes. Commit and push to share it.`,
         'Commit and push',
       )
       .then((c) =>
@@ -2744,7 +2748,7 @@ async function renameCommand(node) {
       .then(undefined, (err) => log(`cannot offer commit and push: ${err.message}`));
   } else if (repo.kind === 'local') {
     ui.showInformationMessage(
-      `Renamed ${oldName} to ${newName} in your clone ${repo.dir}: commit and push it with your own git tools.`,
+      `Renamed ${fullName} to ${newFullName} in your clone ${repo.dir}: commit and push it with your own git tools.`,
     );
   }
 }

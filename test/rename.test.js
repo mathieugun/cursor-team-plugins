@@ -5,8 +5,9 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { readCatalog } = require('../lib/catalog');
-const { NAME_RULE, SERVER_RULE } = require('../lib/authoring');
+const { NAME_RULE, SERVER_RULE, createItem } = require('../lib/authoring');
 const { recordRename, renameItem, renamePlugin } = require('../lib/rename');
+const { shareItem, shareKind } = require('../lib/share');
 const { tmpDir, rmDir, writeFile, makePlugin } = require('./helpers');
 
 function fixture(t) {
@@ -96,6 +97,63 @@ test('renameItem keeps the extension of a command, and rewrites the name of an a
   const agent = renameItem(itemOf(root, 'agent', 'x'), 'y', { repoDir: root, record: false });
   assert.equal(agent.id, 'review/agents/y.md');
   assert.equal(read(root, 'review/agents/y.md'), '---\nname: "y"\ndescription: D\n---\nrole\n'); // `y` is a boolean word of YAML 1.1
+});
+
+test('renameItem renames nested commands and agents within their own folders and records full IDs', (t) => {
+  const root = fixture(t);
+  listed(root);
+  const dir = path.join(root, 'review');
+  makePlugin(root, 'review', {
+    extra: {
+      'commands/build/deep/run.txt': '---\nname: run\ndescription: D\n---\nrun\n',
+      'commands/build/deep/blocked.markdown': 'sibling',
+      'commands/ready.md': 'top level',
+      'agents/tools/role.markdown': '---\nname: role\ndescription: D\n---\nrole\n',
+      'agents/tools/blocked.mdc': 'sibling',
+      'agents/helper.md': 'top level',
+      'commands/build/.md': 'dotfile',
+    },
+  });
+  const rename = (item, name) => renameItem(item, name, { repoDir: root, record: true });
+  const command = itemOf(root, 'command', 'build/deep/run');
+  const agent = itemOf(root, 'agent', 'tools/role');
+  assert.deepEqual(rename(command, 'run'), { error: 'That is already its name.' });
+  assert.deepEqual(rename(command, '../ready'), { error: NAME_RULE });
+  assert.deepEqual(rename(command, 'blocked'), { error: 'commands/build/deep/blocked.markdown already exists' });
+  assert.deepEqual(rename(agent, 'blocked'), { error: 'agents/tools/blocked.mdc already exists' });
+  for (const [item, name, oldRel, newRel] of [
+    [command, 'ready', 'commands/build/deep/run.txt', 'commands/build/deep/ready.txt'],
+    [agent, 'helper', 'agents/tools/role.markdown', 'agents/tools/helper.markdown'],
+  ]) {
+    const oldText = read(dir, oldRel);
+    assert.deepEqual(rename(item, name), { id: `review/${newRel}`, file: path.join(dir, newRel) });
+    assert.ok(!has(dir, oldRel));
+    assert.equal(read(dir, newRel), oldText.replace(`name: ${path.posix.basename(item.name)}`, `name: ${name}`));
+  }
+  assert.equal(rename(itemOf(root, 'command', 'build/'), 'dot').id, 'review/commands/build/dot.md');
+  assert.equal(read(dir, 'commands/build/dot.md'), 'dotfile');
+  assert.deepEqual(readJson(root, MARKET).renamed, {
+    'review/commands/build/deep/run.txt': 'review/commands/build/deep/ready.txt',
+    'review/agents/tools/role.markdown': 'review/agents/tools/helper.markdown',
+    'review/commands/build/.md': 'review/commands/build/dot.md',
+  });
+  assert.equal(read(dir, 'commands/ready.md'), 'top level');
+  assert.equal(read(dir, 'agents/helper.md'), 'top level');
+});
+
+test('scaffolding and sharing still create top-level items alongside same-named nested items', (t) => {
+  const root = fixture(t);
+  const dir = path.join(root, 'review');
+  makePlugin(root, 'review', {
+    extra: { 'commands/build/run.md': 'nested command', 'agents/tools/helper.md': 'nested agent' },
+  });
+  const command = createItem(dir, 'command', 'run', 'Run a command', root);
+  assert.equal(command.file, path.join(dir, 'commands', 'run.md'));
+  const source = writeFile(root, 'project/.cursor/agents/helper.markdown', 'project agent');
+  const agent = shareItem(shareKind(source), dir, 'helper', root);
+  assert.equal(agent.file, path.join(dir, 'agents', 'helper.markdown'));
+  assert.equal(read(dir, 'commands/build/run.md'), 'nested command');
+  assert.equal(read(dir, 'agents/tools/helper.md'), 'nested agent');
 });
 
 test('renameItem refuses a bad name and the same name', (t) => {
@@ -350,10 +408,13 @@ function junction(target, link) {
 test('renameItem refuses an item whose folder is a link to outside the repository', (t) => {
   const root = fixture(t);
   const repo = path.join(root, 'repo');
+  const pluginDir = path.join(repo, 'review');
   makePlugin(repo, 'review', {});
   writeFile(root, 'outside/commands/old.md', '---\ndescription: D\n---\nbody\n');
-  junction(path.join(root, 'outside', 'commands'), path.join(repo, 'review', 'commands'));
-  const result = renameItem(itemOf(repo, 'command', 'old'), 'new', { repoDir: repo, record: false });
+  junction(path.join(root, 'outside', 'commands'), path.join(pluginDir, 'commands'));
+  assert.deepEqual(readCatalog(repo).plugins[0].children, []);
+  const item = { pluginDir, pluginName: 'review', kind: 'command', name: 'old', file: path.join(pluginDir, 'commands', 'old.md') };
+  const result = renameItem(item, 'new', { repoDir: repo, record: false });
   assert.equal(result.error, 'review/commands/old.md leads outside the repository through a link');
   assert.deepEqual(fs.readdirSync(path.join(root, 'outside', 'commands')), ['old.md']);
 });

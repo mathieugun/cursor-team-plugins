@@ -181,3 +181,14 @@ test('selectionCost, statusLines and viewDescription', () => {
   const only = selectionCost(catalog, effective(catalog, { enabled: ['q/skills/w'] }, []));
   assert.equal(viewDescription(only), '~12 tokens per chat');
 });
+
+test('commands and agents show instruction estimates only in their item tooltips', () => {
+  const command = { id: 'p/commands/build/run.md', kind: 'command', name: 'build/run', instructionChars: 9 };
+  const agent = { id: 'p/agents/tools/review.md', kind: 'agent', name: 'tools/review', instructionChars: 8 };
+  assert.equal(itemLine(command), 'When run (~3 tokens of instructions)');
+  assert.equal(itemLine(agent), 'When launched (~2 tokens of instructions)');
+  assert.deepEqual(costOf([command, agent]), costOf([]));
+  const catalog = { plugins: [{ name: 'p', children: [command, agent, alwaysRule] }] };
+  const cost = selectionCost(catalog, effective(catalog, { enabled: ['p'] }, []));
+  assert.deepEqual(cost, costOf([alwaysRule]));
+});

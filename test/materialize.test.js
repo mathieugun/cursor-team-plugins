@@ -534,6 +534,64 @@ function junction(target, link) {
   fs.symlinkSync(target, link, 'junction');
 }
 
+test('a partial copy selects nested actions by file and leaves out actions linked outside the plugin', (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  const repo = path.join(root, 'repo');
+  makePlugin(repo, 'p', {
+    extra: {
+      'commands/build/keep.markdown': 'keep command',
+      'commands/build/leave.txt': 'leave command',
+      'agents/tools/keep.md': 'keep agent',
+      'agents/tools/leave.mdc': 'leave agent',
+    },
+  });
+  writeFile(repo, 'shared/outside.markdown', 'outside action');
+  writeFile(repo, 'shared/readme.json', '{}');
+  junction(path.join(repo, 'shared'), path.join(repo, 'p', 'commands', 'external'));
+  const [plugin] = readCatalog(repo).plugins;
+  assert.equal(plugin.children.length, 4);
+  const ids = plugin.children.filter((c) => c.name.endsWith('/keep')).map((c) => c.id);
+  const holder = path.join(root, 'filtered', holderName(plugin, ids));
+  const result = syncCopy(plugin, ids, holder);
+  const copied = (rel) => path.join(result.copyRoot, rel);
+  assert.equal(fs.readFileSync(copied('commands/build/keep.markdown'), 'utf8'), 'keep command');
+  assert.equal(fs.readFileSync(copied('agents/tools/keep.md'), 'utf8'), 'keep agent');
+  assert.equal(fs.readFileSync(copied('commands/external/readme.json'), 'utf8'), '{}');
+  for (const rel of ['commands/build/leave.txt', 'agents/tools/leave.mdc', 'commands/external/outside.markdown']) {
+    assert.ok(!fs.existsSync(copied(rel)), rel);
+  }
+  assert.deepEqual(result.skipped, [{ rel: 'commands/external/outside.markdown', reason: 'link to a path outside the plugin folder' }]);
+  fs.writeFileSync(copied('commands/build/keep.markdown'), 'edited command');
+  syncCopy(plugin, ids, holder);
+  assert.equal(fs.readFileSync(path.join(plugin.dir, 'commands/build/keep.markdown'), 'utf8'), 'edited command');
+});
+
+test('a reused copy drops unchanged external actions and preserves edited files without syncing back', (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  const repo = path.join(root, 'repo');
+  makePlugin(repo, 'p', {
+    skills: ['keep', 'leave'],
+    extra: { 'agents/tools/kept.md': 'kept', 'agents/tools/removed.md': 'removed' },
+  });
+  writeFile(repo, 'shared/kept.md', 'outside version');
+  writeFile(repo, 'shared/removed.md', 'outside version');
+  const [plugin] = readCatalog(repo).plugins;
+  const ids = plugin.children.filter((c) => c.name !== 'leave').map((c) => c.id);
+  const holder = path.join(root, 'filtered', holderName(plugin, ids));
+  const { copyRoot } = syncCopy(plugin, ids, holder);
+  fs.writeFileSync(path.join(copyRoot, 'agents/tools/kept.md'), 'edited in copy');
+  const tools = path.join(plugin.dir, 'agents', 'tools');
+  fs.renameSync(tools, path.join(root, 'old-tools'));
+  junction(path.join(repo, 'shared'), tools);
+  const result = syncCopy(readCatalog(repo).plugins[0], ids, holder);
+  assert.ok(!fs.existsSync(path.join(copyRoot, 'agents/tools/removed.md')));
+  assert.equal(fs.readFileSync(path.join(copyRoot, 'agents/tools/kept.md'), 'utf8'), 'edited in copy');
+  assert.equal(fs.readFileSync(path.join(repo, 'shared/kept.md'), 'utf8'), 'outside version');
+  assert.ok(result.skipped.some((s) => s.rel === 'agents/tools/kept.md' && s.reason.includes('outside the plugin folder')));
+});
+
 // setup() plus shared/l/SKILL.md at the repository root, outside the plugin, and p/skills/l linked to it
 function setupLinked(t) {
   const f = setup(t);

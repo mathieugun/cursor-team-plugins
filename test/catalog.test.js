@@ -244,12 +244,13 @@ test('commands, agents and MCP servers are children, after skills and rules', (t
     'p/rules/r.mdc',
     'p/commands/a.txt',
     'p/commands/b.md',
+    'p/commands/sub/deep.md',
     'p/agents/helper.md',
     'p/mcp/alpha',
     'p/mcp/zeta',
   ]);
-  assert.deepEqual(p.children.map((c) => c.kind), ['skill', 'rule', 'command', 'command', 'agent', 'mcp', 'mcp']);
-  assert.deepEqual(p.children.slice(2, 5).map((c) => c.name), ['a', 'b', 'helper']);
+  assert.deepEqual(p.children.map((c) => c.kind), ['skill', 'rule', 'command', 'command', 'command', 'agent', 'mcp', 'mcp']);
+  assert.deepEqual(p.children.slice(2, 6).map((c) => c.name), ['a', 'b', 'sub/deep', 'helper']);
   const byId = (id) => p.children.find((c) => c.id === id);
   assert.equal(byId('p/commands/b.md').description, 'Command b');
   assert.equal(byId('p/commands/a.txt').description, '');
@@ -259,6 +260,36 @@ test('commands, agents and MCP servers are children, after skills and rules', (t
   assert.equal(byId('p/mcp/alpha').file, path.join(p.dir, 'mcp.json'));
   assert.deepEqual(p.mcpFiles, { 'mcp.json': ['zeta', 'alpha'] });
   assert.deepEqual(warnings, []);
+});
+
+test('default commands and agents are sorted by their full paths and use case-sensitive extensions', (t) => {
+  const root = fixture(t);
+  makePlugin(root, 'p', {
+    extra: {
+      'commands/one/deep/run.markdown': 'first',
+      'commands/two/deep/run.markdown': 'second',
+      'commands/run.md': 'top',
+      'commands/one/deep/other.txt': 'text command',
+      'commands/one/deep/upper.MD': 'ignored',
+      'commands/.git/internal.md': 'ignored',
+      'agents/z.md': 'top',
+      'agents/one/deep/helper.markdown': 'first',
+      'agents/two/deep/helper.mdc': 'second',
+      'agents/two/deep/helper.txt': 'ignored',
+      'agents/one/deep/upper.MD': 'ignored',
+    },
+  });
+  const [plugin] = readCatalog(root).plugins;
+  assert.deepEqual(plugin.children.map((c) => [c.id, c.name]), [
+    ['p/commands/one/deep/other.txt', 'one/deep/other'],
+    ['p/commands/one/deep/run.markdown', 'one/deep/run'],
+    ['p/commands/run.md', 'run'],
+    ['p/commands/two/deep/run.markdown', 'two/deep/run'],
+    ['p/agents/one/deep/helper.markdown', 'one/deep/helper'],
+    ['p/agents/two/deep/helper.mdc', 'two/deep/helper'],
+    ['p/agents/z.md', 'z'],
+  ]);
+  assert.equal(plugin.children[1].file, path.join(plugin.dir, 'commands', 'one', 'deep', 'run.markdown'));
 });
 
 test('.mcp.json wins and the top-level form is read', (t) => {
@@ -299,6 +330,46 @@ test('kinds declared in plugin.json are not selectable (no mcpFiles property)', 
   assert.deepEqual(plugins[0].children.map((c) => c.id), ['p/skills/s']);
   assert.equal(plugins[0].mcpFiles, undefined);
   assert.deepEqual(plugins[0].customPaths, ['commands', 'agents', 'mcpServers']);
+});
+
+test('string and empty manifest overrides suppress nested default commands and agents', (t) => {
+  const root = fixture(t);
+  for (const [name, value] of [['string', './custom'], ['empty', []]]) {
+    makePlugin(root, name, {
+      extra: {
+        '.cursor-plugin/plugin.json': JSON.stringify({ name, commands: value, agents: value }),
+        'commands/build/run.markdown': 'command',
+        'agents/tools/helper.md': 'agent',
+        'custom/other.md': 'custom file',
+      },
+    });
+  }
+  for (const plugin of readCatalog(root).plugins) {
+    assert.deepEqual(plugin.children, []);
+    assert.deepEqual(plugin.customPaths, ['commands', 'agents']);
+  }
+});
+
+test('command and agent instruction estimates count only the trimmed body of readable items', (t) => {
+  const root = fixture(t);
+  makePlugin(root, 'p', {
+    extra: {
+      'commands/build/run.md': '---\ndescription: A long description\n---\n\n  Read me   \n',
+      'commands/plain.txt': '  Hello\n',
+      'commands/empty.md': '---\ndescription: D\n---\n   \n',
+      'agents/tools/bad.md': '---\ndescription: two: colons\n---\nBody text\n',
+      'agents/tools/no-description.md': '  Check it \n',
+    },
+  });
+  const [plugin] = readCatalog(root).plugins;
+  const byName = (name) => plugin.children.find((c) => c.name === name);
+  assert.equal(byName('build/run').instructionChars, 7);
+  assert.equal(byName('plain').instructionChars, 5);
+  assert.equal(byName('empty').instructionChars, undefined);
+  assert.equal(byName('tools/bad').instructionChars, undefined);
+  assert.equal(byName('tools/bad').problems[0].severity, 'error');
+  assert.equal(byName('tools/no-description').instructionChars, 8);
+  assert.equal(byName('tools/no-description').problems[0].severity, 'warning');
 });
 
 test('customPaths lists the kinds plugin.json declares, only when there are some', (t) => {
@@ -551,6 +622,37 @@ function linkDir(target, link) {
   fs.mkdirSync(path.dirname(link), { recursive: true });
   fs.symlinkSync(target, link, process.platform === 'win32' ? 'junction' : 'dir');
 }
+
+test('default action folders and nested links discover distinct in-plugin paths and skip loops and external paths', (t) => {
+  const root = fixture(t);
+  makePlugin(root, 'p', { extra: { 'support/nested/run.txt': 'run', 'agents/team/assist.md': 'assist' } });
+  writeFile(root, 'shared/outside.md', 'outside');
+  const dir = path.join(root, 'p');
+  linkDir(path.join(dir, 'support'), path.join(dir, 'commands'));
+  linkDir(path.join(dir, 'support', 'nested'), path.join(dir, 'support', 'alias'));
+  linkDir(path.join(root, 'shared'), path.join(dir, 'agents', 'outside'));
+  const loop = path.join(dir, 'support', 'nested', 'loop');
+  linkDir(dir, loop);
+  try {
+    const ids = () => readCatalog(root).plugins[0].children.map((c) => c.id);
+    const expected = ['p/commands/alias/run.txt', 'p/commands/nested/run.txt', 'p/agents/team/assist.md'];
+    assert.deepEqual(ids(), expected);
+    try {
+      fs.symlinkSync(path.join(dir, 'agents', 'team', 'assist.md'), path.join(dir, 'agents', 'team', 'alias.md'), 'file');
+      fs.symlinkSync(path.join(root, 'shared', 'outside.md'), path.join(dir, 'agents', 'team', 'outside.md'), 'file');
+    } catch (err) {
+      if (err.code !== 'EPERM') {
+        throw err;
+      }
+      t.diagnostic('file symlinks need privileges');
+      return;
+    }
+    expected.splice(2, 0, 'p/agents/team/alias.md');
+    assert.deepEqual(ids(), expected);
+  } finally {
+    fs.unlinkSync(loop);
+  }
+});
 
 test('declared skills string reads direct subfolders and replaces default skills/', (t) => {
   const root = fixture(t);

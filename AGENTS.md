@@ -23,7 +23,8 @@ only the current version, with no history). Internals, platform notes, detailed 
 - `lib/`: pure logic, never requires `vscode`, tested with node: `catalog` (read one repository: `name`, `plugins`,
   `renamed` (the `renamed` record of `marketplace.json`), `mcpServerNames`, `filterMcpJson`, `frontmatterField`, `inside`;
   `problems` on the catalog, its plugins and its items (see `checks`); declared `skills`/`rules` are read as Cursor does;
-  its plugins carry `customPaths`, the kinds `plugin.json` declares, and `declaredPaths` for declared `skills`/`rules`),
+  its plugins carry `customPaths`, the kinds `plugin.json` declares, and `declaredPaths` for declared `skills`/`rules`;
+  default `commands`/`agents` use full paths and their children carry `instructionChars` for the item tooltip),
   `checks` (`splitFrontmatter`, `lintFrontmatter`, `checkItemText`, `conflictMarkerLine`,
   `parseJsonc`, `checkJsonText`, `skillKey`, `pushProblems`: problems Cursor would drop or misread, shown in the view, as
   diagnostics and before a push), `repos` (the list of repositories: `normalizeUrl`, `listRepos`

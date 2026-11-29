@@ -126,19 +126,20 @@ team-plugins/
 │   │   ├── code-review/SKILL.md
 │   │   └── security-check/SKILL.md
 │   ├── rules/style.mdc
-│   ├── commands/review-pr.md           a command
-│   ├── agents/reviewer.md              an agent
+│   ├── commands/build/review-pr.md     a command
+│   ├── agents/review/reviewer.md       an agent
 │   └── mcp.json                        MCP servers: { "mcpServers": { "lint": {...}, "tickets": {...} } }
 └── docs/
     ├── .cursor-plugin/plugin.json
     └── skills/write-readme/SKILL.md
 ```
 
-Skills (`skills/<folder>/SKILL.md`), rules (`rules/*.mdc` or `rules/*.md`), commands (`commands/*.md`, `.mdc`,
-`.markdown` or `.txt`), agents (`agents/*.md`, `.mdc` or `.markdown`) and MCP servers (each server of `mcp.json` or
-`.mcp.json`) can be picked one by one; the `description` of their frontmatter is shown in the view (for an MCP server,
-its command or URL). When `plugin.json` sets `skills` or `rules`, the view lists what those paths hold (the way Cursor
-reads them) instead of `skills/` and `rules/`, and a path that leaves the plugin folder is flagged.
+Skills (`skills/<folder>/SKILL.md`), rules (`rules/*.mdc` or `rules/*.md`), commands (`.md`, `.mdc`, `.markdown` or
+`.txt` files under `commands/`), agents (`.md`, `.mdc` or `.markdown` files under `agents/`) and each server of
+`mcp.json` or `.mcp.json` can be picked one by one. The view shows the frontmatter `description` or the MCP server's
+command or URL. Commands and agents in subfolders have their own rows with labels such as `build/review-pr`.
+When `plugin.json` sets `skills` or `rules`, the view lists what those paths hold (the way Cursor reads them)
+instead of `skills/` and `rules/`, and a path that leaves the plugin folder is flagged.
 
 The **Hooks** group lists the events from `hooks/hooks.json` or the hook configuration declared in the plugin
 manifest. Click the group or an event to open that file. Untick **Hooks** to keep the selected skills and rules
@@ -249,8 +250,9 @@ Your choice is stored in your user settings and applies to every project:
 ```
 
 An item is `<repository>:<plugin>`, `<repository>:<plugin>/skills/<skill folder>`,
-`<repository>:<plugin>/rules/<file name>`, `<repository>:<plugin>/commands/<file name>`,
-`<repository>:<plugin>/agents/<file name>`, `<repository>:<plugin>/mcp/<server name>` or `<repository>:<plugin>/hooks`.
+`<repository>:<plugin>/rules/<file name>`, `<repository>:<plugin>/commands/<relative file path>`,
+`<repository>:<plugin>/agents/<relative file path>`, `<repository>:<plugin>/mcp/<server name>` or `<repository>:<plugin>/hooks`.
+Command and agent IDs include the subfolders and file extension, as in `team:review/commands/build/review-pr.md`.
 The repository is its name (see "The team repository") and the plugin is the `name` from its `plugin.json`.
 
 ### Context cost
@@ -266,6 +268,8 @@ Everything the agent reads in every chat takes room in its context. The view est
 - A rule's tooltip says how it applies: always, to files matching its globs, when the agent asks for it, or only when
   you mention it. A rule that applies always reads `rule · always` in the view.
 - A skill's tooltip says what it costs in every chat: its description.
+- A command or agent tooltip estimates the instructions sent when it runs or launches. The estimate uses the trimmed
+  file body after frontmatter. The per-chat total still covers skills and rules.
 
 What counts in every chat: the text of always-applied rules (and of a skill with `alwaysApply: true`), and the
 descriptions of skills and of agent-requested rules (Cursor cuts a description at 1536 characters). A rule that applies
@@ -372,6 +376,9 @@ team's.
   - a skill: its folder and the `name` in its `SKILL.md`; a rule, command or agent: its file and its `name` when it has
     one; an MCP server: its key in `mcp.json` (and `.mcp.json`), edited in place so the file keeps its comments and
     layout.
+
+  A nested command or agent keeps its folder and extension. Edit just the file's stem in the prompt. A frontmatter
+  `name` matching the old stem follows the rename.
 
   A plugin that is the repository's root folder (`source: "."` in `marketplace.json`) can't be renamed, nor can the
   folder of `metadata.pluginRoot`: Cursor names a plugin after its folder, and renaming either would move the clone or
@@ -486,8 +493,8 @@ terminal where git and SSH can ask their questions; then click **Sync now**.
 - Marketplace entries whose `source` is not a folder of the repository (GitHub or URL sources) are skipped.
 - When a plugin's `plugin.json` sets its own `commands`, `agents` or `mcpServers` paths, the view doesn't list those
   items: they always come with the plugin, which reads the declared paths.
-- Commands and agents in subfolders of `commands/` or `agents/` are not listed on their own: they always come with
-  their plugin.
+- Cursor can choose one invocation name when multiple command or agent files collide. Each file has its own row,
+  so untick the ones you want Cursor to leave out.
 - Hooks are selected as one group: a single hook event can't be left out.
 - A server whose configuration changes (its `args`, for example) keeps running with the old one until the window is
   reloaded. An unticked server stops about 30 seconds after it leaves the list.
@@ -527,9 +534,10 @@ terminal where git and SSH can ask their questions; then click **Sync now**.
 - An MCP server is credited to whoever last changed its plugin's MCP file.
 - Who last changed an item is read from the last 1000 commits. Content behind a symlinked skill folder is not seen by the
   update summary.
-- The context cost counts only the team plugins' skills and rules: not the tool definitions of MCP servers, the
-  descriptions of agents, commands, nor your project's own rules and skills and your user rules; the text Cursor adds
-  around each description is not counted, and `globs` on a skill is ignored (the skill counts by its description).
+- The per-chat context cost estimates the team plugins' skills and rules. It omits MCP tool definitions, agent
+  descriptions, project and user rules and skills, and text Cursor adds around descriptions. Skills with `globs`
+  count by their description. A command or agent's instruction estimate covers the source body before command
+  arguments expand or Cursor builds its prompt.
 
 ## Contributing
 
