@@ -1,7 +1,8 @@
 # Team plugins: development notes
 
 Notes for people working on the extension: how it works inside, platform details and known limits that the README
-leaves out. The code-level reasons ("why the code is shaped this way") and the test commands are in `AGENTS.md`.
+leaves out. The code-level reasons ("why the code is shaped this way") are in `code-shape.md`, the test commands in
+`AGENTS.md`.
 
 ## Building and releasing
 

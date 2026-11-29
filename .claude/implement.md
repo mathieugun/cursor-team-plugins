@@ -31,7 +31,8 @@ them all): fix a warning (an unused parameter is removed, or prefixed with `_` w
 
 ## Keep in step
 README.md (Cursor users: features, install, usage, main limits), docs/development.md (internals, platform notes,
-detailed limits, releasing), AGENTS.md, `package.json` version and `contributes` (settings, commands, menus).
+detailed limits, releasing), docs/code-shape.md (why the code is shaped this way), AGENTS.md (layout, commands, rules;
+under 24,000 bytes), `package.json` version and `contributes` (settings, commands, menus).
 
 ## Live test
 Run `scripts/live-test.js` first (pre-approved: isolated profile, nothing installed). A request that changes behaviour
@@ -105,7 +106,7 @@ under the temp folder, nothing installed) may be run without asking.
   reload. In a remote window `vscode.workspace.fs.delete(..., { useTrash: true })` fails ("provider does not support
   it"): a plan that deletes user files remotely needs another way (live test 0.8.0, Linux host, 2026-11-25).
 - File watchers on a Linux remote miss subfolders that appear together with their parent (see `watchTree` in
-  AGENTS.md): test watcher changes there with `mkdir -p a/b` and a write in `b`, not only a write in an existing folder.
+  docs/code-shape.md): test watcher changes there with `mkdir -p a/b` and a write in `b`, not only a write in an existing folder.
 - Run the suite on a Linux remote with `python scripts/live_check.py test --host <host>` (the Cursor server's node, the
   working tree with LF endings). A plain `git archive HEAD` sends CRLF files here (`core.autocrlf=true`): CI checks
   out LF, so the script archives with `core.autocrlf=false` (request 24, 2026-11-28: `patch` of an LF diff failed
