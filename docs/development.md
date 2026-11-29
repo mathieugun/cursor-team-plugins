@@ -76,8 +76,10 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
     Answer dialogs with `t.hook.respond(fn)` and read what was shown with `t.messages(kind)`: use **Sync now**
     (`teamPlugins.syncNow`) to get an error message reliably (a sync that isn't user-initiated shows it once, and the
     check after a settings change only when the window has focus).
-  - The hook (`activate`'s return value in Test mode only): `calls`, `clearCalls`, `respond` (the scripted answers of
-    the recorder that replaces `ui`), `idle` (nothing in flight for 300 ms), `tree` (labels, descriptions, tooltips,
+  - The hook (`activate`'s return value in Test mode only): `calls`, `reveals` (tree node ids revealed by `revealRepo`),
+    `clearCalls`, `respond` (the scripted answers of
+    the recorder that replaces `ui`, including `writeClipboard`), `handleUri` (delivers a URI string to the registered
+    URI handler), `idle` (nothing in flight for 300 ms), `tree` (labels, descriptions, tooltips,
     icons, checkbox states), `open` (runs a node's file-opening command), `check` (ticks or unticks a node like a
     click), `registrations`, `diagnostics` (the
     problems published to the Problems panel, by path), `decoration`, `badge` (the
@@ -93,6 +95,9 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
     created with `-b trunk`, then **Replace the originals**; a second run is cancelled at the list. The preview tab
     shows a moment after `markdown.showPreview` resolves (the scenario waits for it). The files moved to the trash go to
     the real recycle bin (the isolated instance shares the user's home).
+  - Scenario `invite-link`: **Copy invite link** copies a `cursor://` link (`writeClipboard`), opening it while already
+    configured reports it without duplicating settings, opening a new repository's link can be cancelled or confirmed
+    (cloning with plugins unticked), and invalid links warn without changing settings.
 - **By hand** (`test/manual-remote-checks.md`): what needs a real server or the real ssh and credential manager, and
   the look of the view (icons, colours). `python scripts/live_check.py` helps there: `install` (package and install
   in the Cursor you use, or with `--host` on a Remote-SSH host), `status --since install` (installed files against

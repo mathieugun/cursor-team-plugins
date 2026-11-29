@@ -26,7 +26,8 @@
     "workspace"
   ],
   "activationEvents": [
-    "onStartupFinished"
+    "onStartupFinished",
+    "onUri"
   ],
   "scripts": {
     "test": "node scripts/test.js",
@@ -222,6 +223,11 @@
       {
         "command": "teamPlugins.addLocalRepository",
         "title": "Add a local clone",
+        "category": "Team Plugins"
+      },
+      {
+        "command": "teamPlugins.copyInviteLink",
+        "title": "Copy invite link",
         "category": "Team Plugins"
       },
       {
@@ -460,9 +466,14 @@
           "group": "1_repo@1"
         },
         {
-          "command": "teamPlugins.removeRepository",
+          "command": "teamPlugins.copyInviteLink",
           "when": "view == teamPlugins.plugins && viewItem =~ /^repo\\.(managed|local)$/",
           "group": "1_repo@2"
+        },
+        {
+          "command": "teamPlugins.removeRepository",
+          "when": "view == teamPlugins.plugins && viewItem =~ /^repo\\.(managed|local)$/",
+          "group": "1_repo@3"
         },
         {
           "command": "teamPlugins.newPlugin",

@@ -10,6 +10,7 @@ const authoring = require('./lib/authoring');
 const share = require('./lib/share');
 const newRepo = require('./lib/newRepo');
 const rename = require('./lib/rename');
+const invite = require('./lib/invite');
 const selection = require('./lib/selection');
 const contextCost = require('./lib/context'); // not `context`: activate and others take a parameter of that name
 const {
@@ -86,12 +87,15 @@ const realUi = {
   // The URL is passed as a string so that Cursor opens it exactly: a Uri is re-encoded with
   // encodeURI(uri.toString(true)), which breaks an encoded &, + or # of a branch name.
   openExternal: (url) => vscode.env.openExternal(url),
+  writeClipboard: (text) => vscode.env.clipboard.writeText(text),
 };
 // redactingUi: a notification never shows the credentials of a URL
 let ui = redactingUi(realUi);
 let testMode = false; // the extension runs under --extensionTestsPath (scripts/live-test.js)
 const testLog = []; // Test mode: the lines of the log, without their timestamp
 const testCalls = []; // Test mode: the dialogs shown, as recorded by the test `ui`
+const testReveals = []; // Test mode: tree node ids revealed by revealRepo
+const pendingRevealRepos = new Set(); // normalized URLs confirmed via invite link, to reveal after first sync
 let testResponder = () => undefined;
 let testChangedPaths = null;
 
@@ -425,6 +429,10 @@ async function doRefresh(doSync, userInitiated, check, keys) {
       }
       chain = chain.then(() => doApply()).catch((err) => log(`error: ${err && err.stack ? err.stack : err}`));
       await chain;
+      if (d.normalized && pendingRevealRepos.has(d.normalized)) {
+        pendingRevealRepos.delete(d.normalized);
+        await revealRepo(d.key);
+      }
     }),
   );
   scheduleOfflineRetry();
@@ -1756,10 +1764,33 @@ class PluginTree {
   constructor() {
     this._emitter = new vscode.EventEmitter();
     this.onDidChangeTreeData = this._emitter.event;
+    this._parents = new Map();
+    this._nodes = new Map();
   }
 
   refresh() {
     this._emitter.fire();
+  }
+
+  getParent(node) {
+    return this._parents.get(node);
+  }
+
+  findById(id) {
+    if (!this._nodes.size) {
+      this.getChildren();
+    }
+    return this._nodes.get(id);
+  }
+
+  _index(nodes, parent) {
+    for (const n of nodes) {
+      this._nodes.set(n.id, n);
+      this._parents.set(n, parent);
+      if (n.children && n.children.length) {
+        this._index(n.children, n);
+      }
+    }
   }
 
   getChildren(node) {
@@ -1819,7 +1850,11 @@ class PluginTree {
       );
     });
     updateProjectStates(pluginNodes);
-    return [...buildMissingNodes(missing, unlocated), ...repoNodes];
+    const roots = [...buildMissingNodes(missing, unlocated), ...repoNodes];
+    this._parents.clear();
+    this._nodes.clear();
+    this._index(roots, undefined);
+    return roots;
   }
 
   getTreeItem(node) {
@@ -1931,14 +1966,7 @@ async function addToProjectCommand(node) {
   if (!d) {
     return;
   }
-  let origin = '';
-  if (d.kind === 'local') {
-    try {
-      origin = originUrl(fs.readFileSync(path.join(d.dir, '.git', 'config'), 'utf8'));
-    } catch {
-      // not a git clone
-    }
-  }
+  const origin = d.kind === 'local' ? localOrigin(d) : '';
   const entry = projectRepoEntry(d, origin);
   if (!entry) {
     log(`cannot record where ${d.name} is: its clone has no origin URL`);
@@ -2203,6 +2231,122 @@ async function addRepositoryEntry({ url, branch }) {
   }
   const next = [...globalList(config, 'repositories'), branch ? { url, branch } : { url }];
   await config.update('repositories', next, vscode.ConfigurationTarget.Global);
+}
+
+function localOrigin(d) {
+  if (!d || !d.dir) {
+    return '';
+  }
+  try {
+    const dotGit = path.join(d.dir, '.git');
+    const stat = fs.statSync(dotGit);
+    let gitDir = dotGit;
+    if (!stat.isDirectory()) {
+      const m = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(dotGit, 'utf8'));
+      if (!m) {
+        return '';
+      }
+      gitDir = path.resolve(d.dir, m[1].trim());
+    }
+    let configDir = gitDir;
+    const commonFile = path.join(gitDir, 'commondir');
+    if (fs.existsSync(commonFile)) {
+      const commonRel = fs.readFileSync(commonFile, 'utf8').trim();
+      if (commonRel) {
+        configDir = path.resolve(gitDir, commonRel);
+      }
+    }
+    return originUrl(fs.readFileSync(path.join(configDir, 'config'), 'utf8')) || '';
+  } catch {
+    return '';
+  }
+}
+
+async function revealRepo(repoKey) {
+  await vscode.commands.executeCommand(VIEW_COMMAND);
+  const id = `repo:${repoKey}`;
+  let node = treeProvider.findById(id);
+  if (!node) {
+    treeProvider.getChildren();
+    node = treeProvider.findById(id);
+  }
+  if (!node) {
+    return;
+  }
+  try {
+    await treeView.reveal(node, { select: true, focus: true, expand: true });
+    if (testMode) {
+      testReveals.push(node.id);
+    }
+  } catch (err) {
+    log(`cannot reveal ${node.id}: ${err && err.message ? err.message : String(err)}`);
+  }
+}
+
+async function copyInviteLinkCommand(arg, context) {
+  const d = await pickRepo(arg, {
+    filter: (x) => x.kind !== 'drafts',
+    placeHolder: 'Repository to copy an invite link for',
+  });
+  if (!d) {
+    return;
+  }
+  const target = invite.inviteTarget(d, { readOrigin: localOrigin });
+  if (!target.ok) {
+    const msg = target.error.startsWith('has ')
+      ? `Team plugins: ${labelOf(d)} ${target.error}`
+      : `Team plugins: ${labelOf(d)}: ${target.error}`;
+    ui.showWarningMessage(msg);
+    return;
+  }
+  const link = invite.buildInviteLink({
+    scheme: vscode.env.uriScheme || 'cursor',
+    extensionId: context.extension.id,
+    url: target.url,
+    branch: target.branch,
+  });
+  await ui.writeClipboard(link);
+  ui.showInformationMessage(`Team plugins: copied invite link for ${labelOf(d)} to the clipboard.`);
+}
+
+async function handleInviteUri(uri) {
+  const parsed = invite.parseInviteUri(uri);
+  if (!parsed.ok) {
+    log(`invite link rejected: ${parsed.error}`);
+    ui.showWarningMessage(`Team plugins: invalid invite link: ${parsed.error}`);
+    return;
+  }
+  const { url, branch } = parsed;
+  const normalized = normalizeUrl(url);
+  const existing = invite.findConfiguredRepo(listConfigured(), normalized, { readOrigin: localOrigin });
+  if (existing) {
+    await revealRepo(existing.key);
+    ui.showInformationMessage(invite.alreadyConfiguredMessage(existing, { label: labelOf(existing), branch }));
+    return;
+  }
+  const detailLines = [url];
+  if (branch) {
+    detailLines.push(`Branch: ${branch}`);
+  }
+  detailLines.push(
+    'Team plugins will clone this repository with your git credentials. Its plugins stay unticked until you enable them in the Team Plugins view.',
+  );
+  const choice = await ui.showInformationMessage(
+    'Add team plugin repository?',
+    { modal: true, detail: detailLines.join('\n') },
+    'Add repository',
+  );
+  if (choice !== 'Add repository') {
+    return;
+  }
+  pendingRevealRepos.add(normalized);
+  try {
+    await addRepositoryEntry({ url, branch });
+  } catch (err) {
+    pendingRevealRepos.delete(normalized);
+    throw err;
+  }
+  await vscode.commands.executeCommand(VIEW_COMMAND);
 }
 
 async function addLocalRepositoryCommand() {
@@ -4140,6 +4284,7 @@ function registerCommands(context) {
     }
   });
   reg('teamPlugins.addLocalRepository', addLocalRepositoryCommand);
+  reg('teamPlugins.copyInviteLink', (arg) => copyInviteLinkCommand(arg, context));
   reg('teamPlugins.removeRepository', removeRepositoryCommand);
   reg('teamPlugins.addProjectRepository', (node) =>
     node && node.url ? addRepositoryEntry({ url: node.url, branch: node.branch }) : undefined,
@@ -4797,6 +4942,7 @@ function makeTestUi() {
       return { record: { title: options.title, openLabel: options.openLabel } };
     }),
     openExternal: make('openExternal', (args) => ({ record: { url: args[0] } })),
+    writeClipboard: make('writeClipboard', (args) => ({ record: { text: args[0] } })),
   };
 }
 
@@ -4872,11 +5018,13 @@ function testFindNode(id) {
 }
 
 // What activate returns in Test mode: the members a scenario (test/live/*.live.js) needs and nothing else.
-function testHook(context) {
+function testHook(context, uriHandler) {
   return {
     calls: () => [...testCalls],
+    reveals: () => [...testReveals],
     clearCalls: () => {
       testCalls.length = 0;
+      testReveals.length = 0;
     },
     respond: (fn) => {
       testResponder = fn || (() => undefined);
@@ -4884,6 +5032,7 @@ function testHook(context) {
     replaceChangedPaths: (fn) => {
       testChangedPaths = fn;
     },
+    handleUri: (raw) => uriHandler.handleUri(vscode.Uri.parse(raw)),
     idle: (opts) => testIdle(opts),
     tree: () => testTree(),
     open: (id) => {
@@ -4985,6 +5134,16 @@ function activate(context) {
 
   registerCommands(context);
 
+  const uriHandler = {
+    handleUri(uri) {
+      return handleInviteUri(uri).catch((err) => {
+        log(`error handling invite link: ${err && err.stack ? err.stack : err}`);
+        ui.showErrorMessage(`Team plugins: could not open invite link: ${err && err.message ? err.message : String(err)}`);
+      });
+    },
+  };
+  context.subscriptions.push(vscode.window.registerUriHandler(uriHandler));
+
   let cursorApi;
   try {
     cursorApi = vscode.cursor;
@@ -5057,7 +5216,7 @@ function activate(context) {
     );
   }
   if (testMode) {
-    return testHook(context);
+    return testHook(context, uriHandler);
   }
   return undefined;
 }
