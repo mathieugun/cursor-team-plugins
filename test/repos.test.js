@@ -449,3 +449,177 @@ test('rememberNames', () => {
     assert.deepEqual(rememberNames(garbage, [desc('k1', 'a')], readable).memory, { k1: { name: 'a', former: [] } });
   }
 });
+
+test('normalizeUrl strips credentials, transport prefixes, and @-containing userinfo without leaking secrets', () => {
+  assert.equal(normalizeUrl('https://u:p@ss@host/o/r'), 'host/o/r');
+  assert.equal(normalizeUrl('https://u:p@ss@host/o/r'), normalizeUrl('https://host/o/r'));
+  assert.equal(normalizeUrl('https::https://u:p@host/o/r'), 'host/o/r');
+  assert.equal(normalizeUrl('https::https:/u:p@host/o/r'), 'host/o/r');
+  assert.equal(normalizeUrl('https:///u:p@host/o/r'), 'host/o/r');
+  assert.equal(normalizeUrl('https::https://u:p@ss@host/o/r'), 'host/o/r');
+  assert.equal(normalizeUrl('ssh://user@corp:pass@host/r.git'), 'host/r');
+  assert.equal(normalizeUrl('ssh://user@corp@host/r.git'), 'host/r');
+  assert.equal(normalizeUrl('ssh://user:p@ss@host/r.git'), 'host/r');
+  assert.equal(normalizeUrl('ext::ssh://git:pw@host/r.git'), 'host/r');
+  assert.equal(normalizeUrl('ext::ssh://user@corp:pw@host/r.git'), 'host/r');
+  assert.equal(normalizeUrl('https::git@host:o/r.git'), 'host/o/r');
+  assert.equal(normalizeUrl('myhost:/srv/git/r.git'), 'myhost/srv/git/r');
+  assert.equal(normalizeUrl('https://host/o/@scope/r.git'), 'host/o/@scope/r');
+  assert.equal(normalizeUrl('file:///alice@work/team.git', 'linux'), 'file:/alice@work/team.git');
+
+  for (const u of [
+    'https://u:p@ss@host/o/r',
+    'https::https://u:p@host/o/r',
+    'ssh://user@corp:pass@host/r.git',
+    'ext::ssh://user@corp:pw@host/r.git',
+  ]) {
+    const n = normalizeUrl(u);
+    assert.ok(!n.includes('p@ss') && !n.includes('pass') && !n.includes('pw') && !n.includes('u:p'), n);
+  }
+});
+
+test('listRepos keeps stable keys for normal URLs', () => {
+  const crypto = require('crypto');
+  const sha8 = (s) => crypto.createHash('sha1').update(s).digest('hex').slice(0, 8);
+  const expected = `plugins-${sha8('github.com/org/plugins')}`;
+  for (const url of [
+    'https://github.com/org/plugins.git',
+    'git@github.com:org/plugins.git',
+    'ssh://git@GitHub.com:22/org/plugins/',
+  ]) {
+    const [d] = listRepos({
+      repositories: [{ url, branch: '' }],
+      localRepositories: [],
+      pluginsRoot: '/p',
+      storage: '/s',
+      platform: 'linux',
+    });
+    assert.equal(d.key, expected);
+  }
+});
+
+test('listRepos preserves existingClones when normalized origin matches', () => {
+  // Reuse old key for credential URL and cleaned URL
+  for (const url of ['https://u:p@ss@host/o/r', 'https://host/o/r']) {
+    const [d] = listRepos({
+      repositories: [{ url, branch: '' }],
+      localRepositories: [],
+      pluginsRoot: 'C:\\p',
+      storage: 'C:\\s',
+      existingClones: [{ key: 'r-deadbeef', origin: 'https://u:p@ss@host/o/r' }],
+      platform: 'win32',
+    });
+    assert.equal(d.key, 'r-deadbeef');
+    assert.ok(d.dir.endsWith('repos\\r-deadbeef'), d.dir);
+  }
+
+  // Reuse old key for transport-prefixed URL
+  const [transport] = listRepos({
+    repositories: [{ url: 'https::https://u:p@host/o/r', branch: '' }],
+    localRepositories: [],
+    pluginsRoot: '/p',
+    storage: '/s',
+    existingClones: [{ key: 'r-cafe1234', origin: 'https::https://u:p@host/o/r' }],
+    platform: 'linux',
+  });
+  assert.equal(transport.key, 'r-cafe1234');
+
+  // Canonical key wins for a clean URL when both exist, and the sibling clone is reported in otherClones
+  const [fresh] = listRepos({
+    repositories: [{ url: 'https://host/o/r', branch: '' }],
+    localRepositories: [],
+    pluginsRoot: '/p',
+    storage: '/s',
+    platform: 'linux',
+  });
+  assert.equal(fresh.otherClones, undefined);
+  const [canonicalWins] = listRepos({
+    repositories: [{ url: 'https://host/o/r', branch: '' }],
+    localRepositories: [],
+    pluginsRoot: '/p',
+    storage: '/s',
+    existingClones: [
+      { key: 'r-00000000', origin: 'https://u:p@ss@host/o/r' },
+      { key: fresh.key, origin: 'https://host/o/r' },
+    ],
+    platform: 'linux',
+  });
+  assert.equal(canonicalWins.key, fresh.key);
+  assert.deepEqual(canonicalWins.otherClones, ['/p/repos/r-00000000']);
+
+  // Previous-release (0.9.3) key wins over canonical when the configured URL still uses the old credential/transport form
+  const crypto = require('crypto');
+  const sha8 = (s) => crypto.createHash('sha1').update(s).digest('hex').slice(0, 8);
+  const prevAtPassKey = `r-${sha8('ss@host/o/r')}`;
+  const [prevWins] = listRepos({
+    repositories: [{ url: 'https://u:p@ss@host/o/r', branch: '' }],
+    localRepositories: [],
+    pluginsRoot: '/p',
+    storage: '/s',
+    existingClones: [
+      { key: fresh.key, origin: 'https://host/o/r' },
+      { key: prevAtPassKey, origin: 'https://u:p@ss@host/o/r' },
+    ],
+    platform: 'linux',
+  });
+  assert.equal(prevWins.key, prevAtPassKey);
+  assert.deepEqual(prevWins.otherClones, [`/p/repos/${fresh.key}`]);
+
+  const prevTransportKey = `r-${sha8('https/:https:/u:p@host/o/r')}`;
+  const [prevTransportWins] = listRepos({
+    repositories: [{ url: 'https::https://u:p@host/o/r', branch: '' }],
+    localRepositories: [],
+    pluginsRoot: '/p',
+    storage: '/s',
+    existingClones: [
+      { key: fresh.key, origin: 'https://host/o/r' },
+      { key: prevTransportKey, origin: 'https::https://u:p@host/o/r' },
+    ],
+    platform: 'linux',
+  });
+  assert.equal(prevTransportWins.key, prevTransportKey);
+  assert.deepEqual(prevTransportWins.otherClones, [`/p/repos/${fresh.key}`]);
+
+  // legacyOrigin wins over existingClones and reports sibling clones under repos/
+  const [legacyWins] = listRepos({
+    repositories: [{ url: 'https://host/o/r', branch: '' }],
+    localRepositories: [],
+    pluginsRoot: '/p',
+    storage: '/s',
+    legacyOrigin: 'https://host/o/r',
+    existingClones: [{ key: 'r-deadbeef', origin: 'https://host/o/r' }],
+    platform: 'linux',
+  });
+  assert.equal(legacyWins.key, 'repo');
+  assert.deepEqual(legacyWins.otherClones, ['/p/repos/r-deadbeef']);
+
+  // Ignored entries in existingClones are never reused
+  const [ignored] = listRepos({
+    repositories: [{ url: 'https://host/o/r', branch: '' }],
+    localRepositories: [],
+    pluginsRoot: '/p',
+    storage: '/s',
+    existingClones: [
+      { key: 'repo', origin: 'https://host/o/r' },
+      { key: 'drafts', origin: 'https://host/o/r' },
+      { key: 'dup-0', origin: 'https://host/o/r' },
+      { key: 'r-12345678.tmp-1', origin: 'https://host/o/r' },
+    ],
+    platform: 'linux',
+  });
+  assert.equal(ignored.key, fresh.key);
+
+  // Deduplication across credential and transport-prefixed variants
+  const dedup = listRepos({
+    repositories: [
+      { url: 'https://u:p@ss@host/o/r', branch: '' },
+      { url: 'https::https://u:p@host/o/r', branch: '' },
+    ],
+    localRepositories: [],
+    pluginsRoot: '/p',
+    storage: '/s',
+    platform: 'linux',
+  });
+  assert.equal(dedup[0].duplicateOf, null);
+  assert.equal(dedup[1].duplicateOf, dedup[0].key);
+});

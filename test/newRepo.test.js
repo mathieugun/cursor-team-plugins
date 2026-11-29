@@ -994,3 +994,41 @@ test('urlError refuses a password in any URL, an SSH user name alone is fine', (
   assert.equal(n.urlError('git+ssh://u:p@host/repo.git'), msg);
   assert.equal(n.urlError('ssh://git@host/repo.git'), '');
 });
+
+test('urlError rejects transport-prefixed and @-containing credentials and allows credential-free URLs', () => {
+  const httpMsg = 'Leave the user name and password out of the URL: git gets them from your credential manager.';
+  const sshMsg = 'Leave the password out of the URL: git gets it from your SSH agent or credential manager.';
+
+  for (const u of [
+    'https::https://u:p@host/r.git',
+    'https::https://tok@host/r.git',
+    'https::https:/u:p@host/r.git',
+    'https:///u:p@host/r.git',
+    'git::http://u:p@ss@host/r.git',
+  ]) {
+    assert.equal(n.urlError(u), httpMsg, u);
+  }
+
+  for (const u of [
+    'ssh://user@corp:pass@host/r.git',
+    'ssh://user:p@ss@host/r.git',
+    'ssh://user@corp:p@ss@host/r.git',
+    'ext::ssh://git:pw@host/r.git',
+    'ext::ssh://user@corp:pw@host/r.git',
+    'git+ssh://user@corp:pass@host/r.git',
+  ]) {
+    assert.equal(n.urlError(u), sshMsg, u);
+  }
+
+  for (const u of [
+    'ssh://git@host/r.git',
+    'ssh://user@corp@host/r.git',
+    'git@host:o/r.git',
+    'https::https://host/r.git',
+    'ext::ssh://git@host/r.git',
+    'https://host/o/@scope/r.git',
+    'file:///alice:bob@work/r.git',
+  ]) {
+    assert.equal(n.urlError(u), '', u);
+  }
+});

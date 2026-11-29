@@ -30,6 +30,8 @@ const {
   resolveConflict,
   conflictVersions,
   gcFiltered,
+  syncCopyLocked,
+  createCopyRetry,
 } = require('./lib/materialize');
 const { makeGit } = require('./lib/git');
 const { redactUrls, redactingUi } = require('./lib/remoteErrors');
@@ -127,8 +129,13 @@ let diagnostics = null; // the DiagnosticCollection of the problems of lib/check
 let diagnosticsKey = ''; // what it holds, to replace it only when that changes
 let copyWatcher = null;
 let copyDebounce = null;
-let copyRetryTimer = null;
-let copyRetries = 0;
+const copyRetry = createCopyRetry({
+  delayMs: COPY_RETRY_MS,
+  maxRetries: COPY_RETRY_MAX,
+  onSync: () => enqueue(syncPartials),
+  onApply: () => enqueue(doApply),
+  log,
+});
 let checkboxChain = Promise.resolve();
 const conflictShown = new Set();
 const conflictsNotified = new Set(); // `${holder}|${rel}` of the partial-copy conflicts already announced
@@ -198,6 +205,34 @@ function gitPath() {
   return 'git';
 }
 
+function readExistingClones(pluginsRoot) {
+  const reposDir = path.join(pluginsRoot, 'repos');
+  let entries;
+  try {
+    entries = fs.readdirSync(reposDir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const clones = [];
+  for (const e of entries) {
+    if (!e.isDirectory() || e.name.includes('.tmp-') || e.name.startsWith('dup-')) {
+      continue;
+    }
+    let cfgText = '';
+    try {
+      cfgText = fs.readFileSync(path.join(reposDir, e.name, '.git', 'config'), 'utf8');
+    } catch {
+      continue;
+    }
+    const origin = originUrl(cfgText);
+    if (origin) {
+      clones.push({ key: e.name, origin });
+    }
+  }
+  clones.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  return clones;
+}
+
 // Every configured repository, before it has a name (the drafts folder when it exists, then locals, then managed).
 function rawRepos() {
   const { pluginsRoot, draftsRoot } = paths();
@@ -214,6 +249,7 @@ function rawRepos() {
     pluginsRoot,
     storage,
     legacyOrigin: originUrl(config),
+    existingClones: readExistingClones(pluginsRoot),
   });
 }
 
@@ -672,6 +708,17 @@ async function doApply() {
   descs = descs.map((d) => (formerNames[d.key] && formerNames[d.key].length > 0 ? { ...d, formerNames: formerNames[d.key] } : d));
   const active = descs.filter(isActive);
   catalog = mergeCatalogs(active.map((d) => ({ desc: d, catalog: catalogs.get(d.key) })));
+  for (const d of descs) {
+    if (!d.duplicateOf && d.otherClones && d.otherClones.length > 0) {
+      const key = `otherClones:${d.key}|${d.dir}|${d.otherClones.join('|')}`;
+      if (!loggedWarnings.has(key)) {
+        loggedWarnings.add(key);
+        log(
+          `${labelOf(d)}: using clone ${d.dir}; ${d.otherClones.length} other clone(s) on disk for the same repository: ${d.otherClones.join(', ')} (check them for unpublished changes)`,
+        );
+      }
+    }
+  }
   for (const w of catalog.warnings) {
     if (!loggedWarnings.has(w)) {
       loggedWarnings.add(w);
@@ -686,6 +733,7 @@ async function doApply() {
   const copies = new Map();
   const previous = partialCopies;
   let retry = '';
+  let retryApply = false;
   const desired = selection.desiredRegistrations(catalog, eff, (plugin, ids, hooksDisabled) => {
     const d = active.find((x) => x.key === plugin.repoKey);
     const holder = path.join(filteredRoot, holderName(plugin, ids, hooksDisabled));
@@ -703,30 +751,25 @@ async function doApply() {
       copies.set(plugin.name, { plugin, ids, hooksDisabled, holder, copyRoot, conflicts });
       return copyRoot;
     };
-    try {
-      const locked = sync.withLockSync(d.lockFile, syncOne);
-      if (locked.kind === 'done') {
-        return locked.value;
-      }
-      if (fs.existsSync(copyRoot)) {
-        retry = 'another window holds the sync lock';
-        return keep();
-      }
-      return syncOne(); // a missing copy is built without the lock: building writes only under filtered/
-    } catch (err) {
-      log(`cannot build the filtered copy of ${plugin.name}: ${err.message}`);
-      if (!fs.existsSync(copyRoot)) {
-        return null;
-      }
-      if (LOCKED_CODES.includes(err.code)) {
-        retry = err.code;
-      }
-      return keep(); // an existing copy stays registered
+    const res = syncCopyLocked({
+      lockFile: d.lockFile,
+      copyRoot,
+      syncOne,
+      keep,
+      lockedCodes: LOCKED_CODES,
+    });
+    if (res.error) {
+      log(`cannot build the filtered copy of ${plugin.name}: ${res.error.message}`);
     }
+    if (res.retry) {
+      retry = res.retry;
+    }
+    if (res.retryApply) {
+      retryApply = true;
+    }
+    return res.path;
   });
-  if (retry) {
-    scheduleCopyRetry(retry);
-  }
+  copyRetry.finishApply({ retry, retryApply });
   warnDroppedConflicts(partialCopies, copies);
   partialCopies = copies;
   updateConflicts();
@@ -864,24 +907,6 @@ function logNotes(plugin, notes) {
       log(`${plugin.name}/${n.rel}: ${n.reason}`);
     }
   }
-}
-
-// A partial-copy sync that met a locked file or a busy lock is retried shortly, so a copy edit reaches the clone
-// without another trigger.
-function scheduleCopyRetry(reason) {
-  if (copyRetryTimer) {
-    return;
-  }
-  if (copyRetries >= COPY_RETRY_MAX) {
-    log(`partial-copy sync still failing after ${COPY_RETRY_MAX} retries (${reason}): the next change retries it`);
-    copyRetries = 0;
-    return;
-  }
-  copyRetries++;
-  copyRetryTimer = setTimeout(() => {
-    copyRetryTimer = null;
-    enqueue(syncPartials);
-  }, COPY_RETRY_MS);
 }
 
 // Reads the local changes of every managed clone (shown as a group in each repository; they enable Commit and push).
@@ -1488,11 +1513,7 @@ function syncPartials() {
       retry = 'another window holds the sync lock';
     }
   }
-  if (retry) {
-    scheduleCopyRetry(retry);
-  } else {
-    copyRetries = 0;
-  }
+  copyRetry.finishSync({ retry });
   const changed = updateConflicts();
   if (toSource) {
     return refreshChanges().then(updateStatus);
@@ -1563,10 +1584,7 @@ function stopCopyWatcher() {
     clearTimeout(copyDebounce);
     copyDebounce = null;
   }
-  if (copyRetryTimer) {
-    clearTimeout(copyRetryTimer);
-    copyRetryTimer = null;
-  }
+  copyRetry.stop();
 }
 
 // ---- status bar --------------------------------------------------------------------------------------------------
@@ -1614,6 +1632,9 @@ function updateStatus() {
       line += ` · ${s.changes.files.length} file(s), ${s.changes.ahead} unpushed commit(s)`;
     } else if (s.changes && s.changes.error) {
       line += ' · local changes cannot be read';
+    }
+    if (d.otherClones && d.otherClones.length > 0) {
+      line += ` · ${d.otherClones.length} other clone${d.otherClones.length === 1 ? '' : 's'} on disk`;
     }
     if (s.lastCheck) {
       line += ` · last check ${s.lastCheck.toTimeString().slice(0, 5)}`;
@@ -4774,7 +4795,7 @@ async function testIdle({ timeoutMs = 30000 } = {}) {
         knownSources === null ||
         debounceTimer ||
         copyDebounce ||
-        copyRetryTimer ||
+        copyRetry.pending() ||
         [...repoStates.values()].some((s) => s.syncing) ||
         q !== queue ||
         c !== checkboxChain;

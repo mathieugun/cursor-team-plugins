@@ -114,11 +114,16 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   than letters, digits, `.`, `_` and `-` replaced by `_`, at most 40; `<sha1:8>`: the first 8 hex digits of the SHA-1 of
   the normalised URL). The `.cursor/plugins` part of the path matters: Cursor lists a `SKILL.md` as a skill only below
   such a folder. The clone of 0.4 (`.cursor/plugins/repo`, key `repo`) is reused by the entry whose normalised URL
-  equals the `origin` URL in its `.git/config` (git writes a Windows path there with doubled backslashes).
-- URLs are compared after normalisation (`lib/repos.js` `normalizeUrl`): scheme, user, port and a final `.git` are
-  dropped and the host is lower-cased, so `https://h/org/a.git` and `git@h:org/a` are one repository; a local path
-  becomes `file:<resolved path>` (lower-cased on Windows). Two entries with the same normalised URL are one repository
-  (the later one is `listed twice`, key `dup-<index>`, never cloned).
+  equals the `origin` URL in its `.git/config` (git writes a Windows path there with doubled backslashes); when a URL's
+  normalised key changed from 0.9.3, an existing clone under `repos/` at the previous-release key (with a matching
+  normalised `origin`) is preferred over the canonical key, else any existing clone under `repos/` with a matching
+  normalised `origin` is reused rather than re-cloned, and any extra sibling clones on disk are warned in the repository
+  view and logged once per set.
+- URLs are compared after normalisation (`lib/repos.js` `normalizeUrl`): credentials (`withoutCredentials`),
+  `<transport>::` prefixes, scheme, user, port and a final `.git` are dropped and the host is lower-cased, so
+  `https://h/org/a.git` and `git@h:org/a` are one repository; a local path becomes `file:<resolved path>` (lower-cased
+  on Windows). Two entries with the same normalised URL are one repository (the later one is `listed twice`, key
+  `dup-<index>`, never cloned).
 - Each repository has its own lock (`locks/<key>.lock`) and its own state file (`state/<key>.json`), so repositories
   sync in parallel and a long clone of one never blocks another. Local repositories have a lock too (the partial copies
   of their plugins are synced under it).
@@ -155,8 +160,9 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
 - The copy and the clone are kept in sync both ways, with a `.team-plugins-sync.json` record next to the copy (the
   content hash of each file at the last sync): a change on one side only, new files and deletions included, is carried
   to the other side; a file changed on both sides is a conflict that waits for the user's choice. A sync reads a file
-  again only when its size or timestamps changed. A copy sync that meets a locked file is retried every 2 seconds for a
-  minute. A folder whose listing fails (either side, any error, the plugin folder itself included: a plugin folder
+  again only when its size or timestamps changed. A copy sync that meets a locked file or a busy lock is retried every
+  2 seconds for a minute; an initial partial-copy build that meets a busy lock is deferred and retried via apply,
+  continuing with capped exponential backoff past 60 seconds until the lock clears or the selection changes. A folder whose listing fails (either side, any error, the plugin folder itself included: a plugin folder
   deleted while the catalog is still the old one) is reported and nothing below it is copied, deleted or rewritten; its
   record entries stay until a complete listing (`listFiles`'s `unreadable`). A conflict is resolved only if it is still
   in the record and both sides still hash to what the dialog showed (`conflictVersions`, taken before the dialog;
@@ -261,9 +267,11 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
     brackets included; git reads `https:///user:pw@host`, `https::https://user:pw@host` and `https::https:/user:pw@host`
     as HTTPS URLs with that user info), and nothing after the authority is touched (a URL in the path or the query
     stays). A `file:` URL has no credentials and is never changed (`file:///alice@work/x` is a path). Used by the project settings writer,
-    `remoteHost` (no part of a password can end up in a message's host) and `baseName` (a URL without a path would put
-    the token in the repository name, the clone's folder and the state file; such a repository, already followed with
-    its credentials in the URL, gets a new clone folder and, without a marketplace name, new ids once).
+    `normalizeUrl` (which also strips `<transport>::` prefixes; existing clones under `repos/` at the previous-release
+    key or with a matching normalised `origin` are preserved rather than re-cloned, with sibling clones warned in the
+    view and log), `remoteHost` (no part of a password can end up in a message's host)
+    and `baseName` (a URL without a path would put the token in the repository name, the clone's folder and the state
+    file).
   - `redactUrls(text)`, for free text: a URL may start anywhere and its user info runs to the last `@` before a line
     break, `/`, `?` or `#` (a password pasted with a space is still removed), so it may remove more than the user info
     (`https://a.test and b@c.test/x` -> `https://c.test/x`) but never less. Used by the Team Plugins log (each git command `logged` writes, and `log()`),

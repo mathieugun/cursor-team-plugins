@@ -603,3 +603,19 @@ test('the cost lines come before the update lines', () => {
     'r.mdc\nApplies always: the whole rule is in every chat (~11 tokens)\nNew since you last looked',
   );
 });
+
+test('repoStatus and buildRepoNode surface sibling clones on disk as a warning', () => {
+  const state = { lastResult: { kind: 'upToDate' } };
+  const one = { ...MANAGED, otherClones: ['/s/repos/a-old'] };
+  assert.deepEqual(repoStatus(one, state), { text: 'up to date', icon: 'warning', problem: true });
+  const node = buildRepoNode(one, state, []);
+  assert.equal(node.icon, 'warning');
+  assert.equal(node.description, 'up to date · 1 other clone on disk');
+  assert.ok(node.tooltip.includes('/s/repos/a-old'), node.tooltip);
+  assert.ok(node.tooltip.includes(MANAGED.dir), node.tooltip);
+
+  const two = { ...MANAGED, otherClones: ['/s/repos/a-old', '/s/repos/a-other'] };
+  const node2 = buildRepoNode(two, state, []);
+  assert.equal(node2.description, 'up to date · 2 other clones on disk');
+  assert.ok(node2.tooltip.includes('/s/repos/a-old, /s/repos/a-other'), node2.tooltip);
+});

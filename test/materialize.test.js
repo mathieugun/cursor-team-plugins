@@ -16,6 +16,8 @@ const {
   gcFiltered,
   hashCache,
   caseInsensitive,
+  syncCopyLocked,
+  createCopyRetry,
 } = require('../lib/materialize');
 const { removeTree } = require('../lib/sync');
 const { spawnSync } = require('child_process');
@@ -1350,4 +1352,384 @@ test('an excluded prefix is compared without case where case does not count', (t
     assert.ok(r.skipped.some((s) => s.rel === 'skills/B/SKILL.md' && s.reason === NOT_SELECTED));
     assert.deepEqual(names(f.src('skills')), ['a', 'b']);
   }
+});
+
+test('syncCopyLocked handles acquired, busy, and error cases for missing and existing copies', () => {
+  const copyRoot = '/filtered/p-123/p';
+  const lockFile = '/locks/k.lock';
+
+  let kept = 0;
+  let synced = 0;
+  const keep = () => {
+    kept++;
+    return copyRoot;
+  };
+  const syncOne = () => {
+    synced++;
+    return copyRoot;
+  };
+
+  // Acquired lock
+  let res = syncCopyLocked({
+    lockFile,
+    copyRoot,
+    syncOne,
+    keep,
+    withLockSync: (_lf, fn) => ({ kind: 'done', value: fn() }),
+    existsSync: () => false,
+  });
+  assert.deepEqual(res, { path: copyRoot, retry: '', retryApply: false, error: null });
+  assert.equal(synced, 1);
+  assert.equal(kept, 0);
+
+  // Busy lock + missing copyRoot
+  synced = 0;
+  kept = 0;
+  res = syncCopyLocked({
+    lockFile,
+    copyRoot,
+    syncOne,
+    keep,
+    withLockSync: () => ({ kind: 'busy' }),
+    existsSync: () => false,
+  });
+  assert.deepEqual(res, { path: null, retry: 'another window holds the sync lock', retryApply: true, error: null });
+  assert.equal(synced, 0);
+  assert.equal(kept, 0);
+
+  // Busy lock + existing copyRoot
+  synced = 0;
+  kept = 0;
+  res = syncCopyLocked({
+    lockFile,
+    copyRoot,
+    syncOne,
+    keep,
+    withLockSync: () => ({ kind: 'busy' }),
+    existsSync: () => true,
+  });
+  assert.deepEqual(res, { path: copyRoot, retry: 'another window holds the sync lock', retryApply: false, error: null });
+  assert.equal(synced, 0);
+  assert.equal(kept, 1);
+
+  // syncOne throws EBUSY + missing copyRoot
+  const ebusy = Object.assign(new Error('busy'), { code: 'EBUSY' });
+  res = syncCopyLocked({
+    lockFile,
+    copyRoot,
+    syncOne: () => {
+      throw ebusy;
+    },
+    keep,
+    withLockSync: (_lf, fn) => ({ kind: 'done', value: fn() }),
+    existsSync: () => false,
+  });
+  assert.deepEqual(res, { path: null, retry: 'EBUSY', retryApply: true, error: ebusy });
+
+  // syncOne throws non-lock error (EINVAL) + missing copyRoot
+  const einval = Object.assign(new Error('invalid'), { code: 'EINVAL' });
+  res = syncCopyLocked({
+    lockFile,
+    copyRoot,
+    syncOne: () => {
+      throw einval;
+    },
+    keep,
+    withLockSync: (_lf, fn) => ({ kind: 'done', value: fn() }),
+    existsSync: () => false,
+  });
+  assert.deepEqual(res, { path: null, retry: '', retryApply: false, error: einval });
+
+  // syncOne throws EPERM + existing copyRoot
+  kept = 0;
+  const eperm = Object.assign(new Error('perm'), { code: 'EPERM' });
+  res = syncCopyLocked({
+    lockFile,
+    copyRoot,
+    syncOne: () => {
+      throw eperm;
+    },
+    keep,
+    withLockSync: (_lf, fn) => ({ kind: 'done', value: fn() }),
+    existsSync: () => true,
+  });
+  assert.deepEqual(res, { path: copyRoot, retry: 'EPERM', retryApply: false, error: eperm });
+  assert.equal(kept, 1);
+});
+
+test('createCopyRetry schedules, escalates to onApply, preserves pending apply, caps retries, and stops', () => {
+  let nextId = 1;
+  const timers = new Map();
+  const setTimer = (fn) => {
+    const id = nextId++;
+    timers.set(id, fn);
+    return id;
+  };
+  const clearTimer = (id) => {
+    timers.delete(id);
+  };
+  const fireAll = () => {
+    const fns = [...timers.values()];
+    timers.clear();
+    for (const fn of fns) {
+      fn();
+    }
+  };
+
+  let syncCalls = 0;
+  let applyCalls = 0;
+  const logs = [];
+  const retry = createCopyRetry({
+    delayMs: 100,
+    maxRetries: 2,
+    onSync: () => syncCalls++,
+    onApply: () => applyCalls++,
+    log: (m) => logs.push(m),
+    setTimer,
+    clearTimer,
+  });
+
+  // finishApply with retryApply -> calls onApply
+  retry.finishApply({ retry: 'busy', retryApply: true });
+  assert.equal(retry.pending(), true);
+  fireAll();
+  assert.equal(applyCalls, 1);
+  assert.equal(syncCalls, 0);
+  retry.finishApply();
+  assert.equal(retry.pending(), false);
+
+  // Escalation: finishSync arms timer, then finishApply escalates it to onApply
+  retry.finishSync({ retry: 'busy' });
+  assert.equal(retry.pending(), true);
+  retry.finishApply({ retry: 'busy', retryApply: true });
+  assert.equal(timers.size, 1);
+  fireAll();
+  assert.equal(applyCalls, 2);
+  assert.equal(syncCalls, 0);
+  retry.finishApply();
+
+  // No premature cancel: clean finishSync does not cancel pending doApply retry
+  retry.finishApply({ retry: 'busy', retryApply: true });
+  retry.finishSync({ retry: '' });
+  assert.equal(retry.pending(), true);
+  fireAll();
+  assert.equal(applyCalls, 3);
+  assert.equal(syncCalls, 0);
+  retry.finishApply();
+
+  // Existing-copy retry: finishApply({ retry: 'busy', retryApply: false }) fires onSync
+  retry.finishApply({ retry: 'busy', retryApply: false });
+  fireAll();
+  assert.equal(syncCalls, 1);
+  retry.finishSync({ retry: '' });
+
+  // Max retries cap
+  retry.schedule('EBUSY');
+  fireAll();
+  retry.schedule('EBUSY');
+  fireAll();
+  retry.schedule('EBUSY');
+  assert.equal(retry.pending(), false);
+  assert.equal(logs.length, 1);
+  assert.match(logs[0], /after 2 retries \(EBUSY\)/);
+
+  // stop() cancels pending timer and resets state
+  retry.schedule('EBUSY', { apply: true });
+  assert.equal(retry.pending(), true);
+  retry.stop();
+  assert.equal(retry.pending(), false);
+  assert.equal(timers.size, 0);
+});
+
+test('deferred initial copy keeps retrying past 60 s with backoff and registers once the lock clears', async (t) => {
+  const { Registrar } = require('../lib/registrar');
+  const f = setup(t);
+  const filteredRoot = path.join(f.root, 'filtered');
+  const lockFile = path.join(f.root, 'locks', 'k.lock');
+  fs.mkdirSync(path.dirname(lockFile), { recursive: true });
+  fs.writeFileSync(lockFile, 'other-window');
+
+  // Fake clock & timer queue
+  let now = 0;
+  let nextId = 1;
+  const scheduled = new Map();
+  const delays = [];
+  const setTimer = (fn, ms) => {
+    const id = nextId++;
+    delays.push(ms);
+    scheduled.set(id, { at: now + ms, fn });
+    return id;
+  };
+  const clearTimer = (id) => {
+    scheduled.delete(id);
+  };
+  const advanceTo = async (targetMs) => {
+    for (;;) {
+      let next = null;
+      for (const [id, entry] of scheduled) {
+        if (entry.at <= targetMs && (!next || entry.at < next.entry.at)) {
+          next = { id, entry };
+        }
+      }
+      if (!next) {
+        now = targetMs;
+        return;
+      }
+      scheduled.delete(next.id);
+      now = next.entry.at;
+      await next.entry.fn();
+    }
+  };
+
+  const added = [];
+  const registrar = new Registrar({ add: async (p) => added.push(p), remove: async () => {} });
+  let selectedIds = ['p/skills/a'];
+  const logs = [];
+
+  const runApply = async () => {
+    const desired = new Map();
+    let retryReason = '';
+    let retryApply = false;
+    if (selectedIds.length > 0) {
+      const holder = path.join(filteredRoot, holderName(f.plugin, selectedIds));
+      const copyRoot = copyRootOf(f.plugin, holder);
+      const res = syncCopyLocked({
+        lockFile,
+        copyRoot,
+        syncOne: () => syncCopy(f.plugin, selectedIds, holder).copyRoot,
+        keep: () => copyRoot,
+      });
+      if (res.retry) {
+        retryReason = res.retry;
+      }
+      if (res.retryApply) {
+        retryApply = true;
+      }
+      if (res.path) {
+        desired.set(f.plugin.name, res.path);
+      }
+    }
+    retry.finishApply({ retry: retryReason, retryApply });
+    await registrar.apply(desired);
+  };
+
+  const retry = createCopyRetry({
+    delayMs: 2000,
+    maxRetries: 30,
+    maxBackoffMs: 30000,
+    onSync: () => {},
+    onApply: () => {
+      pendingApply = runApply();
+    },
+    log: (m) => logs.push(m),
+    setTimer,
+    clearTimer,
+  });
+  let pendingApply = Promise.resolve();
+
+  // Initial apply sees lock busy -> defers copy
+  await runApply();
+  assert.equal(registrar.current.size, 0);
+  assert.equal(retry.pending(), true);
+
+  // Advance 90 seconds (past the 60 s / 30-attempt threshold into exponential backoff)
+  await advanceTo(90000);
+  await pendingApply;
+  assert.equal(registrar.current.size, 0);
+  assert.equal(retry.pending(), true);
+  assert.equal(logs.length, 1);
+  assert.match(logs[0], /retrying with backoff/);
+  assert.ok(delays.slice(0, 30).every((d) => d === 2000));
+  assert.deepEqual(delays.slice(30, 33), [4000, 8000, 16000]);
+
+  // Release the lock after > 60 s: next backoff tick builds and registers the copy
+  fs.unlinkSync(lockFile);
+  await advanceTo(150000);
+  await pendingApply;
+  assert.equal(retry.pending(), false);
+  const regPath = registrar.current.get(f.plugin.name);
+  assert.ok(regPath && fs.existsSync(path.join(regPath, 'skills', 'a', 'SKILL.md')), regPath);
+  assert.ok(!fs.existsSync(path.join(regPath, 'skills', 'b')));
+  assert.equal(added.length, 1);
+
+  // Selection change during backoff drops obsolete work or switches to the new selection
+  fs.writeFileSync(lockFile, 'other-window');
+  selectedIds = ['p/rules/x.mdc'];
+  await runApply();
+  assert.equal(retry.pending(), true);
+  // Switch selection to a different partial copy while locked
+  selectedIds = ['p/rules/y.mdc'];
+  await runApply();
+  assert.equal(retry.pending(), true);
+  fs.unlinkSync(lockFile);
+  await advanceTo(now + 5000);
+  await pendingApply;
+  assert.equal(retry.pending(), false);
+  const regPath2 = registrar.current.get(f.plugin.name);
+  assert.ok(regPath2 && fs.existsSync(path.join(regPath2, 'rules', 'y.mdc')), regPath2);
+  assert.ok(!fs.existsSync(path.join(regPath2, 'rules', 'x.mdc')));
+
+  // Clearing selection while locked drops the obsolete retry completely
+  fs.writeFileSync(lockFile, 'other-window');
+  selectedIds = ['p/skills/b'];
+  await runApply();
+  assert.equal(retry.pending(), true);
+  selectedIds = [];
+  await runApply();
+  assert.equal(retry.pending(), false);
+});
+
+test('intervening finishSync while a queued apply is in flight preserves backoff and one-time log', () => {
+  let nextId = 1;
+  const timers = new Map();
+  const delays = [];
+  const setTimer = (fn, ms) => {
+    const id = nextId++;
+    delays.push(ms);
+    timers.set(id, fn);
+    return id;
+  };
+  const clearTimer = (id) => {
+    timers.delete(id);
+  };
+  const fireNext = () => {
+    const [id, fn] = timers.entries().next().value;
+    timers.delete(id);
+    fn();
+  };
+
+  let applyQueued = 0;
+  const logs = [];
+  const retry = createCopyRetry({
+    delayMs: 2000,
+    maxRetries: 2,
+    maxBackoffMs: 30000,
+    onSync: () => {},
+    onApply: () => {
+      applyQueued++;
+    },
+    log: (m) => logs.push(m),
+    setTimer,
+    clearTimer,
+  });
+
+  // Two fast retries (2000 ms each), then third enters backoff (4000 ms)
+  retry.finishApply({ retry: 'busy', retryApply: true });
+  fireNext();
+  retry.finishApply({ retry: 'busy', retryApply: true });
+  fireNext();
+  retry.finishApply({ retry: 'busy', retryApply: true });
+  assert.deepEqual(delays, [2000, 2000, 4000]);
+  assert.equal(logs.length, 1);
+
+  // Timer fires and queues doApply, but an already-queued syncPartials finishes cleanly before doApply runs
+  fireNext();
+  assert.equal(applyQueued, 3);
+  retry.finishSync({ retry: '' });
+
+  // Now the queued doApply runs and still sees the lock busy -> backoff must continue at 8000 ms without re-logging
+  retry.finishApply({ retry: 'busy', retryApply: true });
+  assert.deepEqual(delays, [2000, 2000, 4000, 8000]);
+  assert.equal(logs.length, 1);
+  retry.stop();
 });

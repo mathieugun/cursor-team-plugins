@@ -55,7 +55,10 @@
 - Every operation that changes a managed clone holds that repository's lock file (`locks/<key>.lock`): `withLock`
   (sync, commit and push, push to a branch, discard; the lock's mtime is refreshed every minute, so a 30-minute clone
   is never taken for a stale lock) and `withLockSync` (partial-copy syncs, conflict resolution; in every mode, local mode included: windows with the
-  same selection share a copy). Within a window they also go through the operation queue (`enqueue`).
+  same selection share a copy). Within a window they also go through the operation queue (`enqueue`). `doApply` never
+  builds an initial partial copy while the repository lock is held: it defers registration and escalates the retry timer
+  to run `doApply` once the lock clears (continuing on capped backoff past 60 s so long remote operations never leave a
+  deferred initial copy unregistered, while re-evaluating the current selection on each retry).
 - `enqueue` returns the operation's promise. The queue logs and recovers from failures on a separate promise, and
   registered commands show the reason through `ui`. Move and Rename apply again if a write throws after unregistering
   a plugin.
@@ -63,8 +66,14 @@
   for the same name or resolved path until removal succeeds. It remembers the physical path at registration, so a
   failed removal can be retried even if the catalog's alias changes or disappears. A tracked partial copy stays
   protected from cleanup. Direct removal before Move or Rename rejects with Cursor's reason.
-- `acquireLock` never deletes a lock that vanished between `open` and `stat` (it may be another window's fresh one): it
-  tries again; only a lock older than 10 minutes is removed.
+- `acquireLock` publishes complete owner records (`<pid> <iso> <token> <host>`) atomically via a temporary file and
+  `fs.linkSync` (verified on Windows and Linux: fails with `EEXIST` without overwriting and never exposes an empty lock
+  file). It never deletes a lock that vanished between `link` and `stat`, and treats empty, malformed, unreadable,
+  foreign-host, and live-PID locks as busy regardless of age. A lock or recovery claim is reclaimed only when it is
+  older than 10 minutes and its local owner PID is confirmed exited (`process.kill(pid, 0)` throws `ESRCH`). Stale-lock
+  recovery uses immutable generation-chained claims (`<lock>.recover-<fingerprint>-<gen>`), advancing to `<gen + 1>`
+  without unlinking an earlier claim only after that claim's owner has exited, and sweeps the chain only after the stale
+  lock is replaced. `withLock`/`withLockSync` verify lock ownership tokens before refreshing or releasing.
 - The README is the extension's details page, which opens only `http`, `https` and `mailto` links (`command` only for
   built-in extensions): a relative link to a file does nothing, so the README names files in plain text
   (`package.test.js` checks it).
@@ -86,9 +95,14 @@
   the folder `<folder>-<repository>` (`plugin.folder`), and `desiredRegistrations` always registers it from a copy
   (`copyRootOf`/`syncCopy` use `plugin.folder`).
 - Every repository has its own storage, lock and state: `.cursor/plugins/repos/<base>-<sha1:8>` (the key is a hash of
-  `normalizeUrl`, so `https://h/o/a.git` and `git@h:o/a` are one repository), `locks/<key>.lock`, `state/<key>.json`;
-  the 0.4 clone `.cursor/plugins/repo` keeps the key `repo` while its origin URL (`originUrl` of `.git/config`, where
-  git doubles the backslashes of a Windows path) equals the entry's. Local repositories have a lock too.
+  `normalizeUrl`, which runs `withoutCredentials` and strips `<transport>::` prefixes first, so `https://h/o/a.git` and
+  `git@h:o/a` are one repository), `locks/<key>.lock`, `state/<key>.json`; the 0.4 clone `.cursor/plugins/repo` keeps
+  the key `repo` while its origin URL (`originUrl` of `.git/config`, where git doubles the backslashes of a Windows
+  path) equals the entry's. When a URL's normalized key changed from 0.9.3, `listRepos` prefers an existing clone under
+  `repos/` at the previous-release key (if its normalized `origin` matches) over the canonical key, else falls back to
+  any existing clone under `repos/` with a matching normalized `origin`; extra sibling clones for the same repository
+  are surfaced in `otherClones` (repository view warning, status bar warning, and log). Local repositories have a lock
+  too.
 - Ids are `<repository>:<id>` through the merged catalog (the repository name is the `name` of `marketplace.json`, else
   the last part of the URL; of two repositories with one name the first, locals first, loads). `normalizeIds` reads a
   0.4 id as `<repository>:<id>`: the user's lists are rewritten in `doApply`, a project's lists never by themselves.
