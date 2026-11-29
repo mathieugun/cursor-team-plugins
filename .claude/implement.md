@@ -251,6 +251,13 @@ under the temp folder, nothing installed) may be run without asking.
 - Git Bash's `sed -i` rewrote `extension.js` (a CRLF working copy, `core.autocrlf=true`) with LF line endings
   (2026-11-28, request 26; `grep -c $'\r'` went to 0). Harmless for git (it stores LF and the diff stat stayed the
   same), but edit with the Edit tool rather than `sed -i`.
+- Declared `skills`/`rules` (Cursor 3.32.10, 2026-11-29, request 30; `cursor-agent-host/dist/4846.js` modules 72467,
+  75761, 2976 read, and `72467.Y_` run under Node 24 on fixtures): a declared kind replaces its default folder (and a
+  root `SKILL.md`), per kind, even `[]`; `skills` string = direct subfolders with `SKILL.md`, array entry = that skill
+  folder or `SKILL.md` file, else its direct subfolders; `rules` string = recursive `.md`/`.mdc`/`.markdown`
+  (case-sensitive), array = files only, any extension; `..`, absolute, `://` or a link leaving the plugin skips that
+  entry only; de-duplicated by normalised name, first wins. The manifest is the one `lib/hooks.js` `manifestOptions`
+  picks.
 
 ## Implementer lessons
 <!-- One line per project-specific mistake seen in review. -->

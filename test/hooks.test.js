@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { readCatalog } = require('../lib/catalog');
-const { readHooks } = require('../lib/hooks');
+const { manifestOptions, readHooks } = require('../lib/hooks');
 const { holderName, syncCopy } = require('../lib/materialize');
 const { renameIds } = require('../lib/authoring');
 const { effective, toggle, addToProject, removeFromProject, desiredRegistrations } = require('../lib/selection');
@@ -284,4 +284,20 @@ test('linked hook configs cannot become active in a copy and script rows stay in
   assert.equal(plugin.scripts, undefined);
   const copy = syncCopy(plugin, [SKILL], path.join(f.root, 'filtered', holderName(plugin, [SKILL]))).copyRoot;
   assert.ok(!fs.existsSync(path.join(copy, DEFAULT)));
+});
+
+test('manifestOptions returns the chosen manifest and file, or candidate: false with none', (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  const empty = path.join(root, 'empty');
+  fs.mkdirSync(empty);
+  assert.deepEqual(manifestOptions(empty), { candidate: false });
+
+  const dir = path.join(root, 'p');
+  writeFile(dir, '.cursor-plugin/plugin.json', JSON.stringify({ name: 'p' }));
+  const claude = writeFile(dir, '.claude-plugin/plugin.json', JSON.stringify({ name: 'p', skills: './c' }));
+  const picked = manifestOptions(dir);
+  assert.equal(picked.file, claude);
+  assert.deepEqual(picked.manifest, { name: 'p', skills: './c' });
+  assert.equal(picked.candidate, false);
 });

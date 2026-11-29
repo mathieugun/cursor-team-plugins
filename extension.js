@@ -1031,24 +1031,25 @@ async function updateRepo(d, s, run) {
       return undefined;
     }
     const mcpFiles = updates.mcpFilesOf([...items, ...Object.values(record?.items || {})]);
-    const mcpKey = JSON.stringify(mcpFiles);
+    const pluginDirs = [...new Set(cat.plugins.map((p) => updates.pluginPath(p, d.dir)))].sort();
+    const gitKey = JSON.stringify([mcpFiles, pluginDirs]);
     const cached = s.updates && s.updates.git;
     const git =
-      cached && cached.complete && cached.head === head && cached.mcpKey === mcpKey
+      cached && cached.complete && cached.head === head && cached.gitKey === gitKey
         ? cached
-        : await updates.readGitData({ run, repoDir: d.dir, head, mcpFiles });
+        : await updates.readGitData({ run, repoDir: d.dir, head, mcpFiles, pluginDirs });
     if (!git) {
       return undefined;
     }
-    git.mcpKey = mcpKey;
-    const fps = updates.fingerprints(items, git.tree, git.mcpTexts);
+    git.gitKey = gitKey;
+    const fps = updates.fingerprints(items, git.tree, git.mcpTexts, git);
     const paths = new Map(items.map((i) => [i.id, i.path]));
     for (const p of cat.plugins) {
       paths.set(p.name, updates.pluginPath(p, d.dir));
     }
     for (const [id, entry] of Object.entries(record?.items || {})) {
       if (!paths.has(id) && entry && typeof entry.path === 'string') {
-        paths.set(id, entry.path); // a removed item: its last change is the one that removed it
+        paths.set(id, updates.removalPaths(entry, git)); // a removed item: its last change is the one that removed it
       }
     }
     const last = updates.lastChanges(paths, git.commits);
@@ -1182,7 +1183,7 @@ function commitTitle(name, commit) {
 async function openItemDiff(d, item, { leftRev, rightRev, leftItem = item, title }) {
   const side = (rev, location, file = location.path) =>
     gitUri(d.dir, rev, file, location.kind === 'mcp' ? location.name : undefined);
-  if (item.kind !== 'skill') {
+  if (item.kind !== 'skill' || item.root || leftItem.root) {
     await vscode.commands.executeCommand('vscode.diff', side(leftRev, leftItem), side(rightRev, item), title);
     return;
   }
@@ -1209,7 +1210,8 @@ async function openItemDiff(d, item, { leftRev, rightRev, leftItem = item, title
 // The diff of a marked or removed item since the user last saw it; the item counts as seen once it is open.
 async function openSeenDiff(d, u, entry) {
   const seen = entry.verb === 'new' ? undefined : u.record.items[entry.id];
-  const leftItem = seen && { kind: seen.kind, path: seen.seenPath ?? seen.path, name: seen.seenName ?? seen.name };
+  const leftItem =
+    seen && updates.withRoot({ kind: seen.kind, path: seen.seenPath ?? seen.path, name: seen.seenName ?? seen.name }, seen);
   await openItemDiff(d, entry, {
     leftRev: seen?.commit || '',
     rightRev: entry.verb === 'removed' ? '' : u.git.head,
@@ -1224,11 +1226,16 @@ function changedEntries(u) {
   const entries = [];
   for (const item of u.items) {
     if (u.marks.has(item.id)) {
-      entries.push({ id: item.id, kind: item.kind, name: item.name, path: item.path, verb: u.marks.get(item.id) });
+      entries.push(
+        updates.withRoot(
+          { id: item.id, kind: item.kind, name: item.name, path: item.path, verb: u.marks.get(item.id) },
+          item,
+        ),
+      );
     }
   }
   for (const r of u.removed) {
-    entries.push({ id: r.id, kind: r.kind, name: r.name, path: r.path, verb: 'removed' });
+    entries.push(updates.withRoot({ id: r.id, kind: r.kind, name: r.name, path: r.path, verb: 'removed' }, r));
   }
   return entries;
 }
@@ -1295,7 +1302,11 @@ async function showChangesCommand(node) {
   }
   const { d, u, item } = found;
   if (u.marks.has(item.id)) {
-    await openSeenDiff(d, u, { id: item.id, kind: item.kind, name: item.name, path: item.path, verb: u.marks.get(item.id) });
+    await openSeenDiff(
+      d,
+      u,
+      updates.withRoot({ id: item.id, kind: item.kind, name: item.name, path: item.path, verb: u.marks.get(item.id) }, item),
+    );
     return;
   }
   const commit = u.last.get(item.id);
@@ -2652,6 +2663,13 @@ async function renameCommand(node) {
   const repo = plugin ? descs.find((d) => d.key === plugin.repoKey) : null;
   if (!plugin || !repo || (target.kind !== 'plugin' && !child)) {
     return;
+  }
+  if (child) {
+    const declared = authoring.declaredPathsError(plugin, child.kind, 'rename');
+    if (declared) {
+      ui.showErrorMessage(`Team plugins: ${declared}`);
+      return;
+    }
   }
   const label = child ? authoring.KINDS[child.kind].label : 'plugin';
   const oldName = child ? child.name : plugin.pluginName;

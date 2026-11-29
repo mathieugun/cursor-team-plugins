@@ -137,7 +137,8 @@ team-plugins/
 Skills (`skills/<folder>/SKILL.md`), rules (`rules/*.mdc` or `rules/*.md`), commands (`commands/*.md`, `.mdc`,
 `.markdown` or `.txt`), agents (`agents/*.md`, `.mdc` or `.markdown`) and MCP servers (each server of `mcp.json` or
 `.mcp.json`) can be picked one by one; the `description` of their frontmatter is shown in the view (for an MCP server,
-its command or URL).
+its command or URL). When `plugin.json` sets `skills` or `rules`, the view lists what those paths hold (the way Cursor
+reads them) instead of `skills/` and `rules/`, and a path that leaves the plugin folder is flagged.
 
 The **Hooks** group lists the events from `hooks/hooks.json` or the hook configuration declared in the plugin
 manifest. Click the group or an event to open that file. Untick **Hooks** to keep the selected skills and rules
@@ -484,8 +485,7 @@ terminal where git and SSH can ask their questions; then click **Sync now**.
   Cursor either: use a key without a passphrase for the team server.
 - Marketplace entries whose `source` is not a folder of the repository (GitHub or URL sources) are skipped.
 - When a plugin's `plugin.json` sets its own `commands`, `agents` or `mcpServers` paths, the view doesn't list those
-  items: they always come with the plugin, which reads the declared paths. For `skills` and `rules`, the view lists the
-  default folders only.
+  items: they always come with the plugin, which reads the declared paths.
 - Commands and agents in subfolders of `commands/` or `agents/` are not listed on their own: they always come with
   their plugin.
 - Hooks are selected as one group: a single hook event can't be left out.

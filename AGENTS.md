@@ -22,21 +22,22 @@ only the current version, with no history). Internals, platform notes, detailed 
   watchers). Not covered by the tests: check its syntax with the command below.
 - `lib/`: pure logic, never requires `vscode`, tested with node: `catalog` (read one repository: `name`, `plugins`,
   `renamed` (the `renamed` record of `marketplace.json`), `mcpServerNames`, `filterMcpJson`, `frontmatterField`, `inside`;
-  `problems` on the catalog, its plugins and its items (see `checks`); its plugins carry `customPaths`, the kinds
-  `plugin.json` declares), `checks` (`splitFrontmatter`, `lintFrontmatter`, `checkItemText`, `conflictMarkerLine`,
+  `problems` on the catalog, its plugins and its items (see `checks`); declared `skills`/`rules` are read as Cursor does;
+  its plugins carry `customPaths`, the kinds `plugin.json` declares, and `declaredPaths` for declared `skills`/`rules`),
+  `checks` (`splitFrontmatter`, `lintFrontmatter`, `checkItemText`, `conflictMarkerLine`,
   `parseJsonc`, `checkJsonText`, `skillKey`, `pushProblems`: problems Cursor would drop or misread, shown in the view, as
   diagnostics and before a push), `repos` (the list of repositories: `normalizeUrl`, `listRepos`
   (takes the `drafts` folder), `assignNames`, `mergeCatalogs`, `normalizeIds`, `followRenames`, `rememberNames`,
   `originUrl`, `migratedSettings`, `missingRepos`, `unlocatedRepos`, `projectRepoEntry`,
-  `withProjectRepo`, `withoutProjectRepo`), `hooks` (plugin hook configuration discovery, event validation and manifest
-  filtering), `selection` (selection model, on the merged catalog), `treeModel` (`buildTree`,
+  `withProjectRepo`, `withoutProjectRepo`), `hooks` (plugin hook configuration discovery, `normalizeDeclaredPath`,
+  `matchesDeclaredComponent`, `manifestFromEntries`, `manifestOptions`, event validation and manifest filtering), `selection` (selection model, on the merged catalog), `treeModel` (`buildTree`,
   `buildChangesNode`, `buildConflictsNode`, `repoStatus`, `buildRepoNode`, `buildMissingNodes`, `itemDecoration`), `materialize`
   (`holderName`, `copyRootOf`, `syncCopy`, `markCopySynced`, `resolveConflict`, `conflictVersions`, `hashCache`, `caseInsensitive`, `syncCopyLocked`, `createCopyRetry`: partial plugin copies kept
   in sync both ways), `git`, `sync` (managed clone: `syncManaged`, `localChanges`, `checkConflicts`, `gitVersionOf`, `parseStatusZ`,
   `discardLocalChanges`, `changedPaths`, `withLock`, `withLockSync`, `removeStaleIndexLock`, `removeLeftovers`, `recentlySynced`,
-  `revFileArgs`, `checkRemote`), `updates` (`parseLsTree`, `parseLog`, `parseIdent`, `itemPath`, `pluginPath`, `updateItems`, `serverEntry`,
-  `serverText`, `fingerprints`, `lastChanges`, `baselineRecord`, `computeMarks`, `entryOf`, `markSeen`, `mergeSeen`,
-  `readSeen`, `writeSeen`, `updateSeen`, `mcpFilesOf`, `readHead`,
+  `revFileArgs`, `checkRemote`), `updates` (`parseLsTree`, `parseLog`, `parseIdent`, `withRoot`, `itemPath`, `pluginPath`,
+  `updateItems`, `serverEntry`, `serverText`, `fingerprints`, `removalPaths`, `lastChanges`, `baselineRecord`,
+  `computeMarks`, `entryOf`, `markSeen`, `mergeSeen`, `readSeen`, `writeSeen`, `updateSeen`, `mcpFilesOf`, `readHead`,
   `noticeEntries`, `noticeText`, `noticeMessage`, `ago`, `shortDate`, `lastLine`, `readGitData`, `rangeHashes`,
   `treeFiles`: the update summary), `contribute` (`commitAndPush`, `pushToBranch`, `defaultBranchName`, `commitAll`, `IDENTITY_MESSAGE`), `pullRequest` (`parseRemote`,
   `pullRequestPage`: the hosting service's new pull request page of a pushed branch), `cursorApi`,

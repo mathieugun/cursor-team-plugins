@@ -214,7 +214,14 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   old configuration, even when its `args` change or the plugin is registered again from another folder (partial copy
   to clone): Cursor restarts it only at the next window reload. Checked live with 0.6.0: a partial selection runs
   only the selected servers, the copy's `mcp.json` follows a repository change at once, and ticking the whole plugin
-  starts the server that was left out.
+  starts the server that was left out. For declared `skills` and `rules` (measured on Cursor 3.32.10, 2026-11-29,
+  `cursor-agent-host/dist/4846.js` modules 72467, 75761, 2976): the active manifest is the first usable one of
+  `.cursor-plugin/plugin.json`, `.claude-plugin/plugin.json`, `plugin.json` (strict JSON, valid metadata, not a link);
+  a declared kind replaces its default folder (and a root `SKILL.md`), per kind, even `[]`; a `skills` string scans
+  direct subfolders holding `SKILL.md`, while a `skills` array entry reads that skill folder or `SKILL.md` file (else
+  its direct subfolders); a `rules` string walks recursively for `.md`, `.mdc` or `.markdown` (case-sensitive), while a
+  `rules` array lists files only (any extension); an entry with `..`, an absolute path, `://` or a link leaving the
+  plugin skips that entry only; items are de-duplicated per plugin by normalised name (first wins).
 - Symlinks and junctions in a plugin are copied as their content when they point inside the repository; one that points
   outside, is broken or loops is left out of the partial copy (see the log). A file an agent creates in a copy at the
   path of a skill or rule that is not selected is never copied to the repository (it stays in the copy, see the log).
@@ -582,8 +589,7 @@ interface to maintain for a one-off command).
   5. Cursor builds the prompt on its server: how a description is wrapped, whether a `disable-model-invocation` skill is
      listed and whether subagent descriptions are in every chat can't be seen, hence an estimate.
 - Not counted: MCP tool definitions, subagent descriptions, commands, the project's own rules and skills, the user rules,
-  `globs` on a skill, the paths a `plugin.json` declares for skills or rules (the default folders are read, as in the
-  view), and a non-string `description` (read as text).
+  `globs` on a skill, and a non-string `description` (read as text).
 
 ## Remote windows (Remote-SSH)
 
@@ -634,10 +640,18 @@ interface to maintain for a one-off command).
 ## Known limits (details)
 
 - Marketplace entries whose source is not a folder of the repository (GitHub or URL sources) are skipped.
-- Custom component paths declared in `plugin.json` are read for hooks. A kind whose paths it declares (`commands`, `agents`,
-  `mcpServers`) is not selectable: its files always come with the plugin (Cursor then reads those paths instead of the
-  default folder or files). For `skills` and `rules` the catalog still lists the default folders, and the declared paths
-  are not read (`catalog.js`, `customPaths`).
+- Custom component paths declared in `plugin.json` are read for hooks, `skills` and `rules` as Cursor reads them
+  (`skills` and `rules` get ids `<plugin>/skills/<path>` and `<plugin>/rules/<path>`, a declared root skill gets
+  `skills/SKILL.md`, and outside paths are flagged). Declared `commands`, `agents` and `mcpServers` are still not
+  selectable: their files always come with the plugin. Not handled for declared `skills`/`rules`: a root `SKILL.md` when
+  `skills` is not declared; nested files of the default `rules/` folder (stay flat); links in the default
+  `skills/`/`rules/` folders that point outside the plugin (still listed); `"skills": ["."]` with a root `SKILL.md`
+  unticked (the partial copy has no `SKILL.md`, so Cursor's fallback scans the root's subfolders); a file that is both a
+  skill and a rule (kept in the copy when either is ticked); a declared `rules` entry pointing at an MCP file (`mcp.json`)
+  when an MCP server in it is selected and the rule is unticked (the file stays in the copy for the server and `plugin.json`
+  is not rewritten, so the rule stays active); a declared skill folder holding nested skill folders (its
+  fingerprint and diff include the nested files); duplicate tie-break order inside one folder scan (Cursor follows
+  filesystem `readdir` order, we sort); and a declared path that does not exist (gives no problem, as Cursor is silent).
 - Commands and agents in subfolders of `commands/` or `agents/` are not listed (`filesWithExt` reads the top level only):
   they always come with the plugin, since Cursor loads those folders recursively.
 - The selector applies to the entire Hooks group. Plugin assets stay available whenever the plugin is registered.

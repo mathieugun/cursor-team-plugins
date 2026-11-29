@@ -13,8 +13,19 @@
 - Cursor reads a plugin's MCP servers from `.mcp.json` then `mcp.json` (first file wins per name; `plugin.json`'s
   `mcpServers` overrides) and drops a server as soon as it leaves the registered folder's file (probe, Cursor 3.31): a
   partial copy holds a generated MCP file without the servers left out; it only goes repository -> copy (`syncCopy`'s
-  filtered branch); a kind whose paths `plugin.json` declares is not selectable (Cursor reads those paths instead of
-  the default folder).
+  filtered branch); declared `skills`/`rules` are read the way Cursor's loader reads them (string vs array differ),
+  through `hooks.manifestOptions` (the manifest Cursor picks); declared `commands`, `agents`, `mcpServers` are not
+  selectable.
+- Partial copies pick the most specific owner of a path (a declared rule can live in a skill folder, a skill in
+  another's). A file shared by a declared rule and an MCP file stays in the copy when either is ticked (filtering out
+  unchecked MCP servers when only the rule is ticked; keeping the file intact when an MCP server is ticked, without
+  rewriting `plugin.json`). Under declared `skills`/`rules`, `listFiles` skips files reached through links leaving the
+  plugin folder only when Cursor's declared scan would load them, so unrelated repo-internal links (such as `scripts/`)
+  stay copied.
+- The update summary reads each plugin's committed manifest at `HEAD` once in `readGitData` (keyed by catalog plugin
+  folders, not arbitrary nested `plugin.json` files) to confirm committed discovery for declared `skills`/`rules`, detect
+  manifest-only or parent-shadowed removals, and attribute those removals via `removalPaths` to the manifest or parent
+  `SKILL.md` commit.
 - Other `vscode.cursor.*` functions throw for a non-built-in extension: use nothing but `plugins`.
 - The exit code of `git rebase --autostash` can't be trusted (a stash that conflicts when re-applied exits 0, with
   conflict markers left in the files): `sync.checkConflicts` runs first.

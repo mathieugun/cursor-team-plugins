@@ -1733,3 +1733,239 @@ test('intervening finishSync while a queued apply is in flight preserves backoff
   assert.equal(logs.length, 1);
   retry.stop();
 });
+
+function relFiles(dir, base = dir) {
+  const out = [];
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, e.name);
+    if (e.isDirectory()) {
+      out.push(...relFiles(full, base));
+    } else if (e.isFile()) {
+      out.push(path.relative(base, full).split(path.sep).join('/'));
+    }
+  }
+  return out.sort();
+}
+
+test('partial copy of declared skills syncs selected skill both ways and omits unselected', (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  const repo = path.join(root, 'repo');
+  makePlugin(repo, 'p', {
+    extra: {
+      '.cursor-plugin/plugin.json': JSON.stringify({ name: 'p', skills: './custom' }),
+      'custom/a/SKILL.md': '# a\n',
+      'custom/b/SKILL.md': '# b\n',
+    },
+  });
+  const plugin = readCatalog(repo).plugins[0];
+  const ids = ['p/skills/custom/a'];
+  const holder = path.join(root, 'filtered', holderName(plugin, ids));
+  const { copyRoot } = syncCopy(plugin, ids, holder);
+  assert.deepEqual(relFiles(copyRoot), ['.cursor-plugin/plugin.json', 'custom/a/SKILL.md']);
+  fs.writeFileSync(path.join(copyRoot, 'custom/a/SKILL.md'), '# a edited\n');
+  const r = syncCopy(plugin, ids, holder);
+  assert.deepEqual(r.actions, [{ action: 'toSource', rel: 'custom/a/SKILL.md' }]);
+  assert.equal(fs.readFileSync(path.join(plugin.dir, 'custom/a/SKILL.md'), 'utf8'), '# a edited\n');
+});
+
+test('partial copy with a root skill keeps non-item files and toggles SKILL.md independently', (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  const repo = path.join(root, 'repo');
+  makePlugin(repo, 'p', {
+    rules: ['r.mdc'],
+    extra: {
+      '.cursor-plugin/plugin.json': JSON.stringify({ name: 'p', skills: ['.'] }),
+      'SKILL.md': '# root\n',
+      'README.md': '# readme\n',
+    },
+  });
+  const plugin = readCatalog(repo).plugins[0];
+  const ruleOnly = ['p/rules/r.mdc'];
+  const c1 = syncCopy(plugin, ruleOnly, path.join(root, 'filtered', holderName(plugin, ruleOnly))).copyRoot;
+  assert.deepEqual(relFiles(c1), ['.cursor-plugin/plugin.json', 'README.md', 'rules/r.mdc']);
+
+  const rootOnly = ['p/skills/SKILL.md'];
+  const c2 = syncCopy(plugin, rootOnly, path.join(root, 'filtered', holderName(plugin, rootOnly))).copyRoot;
+  assert.deepEqual(relFiles(c2), ['.cursor-plugin/plugin.json', 'README.md', 'SKILL.md']);
+});
+
+test('partial copy with a rule inside a skill folder selects each independently', (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  const repo = path.join(root, 'repo');
+  makePlugin(repo, 'p', {
+    extra: {
+      '.cursor-plugin/plugin.json': JSON.stringify({ name: 'p', skills: ['./c/x'], rules: ['./c/x/notes.mdc'] }),
+      'c/x/SKILL.md': '# x\n',
+      'c/x/notes.mdc': '# notes\n',
+    },
+  });
+  const plugin = readCatalog(repo).plugins[0];
+  const ruleOnly = ['p/rules/c/x/notes.mdc'];
+  const c1 = syncCopy(plugin, ruleOnly, path.join(root, 'filtered', holderName(plugin, ruleOnly))).copyRoot;
+  assert.deepEqual(relFiles(c1), ['.cursor-plugin/plugin.json', 'c/x/notes.mdc']);
+
+  const skillOnly = ['p/skills/c/x'];
+  const c2 = syncCopy(plugin, skillOnly, path.join(root, 'filtered', holderName(plugin, skillOnly))).copyRoot;
+  assert.deepEqual(relFiles(c2), ['.cursor-plugin/plugin.json', 'c/x/SKILL.md']);
+});
+
+test('partial copy keeps a file shared by a selected skill and an unselected rule', (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  const repo = path.join(root, 'repo');
+  makePlugin(repo, 'p', {
+    extra: {
+      '.cursor-plugin/plugin.json': JSON.stringify({ name: 'p', skills: ['./s'], rules: ['./s/SKILL.md'] }),
+      's/SKILL.md': '# s\n',
+    },
+  });
+  const plugin = readCatalog(repo).plugins[0];
+  const ids = ['p/skills/s'];
+  const copyRoot = syncCopy(plugin, ids, path.join(root, 'filtered', holderName(plugin, ids))).copyRoot;
+  assert.deepEqual(relFiles(copyRoot), ['.cursor-plugin/plugin.json', 's/SKILL.md']);
+});
+
+test('partial copy with nested skills lets the most specific owner decide', (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  const repo = path.join(root, 'repo');
+  makePlugin(repo, 'p', {
+    extra: {
+      '.cursor-plugin/plugin.json': JSON.stringify({ name: 'p', skills: ['./parent', './parent/child'] }),
+      'parent/SKILL.md': '# parent\n',
+      'parent/child/SKILL.md': '# child\n',
+    },
+  });
+  const plugin = readCatalog(repo).plugins[0];
+  const childOnly = ['p/skills/parent/child'];
+  const c1 = syncCopy(plugin, childOnly, path.join(root, 'filtered', holderName(plugin, childOnly))).copyRoot;
+  assert.deepEqual(relFiles(c1), ['.cursor-plugin/plugin.json', 'parent/child/SKILL.md']);
+
+  const parentOnly = ['p/skills/parent'];
+  const c2 = syncCopy(plugin, parentOnly, path.join(root, 'filtered', holderName(plugin, parentOnly))).copyRoot;
+  assert.deepEqual(relFiles(c2), ['.cursor-plugin/plugin.json', 'parent/SKILL.md']);
+});
+
+test('partial copy handles a declared rule that points to an MCP file in all selection combinations', (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  const repo = path.join(root, 'repo');
+  makePlugin(repo, 'p', {
+    skills: ['a'],
+    extra: {
+      '.cursor-plugin/plugin.json': JSON.stringify({ name: 'p', rules: ['./mcp.json'] }),
+      'mcp.json': JSON.stringify({ mcpServers: { lint: { command: 'node' } } }, null, 2),
+    },
+  });
+  const plugin = readCatalog(repo).plugins[0];
+
+  // (a) rule selected, MCP server unchecked -> mcp.json stays in copy with server stripped
+  const ruleOnly = ['p/rules/mcp.json'];
+  const c1 = syncCopy(plugin, ruleOnly, path.join(root, 'filtered', holderName(plugin, ruleOnly))).copyRoot;
+  assert.ok(fs.existsSync(path.join(c1, 'mcp.json')));
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(c1, 'mcp.json'), 'utf8')).mcpServers, {});
+
+  // (b) MCP server selected, rule unchecked -> mcp.json stays in copy with server intact
+  const mcpOnly = ['p/mcp/lint'];
+  const c2 = syncCopy(plugin, mcpOnly, path.join(root, 'filtered', holderName(plugin, mcpOnly))).copyRoot;
+  assert.ok(fs.existsSync(path.join(c2, 'mcp.json')));
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(c2, 'mcp.json'), 'utf8')).mcpServers, {
+    lint: { command: 'node' },
+  });
+
+  // (c) both unchecked -> mcp.json omitted
+  const skillOnly = ['p/skills/a'];
+  const c3 = syncCopy(plugin, skillOnly, path.join(root, 'filtered', holderName(plugin, skillOnly))).copyRoot;
+  assert.ok(!fs.existsSync(path.join(c3, 'mcp.json')));
+});
+
+test('partial copy skips links escaping the plugin folder under declared paths', (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  const repo = path.join(root, 'repo');
+  writeFile(repo, 'shared/leak.mdc', '# leaked\n');
+  makePlugin(repo, 'p', {
+    skills: ['a'],
+    extra: {
+      '.cursor-plugin/plugin.json': JSON.stringify({ name: 'p', rules: './custom-rules' }),
+      'custom-rules/ok.mdc': '# ok\n',
+    },
+  });
+  fs.symlinkSync(
+    path.join(repo, 'shared'),
+    path.join(repo, 'p', 'custom-rules', 'linked'),
+    process.platform === 'win32' ? 'junction' : 'dir',
+  );
+  const plugin = readCatalog(repo).plugins[0];
+  const ids = ['p/rules/custom-rules/ok.mdc'];
+  const holder = path.join(root, 'filtered', holderName(plugin, ids));
+  const r = syncCopy(plugin, ids, holder);
+  assert.ok(r.skipped.some((s) => s.rel === 'custom-rules/linked/leak.mdc' && s.reason.includes('outside the plugin folder')));
+  assert.ok(!fs.existsSync(path.join(r.copyRoot, 'custom-rules', 'linked', 'leak.mdc')));
+  const copyCat = readCatalog(path.dirname(r.copyRoot));
+  assert.deepEqual(
+    copyCat.plugins[0].children.map((c) => c.id),
+    ['p/rules/custom-rules/ok.mdc'],
+  );
+});
+
+test('partial copy skips refused declared links directly and along ancestor paths, while keeping unrelated links', (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  const repo = path.join(root, 'repo');
+  writeFile(repo, 'shared/leak.mdc', '# leaked\n');
+  writeFile(repo, 'shared/sub/deep.mdc', '# deep\n');
+  writeFile(repo, 'shared-scripts/run.sh', '#!/bin/sh\necho ok\n');
+  for (const declared of ['./linked', './linked/sub']) {
+    const dirName = declared === './linked' ? 'p1' : 'p2';
+    makePlugin(repo, dirName, {
+      skills: ['a', 'b'],
+      extra: {
+        '.cursor-plugin/plugin.json': JSON.stringify({ name: dirName, rules: declared }),
+      },
+    });
+    fs.symlinkSync(
+      path.join(repo, 'shared'),
+      path.join(repo, dirName, 'linked'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
+    const plugin = readCatalog(repo).plugins.find((p) => p.name === dirName);
+    const ids = [`${dirName}/skills/a`];
+    const r = syncCopy(plugin, ids, path.join(root, 'filtered', holderName(plugin, ids)));
+    const expectedRel = declared === './linked' ? 'linked/leak.mdc' : 'linked/sub/deep.mdc';
+    assert.ok(r.skipped.some((s) => s.rel === expectedRel && s.reason.includes('outside the plugin folder')));
+    assert.ok(!fs.existsSync(path.join(r.copyRoot, ...expectedRel.split('/'))));
+    const copyCat = readCatalog(path.dirname(r.copyRoot));
+    assert.deepEqual(
+      copyCat.plugins[0].children.map((c) => c.id),
+      [`${dirName}/skills/a`],
+    );
+  }
+
+  // "rules": "." keeps non-rule files in repo-internal links (e.g. scripts/) while skipping .md/.mdc/.markdown
+  makePlugin(repo, 'p3', {
+    skills: ['a', 'b'],
+    extra: {
+      '.cursor-plugin/plugin.json': JSON.stringify({ name: 'p3', rules: '.' }),
+      'ok.mdc': '# ok\n',
+    },
+  });
+  fs.symlinkSync(
+    path.join(repo, 'shared-scripts'),
+    path.join(repo, 'p3', 'scripts'),
+    process.platform === 'win32' ? 'junction' : 'dir',
+  );
+  fs.symlinkSync(
+    path.join(repo, 'shared'),
+    path.join(repo, 'p3', 'extra'),
+    process.platform === 'win32' ? 'junction' : 'dir',
+  );
+  const p3 = readCatalog(repo).plugins.find((p) => p.name === 'p3');
+  const p3Ids = ['p3/rules/ok.mdc'];
+  const r3 = syncCopy(p3, p3Ids, path.join(root, 'filtered', holderName(p3, p3Ids)));
+  assert.ok(fs.existsSync(path.join(r3.copyRoot, 'scripts', 'run.sh')));
+  assert.ok(!fs.existsSync(path.join(r3.copyRoot, 'extra', 'leak.mdc')));
+});

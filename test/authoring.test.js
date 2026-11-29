@@ -458,6 +458,10 @@ test('declaredPathsError', () => {
     declaredPathsError({ name: 'r:p', customPaths: ['mcpServers'] }, 'mcp'),
     'r:p sets the paths of its MCP servers in plugin.json: add the file there by hand.',
   );
+  assert.equal(
+    declaredPathsError({ name: 'r:p', customPaths: ['skills'] }, 'skill', 'rename'),
+    'r:p sets the paths of its skills in plugin.json: rename the file there by hand.',
+  );
 });
 
 test('destinationError', (t) => {

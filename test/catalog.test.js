@@ -546,3 +546,356 @@ test('filterMcpJson reads comments and trailing commas', () => {
   const text = '{\n  // c\n  "mcpServers": {"a": {"command": "x"}, "b": {"command": "y"},},\n}';
   assert.deepEqual(JSON.parse(filterMcpJson(text, ['a'])), { mcpServers: { b: { command: 'y' } } });
 });
+
+function linkDir(target, link) {
+  fs.mkdirSync(path.dirname(link), { recursive: true });
+  fs.symlinkSync(target, link, process.platform === 'win32' ? 'junction' : 'dir');
+}
+
+test('declared skills string reads direct subfolders and replaces default skills/', (t) => {
+  const root = fixture(t);
+  makePlugin(root, 'p', {
+    skills: ['d'],
+    rules: ['r.mdc'],
+    extra: {
+      '.cursor-plugin/plugin.json': JSON.stringify({ name: 'p', skills: './custom' }),
+      'custom/a/SKILL.md': '# a\n',
+      'custom/b/SKILL.md': '# b\n',
+      'custom/deep/x/SKILL.md': '# x\n',
+    },
+  });
+  const p = readCatalog(root).plugins[0];
+  assert.deepEqual(
+    p.children.map((c) => c.id),
+    ['p/skills/custom/a', 'p/skills/custom/b', 'p/rules/r.mdc'],
+  );
+  assert.deepEqual(
+    p.children.slice(0, 2).map((c) => c.name),
+    ['a', 'b'],
+  );
+});
+
+test('declared skills array reads a skill folder or its direct subfolders', (t) => {
+  const root = fixture(t);
+  makePlugin(root, 'p', {
+    extra: {
+      '.cursor-plugin/plugin.json': JSON.stringify({ name: 'p', skills: ['./one', './c'] }),
+      'one/SKILL.md': '# one\n',
+      'one/child/SKILL.md': '# child\n',
+      'c/x/SKILL.md': '# x\n',
+    },
+  });
+  const p = readCatalog(root).plugins[0];
+  assert.deepEqual(
+    p.children.map((c) => c.id),
+    ['p/skills/one', 'p/skills/c/x'],
+  );
+});
+
+test('declared empty skills array ignores default skills/ and keeps rules/', (t) => {
+  const root = fixture(t);
+  makePlugin(root, 'p', {
+    skills: ['d'],
+    rules: ['r.mdc'],
+    extra: {
+      '.cursor-plugin/plugin.json': JSON.stringify({ name: 'p', skills: [] }),
+    },
+  });
+  const p = readCatalog(root).plugins[0];
+  assert.deepEqual(
+    p.children.map((c) => c.id),
+    ['p/rules/r.mdc'],
+  );
+  assert.deepEqual(p.customPaths, ['skills']);
+});
+
+test('declared empty string skills scans direct subfolders of the plugin root', (t) => {
+  const root = fixture(t);
+  makePlugin(root, 'p', {
+    skills: ['d'],
+    extra: {
+      '.cursor-plugin/plugin.json': JSON.stringify({ name: 'p', skills: '' }),
+      'sub/SKILL.md': '# sub\n',
+    },
+  });
+  const p = readCatalog(root).plugins[0];
+  assert.deepEqual(
+    p.children.map((c) => c.id),
+    ['p/skills/sub'],
+  );
+});
+
+test('declared root SKILL.md follows Cursor naming rules and carries no scripts', (t) => {
+  const root = fixture(t);
+  makePlugin(root, 'p', {
+    extra: {
+      '.cursor-plugin/plugin.json': JSON.stringify({ name: 'p', skills: ['.'] }),
+      'SKILL.md': '# root\n',
+      'scripts/run.sh': '#!/bin/sh\n',
+    },
+  });
+  const p = readCatalog(root).plugins[0];
+  assert.equal(p.children.length, 1);
+  assert.equal(p.children[0].id, 'p/skills/SKILL.md');
+  assert.equal(p.children[0].name, '.');
+  assert.equal(p.children[0].root, true);
+  assert.equal(p.children[0].scripts, undefined);
+  assert.deepEqual(
+    p.scripts.map((s) => s.name),
+    ['run.sh'],
+  );
+
+  writeFile(root, 'p/.cursor-plugin/plugin.json', JSON.stringify({ name: 'p', skills: ['./SKILL.md'] }));
+  assert.deepEqual(readCatalog(root).plugins[0].children, []);
+
+  writeFile(root, 'p/SKILL.md', '---\nname: Root helper\n---\n# root\n');
+  const named = readCatalog(root).plugins[0].children;
+  assert.equal(named.length, 1);
+  assert.equal(named[0].id, 'p/skills/SKILL.md');
+  assert.equal(named[0].name, 'Root helper');
+});
+
+test('declared rules string walks recursively with case-sensitive extensions', (t) => {
+  const root = fixture(t);
+  makePlugin(root, 'p', {
+    extra: {
+      '.cursor-plugin/plugin.json': JSON.stringify({ name: 'p', rules: './r' }),
+      'r/a.mdc': '# a\n',
+      'r/c.markdown': '# c\n',
+      'r/d.txt': '# d\n',
+      'r/E.MDC': '# E\n',
+      'r/sub/b.md': '# b\n',
+    },
+  });
+  const p = readCatalog(root).plugins[0];
+  assert.deepEqual(
+    p.children.map((c) => c.id),
+    ['p/rules/r/a.mdc', 'p/rules/r/c.markdown', 'p/rules/r/sub/b.md'],
+  );
+  assert.deepEqual(
+    p.children.map((c) => c.name),
+    ['a', 'c', 'b'],
+  );
+});
+
+test('declared rules array reads files of any extension and skips folders', (t) => {
+  const root = fixture(t);
+  makePlugin(root, 'p', {
+    extra: {
+      '.cursor-plugin/plugin.json': JSON.stringify({ name: 'p', rules: ['./r/a.mdc', './r/d.txt', './r'] }),
+      'r/a.mdc': '# a\n',
+      'r/c.markdown': '# c\n',
+      'r/d.txt': '# d\n',
+      'r/E.MDC': '# E\n',
+      'r/sub/b.md': '# b\n',
+    },
+  });
+  const p = readCatalog(root).plugins[0];
+  assert.deepEqual(
+    p.children.map((c) => c.id),
+    ['p/rules/r/a.mdc', 'p/rules/r/d.txt'],
+  );
+  assert.equal(p.children[1].name, 'd');
+});
+
+test('declared rules "." flags duplicate rule names with plugin-relative path', (t) => {
+  const root = fixture(t);
+  makePlugin(root, 'p', {
+    extra: {
+      '.cursor-plugin/plugin.json': JSON.stringify({ name: 'p', rules: '.' }),
+      'style.mdc': '# root style\n',
+      'rules/style.mdc': '# nested style\n',
+    },
+  });
+  const p = readCatalog(root).plugins[0];
+  assert.deepEqual(
+    p.children.map((c) => c.id),
+    ['p/rules/rules/style.mdc', 'p/rules/style.mdc'],
+  );
+  assert.equal(p.children[0].problems, undefined);
+  assert.deepEqual(
+    p.children[1].problems.map((pr) => pr.message),
+    ['Same name as rules/style.mdc ("style"), so Cursor loads only one of them'],
+  );
+});
+
+test('declared outside paths are refused with errors and warnings while valid siblings load', (t) => {
+  const root = fixture(t);
+  const bad = ['../x', '/abs', 'C:\\abs', 'https://h/x', './has..dots'];
+  makePlugin(root, 'p', {
+    extra: {
+      '.cursor-plugin/plugin.json': JSON.stringify({ name: 'p', skills: [...bad, './ok'] }),
+      'ok/s/SKILL.md': '# s\n',
+      'has..dots/t/SKILL.md': '# t\n',
+    },
+  });
+  const cat = readCatalog(root);
+  const p = cat.plugins[0];
+  assert.deepEqual(
+    p.children.map((c) => c.id),
+    ['p/skills/ok/s'],
+  );
+  const manifestFile = path.join(root, 'p', '.cursor-plugin', 'plugin.json');
+  assert.equal(p.problems.length, 5);
+  for (let i = 0; i < bad.length; i++) {
+    assert.deepEqual(p.problems[i], {
+      file: manifestFile,
+      line: 0,
+      severity: 'error',
+      message: `skills path "${bad[i]}" is outside the plugin folder, so Cursor skips it`,
+    });
+    assert.ok(cat.warnings.includes(`p: plugin.json: skills path "${bad[i]}" is outside the plugin folder, so Cursor skips it`));
+  }
+});
+
+test('declared links: outside target is refused, outside child skipped, inside target followed, loop terminates', (t) => {
+  const root = fixture(t);
+  const outside = path.join(root, 'outside');
+  writeFile(outside, 's/SKILL.md', '# out\n');
+  writeFile(outside, 'SKILL.md', '# out-skill\n');
+
+  const r1 = path.join(root, 'r1');
+  makePlugin(r1, 'p', {
+    extra: { '.cursor-plugin/plugin.json': JSON.stringify({ name: 'p', skills: './linked' }) },
+  });
+  linkDir(outside, path.join(r1, 'p', 'linked'));
+  const c1 = readCatalog(r1);
+  assert.deepEqual(c1.plugins[0].children, []);
+  assert.deepEqual(
+    c1.plugins[0].problems.map((pr) => pr.message),
+    ['skills path "./linked" is outside the plugin folder, so Cursor skips it'],
+  );
+
+  const r2 = path.join(root, 'r2');
+  makePlugin(r2, 'p', {
+    extra: { '.cursor-plugin/plugin.json': JSON.stringify({ name: 'p', skills: './custom' }) },
+  });
+  linkDir(outside, path.join(r2, 'p', 'custom', 'out'));
+  const c2 = readCatalog(r2);
+  assert.deepEqual(c2.plugins[0].children, []);
+  assert.equal(c2.plugins[0].problems, undefined);
+
+  const r3 = path.join(root, 'r3');
+  makePlugin(r3, 'p', {
+    extra: {
+      '.cursor-plugin/plugin.json': JSON.stringify({ name: 'p', skills: './in' }),
+      'real/s/SKILL.md': '# in\n',
+    },
+  });
+  linkDir(path.join(r3, 'p', 'real'), path.join(r3, 'p', 'in'));
+  assert.deepEqual(
+    readCatalog(r3).plugins[0].children.map((c) => c.id),
+    ['p/skills/in/s'],
+  );
+
+  const r4 = path.join(root, 'r4');
+  makePlugin(r4, 'p', {
+    extra: {
+      '.cursor-plugin/plugin.json': JSON.stringify({ name: 'p', rules: './r' }),
+      'r/a.mdc': '# a\n',
+    },
+  });
+  linkDir(path.join(r4, 'p', 'r'), path.join(r4, 'p', 'r', 'loop'));
+  assert.deepEqual(
+    readCatalog(r4).plugins[0].children.map((c) => c.id),
+    ['p/rules/r/a.mdc'],
+  );
+});
+
+test('overlapping declared entries list the same file once without a problem', (t) => {
+  const root = fixture(t);
+  makePlugin(root, 'p', {
+    extra: {
+      '.cursor-plugin/plugin.json': JSON.stringify({ name: 'p', skills: ['./a', './a/s1'] }),
+      'a/s1/SKILL.md': '---\ndescription: s1\n---\n# s1\n',
+    },
+  });
+  const p = readCatalog(root).plugins[0];
+  assert.deepEqual(
+    p.children.map((c) => c.id),
+    ['p/skills/a/s1'],
+  );
+  assert.equal(p.problems, undefined);
+  assert.equal(p.children[0].problems, undefined);
+});
+
+test('declared skills with the same name in two folders flag the second with the plugin-relative path', (t) => {
+  const root = fixture(t);
+  makePlugin(root, 'p', {
+    extra: {
+      '.cursor-plugin/plugin.json': JSON.stringify({ name: 'p', skills: ['./a', './b'] }),
+      'a/dup/SKILL.md': '---\ndescription: a\n---\n# a\n',
+      'b/dup/SKILL.md': '---\ndescription: b\n---\n# b\n',
+    },
+  });
+  const p = readCatalog(root).plugins[0];
+  assert.deepEqual(
+    p.children.map((c) => c.id),
+    ['p/skills/a/dup', 'p/skills/b/dup'],
+  );
+  assert.equal(p.children[0].problems, undefined);
+  assert.deepEqual(
+    p.children[1].problems.map((pr) => pr.message),
+    ['Same name as a/dup ("dup"), so Cursor loads only one of them'],
+  );
+});
+
+test('declared paths follow Cursor manifest choice (BOM, fallback to .claude-plugin, invalid type)', (t) => {
+  const r1 = fixture(t);
+  makePlugin(r1, 'p', {
+    skills: ['d'],
+    extra: {
+      '.cursor-plugin/plugin.json': `\uFEFF${JSON.stringify({ name: 'p', skills: './c' })}`,
+      'c/x/SKILL.md': '# x\n',
+    },
+  });
+  const p1 = readCatalog(r1).plugins[0];
+  assert.deepEqual(
+    p1.children.map((c) => c.id),
+    ['p/skills/d'],
+  );
+  assert.equal(p1.customPaths, undefined);
+
+  const r2 = fixture(t);
+  makePlugin(r2, 'p', {
+    skills: ['d'],
+    extra: {
+      '.cursor-plugin/plugin.json': JSON.stringify({ name: 'p' }),
+      '.claude-plugin/plugin.json': JSON.stringify({ name: 'p', skills: './c' }),
+      'c/x/SKILL.md': '# x\n',
+    },
+  });
+  const p2 = readCatalog(r2).plugins[0];
+  assert.deepEqual(
+    p2.children.map((c) => c.id),
+    ['p/skills/c/x'],
+  );
+  assert.ok(p2.customPaths.includes('skills'));
+
+  const r3 = fixture(t);
+  makePlugin(r3, 'p', {
+    skills: ['d'],
+    extra: {
+      '.cursor-plugin/plugin.json': JSON.stringify({ name: 'p', skills: 3 }),
+      'c/x/SKILL.md': '# x\n',
+    },
+  });
+  assert.deepEqual(
+    readCatalog(r3).plugins[0].children.map((c) => c.id),
+    ['p/skills/d'],
+  );
+});
+
+test('a declared rule carries context cost metadata', (t) => {
+  const root = fixture(t);
+  makePlugin(root, 'p', {
+    extra: {
+      '.cursor-plugin/plugin.json': JSON.stringify({ name: 'p', rules: ['./x/always.mdc'] }),
+      'x/always.mdc': '---\nalwaysApply: true\n---\nFollow this rule.\n',
+    },
+  });
+  const child = readCatalog(root).plugins[0].children[0];
+  assert.equal(child.id, 'p/rules/x/always.mdc');
+  assert.equal(child.context.apply, 'always');
+  assert.ok(child.context.chars > 0);
+});

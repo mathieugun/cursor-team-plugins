@@ -701,3 +701,338 @@ test('readGitData pins HEAD and provides committed removal and rename evidence',
   const treeFailure = (command, ...rest) => command[0] === 'ls-tree' ? { code: 1 } : run(command, ...rest);
   assert.equal(await updates.readGitData({ run: treeFailure, repoDir: repo, items }), null);
 });
+
+test('itemPath handles a root skill and a declared skill', () => {
+  const repo = path.resolve('/repo');
+  assert.equal(
+    updates.itemPath({ kind: 'skill', root: true, file: path.join(repo, 'p', 'SKILL.md') }, repo),
+    'p/SKILL.md',
+  );
+  assert.equal(
+    updates.itemPath({ kind: 'skill', file: path.join(repo, 'p', 'custom', 'a', 'SKILL.md') }, repo),
+    'p/custom/a',
+  );
+});
+
+test('computeMarks checks a recorded root skill against its SKILL.md path', () => {
+  const record = {
+    version: 1,
+    head: 'c1',
+    items: {
+      'p/skills/SKILL.md': {
+        kind: 'skill',
+        name: '.',
+        path: 'p/SKILL.md',
+        root: true,
+        fp: 'h1',
+        commit: 'c1',
+      },
+    },
+  };
+  const base = {
+    record,
+    items: [],
+    fps: new Map(),
+    head: 'c2',
+    last: new Map(),
+    self: '',
+    renamed: {},
+  };
+  const present = updates.computeMarks({
+    ...base,
+    git: { tree: new Map([['p/SKILL.md', 'h1']]), modes: new Map([['p/SKILL.md', '100644']]), mcpTexts: new Map() },
+  });
+  assert.deepEqual(present.removed, []);
+  const absent = updates.computeMarks({
+    ...base,
+    git: { tree: new Map(), modes: new Map(), mcpTexts: new Map() },
+  });
+  assert.deepEqual(absent.removed.map((e) => e.id), ['p/skills/SKILL.md']);
+  assert.equal(absent.removed[0].root, true);
+});
+
+test('computeMarks does not mistake a skill directory named SKILL.md for a root skill', () => {
+  const record = {
+    version: 1,
+    head: 'c1',
+    items: {
+      'p/skills/custom/SKILL.md': {
+        kind: 'skill',
+        name: 'SKILL.md',
+        path: 'p/custom/SKILL.md',
+        fp: 'h1',
+        commit: 'c1',
+      },
+    },
+  };
+  const res = updates.computeMarks({
+    record,
+    items: [],
+    fps: new Map(),
+    head: 'c2',
+    last: new Map(),
+    self: '',
+    renamed: {},
+    git: {
+      tree: new Map([['p/custom/SKILL.md/SKILL.md', 'h2']]),
+      modes: new Map([['p/custom/SKILL.md/SKILL.md', '100644']]),
+      mcpTexts: new Map(),
+    },
+  });
+  assert.deepEqual(res.removed, []);
+});
+
+test('readGitData and computeMarks report manifest-only removals once committed', async (t) => {
+  if (!gitAvailable()) {
+    return t.skip('git is not available');
+  }
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  const repo = path.join(root, 'repo');
+  fs.mkdirSync(repo);
+  git(['init', '-q', '-b', 'main'], repo);
+  writeFile(repo, 'p/.cursor-plugin/plugin.json', JSON.stringify({ name: 'p', rules: ['./r/a.mdc', './r/b.mdc'] }));
+  writeFile(repo, 'p/r/a.mdc', '# a\n');
+  writeFile(repo, 'p/r/b.mdc', '# b\n');
+  commitAll(repo, 'Initial');
+
+  const run = makeGit();
+  const cat1 = require('../lib/catalog').readCatalog(repo);
+  const items1 = updates.updateItems(cat1.plugins, repo);
+  const git1 = await updates.readGitData({ run, repoDir: repo, items: items1, pluginDirs: ['p'] });
+  const fps1 = updates.fingerprints(items1, git1.tree, git1.mcpTexts, git1);
+  const record = updates.baselineRecord(items1, fps1, git1.head);
+
+  // Uncommitted local manifest edit: must NOT report removed
+  writeFile(repo, 'p/.cursor-plugin/plugin.json', JSON.stringify({ name: 'p', rules: ['./r/a.mdc'] }));
+  const cat2 = require('../lib/catalog').readCatalog(repo);
+  const items2 = updates.updateItems(cat2.plugins, repo);
+  const gitLocal = await updates.readGitData({ run, repoDir: repo, items: items2, pluginDirs: ['p'] });
+  const fpsLocal = updates.fingerprints(items2, gitLocal.tree, gitLocal.mcpTexts, gitLocal);
+  const localMarks = updates.computeMarks({
+    items: items2,
+    fps: fpsLocal,
+    record,
+    last: new Map(),
+    self: '',
+    head: gitLocal.head,
+    git: gitLocal,
+    renamed: gitLocal.renamed,
+    plugins: cat2.plugins,
+  });
+  assert.deepEqual(localMarks.removed, []);
+
+  // Committed manifest edit (r/b.mdc still in git): MUST report removed
+  git(['add', '-A'], repo);
+  git([...ALICE, 'commit', '-q', '-m', 'Drop b from manifest'], repo);
+  const gitCommitted = await updates.readGitData({ run, repoDir: repo, items: items2, pluginDirs: ['p'] });
+  const fpsCommitted = updates.fingerprints(items2, gitCommitted.tree, gitCommitted.mcpTexts, gitCommitted);
+  const committedMarks = updates.computeMarks({
+    items: items2,
+    fps: fpsCommitted,
+    record,
+    last: new Map(),
+    self: '',
+    head: gitCommitted.head,
+    git: gitCommitted,
+    renamed: gitCommitted.renamed,
+    plugins: cat2.plugins,
+  });
+  assert.deepEqual(
+    committedMarks.removed.map((e) => e.id),
+    ['p/rules/r/b.mdc'],
+  );
+});
+
+test('local manifest addition of a tracked rule does not produce a new badge before commit', async (t) => {
+  if (!gitAvailable()) {
+    return t.skip('git is not available');
+  }
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  const repo = path.join(root, 'repo');
+  fs.mkdirSync(repo);
+  git(['init', '-q', '-b', 'main'], repo);
+  writeFile(repo, 'p/.cursor-plugin/plugin.json', JSON.stringify({ name: 'p', rules: [] }));
+  writeFile(repo, 'p/r/a.mdc', '# a\n');
+  commitAll(repo, 'Initial');
+
+  const run = makeGit();
+  const cat1 = require('../lib/catalog').readCatalog(repo);
+  const items1 = updates.updateItems(cat1.plugins, repo);
+  const git1 = await updates.readGitData({ run, repoDir: repo, items: items1, pluginDirs: ['p'] });
+  const fps1 = updates.fingerprints(items1, git1.tree, git1.mcpTexts, git1);
+  const record = updates.baselineRecord(items1, fps1, git1.head);
+
+  // Locally add the already-tracked rule to plugin.json without committing
+  writeFile(repo, 'p/.cursor-plugin/plugin.json', JSON.stringify({ name: 'p', rules: ['./r/a.mdc'] }));
+  const cat2 = require('../lib/catalog').readCatalog(repo);
+  const items2 = updates.updateItems(cat2.plugins, repo);
+  const fps2 = updates.fingerprints(items2, git1.tree, git1.mcpTexts, git1);
+  const marks = updates.computeMarks({
+    items: items2,
+    fps: fps2,
+    record,
+    last: new Map(),
+    self: '',
+    head: git1.head,
+    git: git1,
+    renamed: git1.renamed,
+    plugins: cat2.plugins,
+  });
+  assert.equal(fps2.size, 0);
+  assert.equal(marks.marks.size, 0);
+});
+
+test('committed matching reports removal when a parent SKILL.md replaces a fallback child skill', async (t) => {
+  if (!gitAvailable()) {
+    return t.skip('git is not available');
+  }
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  const repo = path.join(root, 'repo');
+  fs.mkdirSync(repo);
+  git(['init', '-q', '-b', 'main'], repo);
+  writeFile(repo, 'p/.cursor-plugin/plugin.json', JSON.stringify({ name: 'p', skills: ['./outer'] }));
+  writeFile(repo, 'p/outer/inner/SKILL.md', '---\ndescription: inner\n---\nbody\n');
+  commitAll(repo, 'Initial inner skill');
+
+  const run = makeGit();
+  const cat1 = require('../lib/catalog').readCatalog(repo);
+  const items1 = updates.updateItems(cat1.plugins, repo);
+  const git1 = await updates.readGitData({ run, repoDir: repo, items: items1, pluginDirs: ['p'] });
+  const fps1 = updates.fingerprints(items1, git1.tree, git1.mcpTexts, git1);
+  const record = updates.baselineRecord(items1, fps1, git1.head);
+
+  writeFile(repo, 'p/outer/SKILL.md', '---\ndescription: outer\n---\nbody\n');
+  git(['add', '-A'], repo);
+  git([...ALICE, 'commit', '-q', '-m', 'Add outer skill'], repo);
+
+  const cat2 = require('../lib/catalog').readCatalog(repo);
+  const items2 = updates.updateItems(cat2.plugins, repo);
+  const git2 = await updates.readGitData({ run, repoDir: repo, items: items2, pluginDirs: ['p'] });
+  const fps2 = updates.fingerprints(items2, git2.tree, git2.mcpTexts, git2);
+  const paths = new Map(items2.map((i) => [i.id, i.path]));
+  for (const [id, entry] of Object.entries(record.items)) {
+    if (!paths.has(id)) {
+      paths.set(id, updates.removalPaths(entry, git2));
+    }
+  }
+  const last = updates.lastChanges(paths, git2.commits);
+  const res = updates.computeMarks({
+    items: items2,
+    fps: fps2,
+    record,
+    last,
+    self: 'test@example.com',
+    head: git2.head,
+    git: git2,
+    renamed: git2.renamed,
+    plugins: cat2.plugins,
+  });
+  assert.deepEqual(
+    res.removed.map((e) => e.id),
+    ['p/skills/outer/inner'],
+  );
+  assert.equal(last.get('p/skills/outer/inner')?.email, 'alice@example.com');
+});
+
+test('manifest-only removal is attributed to the manifest commit author, not the file author', async (t) => {
+  if (!gitAvailable()) {
+    return t.skip('git is not available');
+  }
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  const repo = path.join(root, 'repo');
+  fs.mkdirSync(repo);
+  git(['init', '-q', '-b', 'main'], repo);
+  writeFile(repo, 'p/.cursor-plugin/plugin.json', JSON.stringify({ name: 'p', rules: ['./r/a.mdc', './r/b.mdc'] }));
+  writeFile(repo, 'p/r/a.mdc', '# a\n');
+  writeFile(repo, 'p/r/b.mdc', '# b by self\n');
+  commitAll(repo, 'Self edits b'); // author = test@example.com
+
+  const run = makeGit();
+  const cat1 = require('../lib/catalog').readCatalog(repo);
+  const items1 = updates.updateItems(cat1.plugins, repo);
+  const git1 = await updates.readGitData({ run, repoDir: repo, items: items1, pluginDirs: ['p'] });
+  const fps1 = updates.fingerprints(items1, git1.tree, git1.mcpTexts, git1);
+  const record = updates.baselineRecord(items1, fps1, git1.head);
+
+  // Teammate (Alice) removes b from the manifest while keeping r/b.mdc
+  writeFile(repo, 'p/.cursor-plugin/plugin.json', JSON.stringify({ name: 'p', rules: ['./r/a.mdc'] }));
+  git(['add', '-A'], repo);
+  git([...ALICE, 'commit', '-q', '-m', 'Alice drops b from manifest'], repo);
+
+  const cat2 = require('../lib/catalog').readCatalog(repo);
+  const items2 = updates.updateItems(cat2.plugins, repo);
+  const git2 = await updates.readGitData({ run, repoDir: repo, items: items2, pluginDirs: ['p'] });
+  const fps2 = updates.fingerprints(items2, git2.tree, git2.mcpTexts, git2);
+  const paths = new Map(items2.map((i) => [i.id, i.path]));
+  for (const [id, entry] of Object.entries(record.items)) {
+    if (!paths.has(id)) {
+      paths.set(id, updates.removalPaths(entry, git2));
+    }
+  }
+  const last = updates.lastChanges(paths, git2.commits);
+  const res = updates.computeMarks({
+    items: items2,
+    fps: fps2,
+    record,
+    last,
+    self: 'test@example.com',
+    head: git2.head,
+    git: git2,
+    renamed: git2.renamed,
+    plugins: cat2.plugins,
+  });
+  assert.equal(last.get('p/rules/r/b.mdc')?.email, 'alice@example.com');
+  assert.deepEqual(
+    res.removed.map((e) => e.id),
+    ['p/rules/r/b.mdc'],
+  );
+});
+
+test('nested example plugin.json inside a declared rules folder does not shadow the real plugin manifest', async (t) => {
+  if (!gitAvailable()) {
+    return t.skip('git is not available');
+  }
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  const repo = path.join(root, 'repo');
+  fs.mkdirSync(repo);
+  git(['init', '-q', '-b', 'main'], repo);
+  writeFile(repo, 'p/.cursor-plugin/plugin.json', JSON.stringify({ name: 'p', rules: './docs' }));
+  writeFile(repo, 'p/docs/examples/plugin.json', JSON.stringify({ name: 'example', rules: [] }));
+  writeFile(repo, 'p/docs/examples/sample.md', '# v1\n');
+  commitAll(repo, 'Initial');
+
+  const run = makeGit();
+  const cat1 = require('../lib/catalog').readCatalog(repo);
+  const items1 = updates.updateItems(cat1.plugins, repo);
+  const git1 = await updates.readGitData({ run, repoDir: repo, items: items1, pluginDirs: ['p'] });
+  const fps1 = updates.fingerprints(items1, git1.tree, git1.mcpTexts, git1);
+  const record = updates.baselineRecord(items1, fps1, git1.head);
+  assert.ok(record.items['p/rules/docs/examples/sample.md']);
+
+  writeFile(repo, 'p/docs/examples/sample.md', '# v2\n');
+  git(['add', '-A'], repo);
+  git([...ALICE, 'commit', '-q', '-m', 'Update sample'], repo);
+
+  const cat2 = require('../lib/catalog').readCatalog(repo);
+  const items2 = updates.updateItems(cat2.plugins, repo);
+  const git2 = await updates.readGitData({ run, repoDir: repo, items: items2, pluginDirs: ['p'] });
+  const fps2 = updates.fingerprints(items2, git2.tree, git2.mcpTexts, git2);
+  const marks = updates.computeMarks({
+    items: items2,
+    fps: fps2,
+    record,
+    last: new Map(),
+    self: '',
+    head: git2.head,
+    git: git2,
+    renamed: git2.renamed,
+    plugins: cat2.plugins,
+  });
+  assert.equal(marks.marks.get('p/rules/docs/examples/sample.md'), 'updated');
+  assert.deepEqual(marks.removed, []);
+});
