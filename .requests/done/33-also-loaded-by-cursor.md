@@ -1,6 +1,7 @@
 # 33. Also loaded by Cursor
 
-Raised on 2026-11-29 in a brainstorm. Not designed yet: this file holds the request and the brainstorm.
+Raised on 2026-11-29 in a brainstorm. The approved first release is described below. See
+33-also-loaded-by-cursor.plan.md for the design, probes and verification.
 
 ## Request
 
@@ -43,10 +44,22 @@ over several pages and don't say where each item comes from, so "why did the age
 
 ## First version
 
-Project and personal skills, rules, commands, agents and MCP servers, with Open, Share into team plugin and clash
-marks. Other plugins, Claude-compatible locations and the context cost can follow.
+Add **Outside team plugins** as a collapsed second view. List supported `.cursor/` files in each open folder and
+the applicable personal locations, plus `AGENTS.md` at each workspace root. Click a row to open the file. The
+existing **Share with team...** flow copies rules, skills, commands and subagents, enables the copy and offers to
+remove the original. MCP and `AGENTS.md` rows can be opened.
 
-## To probe (Cursor 3.31)
+Keep linked rows visible and show their team plugin when known. Mark names also found in the effective team
+selection. Both markers describe the inventory. Refresh on opening the view or by clicking **Refresh**.
+
+Remote-SSH windows show project files and the remote home's personal skills, subagents and MCP config. A hint
+points to a local window for personal commands. User Rules have a hint pointing to Cursor Settings.
+
+The first scan boundary is the workspace root and its `.cursor/` directories. Cursor can also discover rules and
+instructions from ancestors and `.cursor/` roots deeper in the workspace. Other plugins, compatibility paths,
+Cursor's per-chat precedence and context totals are outside this release.
+
+## Original probe questions
 
 - When Cursor re-reads each kind from disk: on each new chat, through its own watcher, or only at window reload.
   The maintainer's understanding is "only at window reload". That decides the optional "changed since load" mark.

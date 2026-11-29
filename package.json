@@ -347,6 +347,17 @@
         "category": "Team Plugins"
       },
       {
+        "command": "teamPlugins.openOutside",
+        "title": "Open file",
+        "category": "Team Plugins"
+      },
+      {
+        "command": "teamPlugins.refreshOutside",
+        "title": "Refresh",
+        "category": "Team Plugins",
+        "icon": "$(refresh)"
+      },
+      {
         "command": "teamPlugins.whatChanged",
         "title": "What changed",
         "category": "Team Plugins",
@@ -399,6 +410,11 @@
           "command": "teamPlugins.getStarted",
           "when": "view == teamPlugins.plugins",
           "group": "9_help@1"
+        },
+        {
+          "command": "teamPlugins.refreshOutside",
+          "when": "view == teamPlugins.outside",
+          "group": "navigation"
         }
       ],
       "view/item/context": [
@@ -524,6 +540,10 @@
           "command": "teamPlugins.addProjectRepository",
           "when": "view == teamPlugins.plugins && viewItem == missing",
           "group": "1_missing@1"
+        },
+        {
+          "command": "teamPlugins.shareWithTeam",
+          "when": "view == teamPlugins.outside && viewItem == outsideShareable"
         }
       ],
       "explorer/context": [
@@ -544,6 +564,14 @@
         },
         {
           "command": "teamPlugins.openItem",
+          "when": "false"
+        },
+        {
+          "command": "teamPlugins.openOutside",
+          "when": "false"
+        },
+        {
+          "command": "teamPlugins.refreshOutside",
           "when": "false"
         },
         {
@@ -597,6 +625,11 @@
         {
           "id": "teamPlugins.plugins",
           "name": "Plugins"
+        },
+        {
+          "id": "teamPlugins.outside",
+          "name": "Outside team plugins",
+          "visibility": "collapsed"
         }
       ]
     },
