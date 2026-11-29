@@ -60,6 +60,7 @@ only the current version, with no history). Internals, platform notes, detailed 
   `parseInviteUri`, `inviteTarget`, `findConfiguredRepo`, `alreadyConfiguredMessage`: `cursor://` invite links). `git` also has `cleanProgress`.
 - `scripts/`: `test.js` (test runner), `zip.js` + `package.js` (VSIX writer), `make-test-repo.js` (bare test team
   repository for live tests, from `test/fixtures/team-repo`; `--name` gives a copy another repository name),
+  `make-demo.js` (seeds a sample `acme` repo and `acme-web` workspace for README screenshots/GIFs; `push-update` pushes a commit by Alice),
   `live-test.js` (isolated-Cursor scenario runner, one launch per scenario, root `%TEMP%\tp-live`), `live_check.py`
   (hand live tests in the user's Cursor: logs since an install or reload, installed files against the working tree,
   install, settings backup and restore; local or over SSH; `test`: the suite here and on a Linux host at once, before

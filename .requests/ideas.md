@@ -34,15 +34,6 @@ is request 16.
   pushing people to install something puts them off rather than convincing them.
 - **Try it with a sample project.** Add a walkthrough option with a small bundled catalog and one sample task. Enable
   a shared review skill and see it used in a new chat without setting up a remote or getting repository access.
-- **Show the contribution workflow in a short README animation.** Do this once **Create a team repository from what
-  you already have** ships. Put the animation near the top of the extension README and verify it renders on the
-  extension's details page. Briefly show the maintainer creating a team repository from existing rules or skills,
-  then spend most of the animation on a teammate improving a shared skill in the chat where they found the problem.
-  Show the diff under **Local changes**, then **Push to a branch** and the pull or merge request page. Use a teammate
-  who can push a branch. [Cursor's Team Marketplace docs](https://cursor.com/docs/plugins#publish-a-skill-to-your-team)
-  describe updating your own published skill, and teams with an imported Git repository can use their host's review
-  workflow. The animation should show how Team Plugins takes a teammate from editing the shared skill in use to
-  proposing the change for review.
 
 ## Personal plugin branches for Remote-SSH
 
