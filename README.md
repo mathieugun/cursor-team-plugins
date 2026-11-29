@@ -107,6 +107,16 @@ before, use **Mark Done**.
 If a plugin with the same name is already installed from another marketplace (for example the team repository imported
 as a local marketplace), remove it: both would provide the same plugin.
 
+### Invite link
+
+To onboard a teammate, right-click a repository in the **Team Plugins** view (or run **Team Plugins: Copy invite
+link** from the command palette) and send them the link. Opening a `cursor://mathieugun.cursor-team-plugins/add?...`
+link installs the extension from the marketplace if needed (including on Remote-SSH when opened in a remote window),
+asks to confirm, adds the repository with its plugins unticked, and opens the **Team Plugins** view on that repository
+so the teammate can pick what they want. The link uses the URL form (HTTPS or SSH) of whoever copied it. If a chat app
+does not make `cursor://` links clickable, paste the link in a browser address bar or run
+`cursor --open-url "<link>"`.
+
 ## The team repository
 
 A plugin repository as Cursor knows it. The extension finds the plugins in `.cursor-plugin/marketplace.json` at the

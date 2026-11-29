@@ -9,9 +9,9 @@ what the probes showed.
 champion posts it in the team chat, and one click installs the extension if needed, adds the repository and enables
 its plugins.
 
-Narrowed on 2026-11-28: presets and file patterns per plugin went back to `ideas.md` (Smaller follow-ups). Enabling
-every plugin of the new repository is enough for now. Today **Add repository** ticks nothing: the design decides
-whether only the link enables everything or plain **Add repository** does too.
+Narrowed on 2026-11-28: presets and file patterns per plugin went back to `ideas.md` (Smaller follow-ups). Settled on
+2026-11-29: the invite link keeps **Add repository**'s behaviour (every plugin starts unticked); presets will handle
+curated enabling later.
 
 ## Brainstorm (2026-11-28)
 

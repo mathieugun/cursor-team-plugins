@@ -252,3 +252,13 @@
   diffs as `team-plugins-readonly:` documents (a content provider's documents are read-only), so only the merge file
   can be edited (hand check, request 26: an edit typed in a Compare tab of real files never reached the merge). No
   quick pick opens while the user reads the preview or a diff: a quick pick with `ignoreFocusOut` covers the editor's top.
+- Invite links (`lib/invite.js`, `vscode.window.registerUriHandler`, `onUri` activation event) accept only network Git
+  URLs (`https://`, `http://`, `ssh://`, `git://`, or SCP-style `[user@]host:path`) so a link cannot point git at a
+  local path, network share, `file:` URL, or custom `<transport>::` helper. They double-encode `url` and `branch`
+  because Cursor's `URI.parse` decodes `uri.query` once (otherwise `&`, `=`, `+`, `#` or `%` in a URL or branch would
+  be ambiguous or corrupted). `parseInviteUri` splits the query by hand instead of using `URLSearchParams` so literal
+  `+` is preserved rather than turned into a space. `handleInviteUri` always confirms with a modal dialog before
+  modifying settings or cloning because Cursor delivers `cursor://` links with no prompt at all in a Remote-SSH window
+  when the extension is already installed locally. `uriHandler.handleUri` catches its own async errors because Cursor's
+  `$handleExternalUri` calls `handleUri` inside a synchronous `try/catch` and does not await the returned Promise.
+  `PluginTree` implements `getParent` so `treeView.reveal` can focus and expand a repository node.
