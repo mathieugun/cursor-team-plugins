@@ -417,6 +417,26 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
 - Loose MCP parsing accepts JSONC and reads only the `mcpServers` table, keeping valid siblings and one fixed error
   for invalid entries. The tree receives paths and keys plus fixed metadata. It never carries command, URL, arguments,
   environment, or parser output.
+- **Other plugins** (`buildOtherPlugins` in `lib/outside.js`): discovers plugins from three sources under the extension
+  host's `os.homedir()` (the remote home in Remote-SSH, matching `cursor-agent-host`):
+  - **User-local** (`~/.cursor/plugins/local/`): direct non-dot subfolders whose `realpath` stays inside `local/`
+    (external symlinks/junctions are rejected).
+  - **Cached marketplace** (`~/.cursor/plugins/cache/<slug>/<pluginId>/<version>/`): requires `.cache-complete` inside
+    `<version>/`; when multiple complete versions exist, picks the one with the newest `.cache-complete` `mtimeMs` and
+    notes older versions in the tooltip. Because Cursor's enabled marketplace list is in-memory only, a note reminds the
+    user that disabled marketplace plugins stay cached on disk.
+  - **Claude Code** (`~/.claude/plugins/installed_plugins.json`): resolves `enabledPlugins` from `~/.claude/settings.json`
+    and each open workspace's `.claude/settings.json` merged with `.claude/settings.local.json` (project/local scope
+    matched by slash-normalized `projectPath` with uppercased Windows drive letters, falling back to `user` scope;
+    `false` in any workspace disables across workspaces). Adds a note that third-party plugin import must be enabled in
+    Cursor.
+  Each discovered plugin is parsed with `catalog.readPlugin(..., { includeDeclared: true, budget })` so declared
+  `skills`/`rules`/`commands`/`agents`/`mcpServers`, root `SKILL.md`, recursive default `rules/`, and `hooks` are listed
+  while sharing the `MAX_FOLDERS` budget. MCP rows keep only server names and fixed error strings (never `command`,
+  `url`, `args`, `env`, or raw parser errors). `match` traverses nested nodes recursively, skips name-matching for
+  `hooks`/`hookEvent`, and matches `linked` physical paths for hooks too. Items under **Other plugins** are open-only
+  (`contextValue: 'outsideFile'`, no `shareable`). Bundled `scripts/`, per-chat precedence, context cost totals, and
+  loose `.claude/` files remain out of scope.
 - Share revalidates the snapshot row and passes the logical path through the regular copying and enablement flow.
   Nested commands and subagents use the leaf filename. Uppercase agent extensions become lowercase in the plugin.
   Share materializes a skill's directly linked `SKILL.md`, skips its other internal links, and offers to remove

@@ -101,6 +101,10 @@ extension's commands. Add the authoring prompts afterward.
   skill or rule parses and lints its frontmatter three times (`frontmatterField`, `checkItemText`, `itemContext` in
   `catalog.itemChild`). Measure an apply on a catalog of a few hundred items first; reuse one parse result only if it
   shows.
+- **Align team `readCatalog` with undeclared root `SKILL.md` and recursive default `rules/`** (2026-11-30 review of
+  request 35). Cursor's `72467.Y_` loader loads an undeclared root `SKILL.md` and walks default `rules/` recursively
+  (`.md`/`.mdc`/`.markdown`), while `readCatalog` (`includeDeclared: false`) reads only flat `rules/*.{md,mdc}` and no
+  root skill. Check partial-copy ownership, filtering and update marks for both before changing `readCatalog`.
 
 ## Parked
 

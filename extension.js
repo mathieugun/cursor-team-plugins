@@ -1814,6 +1814,7 @@ class OutsideTree {
     const home = (testMode && process.env.TEAM_PLUGINS_OUTSIDE_FIXTURE_HOME) || os.homedir();
     const homeFileUri = vscode.Uri.file(home);
     const remoteUri = [this.storageUri, ...projects.map(({ uri }) => uri)].find((uri) => uri.scheme === 'vscode-remote');
+    this.remoteUri = remoteUri;
     const homeUri = remoteUri ? vscode.Uri.from({ scheme: remoteUri.scheme, authority: remoteUri.authority, path: homeFileUri.path }) : homeFileUri;
     this.sources = new Map([...projects, { id: 'personal', dir: home, uri: homeUri }].map((source) => [source.id, source]));
     this.groups = outside.scan(projects, home, remote);
@@ -1865,20 +1866,29 @@ class OutsideTree {
     if (node.kind) {
       item.iconPath = new vscode.ThemeIcon(TREE_ICONS[node.error ? 'error' : node.kind]);
     }
+    if (!node.file && (node.description || node.tooltip)) {
+      item.description = node.description;
+      item.tooltip = node.tooltip;
+    }
     if (node.file) {
       const mark = this.marks.get(node.id);
       const enabled = mark?.enabled.length ? 'Also in enabled team plugin' : '';
       const linked = mark?.linked.length ? 'Linked to team plugin' : '';
-      const state = node.trigger || (node.error !== node.label ? node.error : '');
-      item.description = [state, enabled, linked, node.rel].filter(Boolean).join(' · ');
-      item.tooltip = [
-        node.rel,
-        node.trigger,
-        node.globs?.join(', '),
-        node.error,
-        enabled && `${enabled}: ${mark.enabled.join(', ')}`,
-        linked && `${linked}: ${mark.linked.join(', ')}`,
-      ].filter(Boolean).join('\n');
+      if (node.kind === 'hookEvent') {
+        item.description = linked;
+        item.tooltip = [node.fullRel || node.rel, linked && `${linked}: ${mark.linked.join(', ')}`].filter(Boolean).join('\n');
+      } else {
+        const state = node.trigger || (node.error !== node.label ? node.error : '');
+        item.description = [state, enabled, linked, node.rel].filter(Boolean).join(' · ');
+        item.tooltip = [
+          node.fullRel || node.rel,
+          node.trigger,
+          node.globs?.join(', '),
+          node.error,
+          enabled && `${enabled}: ${mark.enabled.join(', ')}`,
+          linked && `${linked}: ${mark.linked.join(', ')}`,
+        ].filter(Boolean).join('\n');
+      }
       item.contextValue = node.shareable ? 'outsideShareable' : 'outsideFile';
       item.command = { command: 'teamPlugins.openOutside', title: 'Open file', arguments: [node.id] };
     }
@@ -1886,6 +1896,10 @@ class OutsideTree {
   }
 
   fileUri(row) {
+    if (row.source === 'other') {
+      const fileUri = vscode.Uri.file(row.file);
+      return this.remoteUri ? vscode.Uri.from({ scheme: this.remoteUri.scheme, authority: this.remoteUri.authority, path: fileUri.path }) : fileUri;
+    }
     const source = this.sources.get(row.source);
     return source && vscode.Uri.joinPath(source.uri, ...row.rel.split('/'));
   }

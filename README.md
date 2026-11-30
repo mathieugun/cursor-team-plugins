@@ -140,10 +140,16 @@ Expand **Outside team plugins** below **Plugins** to see rules, skills, commands
 `AGENTS.md` loaded from each open workspace root's `.cursor/` folder and your personal `~/.cursor`—even before adding a
 team repository.
 
+It also lists **Other plugins** found on disk: user-local plugins (`~/.cursor/plugins/local/`), cached marketplace
+plugins (`~/.cursor/plugins/cache/`, noting that disabled marketplace plugins stay cached on disk), and enabled Claude
+Code plugins (`~/.claude/plugins/`, which require third-party plugin import in Cursor), with each plugin's rules,
+skills, commands, subagents, MCP servers and **Hooks** (expand to see events).
+
 - Click any row to open its file; click **Refresh** in the header to rescan.
 - Rows show **Also in enabled team plugin** (name match) or **Linked to team plugin** (resolved target) so you can spot
   duplicates.
-- Right-click a rule, skill, command or subagent and choose **Share with team...** to move it into a team plugin.
+- Right-click a loose project or personal rule, skill, command or subagent and choose **Share with team...** to move it
+  into a team plugin (items under **Other plugins** are open-only).
 
 ## Improving a team skill
 
