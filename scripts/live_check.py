@@ -180,10 +180,10 @@ def print_window(exthost, args, ext_id, install_time, newest):
 # ---- installed extension -----------------------------------------------------------------------------------------
 
 def installed(ext_root, ext_id):
-    """(version, folder) of the extension as Cursor's extensions.json records it, else (None, None)."""
+    """(version, folder, when) of the extension as Cursor's extensions.json records it, else (None, None, None)."""
     j = ext_root / "extensions.json"
     if not j.is_file():
-        return None, None
+        return None, None, None
     for e in json.loads(j.read_text(encoding="utf-8")):
         if e.get("identifier", {}).get("id", "").lower() == ext_id:
             rel = e.get("relativeLocation") or f"{ext_id}-{e['version']}"

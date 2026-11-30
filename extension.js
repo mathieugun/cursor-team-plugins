@@ -568,7 +568,8 @@ function showRemoteError(result, d) {
         return ACTIONS[id].run(d);
       }
       return undefined;
-    });
+    })
+    .then(undefined, (err) => log(`remote error action failed: ${err.message}`));
 }
 
 // A terminal where git can ask what it can't ask in the background (SSH host key or passphrase, credential manager
@@ -620,11 +621,14 @@ function notifyAfterSync(result, d, { hadClone, userInitiated }) {
           'showInformationMessage',
           `Team plugins: ${clonedName} cloned. Pick your plugins in the Team Plugins view.`,
           'Open view',
-        ).then((choice) => {
-          if (choice === 'Open view') {
-            vscode.commands.executeCommand(VIEW_COMMAND);
-          }
-        });
+        )
+          .then((choice) => {
+            if (choice === 'Open view') {
+              return vscode.commands.executeCommand(VIEW_COMMAND);
+            }
+            return undefined;
+          })
+          .then(undefined, (err) => log(`cannot open Team Plugins view: ${err.message}`));
       }
       break;
     case 'updated':
@@ -645,15 +649,20 @@ function notifyAfterSync(result, d, { hadClone, userInitiated }) {
         'Push to a branch',
         'Show changes',
         'Discard local changes',
-      ).then((choice) => {
-        if (choice === 'Push to a branch') {
-          vscode.commands.executeCommand('teamPlugins.pushToBranch', { repo: d.key });
-        } else if (choice === 'Show changes') {
-          vscode.commands.executeCommand(VIEW_COMMAND);
-        } else if (choice === 'Discard local changes') {
-          vscode.commands.executeCommand('teamPlugins.discardLocalChanges', { repo: d.key });
-        }
-      });
+      )
+        .then((choice) => {
+          if (choice === 'Push to a branch') {
+            return vscode.commands.executeCommand('teamPlugins.pushToBranch', { repo: d.key });
+          }
+          if (choice === 'Show changes') {
+            return vscode.commands.executeCommand(VIEW_COMMAND);
+          }
+          if (choice === 'Discard local changes') {
+            return vscode.commands.executeCommand('teamPlugins.discardLocalChanges', { repo: d.key });
+          }
+          return undefined;
+        })
+        .then(undefined, (err) => log(`conflict action failed: ${err.message}`));
       break;
     }
     case 'offline':
@@ -682,9 +691,11 @@ const FILTERED_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const KEEP_ALIVE_MS = 60 * 60 * 1000;
 let keepAliveTimer = null;
 
+const isFilteredPath = (filteredRoot, p) => insideFolded(filteredRoot, p) && !samePath(filteredRoot, p);
+
 // The folders directly under filteredRoot that hold the registered filtered copies (<name>-<hash>/<plugin folder>).
 function filteredHolders(filteredRoot, registeredPaths) {
-  return registeredPaths.filter((p) => p.startsWith(filteredRoot)).map((p) => path.dirname(p));
+  return registeredPaths.filter((p) => isFilteredPath(filteredRoot, p)).map((p) => path.dirname(p));
 }
 
 function touchFiltered(holders) {
@@ -961,7 +972,8 @@ function changesUnreadable(state, d) {
   if (state.changes && state.changes.error) {
     ui
       .showErrorMessage(`Team plugins: cannot read the local changes of ${labelOf(d)}: ${state.changes.error}`, 'Show log')
-      .then((choice) => (choice === 'Show log' ? output.show() : undefined));
+      .then((choice) => (choice === 'Show log' ? output.show() : undefined))
+      .then(undefined, (err) => log(`cannot open log: ${err.message}`));
     return true;
   }
   return false;
@@ -1400,7 +1412,7 @@ function updateDiagnostics() {
   for (const { plugin, copyRoot } of partialCopies.values()) {
     for (const [file, list] of [...byFile]) {
       const rel = path.relative(plugin.dir, file);
-      if (rel.startsWith('..') || path.isAbsolute(rel)) {
+      if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
         continue;
       }
       const mirror = path.join(copyRoot, rel);
@@ -1494,14 +1506,16 @@ function updateConflicts() {
           return vscode.commands.executeCommand('teamPlugins.keepCopyVersion', node);
         }
         return undefined;
-      });
+      })
+      .then(undefined, (err) => log(`conflict action failed: ${err.message}`));
   } else if (fresh.length > 1) {
     ui
       .showWarningMessage(
         `Team plugins: ${fresh.length} files were changed both in the repository and in a partial copy since the last sync. Both versions are kept until you choose one in the Conflicts group.`,
         'Show conflicts',
       )
-      .then((choice) => (choice ? vscode.commands.executeCommand(VIEW_COMMAND) : undefined));
+      .then((choice) => (choice ? vscode.commands.executeCommand(VIEW_COMMAND) : undefined))
+      .then(undefined, (err) => log(`cannot open Team Plugins view: ${err.message}`));
   }
   return before !== list.map((c) => `${c.holder}|${c.rel}`).join('\n');
 }
@@ -1582,7 +1596,7 @@ function startCopyWatcher() {
     }
     const inside = [...partialCopies.values()].some((e) => {
       const rel = path.relative(e.copyRoot, uri.fsPath);
-      return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+      return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
     });
     if (!inside) {
       return;
@@ -1678,7 +1692,7 @@ function updateStatus() {
   if (registrar) {
     const { filteredRoot } = paths();
     const names = [...registrar.current].map(
-      ([name, p]) => name + (p.startsWith(filteredRoot) ? ' (partial)' : ''),
+      ([name, p]) => name + (isFilteredPath(filteredRoot, p) ? ' (partial)' : ''),
     );
     lines.push(`Active: ${names.join(', ') || 'none'}`);
   }
@@ -3321,7 +3335,10 @@ function insideFolded(root, p) {
   return inside(norm(root), norm(p));
 }
 
-// <storage>/new-repository/<time>-<pid> with repo/, merge/ and compare/; .alive is touched every minute so that another
+let stagingSeq = 0;
+let createRepoActive = false;
+
+// <storage>/new-repository/<time>-<pid>-<seq> with repo/, merge/ and compare/; .alive is touched every minute so that another
 // window can tell a run in progress from a leftover (those are removed after 24 hours).
 function makeStaging() {
   const root = path.join(storage, 'new-repository');
@@ -3345,7 +3362,7 @@ function makeStaging() {
       // not ours to clean up now: the next run tries again
     }
   }
-  const dir = path.join(root, `${Date.now()}-${process.pid}`);
+  const dir = path.join(root, `${Date.now()}-${process.pid}-${++stagingSeq}`);
   for (const name of ['repo', 'merge', 'compare']) {
     fs.mkdirSync(path.join(dir, name), { recursive: true });
   }
@@ -3913,25 +3930,34 @@ function confirmDetail({ pluginName, plan, skipped, problems, repoDir, branch, u
 
 // The Create team repository command. Returns the promise of the closing message (and of Replace the originals).
 async function createTeamRepositoryCommand() {
-  const run = makeGit(gitPath());
-  const ready = await newRepo.gitReady({ run, cwd: storage });
-  if (!ready.ok) {
-    notify('showErrorMessage', `Team plugins: ${ready.message}`);
+  if (createRepoActive) {
+    notify('showInformationMessage', 'Team plugins: Create team repository is already open: its notification is in the notification centre.');
     return undefined;
   }
-  const staging = makeStaging();
+  createRepoActive = true;
   let closing = null;
   try {
-    closing = await createRepositoryFlow(staging.dir, sync.logged(run, log));
-  } finally {
-    staging.stop();
-    await closeScratchTabs(staging.dir);
-    readonlyFiles.clear();
-    try {
-      sync.removeTree(staging.dir);
-    } catch (err) {
-      log(`cannot remove ${staging.dir}: ${err.message}`);
+    const run = makeGit(gitPath());
+    const ready = await newRepo.gitReady({ run, cwd: storage });
+    if (!ready.ok) {
+      notify('showErrorMessage', `Team plugins: ${ready.message}`);
+      return undefined;
     }
+    const staging = makeStaging();
+    try {
+      closing = await createRepositoryFlow(staging.dir, sync.logged(run, log));
+    } finally {
+      staging.stop();
+      await closeScratchTabs(staging.dir);
+      readonlyFiles.clear();
+      try {
+        sync.removeTree(staging.dir);
+      } catch (err) {
+        log(`cannot remove ${staging.dir}: ${err.message}`);
+      }
+    }
+  } finally {
+    createRepoActive = false;
   }
   return closing ? closing() : undefined;
 }
@@ -4746,12 +4772,14 @@ function reportContribution(result, nothingText, d, { openPullRequest: openPage 
         text = `Pushed your changes to branch ${branch}. ${back} Open a pull request from it on the hosting service, or merge it in your own clone: ${mergeText}`;
         buttons = ['Copy merge commands'];
       }
-      ui[skipped ? 'showWarningMessage' : 'showInformationMessage'](text, ...buttons).then((choice) => {
-        if (choice === 'Open pull request') {
-          return openPullRequest(result);
-        }
-        return choice === 'Copy merge commands' ? vscode.env.clipboard.writeText(merge) : undefined;
-      });
+      ui[skipped ? 'showWarningMessage' : 'showInformationMessage'](text, ...buttons)
+        .then((choice) => {
+          if (choice === 'Open pull request') {
+            return openPullRequest(result);
+          }
+          return choice === 'Copy merge commands' ? vscode.env.clipboard.writeText(merge) : undefined;
+        })
+        .then(undefined, (err) => log(`branch action failed: ${err.message}`));
       break;
     }
     case 'nothing':
@@ -4769,11 +4797,14 @@ function reportContribution(result, nothingText, d, { openPullRequest: openPage 
         )
         .then((choice) => {
           if (choice === 'Push to a branch') {
-            vscode.commands.executeCommand('teamPlugins.pushToBranch', { repo: d.key });
-          } else if (choice === 'Open repository folder') {
-            vscode.commands.executeCommand('teamPlugins.openRepo', { repo: d.key });
+            return vscode.commands.executeCommand('teamPlugins.pushToBranch', { repo: d.key });
           }
-        });
+          if (choice === 'Open repository folder') {
+            return vscode.commands.executeCommand('teamPlugins.openRepo', { repo: d.key });
+          }
+          return undefined;
+        })
+        .then(undefined, (err) => log(`conflict action failed: ${err.message}`));
       break;
     default:
       showRemoteError(result, d);

@@ -1032,3 +1032,30 @@ test('urlError rejects transport-prefixed and @-containing credentials and allow
     assert.equal(n.urlError(u), '', u);
   }
 });
+
+test('scan records unexpected statSync errors on .cursor/mcp.json and ignores ENOENT', (t) => {
+  const root = fixture(t);
+  const src = project(root, 'app', {});
+  const mcpPath = path.join(src.root, '.cursor', 'mcp.json');
+
+  // Absent file (ENOENT) records no error
+  const absent = n.scan([src]);
+  assert.deepEqual(absent.errors, []);
+
+  // Unexpected statSync error is recorded without throwing
+  const origStatSync = fs.statSync;
+  fs.statSync = (p, ...rest) => {
+    if (p === mcpPath) {
+      const err = new Error('permission denied');
+      err.code = 'EACCES';
+      throw err;
+    }
+    return origStatSync.call(fs, p, ...rest);
+  };
+  try {
+    const res = n.scan([src]);
+    assert.deepEqual(res.errors, [{ file: mcpPath, message: 'EACCES' }]);
+  } finally {
+    fs.statSync = origStatSync;
+  }
+});

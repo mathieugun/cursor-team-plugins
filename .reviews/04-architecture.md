@@ -12,7 +12,7 @@ Reviewed version `0.9.3` at `800ae35` by static inspection of `extension.js`, `l
    *(Folded from `02-review.md`.)* `syncCopy` (~400 lines) interleaves scanning, case-spelling alignment, hook suppression, MCP filtering, and 3-way content reconciliation.
    - When to do it: next time sync rules change. Extract the pure `(sourceHash, copyHash, baseHash)` -> `{ action, nextHash }` decision table (including absent files and unknown baselines) while keeping filesystem traversal, renames, unreadable paths, and generated MCP/hooks files in the existing workflow, retaining filesystem tests alongside decision tests.
 
-3. **Unify frontmatter parsing to support the frontmatter bug fix (`lib/catalog.js:52-98`, `lib/checks.js:29-264`, `lib/context.js:1-110`).**
+3. **Unify frontmatter parsing to support the frontmatter bug fix (`lib/catalog.js:52-98`, `lib/checks.js:29-264`, `lib/context.js:1-110`).** *(Resolved in `34-review-bug-fixes.md`: extracted `lib/frontmatter.js`.)*
    Frontmatter handling is currently split across `catalog`, `checks`, `context`, and `share`, with `frontmatterField` passed as a callback to avoid circular `require('./catalog')`, and `frontmatterField` diverging from `splitFrontmatter` (`03-bugs.md` #6).
    - When to do it: alongside fixing `03-bugs.md` #6 (and measuring refresh cost per `ideas.md`). Moving `splitFrontmatter` and `frontmatterField` into a small `lib/frontmatter.js` resolves the divergence and removes the circular-dependency workaround.
 
