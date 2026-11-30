@@ -97,10 +97,6 @@ extension's commands. Add the authoring prompts afterward.
 - Hiding Cursor's sign-in screen during the isolated live runs.
 - Running `scripts/live-test.js` on Linux (not checked: the Cursor path and the kill are written for it, but never
   run; macOS: see **Check macOS**).
-- **Refresh cost on a large catalog** (2026-11-27 review). Each apply rereads every catalog synchronously, and each
-  skill or rule parses and lints its frontmatter three times (`frontmatterField`, `checkItemText`, `itemContext` in
-  `catalog.itemChild`). Measure an apply on a catalog of a few hundred items first; reuse one parse result only if it
-  shows.
 - **Align team `readCatalog` with undeclared root `SKILL.md` and recursive default `rules/`** (2026-11-30 review of
   request 35). Cursor's `72467.Y_` loader loads an undeclared root `SKILL.md` and walks default `rules/` recursively
   (`.md`/`.mdc`/`.markdown`), while `readCatalog` (`includeDeclared: false`) reads only flat `rules/*.{md,mdc}` and no

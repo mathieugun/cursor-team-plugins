@@ -502,3 +502,61 @@ test('renameItem refuses to record in a marketplace.json reached through a link 
   assert.equal(fs.readFileSync(outside, 'utf8'), before);
   assert.ok(has(repo, 'review/rules/style.mdc'));
 });
+
+test('renamePlugin collision check handles listed/unlisted manifest names without reading item files', (t) => {
+  const listed = fixture(t);
+  writeFile(
+    listed,
+    '.cursor-plugin/marketplace.json',
+    JSON.stringify({
+      name: 'team',
+      plugins: [
+        { name: 'one', source: './one' },
+        { name: 'entry-two', source: './folder-two' },
+      ],
+    }),
+  );
+  makePlugin(listed, 'one', { name: 'one', skills: ['s1'] });
+  makePlugin(listed, 'folder-two', {
+    name: 'manifest-two',
+    skills: ['s2'],
+    rules: ['r2.mdc'],
+    commands: ['c2.md'],
+    agents: ['a2.md'],
+    mcp: { lint: { command: 'node' } },
+  });
+
+  const unlisted = fixture(t);
+  makePlugin(unlisted, 'one', { name: 'one', skills: ['s1'] });
+  makePlugin(unlisted, 'folder-u', { name: 'unlisted-two', skills: ['s2'], rules: ['r2.mdc'] });
+
+  const listedPlugin = { pluginName: 'one', dir: path.join(listed, 'one') };
+  const unlistedPlugin = { pluginName: 'one', dir: path.join(unlisted, 'one') };
+
+  const readPaths = [];
+  const origReadFileSync = fs.readFileSync;
+  fs.readFileSync = function spy(file, ...args) {
+    readPaths.push(String(file));
+    return origReadFileSync.call(this, file, ...args);
+  };
+  t.after(() => {
+    fs.readFileSync = origReadFileSync;
+  });
+
+  assert.equal(
+    renamePlugin(listedPlugin, 'manifest-two', { repoDir: listed, record: false }).error,
+    'a plugin named manifest-two already exists in this repository',
+  );
+  assert.equal(
+    renamePlugin(listedPlugin, 'entry-two', { repoDir: listed, record: false }).error,
+    'a plugin named entry-two already exists in this repository',
+  );
+  assert.equal(
+    renamePlugin(unlistedPlugin, 'unlisted-two', { repoDir: unlisted, record: false }).error,
+    'a plugin named unlisted-two already exists in this repository',
+  );
+  assert.equal(
+    readPaths.some((p) => /SKILL\.md|r2\.mdc|c2\.md|a2\.md|mcp\.json/.test(p)),
+    false,
+  );
+});

@@ -432,7 +432,9 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
     Cursor.
   Each discovered plugin is parsed with `catalog.readPlugin(..., { includeDeclared: true, budget })` so declared
   `skills`/`rules`/`commands`/`agents`/`mcpServers`, root `SKILL.md`, recursive default `rules/`, and `hooks` are listed
-  while sharing the `MAX_FOLDERS` budget. MCP rows keep only server names and fixed error strings (never `command`,
+  while sharing the `MAX_FOLDERS` budget. Item rows (`pluginItemRow`) and `match` (`teamKey`) reuse each child's
+  `meta` and `context` from `readPlugin` / `readCatalog` instead of re-reading the file. MCP rows keep only server names
+  and fixed error strings (never `command`,
   `url`, `args`, `env`, or raw parser errors). `match` traverses nested nodes recursively, skips name-matching for
   `hooks`/`hookEvent`, and matches `linked` physical paths for hooks too. Items under **Other plugins** are open-only
   (`contextValue: 'outsideFile'`, no `shareable`). Bundled `scripts/`, per-chat precedence, context cost totals, and
@@ -654,6 +656,8 @@ interface to maintain for a one-off command).
   `itemLine` rounds it up at four characters per token for the item tooltip. Workbench sends a command's body after
   argument expansion, and the agent host supplies a subagent's body as its prompt with the description carried
   separately. The estimate covers the source body before expansion, prompt assembly, or tokenization.
+- `itemChild` also stores a compact `meta` summary (`checks.itemMeta`: readability, content/frontmatter/body flags,
+  frontmatter `name`) reused by `lib/outside.js` (`pluginItemRow` and `teamKey`) without retaining raw file text.
 - `costOf` sums a set of children into buckets (always-applied, descriptions, matching files) and rounds each bucket to
   tokens once; `costLines` writes the tooltip lines, `itemLine` an item's line, `selectionCost` the cost of the ticked
   items of the active plugins. `buildTree` shows a plugin's cost in its row and tooltip and an item's line in its
