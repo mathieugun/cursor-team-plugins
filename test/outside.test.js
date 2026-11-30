@@ -318,3 +318,273 @@ test('matches only effective name selections, and follows physical links to team
   assert.equal(none('review-skill'), undefined);
   assert.ok(!JSON.stringify(groups).includes('MALFORMED_SENTINEL'));
 });
+
+test('other plugins: user-local plugins load manifests, reject external links, list hooks and items, and are open-only', (t) => {
+  const { root, home } = fixture(t);
+  const localDir = path.join(home, '.cursor', 'plugins', 'local');
+  const outsideTarget = path.join(root, 'external-plugin');
+  writeFile(outsideTarget, 'skills/ext/SKILL.md', skill());
+
+  writeFile(localDir, '.hidden/skills/h/SKILL.md', skill());
+  writeFile(localDir, 'alpha/.cursor-plugin/plugin.json', JSON.stringify({ name: 'alpha', displayName: 'Alpha Tools', version: '1.2.3' }));
+  writeFile(localDir, 'alpha/rules/style.mdc', '---\nalwaysApply: true\n---\nStyle.\n');
+  writeFile(localDir, 'alpha/skills/review/SKILL.md', skill());
+  writeFile(localDir, 'alpha/commands/check.md', 'Check.\n');
+  writeFile(localDir, 'alpha/agents/helper.md', agent('Named-Agent'));
+  writeFile(localDir, 'alpha/mcp.json', JSON.stringify({ mcpServers: { srv: { command: 'node' } } }));
+  writeFile(localDir, 'alpha/hooks/hooks.json', JSON.stringify({ version: 1, hooks: { stop: [{ command: 'echo ok' }] } }));
+
+  writeFile(localDir, 'beta/.claude-plugin/plugin.json', JSON.stringify({ name: 'beta-claude' }));
+  writeFile(localDir, 'gamma/plugin.json', JSON.stringify({ name: 'gamma-root' }));
+  writeFile(localDir, 'delta/rules/only.md', 'Only.\n');
+
+  const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+  fs.symlinkSync(outsideTarget, path.join(localDir, 'linked-out'), linkType);
+
+  const groups = scan([], home);
+  assert.equal(groups.find((g) => g.id === 'empty'), undefined);
+  const other = groups.find((g) => g.label === 'Other plugins');
+  assert.ok(other);
+  assert.deepEqual(
+    other.children.map((p) => p.label),
+    ['Alpha Tools', 'beta-claude', 'delta', 'gamma-root'],
+  );
+
+  const alpha = other.children[0];
+  assert.equal(alpha.kind, 'plugin');
+  assert.equal(alpha.description, 'local \u00b7 v1.2.3');
+  assert.deepEqual(
+    alpha.children.map((c) => [c.kind, c.label]),
+    [
+      ['rule', 'style'],
+      ['skill', 'review'],
+      ['command', 'check'],
+      ['agent', 'Named-Agent'],
+      ['mcp', 'srv'],
+      ['hooks', 'Hooks'],
+    ],
+  );
+  const hooksRow = alpha.children.find((c) => c.kind === 'hooks');
+  assert.equal(hooksRow.trigger, '1 event');
+  assert.deepEqual(hooksRow.children.map((c) => [c.kind, c.label]), [['hookEvent', 'stop']]);
+
+  for (const item of alpha.children) {
+    assert.equal(item.shareable, undefined);
+    assert.equal(shareItem(item, home), null);
+  }
+  const beta = other.children[1];
+  assert.equal(beta.description, 'local \u00b7 no items');
+});
+
+test('other plugins: cached marketplace plugins require .cache-complete and pick newest mtimeMs', (t) => {
+  const { home } = fixture(t);
+  const cacheDir = path.join(home, '.cursor', 'plugins', 'cache');
+
+  // Incomplete version (no .cache-complete) and dot-folder are ignored
+  writeFile(cacheDir, 'acme/incomplete/1.0.0/rules/r.mdc', 'Rule.\n');
+  writeFile(cacheDir, '.hidden/p/1.0.0/.cache-complete', '');
+
+  // Two complete versions: 2.0.0 has older mtime, 1.5.0 has newer mtime
+  writeFile(cacheDir, 'acme/helper/1.5.0/rules/from-15.mdc', 'Rule 1.5.\n');
+  const m15 = writeFile(cacheDir, 'acme/helper/1.5.0/.cache-complete', '');
+  writeFile(cacheDir, 'acme/helper/2.0.0/rules/from-20.mdc', 'Rule 2.0.\n');
+  const m20 = writeFile(cacheDir, 'acme/helper/2.0.0/.cache-complete', '');
+  fs.utimesSync(m20, new Date(1_700_000_000_000), new Date(1_700_000_000_000));
+  fs.utimesSync(m15, new Date(1_700_000_100_000), new Date(1_700_000_100_000));
+
+  const groups = scan([], home);
+  const other = groups.find((g) => g.label === 'Other plugins');
+  assert.ok(other);
+  assert.equal(other.children[0].id, 'marketplaceCache');
+  assert.equal(other.children[0].label, 'Marketplace plugins stay cached on disk after being disabled.');
+  const plugins = other.children.filter((c) => c.kind === 'plugin');
+  assert.equal(plugins.length, 1);
+  assert.equal(plugins[0].label, 'helper');
+  assert.equal(plugins[0].description, 'cached \u00b7 acme \u00b7 v1.5.0');
+  assert.match(plugins[0].tooltip, /1 older cached version also on disk/);
+  assert.deepEqual(plugins[0].children.map((c) => c.label), ['from-15']);
+
+  // Equal mtime tie breaks numerically (1.10.0 beats 1.9.0)
+  writeFile(cacheDir, 'acme/tied/1.9.0/rules/r9.mdc', 'R9.\n');
+  const t9 = writeFile(cacheDir, 'acme/tied/1.9.0/.cache-complete', '');
+  writeFile(cacheDir, 'acme/tied/1.10.0/rules/r10.mdc', 'R10.\n');
+  const t10 = writeFile(cacheDir, 'acme/tied/1.10.0/.cache-complete', '');
+  const sameTime = new Date(1_700_000_200_000);
+  fs.utimesSync(t9, sameTime, sameTime);
+  fs.utimesSync(t10, sameTime, sameTime);
+  const tiedOther = scan([], home).find((g) => g.label === 'Other plugins');
+  const tied = tiedOther.children.find((c) => c.kind === 'plugin' && c.label === 'tied');
+  assert.equal(tied.description, 'cached \u00b7 acme \u00b7 v1.10.0');
+});
+
+test('other plugins: Claude Code plugins resolve user, project, local, and multi-root settings', (t) => {
+  const { root, home } = fixture(t);
+  const wsA = path.join(root, 'ws-a');
+  const wsB = path.join(root, 'ws-b');
+  fs.mkdirSync(wsA);
+  fs.mkdirSync(wsB);
+
+  const userDir = path.join(root, 'claude-user');
+  const projDir = path.join(root, 'claude-proj');
+  const projDirB = path.join(root, 'claude-proj-b');
+  const localDir = path.join(root, 'claude-local');
+  writeFile(userDir, 'commands/u.md', 'User cmd.\n');
+  writeFile(projDir, 'commands/p.md', 'Proj cmd.\n');
+  writeFile(projDirB, 'commands/pb.md', 'Proj B cmd.\n');
+  writeFile(localDir, 'commands/l.md', 'Local cmd.\n');
+
+  // On Windows, flip drive letter case in projectPath to verify case-insensitive drive normalization
+  const wsAPathForJson =
+    process.platform === 'win32'
+      ? wsA.replace(/^[A-Z]:/, (d) => d.toLowerCase())
+      : wsA;
+
+  writeFile(
+    home,
+    '.claude/plugins/installed_plugins.json',
+    JSON.stringify({
+      plugins: {
+        'user-plug@m': [{ scope: 'user', installPath: userDir }],
+        'proj-plug@m': [
+          { scope: 'project', projectPath: wsAPathForJson, installPath: projDir },
+          { scope: 'project', projectPath: wsB, installPath: projDirB },
+        ],
+        'disabled-plug@m': [{ scope: 'user', installPath: localDir }],
+        'missing-plug@m': [{ scope: 'user', installPath: path.join(root, 'does-not-exist') }],
+      },
+    }),
+  );
+  writeFile(
+    home,
+    '.claude/settings.json',
+    JSON.stringify({ enabledPlugins: { 'user-plug@m': true, 'disabled-plug@m': true, 'missing-plug@m': true } }),
+  );
+  writeFile(
+    wsA,
+    '.claude/settings.json',
+    JSON.stringify({ enabledPlugins: { 'proj-plug@m': false } }),
+  );
+  writeFile(
+    wsA,
+    '.claude/settings.local.json',
+    JSON.stringify({ enabledPlugins: { 'proj-plug@m': true } }),
+  );
+  writeFile(
+    wsB,
+    '.claude/settings.json',
+    JSON.stringify({ enabledPlugins: { 'disabled-plug@m': false, 'proj-plug@m': true } }),
+  );
+
+  const groups = scan([{ id: 'a', name: 'ws-a', dir: wsA }, { id: 'b', name: 'ws-b', dir: wsB }], home);
+  const other = groups.find((g) => g.label === 'Other plugins');
+  assert.ok(other);
+  assert.ok(other.children.some((c) => c.id === 'claudeImport'));
+  const plugins = other.children.filter((c) => c.kind === 'plugin');
+  assert.deepEqual(
+    plugins.map((p) => p.label),
+    ['proj-plug@m', 'user-plug@m'],
+  );
+  // First workspace wins on a two-workspace tie for the same pluginId
+  assert.equal(plugins[0].dir, projDir);
+
+  // Malformed installed_plugins.json is skipped cleanly
+  writeFile(home, '.claude/plugins/installed_plugins.json', '{ bad json');
+  const groups2 = scan([{ id: 'a', name: 'ws-a', dir: wsA }], home);
+  assert.equal(groups2.find((g) => g.label === 'Other plugins'), undefined);
+});
+
+test('other plugins: MCP secrets and malformed frontmatter never leak into scan output', (t) => {
+  const { home } = fixture(t);
+  const secret = 'OTHER_PLUGIN_SECRET_SENTINEL';
+  const localDir = path.join(home, '.cursor', 'plugins', 'local', 'sec');
+  writeFile(
+    localDir,
+    '.cursor-plugin/plugin.json',
+    JSON.stringify({
+      name: 'sec',
+      mcpServers: {
+        inlineSrv: { command: 'node', args: [secret], url: `https://${secret}.test`, env: { TOKEN: secret } },
+      },
+    }),
+  );
+  writeFile(localDir, '.mcp.json', `{ "mcpServers": { "bad": "${secret}" `);
+  writeFile(localDir, 'rules/broken.mdc', `---\nname: "${secret}\n---\n`);
+
+  const groups = scan([], home);
+  const serialized = JSON.stringify(groups);
+  assert.ok(!serialized.includes(secret));
+  const other = groups.find((g) => g.label === 'Other plugins');
+  const sec = other.children.find((c) => c.kind === 'plugin');
+  assert.ok(sec.children.some((c) => c.kind === 'mcp' && c.label === 'inlineSrv'));
+  assert.ok(sec.children.some((c) => c.kind === 'mcp' && c.error === 'Invalid MCP configuration'));
+  assert.ok(sec.children.some((c) => c.kind === 'rule' && c.error === 'Invalid frontmatter'));
+});
+
+test('other plugins: match marks team name clashes recursively and skips hooks name-matching', (t) => {
+  const { root, home } = fixture(t);
+  const team = path.join(root, 'team');
+  makePlugin(team, 'work', {
+    skills: ['code-review'],
+    rules: ['style.mdc'],
+    extra: {
+      'commands/check.md': 'Check.\n',
+      'agents/helper.md': '---\nname: helper\n---\nHelp.\n',
+      'mcp.json': JSON.stringify({ mcpServers: { srv: { command: 'node' } } }),
+      'hooks/hooks.json': JSON.stringify({ version: 1, hooks: { stop: [{ command: 'echo team' }] } }),
+    },
+  });
+  const catalog = readCatalog(team);
+  const plugin = catalog.plugins[0];
+  plugin.name = 'team:work';
+
+  const localDir = path.join(home, '.cursor', 'plugins', 'local', 'loc');
+  writeFile(localDir, 'skills/code-review/SKILL.md', skill());
+  writeFile(localDir, 'rules/style.mdc', 'Style.\n');
+  writeFile(localDir, 'commands/check.md', 'Check.\n');
+  writeFile(localDir, 'agents/helper.md', '---\nname: helper\n---\nHelp.\n');
+  writeFile(localDir, 'mcp.json', JSON.stringify({ mcpServers: { srv: { command: 'node' } } }));
+  writeFile(localDir, 'hooks/hooks.json', JSON.stringify({ version: 1, hooks: { stop: [{ command: 'echo local' }] } }));
+  const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+  fs.symlinkSync(path.join(team, 'work', 'skills', 'code-review'), path.join(localDir, 'skills', 'linked-team'), linkType);
+
+  const groups = scan([], home);
+  const other = groups.find((g) => g.label === 'Other plugins');
+  const loc = other.children.find((c) => c.kind === 'plugin');
+  const cmdChild = plugin.children.find((c) => c.kind === 'command');
+  const marks = match(groups, catalog, effective(catalog, { enabled: [plugin.name], excluded: [cmdChild.id] }, []), new Map());
+
+  for (const kind of ['rule', 'skill', 'agent', 'mcp']) {
+    const row = loc.children.find((c) => c.kind === kind && c.label !== 'linked-team');
+    assert.deepEqual(marks.get(row.id), { enabled: [plugin.name], linked: [] });
+  }
+  const cmdRow = loc.children.find((c) => c.kind === 'command');
+  assert.equal(marks.get(cmdRow.id), undefined, 'excluded team item does not produce a name mark');
+  const linkedRow = loc.children.find((c) => c.label === 'linked-team');
+  assert.deepEqual(marks.get(linkedRow.id), { enabled: [plugin.name], linked: [plugin.name] });
+  const hooksRow = loc.children.find((c) => c.kind === 'hooks');
+  assert.equal(marks.get(hooksRow.id), undefined);
+  assert.equal(marks.get(hooksRow.children[0].id), undefined);
+
+  const disabledMarks = match(groups, catalog, effective(catalog, {}, []), new Map());
+  assert.deepEqual(disabledMarks.get(linkedRow.id), { enabled: [], linked: [plugin.name] });
+  assert.equal(disabledMarks.get(loc.children.find((c) => c.kind === 'rule').id), undefined);
+});
+
+test('other plugins: maxFolders budget caps plugin scanning and skips bundled scripts trees', (t) => {
+  const { home } = fixture(t);
+  writeFile(home, '.cursor/plugins/local/p1/rules/a/b/c/r.mdc', 'R.\n');
+  const groups = scan([], home, false, { maxFolders: 3 });
+  assert.ok(groups.some((g) => g.id === 'budget' && g.label.includes('Stopped after 3 folders')));
+
+  // Nested scripts/node_modules folders are skipped and do not walk or trip the budget
+  const { home: scriptHome } = fixture(t);
+  writeFile(scriptHome, '.cursor/plugins/local/big/skills/s/SKILL.md', skill());
+  for (let i = 0; i < 30; i++) {
+    writeFile(scriptHome, `.cursor/plugins/local/big/scripts/node_modules/pkg-${i}/sub/index.js`, 'module.exports = 1;\n');
+    writeFile(scriptHome, `.cursor/plugins/local/big/skills/s/scripts/node_modules/pkg-${i}/index.js`, 'module.exports = 1;\n');
+  }
+  const scriptGroups = scan([], scriptHome, false, { maxFolders: 20 });
+  assert.equal(scriptGroups.find((g) => g.id === 'budget'), undefined);
+  const big = scriptGroups.find((g) => g.label === 'Other plugins').children.find((c) => c.kind === 'plugin');
+  assert.deepEqual(big.children.map((c) => c.label), ['s']);
+});

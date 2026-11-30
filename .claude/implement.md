@@ -269,6 +269,15 @@ under the temp folder, nothing installed) may be run without asking.
   `missing config value GIT_CONFIG_VALUE_0` when Cursor drops empty environment values. Passing the existing
   numbered config in Git's single-quoted `GIT_CONFIG_PARAMETERS` preserved it. `git config --list --null` matched
   before launch and all four isolated scenarios passed after the retry.
+- Other plugins in Cursor (Cursor 3.32.24 & `gnosis` server `0d3b96e4`, 2026-11-30, request 35; bundle read of
+  `cursor-agent-host/dist/{3185,4846}.js`, `workbench.desktop.main.js`, and Node 24 runs of `72467.Y_`/`72467.wp`):
+  marketplace plugins cache at `~/.cursor/plugins/cache/<slug>/<pluginId>/<version>/` with `.cache-complete` and no
+  on-disk enabled list (disabled plugins stay cached; fallback picks newest `.cache-complete` `mtimeMs`);
+  `~/.cursor/plugins/local/<name>/` loads direct non-dot folders with any manifest or none and rejects external
+  symlinks/junctions; Claude Code plugins read `~/.claude/plugins/installed_plugins.json` filtered by `enabledPlugins`
+  in user and workspace `.claude/settings{.local,}.json` (gated by internal `storageService` key
+  `thirdPartyExtensibilityEnabled`, not `workspace.getConfiguration()`); all three use `72467.Y_` and run under the
+  remote `os.homedir()` on Remote-SSH.
 
 ## Implementer lessons
 <!-- One line per project-specific mistake seen in review. -->

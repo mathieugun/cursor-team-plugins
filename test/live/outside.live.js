@@ -12,6 +12,36 @@ module.exports = {
   setup(ctx) {
     const home = path.join(ctx.repos, 'outside-home');
     fs.mkdirSync(home);
+    const localSkill = writeFile(
+      home,
+      '.cursor/plugins/local/local-tools/skills/code-review/SKILL.md',
+      '---\ndescription: Local test skill\n---\nCheck this.\n',
+    );
+    writeFile(
+      home,
+      '.cursor/plugins/local/local-tools/mcp.json',
+      `{"mcpServers":{"local-srv":{"command":"node","env":{"SECRET":"${SENTINEL}"}}}}`,
+    );
+    const localHook = writeFile(
+      home,
+      '.cursor/plugins/local/local-tools/hooks/hooks.json',
+      JSON.stringify({ version: 1, hooks: { stop: [{ command: 'echo ok' }] } }),
+    );
+    const cacheRule = writeFile(home, '.cursor/plugins/cache/acme/helper/1.0.0/rules/cache-rule.mdc', 'Cache rule.\n');
+    const cacheNew = writeFile(home, '.cursor/plugins/cache/acme/helper/1.0.0/.cache-complete', '');
+    writeFile(home, '.cursor/plugins/cache/acme/helper/0.9.0/rules/old-rule.mdc', 'Old rule.\n');
+    const cacheOld = writeFile(home, '.cursor/plugins/cache/acme/helper/0.9.0/.cache-complete', '');
+    fs.utimesSync(cacheOld, new Date(1_700_000_000_000), new Date(1_700_000_000_000));
+    fs.utimesSync(cacheNew, new Date(1_700_000_100_000), new Date(1_700_000_100_000));
+    const claudeDir = path.join(ctx.repos, 'claude-ext-plugin');
+    const claudeCmd = writeFile(claudeDir, 'commands/claude-cmd.md', 'Claude command.\n');
+    writeFile(
+      home,
+      '.claude/plugins/installed_plugins.json',
+      JSON.stringify({ plugins: { 'claude-ext@m': [{ scope: 'user', installPath: claudeDir }] } }),
+    );
+    writeFile(home, '.claude/settings.json', JSON.stringify({ enabledPlugins: { 'claude-ext@m': true } }));
+
     writeFile(ctx.ws, 'AGENTS.md', 'Project instructions.');
     writeFile(ctx.ws, '.cursor/skills/SKILL.md', SKILL);
     const skill = writeFile(ctx.ws, '.cursor/skills/group/code-review/SKILL.md', SKILL);
@@ -19,7 +49,17 @@ module.exports = {
     const mcp = writeFile(ctx.ws, '.cursor/mcp.json', `{"mcpServers":{"fixture":{"command":"node","env":{"SECRET":"${SENTINEL}"}}}}`);
     return {
       env: { TEAM_PLUGINS_OUTSIDE_FIXTURE_HOME: home },
-      data: { workspace: ctx.ws, skill, agent, mcp, bare: ctx.makeTestRepo(path.join(ctx.repos, 'team.git')) },
+      data: {
+        workspace: ctx.ws,
+        skill,
+        agent,
+        mcp,
+        localSkill,
+        localHook,
+        cacheRule,
+        claudeCmd,
+        bare: ctx.makeTestRepo(path.join(ctx.repos, 'team.git')),
+      },
     };
   },
 
@@ -49,18 +89,42 @@ module.exports = {
     assert.equal(hook.outside().scans, 0);
     assert.deepEqual(hook.states(), []);
 
-    t.step('expand the actual view and open a skill and an MCP config');
+    t.step('expand the actual view and open a skill, an MCP config, and other plugin files');
     await commands.executeCommand('teamPlugins.outside.focus');
     await t.waitFor(() => find('code-review'), 'the outside tree');
     assert.equal(hook.outside().scans, 1);
-    assert.deepEqual(hook.outside().nodes.map((row) => row.label), ['Project', 'Personal']);
+    assert.deepEqual(hook.outside().nodes.map((row) => row.label), ['Project', 'Personal', 'Other plugins']);
     assert.equal(find('code-review').contextValue, 'outsideShareable');
     assert.equal(find('AGENTS.md').contextValue, 'outsideFile');
     assert.equal(find('skills').contextValue, 'outsideFile');
     assert.equal(find('fixture').contextValue, 'outsideFile');
+
+    const otherGroup = hook.outside().nodes.find((row) => row.label === 'Other plugins');
+    assert.ok(otherGroup.children.some((n) => n.label.includes('Marketplace plugins stay cached on disk')));
+    assert.ok(otherGroup.children.some((n) => n.label.includes('Claude Code plugins require third-party plugin import')));
+    const localPlugin = otherGroup.children.find((n) => n.label === 'local-tools');
+    const cachePlugin = otherGroup.children.find((n) => n.label === 'helper');
+    const claudePlugin = otherGroup.children.find((n) => n.label === 'claude-ext@m');
+    assert.ok(localPlugin && cachePlugin && claudePlugin);
+    assert.match(cachePlugin.tooltip, /1 older cached version also on disk/);
+    assert.equal(cachePlugin.children.length, 1);
+    const localSkillRow = localPlugin.children.find((n) => n.label === 'code-review');
+    const localHooksRow = localPlugin.children.find((n) => n.label === 'Hooks');
+    const cacheRuleRow = cachePlugin.children.find((n) => n.label === 'cache-rule');
+    const claudeCmdRow = claudePlugin.children.find((n) => n.label === 'claude-cmd');
+    for (const row of [...localPlugin.children, ...localHooksRow.children, ...cachePlugin.children, ...claudePlugin.children]) {
+      assert.equal(row.contextValue, 'outsideFile');
+    }
     assert.ok(!JSON.stringify(hook.outside()).includes(SENTINEL));
-    for (const [label, expected] of [['code-review', data.skill], ['fixture', data.mcp]]) {
-      const editor = await hook.openOutside(find(label).id);
+    for (const [row, expected] of [
+      [find('code-review'), data.skill],
+      [find('fixture'), data.mcp],
+      [localSkillRow, data.localSkill],
+      [localHooksRow.children[0], data.localHook],
+      [cacheRuleRow, data.cacheRule],
+      [claudeCmdRow, data.claudeCmd],
+    ]) {
+      const editor = await hook.openOutside(row.id);
       assert.equal(path.relative(expected, editor.document.uri.fsPath), '');
     }
 
@@ -84,6 +148,11 @@ module.exports = {
     assert.equal(hook.outside().scans, scans);
     assert.equal(find('only-on-disk'), undefined);
     assert.match(find('code-review').tooltip, /team-test:review/);
+    const localAfter = hook.outside().nodes
+      .find((row) => row.label === 'Other plugins')
+      .children.find((n) => n.label === 'local-tools')
+      .children.find((n) => n.label === 'code-review');
+    assert.ok(localAfter.description.includes('Also in enabled team plugin'));
 
     t.step('share the provider row for the nested uppercase-extension subagent');
     hook.clearCalls();

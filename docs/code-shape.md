@@ -287,3 +287,14 @@
   when the extension is already installed locally. `uriHandler.handleUri` catches its own async errors because Cursor's
   `$handleExternalUri` calls `handleUri` inside a synchronous `try/catch` and does not await the returned Promise.
   `PluginTree` implements `getParent` so `treeView.reveal` can focus and expand a repository node.
+- Other plugins in **Outside team plugins** (Cursor 3.32.24, `cursor-agent-host/dist/{3185,4846}.js`, Node 24 runs of
+  `72467.Y_` and `72467.wp`): marketplace cache lives at `~/.cursor/plugins/cache/<slug>/<pluginId>/<version>/` with a
+  `.cache-complete` marker (no on-disk enabled/disabled list; disabled plugins remain cached and fallback picks the
+  newest `.cache-complete` `mtimeMs`). User-local plugins (`~/.cursor/plugins/local/`) reject symlinks/junctions
+  resolving outside `local/`. Claude Code plugins (`~/.claude/plugins/installed_plugins.json` + user/workspace
+  `.claude/settings*.json`) are gated by internal `thirdPartyExtensibilityEnabled` (not readable via
+  `workspace.getConfiguration()`). All three use `72467.Y_`: declared `commands`/`agents` replace defaults (string =
+  recursive dir, array = files only); declared `mcpServers` (string, object, or array) merge over fallback `.mcp.json`
+  and `mcp.json` with manifest overriding duplicates; undeclared `skills` includes root `SKILL.md` and undeclared
+  `rules/` is recursive. Commands collide by leaf filename and subagents by plain name; MCP servers are namespaced per
+  plugin. On Remote-SSH `cursor-agent-host` reads all three under remote `os.homedir()`.

@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { readCatalog, frontmatterDescription, frontmatterField, mcpServerNames, filterMcpJson } = require('../lib/catalog');
+const { readCatalog, readPlugin, frontmatterDescription, frontmatterField, mcpServerNames, filterMcpJson } = require('../lib/catalog');
 const { tmpDir, rmDir, writeFile, makePlugin } = require('./helpers');
 
 function fixture(t) {
@@ -1001,4 +1001,183 @@ test('a declared rule carries context cost metadata', (t) => {
   assert.equal(child.id, 'p/rules/x/always.mdc');
   assert.equal(child.context.apply, 'always');
   assert.ok(child.context.chars > 0);
+});
+
+test('readPlugin with includeDeclared reads .claude-plugin, root plugin.json, and manifestless folders', (t) => {
+  const root = fixture(t);
+  const claudeDir = path.join(root, 'claude-p');
+  writeFile(
+    claudeDir,
+    '.claude-plugin/plugin.json',
+    JSON.stringify({ name: 'claude-one', displayName: 'Claude One', version: '2.0.0', description: 'From Claude' }),
+  );
+  const p1 = readPlugin(claudeDir, { includeDeclared: true });
+  assert.equal(p1.name, 'claude-one');
+  assert.equal(p1.displayName, 'Claude One');
+  assert.equal(p1.version, '2.0.0');
+  assert.equal(p1.description, 'From Claude');
+
+  const rootManifestDir = path.join(root, 'root-p');
+  writeFile(rootManifestDir, 'plugin.json', JSON.stringify({ name: 'root-one', version: '0.5.0' }));
+  const p2 = readPlugin(rootManifestDir, { includeDeclared: true });
+  assert.equal(p2.name, 'root-one');
+  assert.equal(p2.displayName, 'root-one');
+  assert.equal(p2.version, '0.5.0');
+
+  const bareDir = path.join(root, 'bare-dir');
+  writeFile(bareDir, 'skills/s/SKILL.md', '# s\n');
+  const p3 = readPlugin(bareDir, { fallbackName: 'fallback-name', includeDeclared: true });
+  assert.equal(p3.name, 'fallback-name');
+  assert.equal(p3.displayName, 'fallback-name');
+  const p4 = readPlugin(bareDir, { includeDeclared: true });
+  assert.equal(p4.name, 'bare-dir');
+});
+
+test('readPlugin with includeDeclared reads declared commands and agents (string vs array, outside rejected)', (t) => {
+  const root = fixture(t);
+  writeFile(root, 'outside.md', '# outside\n');
+  const pStr = path.join(root, 'p-str');
+  writeFile(
+    pStr,
+    '.cursor-plugin/plugin.json',
+    JSON.stringify({ name: 'p-str', commands: './cmds', agents: './ags' }),
+  );
+  writeFile(pStr, 'cmds/run.md', 'Run.\n');
+  writeFile(pStr, 'cmds/sub/deep.txt', 'Deep.\n');
+  writeFile(pStr, 'ags/helper.md', '---\nname: Helper\n---\nHelp.\n');
+  writeFile(pStr, 'ags/sub/nested.markdown', '---\nname: Nested\n---\nNest.\n');
+  writeFile(pStr, 'commands/ignored.md', 'Ignored.\n');
+  const rStr = readPlugin(pStr, { includeDeclared: true });
+  assert.deepEqual(
+    rStr.children.map((c) => [c.kind, c.name]),
+    [
+      ['command', 'run'],
+      ['command', 'sub/deep'],
+      ['agent', 'helper'],
+      ['agent', 'sub/nested'],
+    ],
+  );
+
+  const pArr = path.join(root, 'p-arr');
+  writeFile(
+    pArr,
+    '.cursor-plugin/plugin.json',
+    JSON.stringify({
+      name: 'p-arr',
+      commands: ['./cmds/one.md', './cmds', '../outside.md'],
+      agents: ['./ags/a.md', './ags'],
+    }),
+  );
+  writeFile(pArr, 'cmds/one.md', 'One.\n');
+  writeFile(pArr, 'cmds/two.md', 'Two.\n');
+  writeFile(pArr, 'ags/a.md', '---\nname: A\n---\nBody.\n');
+  writeFile(pArr, 'ags/b.md', '---\nname: B\n---\nBody.\n');
+  const rArr = readPlugin(pArr, { includeDeclared: true });
+  assert.deepEqual(
+    rArr.children.map((c) => [c.kind, c.name]),
+    [
+      ['command', 'cmds/one'],
+      ['agent', 'ags/a'],
+    ],
+  );
+});
+
+test('readPlugin with includeDeclared merges declared mcpServers over fallback and records mcpErrors', (t) => {
+  const root = fixture(t);
+  const dir = path.join(root, 'p-mcp');
+  const manifestFile = writeFile(
+    dir,
+    '.cursor-plugin/plugin.json',
+    JSON.stringify({
+      name: 'p-mcp',
+      mcpServers: [
+        './extra.mcp.json',
+        './broken.mcp.json',
+        { mcpServers: { shared: { command: 'inline-cmd' }, inlineOnly: { url: 'https://example.test' } } },
+      ],
+    }),
+  );
+  writeFile(dir, '.mcp.json', JSON.stringify({ mcpServers: { base: { command: 'base-cmd' }, shared: { command: 'fallback-cmd' } } }));
+  writeFile(dir, 'extra.mcp.json', JSON.stringify({ mcpServers: { extra: { command: 'extra-cmd' }, shared: { command: 'file-cmd' } } }));
+  const brokenFile = writeFile(dir, 'broken.mcp.json', '{ "mcpServers": { "bad": "BROKEN_SENTINEL" ');
+  const plugin = readPlugin(dir, { includeDeclared: true });
+  const mcps = plugin.children.filter((c) => c.kind === 'mcp');
+  assert.deepEqual(
+    mcps.map((c) => [c.name, c.description, c.file]),
+    [
+      ['base', 'base-cmd', path.join(dir, '.mcp.json')],
+      ['extra', 'extra-cmd', path.join(dir, 'extra.mcp.json')],
+      ['inlineOnly', 'https://example.test', manifestFile],
+      ['shared', 'inline-cmd', manifestFile],
+    ],
+  );
+  assert.deepEqual(plugin.mcpErrors, [{ file: brokenFile, kind: 'invalid' }]);
+  assert.ok(!JSON.stringify(plugin.mcpErrors).includes('BROKEN_SENTINEL'));
+
+  // Standalone string mcpServers overrides fallback mcp.json, and read failure records kind: 'read'
+  const strDir = path.join(root, 'p-mcp-str');
+  writeFile(strDir, '.cursor-plugin/plugin.json', JSON.stringify({ name: 'p-mcp-str', mcpServers: './custom.mcp.json' }));
+  const plainMcp = writeFile(strDir, 'mcp.json', JSON.stringify({ mcpServers: { shared: { command: 'plain' }, onlyPlain: { command: 'p' } } }));
+  const customMcp = writeFile(strDir, 'custom.mcp.json', JSON.stringify({ mcpServers: { shared: { command: 'custom' } } }));
+  const strPlugin = readPlugin(strDir, { includeDeclared: true });
+  assert.deepEqual(
+    strPlugin.children.filter((c) => c.kind === 'mcp').map((c) => [c.name, c.description, c.file]),
+    [
+      ['onlyPlain', 'p', plainMcp],
+      ['shared', 'custom', customMcp],
+    ],
+  );
+  const origRead = fs.readFileSync;
+  t.mock.method(fs, 'readFileSync', (file, ...args) => {
+    if (file === customMcp) {
+      throw new Error('READ_SECRET_SENTINEL');
+    }
+    return origRead(file, ...args);
+  });
+  const readErrPlugin = readPlugin(strDir, { includeDeclared: true });
+  assert.deepEqual(readErrPlugin.mcpErrors, [{ file: customMcp, kind: 'read' }]);
+  assert.ok(!JSON.stringify(readErrPlugin.mcpErrors).includes('READ_SECRET_SENTINEL'));
+});
+
+test('readPlugin with includeDeclared discovers root SKILL.md and recursive rules while readCatalog keeps defaults', (t) => {
+  const root = fixture(t);
+  makePlugin(root, 'p', {
+    skills: ['normal'],
+    rules: ['top.mdc'],
+    extra: {
+      'SKILL.md': '---\nname: root-skill\n---\n# root\n',
+      'rules/sub/deep.markdown': '---\ndescription: deep\n---\n# deep\n',
+    },
+  });
+  const catPlugin = readCatalog(root).plugins[0];
+  assert.deepEqual(
+    catPlugin.children.map((c) => c.id),
+    ['p/skills/normal', 'p/rules/top.mdc'],
+  );
+
+  const extPlugin = readPlugin(path.join(root, 'p'), { includeDeclared: true });
+  assert.deepEqual(
+    extPlugin.children.map((c) => c.id),
+    ['p/skills/normal', 'p/skills/SKILL.md', 'p/rules/rules/sub/deep.markdown', 'p/rules/rules/top.mdc'],
+  );
+});
+
+test('readPlugin respects budget and skips scripts walks when includeDeclared is true', (t) => {
+  const root = fixture(t);
+  const dir = path.join(root, 'p-budget');
+  writeFile(dir, 'rules/a/b/c/r.mdc', '# r\n');
+  const budget = { left: 2, exhausted: false };
+  const plugin = readPlugin(dir, { includeDeclared: true, budget });
+  assert.equal(budget.exhausted, true);
+  assert.equal(plugin.children.length, 0);
+
+  const scriptDir = path.join(root, 'p-scripts');
+  writeFile(scriptDir, 'skills/s/SKILL.md', '---\ndescription: s\n---\n# s\n');
+  writeFile(scriptDir, 'skills/s/scripts/node_modules/a/b/c/index.js', 'module.exports = 1;\n');
+  writeFile(scriptDir, 'scripts/node_modules/x/y/z/run.js', 'module.exports = 2;\n');
+  const scriptBudget = { left: 10, exhausted: false };
+  const sp = readPlugin(scriptDir, { includeDeclared: true, budget: scriptBudget });
+  assert.equal(scriptBudget.exhausted, false);
+  assert.deepEqual(sp.scripts, []);
+  assert.equal(sp.children[0].scripts, undefined);
 });

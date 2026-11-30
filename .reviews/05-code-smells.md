@@ -31,3 +31,8 @@ Reviewed version `0.9.3` at `800ae35` by static inspection of `extension.js`, `l
    - *(Folded from `02-review.md`.)* In `lib/selection.js:35-43` and `69-104`, renaming `u`/`r`/`P` to `userIncluded`/`projectIncluded`/`pluginName` improves readability when next editing `lib/selection.js`.
    - `NAME` regex appears in `lib/authoring.js:13` and `lib/hooks.js:185`; Windows path case-folding (`samePath`/`norm`) is repeated in `extension.js:261`, `1368`, `2973` and `lib/rename.js:325`.
    - A few silent `catch {}` blocks (e.g. `lib/sync.js:206`, `lib/updates.js:494`) swallow unexpected errors without distinguishing `ENOENT` or logging.
+
+6. **Double file read when scanning other plugins (`lib/catalog.js` `itemChild` + `lib/outside.js` `pluginItemRow`).** *(Added 2026-11-30, review of `35-outside-other-plugins.md`.)*
+   - For every rule, skill, command and subagent inside an external plugin under **Outside team plugins**, `catalog.readPlugin` reads the file once in `itemChild` (computing `description`, `problems`, `context`, `instructionChars`), and then `outside.js` `pluginItemRow` reads the same file synchronously a second time to run `classifyText` (frontmatter lint, empty-command check, agent name/body, key).
+   - Fine at small cache sizes, but adds redundant synchronous I/O and frontmatter parsing across a large marketplace cache.
+   - Direction: pair with #1 above when refactoring `lib/catalog.js` frontmatter parsing so `readPlugin` / `itemChild` passes the already-read metadata (or single parse result) without keeping raw text on catalog nodes.
