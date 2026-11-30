@@ -2,13 +2,6 @@
 
 Reviewed version `0.9.3` at `800ae35` by static inspection of `extension.js`, `lib/`, and `scripts/`, then trimmed after a verification pass to remove false positives and keep non-bug cleanups opportunistic. Related reviews from the same pass: `03-bugs.md`, `04-architecture.md`, `06-tests.md`. Earlier reviews: `01-review.md`, `02-review.md`.
 
-## P2 — Repeated synchronous work (tie to existing measurement item)
-
-1. **Full synchronous `readCatalog` for plugin-name collision checks (`lib/authoring.js:369`, `lib/rename.js:293`) and triple frontmatter parsing (`lib/catalog.js:247-259`).**
-   - `createPlugin` and `renamePlugin` invoke a full synchronous `readCatalog(repoDir)` — reading, linting, and estimating context cost for every item — solely to check whether a plugin name already exists.
-   - `readCatalog` parses every skill and rule frontmatter three times (`frontmatterField`, `checkItemText`, and `itemContext`), running `splitFrontmatter` + `lintFrontmatter` twice.
-   - Direction: keep both paired with the existing large-catalog measurement item in `ideas.md` ("Refresh cost on a large catalog"), and reuse a single frontmatter parse when touching `lib/catalog.js` / `lib/frontmatter.js` (`04-architecture.md` #3).
-
 ## P3 — Opportunistic maintainability notes (do when touching those areas)
 
 2. **Large functions worth incremental extraction when modified.**
@@ -31,8 +24,3 @@ Reviewed version `0.9.3` at `800ae35` by static inspection of `extension.js`, `l
    - *(Folded from `02-review.md`.)* In `lib/selection.js:35-43` and `69-104`, renaming `u`/`r`/`P` to `userIncluded`/`projectIncluded`/`pluginName` improves readability when next editing `lib/selection.js`.
    - `NAME` regex appears in `lib/authoring.js:13` and `lib/hooks.js:185`; Windows path case-folding (`samePath`/`norm`) is repeated in `extension.js:261`, `1368`, `2973` and `lib/rename.js:325`.
    - A few silent `catch {}` blocks (e.g. `lib/sync.js:206`, `lib/updates.js:494`) swallow unexpected errors without distinguishing `ENOENT` or logging.
-
-6. **Double file read when scanning other plugins (`lib/catalog.js` `itemChild` + `lib/outside.js` `pluginItemRow`).** *(Added 2026-11-30, review of `35-outside-other-plugins.md`.)*
-   - For every rule, skill, command and subagent inside an external plugin under **Outside team plugins**, `catalog.readPlugin` reads the file once in `itemChild` (computing `description`, `problems`, `context`, `instructionChars`), and then `outside.js` `pluginItemRow` reads the same file synchronously a second time to run `classifyText` (frontmatter lint, empty-command check, agent name/body, key).
-   - Fine at small cache sizes, but adds redundant synchronous I/O and frontmatter parsing across a large marketplace cache.
-   - Direction: pair with #1 above when refactoring `lib/catalog.js` frontmatter parsing so `readPlugin` / `itemChild` passes the already-read metadata (or single parse result) without keeping raw text on catalog nodes.

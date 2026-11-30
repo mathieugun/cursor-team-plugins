@@ -85,7 +85,7 @@ test('a new item reads back its description, whatever it looks like', (t) => {
       const made = createItem(dir, kind, `n-${i++}`, d);
       assert.ok(made.file, made.error);
       const text = readText(made.file);
-      assert.deepEqual(checkItemText(kind, text, made.file, frontmatterField), [], `${kind} ${d}`);
+      assert.deepEqual(checkItemText(kind, text, made.file), [], `${kind} ${d}`);
       assert.equal(frontmatterField(text, 'description'), d, `${kind} ${d}`);
     }
   }
@@ -585,4 +585,57 @@ test('addMcpServer takes any name in a file that lists its servers in mcpServers
   const parsed = JSON.parse(readText(file));
   assert.equal(parsed.notes, 'x');
   assert.deepEqual(parsed.mcpServers.notes, { command: 'python' });
+});
+
+test('createPlugin collision check handles listed/unlisted manifest names without reading item files', (t) => {
+  // Listed repository: plugin.json name differs from folder and marketplace entry name
+  const listed = fixture(t);
+  writeFile(
+    listed,
+    '.cursor-plugin/marketplace.json',
+    JSON.stringify({ name: 'team', plugins: [{ name: 'entry-alias', source: './folder-a' }] }),
+  );
+  makePlugin(listed, 'folder-a', {
+    name: 'manifest-alias',
+    skills: ['s1'],
+    rules: ['r1.mdc'],
+    commands: ['c1.md'],
+    agents: ['a1.md'],
+    mcp: { lint: { command: 'node' } },
+  });
+
+  // Unlisted repository (folder scan): plugin.json name differs from folder name
+  const unlisted = fixture(t);
+  makePlugin(unlisted, 'folder-b', {
+    name: 'unlisted-alias',
+    skills: ['s1'],
+    rules: ['r1.mdc'],
+  });
+
+  const readPaths = [];
+  const origReadFileSync = fs.readFileSync;
+  fs.readFileSync = function spy(file, ...args) {
+    readPaths.push(String(file));
+    return origReadFileSync.call(this, file, ...args);
+  };
+  t.after(() => {
+    fs.readFileSync = origReadFileSync;
+  });
+
+  assert.equal(
+    createPlugin(listed, { name: 'manifest-alias' }).error,
+    'a plugin named manifest-alias already exists in this repository',
+  );
+  assert.equal(
+    createPlugin(listed, { name: 'entry-alias' }).error,
+    'a plugin named entry-alias already exists in this repository',
+  );
+  assert.equal(
+    createPlugin(unlisted, { name: 'unlisted-alias' }).error,
+    'a plugin named unlisted-alias already exists in this repository',
+  );
+  assert.equal(
+    readPaths.some((p) => /SKILL\.md|r1\.mdc|c1\.md|a1\.md|mcp\.json/.test(p)),
+    false,
+  );
 });

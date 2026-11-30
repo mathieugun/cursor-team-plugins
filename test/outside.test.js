@@ -588,3 +588,117 @@ test('other plugins: maxFolders budget caps plugin scanning and skips bundled sc
   const big = scriptGroups.find((g) => g.label === 'Other plugins').children.find((c) => c.kind === 'plugin');
   assert.deepEqual(big.children.map((c) => c.label), ['s']);
 });
+
+test('other plugins: scan reads each external plugin item file once and handles edge cases', (t) => {
+  const { home } = fixture(t);
+  const p = path.join(home, '.cursor', 'plugins', 'local', 'edge');
+  writeFile(p, 'skills/good-skill/SKILL.md', skill('name: Good Skill\n'));
+  writeFile(p, 'skills/bad-skill/SKILL.md', '---\ndescription: Bad: yaml\n---\nBody\n');
+  writeFile(p, 'rules/good-rule.mdc', '---\nglobs: "*.ts"\n---\nBody\n');
+  writeFile(p, 'rules/bad-rule.mdc', '---\ndescription: Bad: yaml\n---\nBody\n');
+  writeFile(p, 'commands/empty.md', '   \n\t\n');
+  writeFile(p, 'commands/broken-fm.md', '---\ndescription: Bad: yaml\n---\nRun this\n');
+  writeFile(p, 'agents/no-fm.md', 'Just body\n');
+  writeFile(p, 'agents/empty-body.md', '---\nname: Empty\ndescription: Empty\n---\n   \n');
+  writeFile(p, 'agents/bad-fm.md', '---\ndescription: Bad: yaml\n---\nBody\n');
+  writeFile(p, 'agents/unknown-fm.md', '---\nname: Unk\n? complex\n: val\n---\nBody\n');
+  const unreadableFile = writeFile(p, 'skills/unreadable/SKILL.md', skill());
+
+  const counts = new Map();
+  const origReadFileSync = fs.readFileSync;
+  fs.readFileSync = function spy(file, ...args) {
+    const key = String(file);
+    counts.set(key, (counts.get(key) || 0) + 1);
+    if (key === unreadableFile) {
+      const err = new Error('EACCES');
+      err.code = 'EACCES';
+      throw err;
+    }
+    return origReadFileSync.call(this, file, ...args);
+  };
+  t.after(() => {
+    fs.readFileSync = origReadFileSync;
+  });
+
+  const groups = scan([], home, false);
+  const plugin = groups.find((g) => g.label === 'Other plugins').children.find((c) => c.label === 'edge');
+  assert.ok(plugin);
+
+  const byRel = new Map(plugin.children.map((c) => [c.rel, c]));
+  assert.equal(byRel.get('skills/good-skill/SKILL.md').trigger, 'Agent decides');
+  assert.equal(byRel.get('skills/bad-skill/SKILL.md').error, 'Invalid frontmatter');
+  assert.equal(byRel.get('skills/unreadable/SKILL.md').error, 'Could not read file');
+  assert.equal(byRel.get('rules/good-rule.mdc').trigger, 'Matching files');
+  assert.equal(byRel.get('rules/bad-rule.mdc').error, 'Invalid frontmatter');
+  assert.equal(byRel.has('commands/empty.md'), false);
+  assert.equal(byRel.get('commands/broken-fm.md').trigger, 'Manual');
+  assert.equal(byRel.has('agents/no-fm.md'), false);
+  assert.equal(byRel.has('agents/empty-body.md'), false);
+  assert.equal(byRel.get('agents/bad-fm.md').error, 'Invalid frontmatter');
+  assert.equal(byRel.get('agents/unknown-fm.md').label, 'Unk');
+  assert.equal(byRel.get('agents/unknown-fm.md').trigger, undefined);
+
+  for (const rel of [
+    'skills/good-skill/SKILL.md',
+    'skills/bad-skill/SKILL.md',
+    'skills/unreadable/SKILL.md',
+    'rules/good-rule.mdc',
+    'rules/bad-rule.mdc',
+    'commands/empty.md',
+    'commands/broken-fm.md',
+    'agents/no-fm.md',
+    'agents/empty-body.md',
+    'agents/bad-fm.md',
+    'agents/unknown-fm.md',
+  ]) {
+    assert.equal(counts.get(path.join(p, rel)), 1, `expected single read for ${rel}`);
+  }
+});
+
+test('outside.match uses child.meta without re-reading team files and falls back for synthetic children', (t) => {
+  const { root, home } = fixture(t);
+  const teamRepo = path.join(root, 'team');
+  makePlugin(teamRepo, 'review', {
+    skills: ['code-review'],
+    rules: ['style.mdc'],
+    extra: { 'agents/reviewer.md': agent('reviewer') },
+  });
+  const teamSkill = path.join(teamRepo, 'review', 'skills', 'code-review', 'SKILL.md');
+  writeFile(home, '.cursor/skills/code-review/SKILL.md', skill('name: code-review\n'));
+  writeFile(home, '.cursor/agents/reviewer.md', agent('reviewer'));
+
+  const catalog = readCatalog(teamRepo);
+  const eff = effective(catalog, { enabled: ['review'] }, []);
+  const groups = scan([], home, false);
+
+  const readPaths = [];
+  const origReadFileSync = fs.readFileSync;
+  fs.readFileSync = function spy(file, ...args) {
+    readPaths.push(String(file));
+    return origReadFileSync.call(this, file, ...args);
+  };
+  t.after(() => {
+    fs.readFileSync = origReadFileSync;
+  });
+
+  const marks = match(groups, catalog, eff, new Map());
+  assert.ok(marks.size >= 2);
+  assert.equal(
+    readPaths.some((p) => p.startsWith(teamRepo)),
+    false,
+  );
+
+  // Synthetic child without meta still falls back to reading child.file
+  const syntheticCatalog = {
+    plugins: [
+      {
+        name: 'review',
+        children: [{ id: 'review/skills/code-review', kind: 'skill', name: 'code-review', file: teamSkill }],
+      },
+    ],
+  };
+  const syntheticEff = effective(syntheticCatalog, { enabled: ['review'] }, []);
+  const syntheticMarks = match(groups, syntheticCatalog, syntheticEff, new Map());
+  assert.ok(syntheticMarks.size >= 1);
+  assert.ok(readPaths.includes(teamSkill));
+});

@@ -5,10 +5,19 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const checks = require('../lib/checks');
-const { readCatalog, frontmatterField } = require('../lib/catalog');
+const { readCatalog } = require('../lib/catalog');
 const { tmpDir, rmDir, writeFile, makePlugin } = require('./helpers');
 
-const { splitFrontmatter, lintFrontmatter, checkItemText, conflictMarkerLine, parseJsonc, checkJsonText, pushProblems } = checks;
+const {
+  splitFrontmatter,
+  lintFrontmatter,
+  parseItemFrontmatter,
+  checkItemText,
+  conflictMarkerLine,
+  parseJsonc,
+  checkJsonText,
+  pushProblems,
+} = checks;
 
 const lint = (frontmatter) => lintFrontmatter(splitFrontmatter(`---\n${frontmatter}\n---\nBody text.\n`).frontmatter.lines);
 
@@ -136,7 +145,7 @@ test('conflictMarkerLine', () => {
   assert.equal(conflictMarkerLine('<<<<<<<\nx\n>>>>>>>\n'), 1);
 });
 
-const item = (kind, text) => checkItemText(kind, text, '/r/f.md', frontmatterField);
+const item = (kind, text) => checkItemText(kind, text, '/r/f.md');
 
 test('checkItemText: frontmatter that Cursor drops', () => {
   const skill = item('skill', '---\nname: a\ndescription: Use when: x\n---\nBody');
@@ -325,4 +334,45 @@ test('pushProblems on a real catalog', (t) => {
   assert.equal(found.length, 1);
   assert.equal(found[0].file, path.join(root, 'review', 'skills', 'bad', 'SKILL.md'));
   assert.equal(found[0].line, 3);
+});
+
+test('parseItemFrontmatter and checkItemText with pre-parsed frontmatter match default behavior', () => {
+  const cases = [
+    ['skill', '---\nname: ok\ndescription: Good skill\n---\nBody\n'],
+    ['skill', '---\nname: broken\ndescription: Use when: x\n---\nBody\n'],
+    ['skill', '---\nname: unclosed\ndescription: Missing close\nBody\n'],
+    ['skill', 'No frontmatter at all\n'],
+    ['agent', '---\nname: a\ndescription: Has desc\n---\n\n'],
+    ['agent', '---\nname: a\n---\nInstructions\n'],
+  ];
+  for (const [kind, text] of cases) {
+    const parsed = parseItemFrontmatter(text);
+    if (text.startsWith('---')) {
+      assert.ok(parsed.fm.frontmatter);
+      assert.ok(parsed.lint);
+    } else {
+      assert.equal(parsed.fm.frontmatter, null);
+      assert.equal(parsed.lint, null);
+    }
+    assert.deepEqual(checkItemText(kind, text, 'f.md', parsed), checkItemText(kind, text, 'f.md'));
+  }
+
+  // Passing a pre-parsed object with pre-extracted description uses it directly.
+  const customParsed = { ...parseItemFrontmatter('---\nname: x\n---\nBody\n'), description: 'Supplied' };
+  assert.deepEqual(
+    checkItemText('skill', '---\nname: x\n---\nBody\n', 'SKILL.md', customParsed),
+    [{ file: 'SKILL.md', line: 1, severity: 'warning', message: "No description: the agent can't tell when to use this skill" }],
+  );
+  const validParsed = {
+    ...parseItemFrontmatter('---\nname: x\ndescription: Real\n---\nBody\n'),
+    description: '',
+  };
+  assert.equal(checkItemText('skill', '---\nname: x\ndescription: Real\n---\nBody\n', 'SKILL.md', validParsed).length, 1);
+
+  // Passing a pre-parsed fm/lint object avoids re-splitting and re-linting `text`.
+  const goodParsed = {
+    ...parseItemFrontmatter('---\nname: ok\ndescription: Good\n---\nBody\n'),
+    description: 'Good',
+  };
+  assert.deepEqual(checkItemText('skill', '---\n: broken yaml\n---\n', 'SKILL.md', goodParsed), []);
 });

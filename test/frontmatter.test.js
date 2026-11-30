@@ -2,7 +2,12 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { frontmatterField, frontmatterDescription, splitFrontmatter } = require('../lib/frontmatter');
+const {
+  frontmatterField,
+  frontmatterFieldFromLines,
+  frontmatterDescription,
+  splitFrontmatter,
+} = require('../lib/frontmatter');
 const { checkItemText } = require('../lib/checks');
 const { itemContext } = require('../lib/context');
 
@@ -50,4 +55,28 @@ test('checkItemText and itemContext work without passing a frontmatterField call
   const skill = '---\nname: review\ndescription: Review code\n---\nBody\n';
   assert.deepEqual(checkItemText('skill', skill, 'SKILL.md'), []);
   assert.deepEqual(itemContext('skill', skill), { apply: 'description', chars: 'Review code'.length });
+});
+
+test('frontmatterFieldFromLines reads scalars from pre-split lines and handles empty inputs', () => {
+  assert.equal(frontmatterFieldFromLines(null, 'description'), '');
+  assert.equal(frontmatterFieldFromLines([], 'description'), '');
+  const text = [
+    '---',
+    'plain: hello world # trailing comment',
+    'quoted: "foo # bar" # comment',
+    'folded: > # note',
+    '  line one',
+    '  line two',
+    'literal: |',
+    '  first',
+    '  second',
+    '---',
+    'body',
+  ].join('\n');
+  const { lines } = splitFrontmatter(text).frontmatter;
+  assert.equal(frontmatterFieldFromLines(lines, 'plain'), 'hello world');
+  assert.equal(frontmatterFieldFromLines(lines, 'quoted'), 'foo # bar');
+  assert.equal(frontmatterFieldFromLines(lines, 'folded'), 'line one line two');
+  assert.equal(frontmatterFieldFromLines(lines, 'literal'), 'first\nsecond');
+  assert.equal(frontmatterFieldFromLines(lines, 'missing'), '');
 });

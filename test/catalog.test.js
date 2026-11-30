@@ -4,7 +4,15 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { readCatalog, readPlugin, frontmatterDescription, frontmatterField, mcpServerNames, filterMcpJson } = require('../lib/catalog');
+const {
+  readCatalog,
+  listPluginNames,
+  readPlugin,
+  frontmatterDescription,
+  frontmatterField,
+  mcpServerNames,
+  filterMcpJson,
+} = require('../lib/catalog');
 const { tmpDir, rmDir, writeFile, makePlugin } = require('./helpers');
 
 function fixture(t) {
@@ -1180,4 +1188,114 @@ test('readPlugin respects budget and skips scripts walks when includeDeclared is
   assert.equal(scriptBudget.exhausted, false);
   assert.deepEqual(sp.scripts, []);
   assert.equal(sp.children[0].scripts, undefined);
+});
+
+test('listPluginNames matches readCatalog across marketplace, fallback, non-array, and missing repos', (t) => {
+  assert.deepEqual(listPluginNames(''), []);
+  assert.deepEqual(listPluginNames(path.join(fixture(t), 'missing')), []);
+
+  // Marketplace with pluginRoot, string & { path } sources, manifest name override, basename fallback, dedup, bad sources
+  const r1 = fixture(t);
+  writeFile(
+    r1,
+    '.cursor-plugin/marketplace.json',
+    JSON.stringify({
+      name: 'acme',
+      metadata: { pluginRoot: 'plugins' },
+      plugins: [
+        { name: 'entry-one', source: './one' },
+        { name: 'entry-two', source: { path: './two' } },
+        { source: './three' },
+        { name: 'dup', source: './one' },
+        { name: 'missing', source: './nope' },
+        { name: 'outside', source: '../../escape' },
+        { name: 'bad-source', source: { url: 'https://example.com/p.git' } },
+      ],
+    }),
+  );
+  makePlugin(path.join(r1, 'plugins'), 'one', { name: 'manifest-one', skills: ['s'] });
+  makePlugin(path.join(r1, 'plugins'), 'two', { name: '', skills: ['s'] });
+  writeFile(r1, 'plugins/two/.cursor-plugin/plugin.json', JSON.stringify({}));
+  writeFile(r1, 'plugins/three/skills/s/SKILL.md', '---\ndescription: s\n---\nBody\n');
+  assert.deepEqual(
+    listPluginNames(r1),
+    readCatalog(r1).plugins.map((p) => p.name),
+  );
+  assert.deepEqual(listPluginNames(r1), ['manifest-one', 'entry-two', 'three']);
+
+  // Unlisted / implicit plugins: no marketplace.json, marketplace.json without plugins, invalid marketplace.json
+  for (const marketContent of [null, JSON.stringify({ name: 'only-name' }), '{ invalid json']) {
+    const r = fixture(t);
+    if (marketContent !== null) {
+      writeFile(r, '.cursor-plugin/marketplace.json', marketContent);
+    }
+    makePlugin(r, 'alpha', { name: 'custom-alpha', skills: ['s'] });
+    makePlugin(r, 'beta', { skills: ['s'] });
+    assert.deepEqual(
+      listPluginNames(r),
+      readCatalog(r).plugins.map((p) => p.name),
+    );
+  }
+
+  // marketplace.json with non-array plugins -> []
+  const rBad = fixture(t);
+  writeFile(rBad, '.cursor-plugin/marketplace.json', JSON.stringify({ name: 'bad', plugins: {} }));
+  makePlugin(rBad, 'ignored', { skills: ['s'] });
+  assert.deepEqual(listPluginNames(rBad), []);
+  assert.deepEqual(readCatalog(rBad).plugins, []);
+});
+
+test('listPluginNames does not read item files and readPlugin reads each item file at most once', (t) => {
+  const root = fixture(t);
+  makePlugin(root, 'p', {
+    skills: ['s1'],
+    rules: ['r1.mdc'],
+    commands: ['c1.md'],
+    agents: ['a1.md'],
+    mcp: { lint: { command: 'node' } },
+    extra: {
+      'SKILL.md': '---\nname: root-skill\ndescription: Root\n---\nBody\n',
+    },
+  });
+
+  const readPaths = [];
+  const origReadFileSync = fs.readFileSync;
+  fs.readFileSync = function spy(file, ...args) {
+    readPaths.push(String(file));
+    return origReadFileSync.call(this, file, ...args);
+  };
+  t.after(() => {
+    fs.readFileSync = origReadFileSync;
+  });
+
+  assert.deepEqual(listPluginNames(root), ['p']);
+  assert.equal(
+    readPaths.some((p) => /SKILL\.md|r1\.mdc|c1\.md|a1\.md|mcp\.json/.test(p)),
+    false,
+  );
+
+  readPaths.length = 0;
+  const plugin = readPlugin(path.join(root, 'p'), { includeDeclared: true });
+  const counts = new Map();
+  for (const p of readPaths) {
+    counts.set(p, (counts.get(p) || 0) + 1);
+  }
+  for (const child of plugin.children) {
+    if (child.kind === 'mcp' || child.kind === 'hooks') {
+      continue;
+    }
+    assert.equal(counts.get(child.file), 1, `expected single read for ${child.file}`);
+    assert.ok(child.meta && typeof child.meta === 'object');
+    assert.equal('text' in child, false);
+    assert.equal('lines' in child.meta, false);
+  }
+});
+
+test('readPlugin with includeDeclared marks duplicate frontmatter names in default rules/', (t) => {
+  const dir = fixture(t);
+  writeFile(dir, 'rules/a.mdc', '---\nname: shared-rule\ndescription: First\n---\nA\n');
+  writeFile(dir, 'rules/sub/b.mdc', '---\nname: shared-rule\ndescription: Second\n---\nB\n');
+  const plugin = readPlugin(dir, { includeDeclared: true });
+  const second = plugin.children.find((c) => c.id.endsWith('/rules/rules/sub/b.mdc'));
+  assert.ok(second && second.problems && second.problems.some((p) => /Same name as/.test(p.message)));
 });

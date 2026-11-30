@@ -13,10 +13,10 @@ const {
   viewDescription,
   itemLine,
 } = require('../lib/context');
-const { frontmatterField: fm } = require('../lib/catalog');
+const { parseItemFrontmatter } = require('../lib/checks');
 const { effective } = require('../lib/selection');
 
-const ctx = (kind, text) => itemContext(kind, text, fm);
+const ctx = (kind, text) => itemContext(kind, text);
 const rule = (text) => ctx('rule', text);
 const skill = (text) => ctx('skill', text);
 
@@ -191,4 +191,24 @@ test('commands and agents show instruction estimates only in their item tooltips
   const catalog = { plugins: [{ name: 'p', children: [command, agent, alwaysRule] }] };
   const cost = selectionCost(catalog, effective(catalog, { enabled: ['p'] }, []));
   assert.deepEqual(cost, costOf([alwaysRule]));
+});
+
+test('itemContext with pre-parsed frontmatter matches default behavior', () => {
+  const cases = [
+    ['rule', '---\nalwaysApply: true\n---\nAlways body\n'],
+    ['rule', '---\nglobs: "*.ts, **/*.tsx"\n---\nGlob scalar\n'],
+    ['rule', '---\nglobs: ["*.js", "*.mjs"]\n---\nGlob flow\n'],
+    ['rule', '---\nglobs:\n  - "src/**"\n  - "lib/**"\n---\nGlob nested\n'],
+    ['rule', '---\ndescription: Agent rule\n---\nBody\n'],
+    ['rule', '---\n---\nManual rule\n'],
+    ['skill', '---\nalwaysApply: true\ndescription: Always skill\n---\nBody\n'],
+    ['skill', '---\ndescription: Skill desc\n---\nBody\n'],
+    ['skill', '---\ndisable-model-invocation: true\ndescription: Hidden\n---\nBody\n'],
+    ['skill', '---\ndescription: Bad: yaml\n---\nBody\n'],
+    ['rule', '---\nalwaysApply: true\nUnclosed\n'],
+  ];
+  for (const [kind, text] of cases) {
+    const parsed = parseItemFrontmatter(text);
+    assert.deepEqual(itemContext(kind, text, parsed), itemContext(kind, text));
+  }
 });
