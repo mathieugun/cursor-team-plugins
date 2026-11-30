@@ -137,8 +137,9 @@
   `.monaco-list:focus .selected .monaco-icon-label { color: inherit !important }`; details in `docs/development.md`):
   not a refresh bug.
 - `merge-tree --write-tree` needs git 2.38: `checkConflicts` checks `git version` first.
-- git runs non-interactive: `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never` (GCM 2.6 then fails with "Cannot prompt
-  because user interactivity has been disabled" instead of opening a window), stdin closed.
+- git runs non-interactive and in the C locale: `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never` (GCM 2.6 then fails
+  with "Cannot prompt because user interactivity has been disabled" instead of opening a window), `LC_ALL=C`, `LANG=C`
+  (so English git output is parsed regardless of the user's locale), stdin closed.
 - SSH keys with a passphrase are not supported (checked by hand): an agent started in a terminal sets `SSH_AUTH_SOCK`
   only there, so Cursor's git never sees it; only Windows' agent service with `core.sshCommand` set to Windows'
   OpenSSH would work.

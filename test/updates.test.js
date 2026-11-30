@@ -1036,3 +1036,27 @@ test('nested example plugin.json inside a declared rules folder does not shadow 
   assert.equal(marks.marks.get('p/rules/docs/examples/sample.md'), 'updated');
   assert.deepEqual(marks.removed, []);
 });
+
+test('readGitData strips a leading UTF-8 BOM from committed marketplace.json', async (t) => {
+  if (!gitAvailable()) {
+    return t.skip('git is not available');
+  }
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  const repo = path.join(root, 'repo');
+  fs.mkdirSync(repo);
+  git(['init', '-q', '-b', 'main'], repo);
+  writeFile(
+    repo,
+    '.cursor-plugin/marketplace.json',
+    `\uFEFF${JSON.stringify({ name: 'team', plugins: [{ name: 'p', source: 'p' }], renamed: { 'old/skills/a': 'p/skills/a' } })}`,
+  );
+  writeFile(repo, 'p/skills/a/SKILL.md', '---\nname: a\ndescription: A.\n---\nBody\n');
+  commitAll(repo, 'Initial');
+
+  const run = makeGit();
+  const cat = require('../lib/catalog').readCatalog(repo);
+  const items = updates.updateItems(cat.plugins, repo);
+  const data = await updates.readGitData({ run, repoDir: repo, items, pluginDirs: ['p'] });
+  assert.deepEqual(data.renamed, { 'old/skills/a': 'p/skills/a' });
+});

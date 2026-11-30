@@ -100,5 +100,20 @@ class SafeExtractTest(unittest.TestCase):
         self.assertEqual((self.dest / "a" / "b.txt").read_text(), "hello")
 
 
+class InstalledTest(unittest.TestCase):
+    def test_missing_extensions_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            empty = Path(tmp)
+            self.assertEqual(live_check.installed(empty, "x.y"), (None, None, None))
+            buf = io.StringIO()
+            old = sys.stdout
+            try:
+                sys.stdout = buf
+                live_check.print_installed(empty, empty, "x.y", "1.0.0")
+            finally:
+                sys.stdout = old
+            self.assertIn("not installed", buf.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -130,3 +130,26 @@ test('cleanProgress keeps the last update of each line', () => {
     'Cloning into x...\nremote: Counting objects: 100% (2/2), done.\nReceiving objects: 100%\n',
   );
 });
+
+test('git forces LC_ALL=C and LANG=C regardless of parent locale', async (t) => {
+  const prevLcAll = process.env.LC_ALL;
+  const prevLang = process.env.LANG;
+  t.after(() => {
+    if (prevLcAll === undefined) {
+      delete process.env.LC_ALL;
+    } else {
+      process.env.LC_ALL = prevLcAll;
+    }
+    if (prevLang === undefined) {
+      delete process.env.LANG;
+    } else {
+      process.env.LANG = prevLang;
+    }
+  });
+  process.env.LC_ALL = 'fr_FR.UTF-8';
+  process.env.LANG = 'de_DE.UTF-8';
+  const script = 'console.log(JSON.stringify({ LC_ALL: process.env.LC_ALL, LANG: process.env.LANG }))';
+  const r = await fake(['-e', script], process.cwd());
+  assert.equal(r.code, 0);
+  assert.deepEqual(JSON.parse(r.stdout), { LC_ALL: 'C', LANG: 'C' });
+});

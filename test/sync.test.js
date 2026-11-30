@@ -1547,3 +1547,64 @@ test('withLock heartbeat and release do not touch a lock owned by someone else',
   assert.equal(fs.readFileSync(lockFile, 'utf8'), 'other-owner');
   assert.ok(Math.abs(fs.statSync(lockFile).mtimeMs - backdated.getTime()) < 2000);
 });
+
+test('post-rebase git diff -z preserves leading spaces and reports non-zero exit', async (t) => {
+  if (!gitAvailable()) {
+    return t.skip('git is not available');
+  }
+  const f = setup(t);
+  assert.equal((await sync.syncManaged(f.args)).kind, 'cloned');
+  // Local change on an unrelated file + remote commit so syncManaged takes the rebase path
+  writeFile(f.args.managedRepo, 'local-only.txt', 'local\n');
+  pushCommit(f.work, 'remote-only.txt', 'remote\n', 'remote commit');
+
+  let seenOpts;
+  const runLeadingSpace = (args, cwd, timeoutMs, opts) => {
+    if (args[0] === 'diff' && args.includes('--diff-filter=U')) {
+      seenOpts = opts;
+      return Promise.resolve({ code: 0, stdout: ' lead.md\0other.md\0', stderr: '' });
+    }
+    return f.args.run(args, cwd, timeoutMs, opts);
+  };
+  const r1 = await sync.syncManaged({ ...f.args, run: runLeadingSpace });
+  assert.equal(r1.kind, 'error');
+  assert.deepEqual(seenOpts, { trim: false });
+  assert.match(r1.message, /conflict markers left in  lead\.md, other\.md:/);
+
+  // Push another remote commit and simulate a failing git diff
+  pushCommit(f.work, 'remote-only-2.txt', 'remote 2\n', 'remote commit 2');
+  const runDiffFail = (args, cwd, timeoutMs, opts) => {
+    if (args[0] === 'diff' && args.includes('--diff-filter=U')) {
+      return Promise.resolve({ code: 128, stdout: '', stderr: 'fatal: diff boom' });
+    }
+    return f.args.run(args, cwd, timeoutMs, opts);
+  };
+  const r2 = await sync.syncManaged({ ...f.args, run: runDiffFail });
+  assert.equal(r2.kind, 'error');
+  assert.equal(r2.message, 'git diff failed: fatal: diff boom');
+});
+
+test('writeState uses a unique temp filename and leaves no .tmp-* leftovers', (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  const stateFile = path.join(root, 'state.json');
+  // Pre-create a directory at the old fixed `${stateFile}.tmp` path to prove writeState no longer uses it
+  fs.mkdirSync(`${stateFile}.tmp`);
+  sync.writeState(stateFile, { kind: 'upToDate' });
+  const parsed = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+  assert.equal(parsed.kind, 'upToDate');
+  assert.equal(typeof parsed.at, 'string');
+  assert.deepEqual(
+    fs.readdirSync(root).filter((n) => n.startsWith('state.json.tmp-')),
+    [],
+  );
+
+  // Simulate rename failure (target is a directory) and verify the temp file is cleaned up
+  const dirTarget = path.join(root, 'blocked');
+  fs.mkdirSync(dirTarget);
+  sync.writeState(dirTarget, { kind: 'upToDate' });
+  assert.deepEqual(
+    fs.readdirSync(root).filter((n) => n.startsWith('blocked.tmp-')),
+    [],
+  );
+});
