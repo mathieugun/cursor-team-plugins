@@ -118,21 +118,30 @@ The view estimates the per-chat context cost of your active selection (~4 chars/
   glob-matched rules (shown separately, not in the always-on total).
 - Command and agent tooltips estimate the instructions loaded when invoked.
 
-### Plugins a project needs
+### Per-project enable and disable
 
-Right-click any plugin or item and choose **Add to this project** (or **Remove from this project**), then commit
-`.vscode/settings.json`:
+Right-click any plugin or item and choose **Enable in this project**, **Disable in this project**, or **Use default**,
+then commit `.vscode/settings.json`:
 
 ```json
 {
-  "teamPlugins.projectPlugins": ["acme:review", "acme:docs/skills/write-readme"],
+  "teamPlugins.projectEnabled": ["acme:docs/skills/write-readme"],
+  "teamPlugins.projectDisabled": ["acme:review/skills/security-check"],
   "teamPlugins.projectRepositories": [{ "name": "acme", "url": "https://example.com/org/team-plugins.git" }]
 }
 ```
 
-Project plugins add to each user's selection (never disabling personal choices) and are marked with a purple **P**
-badge (`teamPlugins.projectItemForeground`). If a teammate does not follow a listed repository yet, the view and a
-notification offer an **Add repository** button.
+- **Enable in this project** turns a plugin or item on for everyone who opens the project, marked with a purple **P**
+  badge (`teamPlugins.projectItemForeground`). If a teammate does not follow a listed repository yet, the view and a
+  notification offer an **Add repository** button.
+- **Disable in this project** turns a plugin or item off in this project even if enabled globally, marked as
+  `disabled in this project` in muted grey (`teamPlugins.projectDisabledItemForeground`) with a **P-** badge. In a
+  multi-root workspace, **Enable** and **Disable in this project** also clear conflicting overrides in the other
+  folders' `.vscode/settings.json` and workspace settings.
+- **Use default** clears the project override so the item falls back to your global selection.
+- **Checkboxes** edit your global selection and also clear a conflicting project override in `.vscode/settings.json`
+  (unticking clears `projectEnabled`; ticking clears `projectDisabled`).
+- More specific overrides win (an item override beats a whole-plugin override); at the same level, disable beats enable.
 
 ## Outside team plugins
 
@@ -197,7 +206,8 @@ working and sync retries automatically.
   with valid frontmatter (or edits `mcp.json` in place, preserving comments and layout), enables it and opens it.
 - **Share with team...** (right-click in Explorer or **Outside team plugins**, or command palette): copies a project or
   personal rule, skill, command or agent into a plugin (or creates one) and offers to remove the original so the agent
-  doesn't read it twice.
+  doesn't read it twice (unless the target is disabled in this project, in which case it warns instead of offering to
+  remove the original).
 - **Rename** (`F2` or right-click a plugin or item): renames the folder, file, frontmatter `name`, or `mcp.json` key,
   updates `marketplace.json` and records the rename in `marketplace.json`'s `renamed` list so teammates' selections and
   project settings follow automatically on their next sync.
@@ -290,8 +300,10 @@ If access fails, the error notification offers **Open terminal** to run `git ls-
 | `teamPlugins.updateIntervalMinutes` | `60` | Minutes between background syncs (`0` = startup and **Sync now** only). |
 | `teamPlugins.enabled` | `[]` | Plugins and single items enabled in every project (managed by the view). |
 | `teamPlugins.excluded` | `[]` | Items excluded from plugins listed in `teamPlugins.enabled` (managed by the view). |
-| `teamPlugins.projectPlugins` | `[]` | Plugins or items required by a project (workspace/folder `.vscode/settings.json`). |
-| `teamPlugins.projectRepositories` | `[]` | Repository URLs for `projectPlugins` so teammates can add them (written by **Add to this project**). |
+| `teamPlugins.projectEnabled` | `[]` | Plugins or items enabled in a project (workspace/folder `.vscode/settings.json`). |
+| `teamPlugins.projectDisabled` | `[]` | Plugins or items disabled in a project even if enabled globally (workspace/folder `.vscode/settings.json`). |
+| `teamPlugins.projectPlugins` | `[]` | Deprecated alias for `teamPlugins.projectEnabled` (still read alongside it). |
+| `teamPlugins.projectRepositories` | `[]` | Repository URLs for `projectEnabled` so teammates can add them (written by **Enable in this project**). |
 
 ## Troubleshooting
 

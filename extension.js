@@ -61,8 +61,6 @@ const {
   missingRepos,
   unlocatedRepos,
   projectRepoEntry,
-  withProjectRepo,
-  withoutProjectRepo,
 } = require('./lib/repos');
 
 const SECTION = 'teamPlugins';
@@ -323,16 +321,24 @@ function userSelection() {
   };
 }
 
-// The ids the workspace and folder settings list (0.4 ids read as <repository>:<id>; never written back by themselves).
-function projectList() {
+// The raw string values of a resource-scope project setting from workspace and folder settings.
+function projectSettingValues(key) {
   const all = [];
-  const top = cfg().inspect('projectPlugins');
+  const top = cfg().inspect(key);
   all.push(...stringList(top && top.workspaceValue));
   for (const folder of vscode.workspace.workspaceFolders || []) {
-    const inspected = vscode.workspace.getConfiguration(SECTION, folder.uri).inspect('projectPlugins');
+    const inspected = vscode.workspace.getConfiguration(SECTION, folder.uri).inspect(key);
     all.push(...stringList(inspected && inspected.workspaceFolderValue));
   }
-  return normalizeIds(catalog, all);
+  return all;
+}
+
+// The ids the workspace and folder settings enable or disable (0.4 ids read as <repository>:<id>; never written back by themselves).
+function projectOverrides() {
+  return {
+    enabled: normalizeIds(catalog, [...projectSettingValues('projectEnabled'), ...projectSettingValues('projectPlugins')]),
+    disabled: normalizeIds(catalog, projectSettingValues('projectDisabled')),
+  };
 }
 
 // The repositories the project says it uses (workspace value and every folder's value of projectRepositories).
@@ -749,7 +755,7 @@ async function doApply() {
   }
   await migrateIds();
   const user = userSelection();
-  const project = projectList();
+  const project = projectOverrides();
   const eff = selection.effective(catalog, user, project);
   const { filteredRoot } = paths();
   const copies = new Map();
@@ -801,7 +807,7 @@ async function doApply() {
       desired.delete(name);
     }
   }
-  checkProjectRepositories(project);
+  checkProjectRepositories(project.enabled);
   lastApplyErrors = 0;
   if (registrar) {
     const result = await registrar.apply(desired);
@@ -1108,7 +1114,7 @@ async function updateRepo(d, s, run) {
 
 // The ids (without the repository's name) of the items of d that the user's selection includes.
 function enabledLocalIds(d) {
-  const eff = selection.effective(catalog, userSelection(), projectList());
+  const eff = selection.effective(catalog, userSelection(), projectOverrides());
   const prefix = `${d.name}:`;
   const ids = new Set();
   for (const p of catalog.plugins.filter((x) => x.repoKey === d.key)) {
@@ -1687,7 +1693,7 @@ function updateStatus() {
   if (lastApplyErrors > 0) {
     lines.push(`Registration errors: ${lastApplyErrors} (see the log)`);
   }
-  const cost = contextCost.selectionCost(catalog, selection.effective(catalog, userSelection(), projectList()));
+  const cost = contextCost.selectionCost(catalog, selection.effective(catalog, userSelection(), projectOverrides()));
   lines.push(...contextCost.statusLines(cost));
   if (registrar) {
     const { filteredRoot } = paths();
@@ -1727,7 +1733,7 @@ const ITEM_KINDS = ['skill', 'rule', 'command', 'agent', 'mcp'];
 // team-plugins:/<key> resourceUri, which no other decoration provider touches.
 const ITEM_SCHEME = 'team-plugins';
 const decorationEmitter = new vscode.EventEmitter();
-let projectStates = new Map(); // item uri -> { project: 'all' | 'some' | null, mark: 'new' | 'updated' | null }
+let projectStates = new Map(); // item uri -> { project: 'all' | 'some' | 'disabled' | 'someDisabled' | 'mixed' | null, mark: 'new' | 'updated' | null }
 
 function itemUri(key) {
   return vscode.Uri.from({ scheme: ITEM_SCHEME, path: `/${key}` });
@@ -1828,7 +1834,7 @@ class OutsideTree {
       }
     };
     index(this.groups);
-    this.marks = outside.match(this.groups, catalog, selection.effective(catalog, userSelection(), projectList()), registrar?.current ?? new Map());
+    this.marks = outside.match(this.groups, catalog, selection.effective(catalog, userSelection(), projectOverrides()), registrar?.current ?? new Map());
     if (testMode) {
       this.scans++;
     }
@@ -1977,7 +1983,7 @@ class PluginTree {
       updateProjectStates([]);
       return [];
     }
-    const project = projectList();
+    const project = projectOverrides();
     const eff = selection.effective(catalog, userSelection(), project);
     const pluginNodes = [];
     const repoNodes = descs.filter((d) => !isEmptyDrafts(d)).map((d) => {
@@ -2091,13 +2097,16 @@ async function onCheckboxChange(e) {
   const before = userSelection();
   let user = before;
   const unchecked = [];
+  const checkedNodes = [];
   for (const [node, state] of e.items) {
     if (node.checked === undefined) {
       continue;
     }
     const checked = state === vscode.TreeItemCheckboxState.Checked;
     user = selection.toggle(catalog, user, node.key, checked);
-    if (!checked) {
+    if (checked) {
+      checkedNodes.push(node);
+    } else {
       unchecked.push(node);
     }
   }
@@ -2107,77 +2116,162 @@ async function onCheckboxChange(e) {
       await config.update(key, user[key], vscode.ConfigurationTarget.Global);
     }
   }
-  // unticking switches an item off, the project's requirement included (the user commits .vscode/settings.json)
+  // unticking switches an item off, the project's enable override included (the user commits .vscode/settings.json)
   for (const node of unchecked) {
-    await removeFromProjectCommand(node);
+    await updateAllProjectScopes(node, (state) => selection.removeProjectEnabled(catalog, state, node.key));
+  }
+  // ticking switches an item on, clearing any project disable override for it
+  for (const node of checkedNodes) {
+    await updateAllProjectScopes(node, (state) => ({
+      ...state,
+      disabled: selection.removeFromProject(catalog, state.disabled, node.key),
+    }));
   }
   treeProvider.refresh();
 }
 
 // ---- project commands --------------------------------------------------------------------------------------------
 
-async function addToProjectCommand(node) {
-  const folders = vscode.workspace.workspaceFolders || [];
-  if (folders.length === 0) {
-    ui.showErrorMessage('Open a folder first: project plugins are saved in its .vscode/settings.json.');
-    return;
-  }
-  let folder = folders[0];
-  if (folders.length > 1) {
-    folder = await ui.showWorkspaceFolderPick();
-    if (!folder) {
-      return;
+function readProjectScope(config, valueKey) {
+  const rawEnabled = config.inspect('projectEnabled')?.[valueKey];
+  const rawLegacy = config.inspect('projectPlugins')?.[valueKey];
+  const rawDisabled = config.inspect('projectDisabled')?.[valueKey];
+  return {
+    enabled: normalizeIds(catalog, stringList(rawEnabled)),
+    legacy: normalizeIds(catalog, stringList(rawLegacy)),
+    disabled: normalizeIds(catalog, stringList(rawDisabled)),
+    hasEnabled: Array.isArray(rawEnabled),
+    hasLegacy: Array.isArray(rawLegacy),
+    hasDisabled: Array.isArray(rawDisabled),
+  };
+}
+
+async function writeProjectScope(config, target, valueKey, before, after, repoName, { addRepo }) {
+  let repoEntry = null;
+  if (addRepo) {
+    // say where the repository is, so a teammate who doesn't follow it can be offered to add it
+    const d = descs.find((x) => isActive(x) && x.name === repoName);
+    if (d) {
+      const origin = d.kind === 'local' ? localOrigin(d) : '';
+      repoEntry = projectRepoEntry(d, origin);
+      if (!repoEntry) {
+        log(`cannot record where ${d.name} is: its clone has no origin URL`);
+      }
     }
   }
-  const config = vscode.workspace.getConfiguration(SECTION, folder.uri);
-  const inspected = config.inspect('projectPlugins');
-  const list = normalizeIds(catalog, stringList(inspected && inspected.workspaceFolderValue));
-  await config.update(
-    'projectPlugins',
-    selection.addToProject(catalog, list, node.key),
-    vscode.ConfigurationTarget.WorkspaceFolder,
-  );
-  // say where the repository is, so a teammate who doesn't follow it can be offered to add it
-  const d = descs.find((x) => isActive(x) && x.name === repoOfId(node.key));
-  if (!d) {
-    return;
-  }
-  const origin = d.kind === 'local' ? localOrigin(d) : '';
-  const entry = projectRepoEntry(d, origin);
-  if (!entry) {
-    log(`cannot record where ${d.name} is: its clone has no origin URL`);
-    return;
-  }
-  const current = config.inspect('projectRepositories');
-  const before = current && current.workspaceFolderValue;
-  const next = withProjectRepo(before, entry);
-  if (JSON.stringify(next) !== JSON.stringify(before || [])) {
-    await config.update('projectRepositories', next, vscode.ConfigurationTarget.WorkspaceFolder);
+  const repoInspected = config.inspect('projectRepositories');
+  const prevRepos = repoInspected && repoInspected[valueKey];
+  const updates = selection.projectScopeUpdates(before, after, {
+    repoName,
+    addRepo,
+    repoEntry,
+    prevRepos,
+    hasRepos: Array.isArray(prevRepos),
+  });
+  for (const u of updates) {
+    await config.update(u.key, u.value, target);
   }
 }
 
-async function removeFromProjectCommand(node) {
-  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-  const name = repoOfId(node.key);
-  // one level (a folder's settings or the workspace's): its list, then its record of where the repository is
-  const forLevel = async (config, valueKey, target) => {
-    const inspected = config.inspect('projectPlugins');
-    if (!inspected || !Array.isArray(inspected[valueKey])) {
+async function pickProjectFolder() {
+  const folders = vscode.workspace.workspaceFolders || [];
+  if (folders.length === 0) {
+    ui.showErrorMessage('Open a folder first: project overrides are saved in its .vscode/settings.json.');
+    return null;
+  }
+  if (folders.length > 1) {
+    return (await ui.showWorkspaceFolderPick()) || null;
+  }
+  return folders[0];
+}
+
+async function clearOtherProjectScopes(chosenFolder, node, hasConflict, transform) {
+  const repoName = repoOfId(node.key);
+  const clearScope = async (otherConfig, valueKey, target) => {
+    const prev = readProjectScope(otherConfig, valueKey);
+    if (!hasConflict(prev)) {
       return;
     }
-    const list = normalizeIds(catalog, stringList(inspected[valueKey]));
-    const next = selection.removeFromProject(catalog, list, node.key);
-    if (same(list, next)) {
-      return; // this level never listed the item: its record of the repository is none of this command's business
+    const next = transform(prev);
+    await writeProjectScope(otherConfig, target, valueKey, prev, next, repoName, { addRepo: false });
+  };
+  for (const other of vscode.workspace.workspaceFolders || []) {
+    if (other.uri.toString() === chosenFolder.uri.toString()) {
+      continue;
     }
-    await config.update('projectPlugins', next, target);
-    const repoInspected = config.inspect('projectRepositories');
-    if (repoInspected && Array.isArray(repoInspected[valueKey])) {
-      const nextRepos = withoutProjectRepo(repoInspected[valueKey], name, next);
-      if (!same(repoInspected[valueKey], nextRepos)) {
-        await config.update('projectRepositories', nextRepos, target);
-      }
+    await clearScope(
+      vscode.workspace.getConfiguration(SECTION, other.uri),
+      'workspaceFolderValue',
+      vscode.ConfigurationTarget.WorkspaceFolder,
+    );
+  }
+  await clearScope(cfg(), 'workspaceValue', vscode.ConfigurationTarget.Workspace);
+}
+
+async function enableInProjectCommand(node, chosenFolder) {
+  const folder = chosenFolder || (await pickProjectFolder());
+  if (!folder) {
+    return;
+  }
+  const config = vscode.workspace.getConfiguration(SECTION, folder.uri);
+  const before = readProjectScope(config, 'workspaceFolderValue');
+  const after = selection.enableInProject(catalog, before, node.key);
+  await writeProjectScope(
+    config,
+    vscode.ConfigurationTarget.WorkspaceFolder,
+    'workspaceFolderValue',
+    before,
+    after,
+    repoOfId(node.key),
+    { addRepo: true },
+  );
+  // Clear conflicting disables in other workspace folders and workspace-level settings.
+  await clearOtherProjectScopes(
+    folder,
+    node,
+    (prev) => prev.hasDisabled,
+    (prev) => ({
+      ...prev,
+      disabled: selection.clearDisabledOverride(catalog, prev.disabled, node.key),
+    }),
+  );
+}
+
+async function disableInProjectCommand(node) {
+  const folder = await pickProjectFolder();
+  if (!folder) {
+    return;
+  }
+  const config = vscode.workspace.getConfiguration(SECTION, folder.uri);
+  const before = readProjectScope(config, 'workspaceFolderValue');
+  const after = selection.disableInProject(catalog, before, node.key);
+  await writeProjectScope(
+    config,
+    vscode.ConfigurationTarget.WorkspaceFolder,
+    'workspaceFolderValue',
+    before,
+    after,
+    repoOfId(node.key),
+    { addRepo: false },
+  );
+  // Clear conflicting enables in other workspace folders and workspace-level settings.
+  await clearOtherProjectScopes(
+    folder,
+    node,
+    (prev) => prev.hasEnabled || prev.hasLegacy,
+    (prev) => selection.clearEnabledOverride(catalog, prev, node.key),
+  );
+}
+
+async function updateAllProjectScopes(node, transform) {
+  const repoName = repoOfId(node.key);
+  const forLevel = async (config, valueKey, target) => {
+    const before = readProjectScope(config, valueKey);
+    if (!before.hasEnabled && !before.hasLegacy && !before.hasDisabled) {
+      return;
     }
+    const after = transform(before);
+    await writeProjectScope(config, target, valueKey, before, after, repoName, { addRepo: false });
   };
   for (const folder of vscode.workspace.workspaceFolders || []) {
     await forLevel(
@@ -2187,6 +2281,10 @@ async function removeFromProjectCommand(node) {
     );
   }
   await forLevel(cfg(), 'workspaceValue', vscode.ConfigurationTarget.Workspace);
+}
+
+async function useProjectDefaultCommand(node) {
+  await updateAllProjectScopes(node, (state) => selection.resetProjectOverride(catalog, state, node.key));
 }
 
 // ---- timer and watchers ------------------------------------------------------------------------------------------
@@ -2617,26 +2715,56 @@ async function withPluginUnregistered(name, fn) {
   }
 }
 
+function warnProjectDisabled(ids) {
+  const message =
+    ids.length === 1
+      ? `Team plugins: ${ids[0]} is disabled in this project (.vscode/settings.json), so it is not active in this window.`
+      : `Team plugins: ${ids.length} items are disabled in this project (.vscode/settings.json), so they are not active in this window: ${ids.join(', ')}.`;
+  ui
+    .showWarningMessage(message, 'Enable in this project')
+    .then(async (choice) => {
+      if (choice !== 'Enable in this project') {
+        return;
+      }
+      const folder = await pickProjectFolder();
+      if (!folder) {
+        return;
+      }
+      for (const id of ids) {
+        await enableInProjectCommand({ key: id }, folder);
+      }
+    })
+    .then(undefined, (err) => log(`cannot enable ${ids.join(', ')} in this project: ${err.message}`));
+}
+
 // Adds a plugin or item that was just written (and is in the catalog after an apply) to the user's selection, unless
-// the selection already includes it.
-async function enableNew(id) {
+// the selection already includes it. Returns false when the item remains disabled by a project override.
+async function enableNew(id, { warn = true } = {}) {
   const owner = catalog.plugins.find((p) => p.name === id || p.children.some((c) => c.id === id));
   if (!owner) {
     log(`new item not in the catalog yet: ${id}`);
-    return;
+    return true;
   }
   const user = userSelection();
-  const e = selection.effective(catalog, user, projectList()).get(owner.name);
-  if (e && (owner.name === id ? e.full : e.included.has(id))) {
-    return;
-  }
-  const next = selection.toggle(catalog, user, id, true);
-  const config = cfg();
-  for (const key of ['enabled', 'excluded']) {
-    if (JSON.stringify(next[key]) !== JSON.stringify(user[key])) {
-      await config.update(key, next[key], vscode.ConfigurationTarget.Global);
+  const project = projectOverrides();
+  const e = selection.effective(catalog, user, project).get(owner.name);
+  let next = user;
+  if (!(e && (owner.name === id ? e.full : e.included.has(id)))) {
+    next = selection.toggle(catalog, user, id, true);
+    const config = cfg();
+    for (const key of ['enabled', 'excluded']) {
+      if (JSON.stringify(next[key]) !== JSON.stringify(user[key])) {
+        await config.update(key, next[key], vscode.ConfigurationTarget.Global);
+      }
     }
   }
+  if (selection.isDisabledByProject(catalog, selection.effective(catalog, next, project), id)) {
+    if (warn) {
+      warnProjectDisabled([id]);
+    }
+    return false;
+  }
+  return true;
 }
 
 // Asks where and how to name a new plugin and creates it: { repo, pluginName, dir } (repo: the label, 'drafts' for the
@@ -3228,13 +3356,22 @@ async function shareCommand(uri, uris) {
       ids.push(child.id);
     }
   }
+  const blocked = [];
   if (isNewPlugin) {
-    await enableNew(plugin.name);
+    if (!(await enableNew(plugin.name, { warn: false }))) {
+      blocked.push(plugin.name);
+    }
   } else {
     for (const id of ids) {
-      await enableNew(id);
+      if (!(await enableNew(id, { warn: false }))) {
+        blocked.push(id);
+      }
     }
   }
+  if (blocked.length > 0) {
+    warnProjectDisabled(blocked);
+  }
+  const disabledInProject = blocked.length > 0;
   const skipped = shared.flatMap(({ name, result }) => result.skipped.map((rel) => `${name}/${rel}`));
   if (skipped.length > 0) {
     ui.showWarningMessage(`Team plugins: links are not copied: ${skipped.join(', ')}`);
@@ -3262,7 +3399,7 @@ async function shareCommand(uri, uris) {
   } else {
     text = `Copied ${what} to ${plugin.name} in your clone: commit and push it with your own git tools.`;
   }
-  const offerRemove = !fromOutside || shared.every(({ item }) => outside.canRemoveOriginal(item));
+  const offerRemove = !disabledInProject && (!fromOutside || shared.every(({ item }) => outside.canRemoveOriginal(item)));
   if (offerRemove) {
     buttons.push(removeLabel);
   }
@@ -4489,8 +4626,9 @@ function registerCommands(context) {
   reg('teamPlugins.addProjectRepository', (node) =>
     node && node.url ? addRepositoryEntry({ url: node.url, branch: node.branch }) : undefined,
   );
-  reg('teamPlugins.addToProject', (node) => addToProjectCommand(node));
-  reg('teamPlugins.removeFromProject', (node) => removeFromProjectCommand(node));
+  reg('teamPlugins.enableInProject', (node) => enableInProjectCommand(node));
+  reg('teamPlugins.disableInProject', (node) => disableInProjectCommand(node));
+  reg('teamPlugins.useProjectDefault', (node) => useProjectDefaultCommand(node));
   reg('teamPlugins.openItem', async (node) => {
     if (node && node.file) {
       const found = updateItemOf(node);
@@ -5426,6 +5564,8 @@ function activate(context) {
       } else if (
         e.affectsConfiguration('teamPlugins.enabled') ||
         e.affectsConfiguration('teamPlugins.excluded') ||
+        e.affectsConfiguration('teamPlugins.projectEnabled') ||
+        e.affectsConfiguration('teamPlugins.projectDisabled') ||
         e.affectsConfiguration('teamPlugins.projectPlugins') ||
         e.affectsConfiguration('teamPlugins.projectRepositories')
       ) {
