@@ -299,7 +299,7 @@ test('matches only effective name selections, and follows physical links to team
     const marks = match(groups, catalog, selection, new Map([[plugin.name, copy]]));
     return (label) => marks.get(rows(groups[0]).find((row) => row.label === label).id);
   };
-  const marks = marked(effective(catalog, user, [subagent.id]));
+  const marks = marked(effective(catalog, user, { enabled: [subagent.id], disabled: [] }));
   const nameOnly = { enabled: [plugin.name], linked: [] };
   assert.deepEqual(marks('Review Skill'), { enabled: [plugin.name], linked: [plugin.name] });
   assert.deepEqual(marks('review-skill'), nameOnly);

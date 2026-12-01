@@ -31,7 +31,7 @@ const catalog = {
 };
 
 test('tree nodes', () => {
-  const project = ['P2'];
+  const project = { enabled: ['P2'], disabled: [] };
   const eff = effective(catalog, { enabled: ['P1'], excluded: ['P1/skills/s1'] }, project);
   const [p1, p2, p3] = buildTree(catalog, eff, project);
 
@@ -65,12 +65,12 @@ test('tree nodes', () => {
   assert.equal(p2.project, 'all');
   assert.equal(p2.partial, false);
   assert.equal(p2.checkboxTooltip, '');
-  assert.equal(p2.tooltip, 'P2\nEnabled by this project (.vscode/settings.json)');
-  assert.equal(p2.contextValue, 'plugin.project');
+  assert.equal(p2.tooltip, 'P2\nEnabled in this project (.vscode/settings.json)');
+  assert.equal(p2.contextValue, 'plugin.projectEnabled');
   assert.equal(p2.children[0].description, 'skill');
   assert.equal(p2.children[0].project, 'all');
-  assert.equal(p2.children[0].tooltip, 's3\nEnabled by this project (.vscode/settings.json)');
-  assert.equal(p2.children[0].contextValue, 'child.project');
+  assert.equal(p2.children[0].tooltip, 's3\nEnabled in this project (.vscode/settings.json)');
+  assert.equal(p2.children[0].contextValue, 'child.projectEnabled');
 
   assert.equal(p3.children.length, 0);
   assert.equal(p3.checked, false);
@@ -80,16 +80,19 @@ test('tree nodes', () => {
 });
 
 test('project state of a plugin', () => {
-  const tree = (user, project) => buildTree(catalog, effective(catalog, user, project), project);
+  const tree = (user, enabled) => {
+    const project = { enabled, disabled: [] };
+    return buildTree(catalog, effective(catalog, user, project), project);
+  };
   const PARTLY = 'Partly enabled: 2 of 3 items. Tick to enable all.';
 
   let [p1] = tree({ enabled: ['P1/skills/s2'], excluded: [] }, ['P1/skills/s1']);
   assert.equal(p1.project, 'some');
   assert.equal(p1.partial, true);
   assert.equal(p1.description, 'v1.0.0 · 2/3');
-  assert.equal(p1.tooltip, 'First\nPartly enabled by this project (.vscode/settings.json)');
+  assert.equal(p1.tooltip, 'First\nPartly enabled in this project (.vscode/settings.json)');
   assert.equal(p1.checkboxTooltip, PARTLY);
-  assert.equal(p1.contextValue, 'plugin.project');
+  assert.equal(p1.contextValue, 'plugin.projectPartial');
   assert.deepEqual(p1.children.map((c) => c.project), ['all', null, null]);
   assert.deepEqual(p1.children.map((c) => c.checked), [true, true, false]);
 
@@ -115,7 +118,7 @@ test('project state of a plugin', () => {
   assert.equal(p3.project, 'all');
   assert.equal(p3.checked, true);
   assert.equal(p3.partial, false);
-  assert.equal(p3.tooltip, 'P3\nEnabled by this project (.vscode/settings.json)');
+  assert.equal(p3.tooltip, 'P3\nEnabled in this project (.vscode/settings.json)');
 
   [p1] = tree({ enabled: ['P1'], excluded: [] }, []);
   assert.equal(p1.project, null);
@@ -298,12 +301,13 @@ test('drafts repository', () => {
 });
 
 test('buildTree of the drafts', () => {
-  const eff = effective(catalog, { enabled: ['P1'], excluded: [] }, ['P2']);
-  const draft = buildTree(catalog, eff, ['P2'], { draft: true });
+  const project = { enabled: ['P2'], disabled: [] };
+  const eff = effective(catalog, { enabled: ['P1'], excluded: [] }, project);
+  const draft = buildTree(catalog, eff, project, { draft: true });
   assert.ok(draft.every((p) => p.contextValue === 'plugin.draft'));
   assert.ok(draft.every((p) => p.children.every((c) => c.contextValue === 'child.draft')));
-  const plain = buildTree(catalog, eff, ['P2']);
-  assert.deepEqual(plain.map((p) => p.contextValue), ['plugin', 'plugin.project', 'plugin']);
+  const plain = buildTree(catalog, eff, project);
+  assert.deepEqual(plain.map((p) => p.contextValue), ['plugin', 'plugin.projectEnabled', 'plugin']);
   assert.equal(plain[0].children[0].contextValue, 'child');
 });
 
@@ -356,7 +360,7 @@ test('buildTree with the update summary', () => {
     ]),
     now,
   };
-  const project = ['P1/skills/s1'];
+  const project = { enabled: ['P1/skills/s1'], disabled: [] };
   const eff = effective(catalog, { enabled: ['P1'], excluded: [] }, project);
   const [p1, p2] = buildTree(catalog, eff, project, { updates });
   const [s1, s2, r1] = p1.children;
@@ -368,14 +372,14 @@ test('buildTree with the update summary', () => {
   assert.equal(s2.mark, null);
   assert.equal(
     s1.tooltip,
-    's1\nEnabled by this project (.vscode/settings.json)\nLast changed by Alice, 2 hours ago (2026-11-26 10:00)\nUpdated since you last looked',
+    's1\nEnabled in this project (.vscode/settings.json)\nLast changed by Alice, 2 hours ago (2026-11-26 10:00)\nUpdated since you last looked',
   );
   assert.equal(r1.tooltip, 'r1.mdc\nNew since you last looked');
   assert.equal(s2.tooltip, 's2');
   assert.equal(p1.description, 'v1.0.0 · 1 new · 1 updated');
   assert.equal(
     p1.tooltip,
-    'First\nPartly enabled by this project (.vscode/settings.json)\nLast changed by Bob, 3 hours ago (2026-11-26 09:00)',
+    'First\nPartly enabled in this project (.vscode/settings.json)\nLast changed by Bob, 3 hours ago (2026-11-26 09:00)',
   );
   assert.equal(p2.description, '');
   assert.equal(p2.tooltip, 'P2');
@@ -408,14 +412,81 @@ test('buildRepoNode with the update summary', () => {
   assert.equal(buildRepoNode(MANAGED, state, []).description, 'up to date');
 });
 
+test('project disabled and mixed states in tree', () => {
+  const tree = (user, project) => buildTree(catalog, effective(catalog, user, project), project);
+
+  // Whole plugin disabled by project
+  let [p1] = tree({ enabled: ['P1'], excluded: [] }, { enabled: [], disabled: ['P1'] });
+  assert.equal(p1.checked, false);
+  assert.equal(p1.project, 'disabled');
+  assert.equal(p1.checkboxTooltip, 'Disabled in this project. Tick to enable in every project.');
+  assert.ok(p1.description.includes('disabled in this project'), p1.description);
+  assert.ok(p1.tooltip.includes('Disabled in this project (.vscode/settings.json)'), p1.tooltip);
+  assert.equal(p1.contextValue, 'plugin.projectDisabled');
+  for (const c of p1.children) {
+    assert.equal(c.checked, false);
+    assert.equal(c.project, 'disabled');
+    assert.equal(c.checkboxTooltip, 'Disabled in this project. Tick to enable in every project.');
+    assert.equal(c.contextValue, 'child.projectDisabled');
+    assert.ok(c.description.includes('disabled in this project'), c.description);
+  }
+
+  // Single item disabled in globally enabled plugin
+  [p1] = tree({ enabled: ['P1'], excluded: [] }, { enabled: [], disabled: ['P1/skills/s1'] });
+  assert.equal(p1.project, 'someDisabled');
+  assert.equal(p1.contextValue, 'plugin.projectPartial');
+  assert.equal(p1.partial, true);
+  assert.equal(p1.children[0].checked, false);
+  assert.equal(p1.children[0].project, 'disabled');
+  assert.equal(p1.children[0].checkboxTooltip, 'Disabled in this project. Tick to enable in every project.');
+  assert.equal(p1.children[0].contextValue, 'child.projectDisabled');
+  assert.ok(p1.children[0].description.includes('disabled in this project'), p1.children[0].description);
+  assert.equal(p1.children[1].checked, true);
+  assert.equal(p1.children[1].project, null);
+
+  // Whole plugin disabled + single item enabled
+  [p1] = tree({ enabled: ['P1'], excluded: [] }, { enabled: ['P1/skills/s1'], disabled: ['P1'] });
+  assert.equal(p1.project, 'mixed');
+  assert.equal(p1.contextValue, 'plugin.projectPartial');
+  assert.equal(p1.partial, true);
+  assert.equal(p1.children[0].checked, true);
+  assert.equal(p1.children[0].project, 'all');
+  assert.equal(p1.children[0].contextValue, 'child.projectEnabled');
+  assert.equal(p1.children[1].checked, false);
+  assert.equal(p1.children[1].project, 'disabled');
+  assert.equal(p1.children[1].contextValue, 'child.projectDisabled');
+
+  // Leaf plugin disabled by project
+  const p3 = tree({ enabled: ['P3'], excluded: [] }, { enabled: [], disabled: ['P3'] })[2];
+  assert.equal(p3.checked, false);
+  assert.equal(p3.project, 'disabled');
+  assert.equal(p3.contextValue, 'plugin.projectDisabled');
+  assert.equal(p3.description, 'disabled in this project');
+});
+
 test('itemDecoration', () => {
   assert.equal(itemDecoration(null, null), null);
   assert.deepEqual(itemDecoration('all', null), {
     badge: 'P',
-    tooltip: 'Enabled by this project',
+    tooltip: 'Enabled in this project',
     color: 'teamPlugins.projectItemForeground',
   });
-  assert.deepEqual(itemDecoration('some', null), { badge: 'P', tooltip: 'Partly enabled by this project', color: null });
+  assert.deepEqual(itemDecoration('some', null), { badge: 'P', tooltip: 'Partly enabled in this project', color: null });
+  assert.deepEqual(itemDecoration('disabled', null), {
+    badge: 'P-',
+    tooltip: 'Disabled in this project',
+    color: 'teamPlugins.projectDisabledItemForeground',
+  });
+  assert.deepEqual(itemDecoration('someDisabled', null), {
+    badge: 'P-',
+    tooltip: 'Partly disabled in this project',
+    color: null,
+  });
+  assert.deepEqual(itemDecoration('mixed', null), {
+    badge: 'P',
+    tooltip: 'Overridden in this project',
+    color: null,
+  });
   assert.deepEqual(itemDecoration(null, 'new'), {
     badge: 'N',
     tooltip: 'New since you last looked',
@@ -426,18 +497,58 @@ test('itemDecoration', () => {
     tooltip: 'Updated since you last looked',
     color: 'teamPlugins.updatedItemForeground',
   });
+  assert.deepEqual(itemDecoration('all', 'new'), {
+    badge: 'PN',
+    tooltip: 'Enabled in this project · New since you last looked',
+    color: 'teamPlugins.newItemForeground',
+  });
   assert.deepEqual(itemDecoration('all', 'updated'), {
     badge: 'PM',
-    tooltip: 'Enabled by this project · Updated since you last looked',
+    tooltip: 'Enabled in this project · Updated since you last looked',
     color: 'teamPlugins.updatedItemForeground',
   });
   assert.deepEqual(itemDecoration('some', 'new'), {
     badge: 'PN',
-    tooltip: 'Partly enabled by this project · New since you last looked',
+    tooltip: 'Partly enabled in this project · New since you last looked',
     color: 'teamPlugins.newItemForeground',
   });
+  assert.deepEqual(itemDecoration('some', 'updated'), {
+    badge: 'PM',
+    tooltip: 'Partly enabled in this project · Updated since you last looked',
+    color: 'teamPlugins.updatedItemForeground',
+  });
+  assert.deepEqual(itemDecoration('disabled', 'new'), {
+    badge: '-N',
+    tooltip: 'Disabled in this project · New since you last looked',
+    color: 'teamPlugins.newItemForeground',
+  });
+  assert.deepEqual(itemDecoration('disabled', 'updated'), {
+    badge: '-M',
+    tooltip: 'Disabled in this project · Updated since you last looked',
+    color: 'teamPlugins.updatedItemForeground',
+  });
+  assert.deepEqual(itemDecoration('someDisabled', 'new'), {
+    badge: '-N',
+    tooltip: 'Partly disabled in this project · New since you last looked',
+    color: 'teamPlugins.newItemForeground',
+  });
+  assert.deepEqual(itemDecoration('someDisabled', 'updated'), {
+    badge: '-M',
+    tooltip: 'Partly disabled in this project · Updated since you last looked',
+    color: 'teamPlugins.updatedItemForeground',
+  });
+  assert.deepEqual(itemDecoration('mixed', 'new'), {
+    badge: 'PN',
+    tooltip: 'Overridden in this project · New since you last looked',
+    color: 'teamPlugins.newItemForeground',
+  });
+  assert.deepEqual(itemDecoration('mixed', 'updated'), {
+    badge: 'PM',
+    tooltip: 'Overridden in this project · Updated since you last looked',
+    color: 'teamPlugins.updatedItemForeground',
+  });
   // FileDecoration accepts a badge of at most two characters
-  for (const project of [null, 'all', 'some']) {
+  for (const project of [null, 'all', 'some', 'disabled', 'someDisabled', 'mixed']) {
     for (const mark of [null, 'new', 'updated']) {
       const d = itemDecoration(project, mark);
       assert.ok(d === null || [...d.badge].length <= 2);

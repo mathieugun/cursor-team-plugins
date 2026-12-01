@@ -262,7 +262,7 @@ function createDemo(root) {
     '.vscode/settings.json',
     `${JSON.stringify(
       {
-        'teamPlugins.projectPlugins': ['acme:review'],
+        'teamPlugins.projectEnabled': ['acme:review'],
         'teamPlugins.projectRepositories': [{ name: 'acme', url: repoUrl }],
       },
       null,

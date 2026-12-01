@@ -131,9 +131,10 @@
   `missing:<normalized url>` (a plugin named `changes` would collide with a built-in node); the selection id is the
   node's `key`.
 - Tree checkboxes have only two states (no mixed state in Cursor 3.31): a partial plugin is unticked and shows a
-  `pie-chart` icon. Project items are coloured through a `FileDecorationProvider` on a `team-plugins:/<key>`
-  `resourceUri` (the label's colour can't be set any other way); unticking an item removes it from the project lists
-  too (`removeFromProjectCommand`). A selected row in the focused view shows no colour (Cursor's
+  `pie-chart` icon. Project items (`projectEnabled`/`projectDisabled`) are coloured through a `FileDecorationProvider`
+  on a `team-plugins:/<key>` `resourceUri` (the label's colour can't be set any other way); checkboxes clear
+  conflicting project overrides in both directions (unticking clears `projectEnabled`/`projectPlugins`; ticking clears
+  `projectDisabled`). A selected row in the focused view shows no colour (Cursor's
   `.monaco-list:focus .selected .monaco-icon-label { color: inherit !important }`; details in `docs/development.md`):
   not a refresh bug.
 - `merge-tree --write-tree` needs git 2.38: `checkConflicts` checks `git version` first.

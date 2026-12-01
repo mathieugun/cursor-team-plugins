@@ -8,7 +8,7 @@ const { readCatalog } = require('../lib/catalog');
 const { manifestOptions, readHooks } = require('../lib/hooks');
 const { holderName, syncCopy } = require('../lib/materialize');
 const { renameIds } = require('../lib/authoring');
-const { effective, toggle, addToProject, removeFromProject, desiredRegistrations } = require('../lib/selection');
+const { effective, toggle, enableInProject, removeFromProject, desiredRegistrations } = require('../lib/selection');
 const { buildTree } = require('../lib/treeModel');
 const { updateItems } = require('../lib/updates');
 const { tmpDir, rmDir, writeFile, makePlugin } = require('./helpers');
@@ -123,9 +123,9 @@ test('hook group and script rows respect their respective selection and file own
   const whole = { enabled: ['example'], excluded: [] };
   const user = toggle(catalog, whole, HOOKS, false);
   assert.deepEqual(user, { enabled: ['example'], excluded: [HOOKS] });
-  const state = effective(catalog, user, []);
+  const state = effective(catalog, user, {});
   assert.deepEqual([...state.get('example').included], [SKILL, RULE]);
-  const [plugin] = buildTree(catalog, state, []);
+  const [plugin] = buildTree(catalog, state, {});
   const [skill, , hooks, script] = plugin.children;
   assert.equal(plugin.checked, false);
   assert.equal(hooks.checked, false);
@@ -136,12 +136,12 @@ test('hook group and script rows respect their respective selection and file own
   assert.deepEqual([script.label, script.file, script.checked], ['tools/helper', pluginScript, undefined]);
   assert.ok(!updateItems(catalog.plugins, f.root).some((item) => item.kind === 'hooks'));
 
-  const effectiveForProject = (project) => effective(catalog, user, project).get('example');
-  assert.ok(effectiveForProject(addToProject(catalog, [], HOOKS)).included.has(HOOKS));
+  const effectiveForProject = (enabled) => effective(catalog, user, { enabled, disabled: [] }).get('example');
+  assert.ok(effectiveForProject(enableInProject(catalog, { enabled: [] }, HOOKS).enabled).included.has(HOOKS));
   assert.ok(!effectiveForProject(removeFromProject(catalog, ['example'], HOOKS)).included.has(HOOKS));
   assert.deepEqual(renameIds(user.excluded, 'example', 'new-name'), ['new-name/hooks']);
   const hooksOnly = toggle(catalog, { enabled: [], excluded: [] }, HOOKS, true);
-  assert.deepEqual([...effective(catalog, hooksOnly, []).get('example').included], [HOOKS]);
+  assert.deepEqual([...effective(catalog, hooksOnly, {}).get('example').included], [HOOKS]);
 });
 
 test('default hooks stay out of a partial copy across sync while scripts follow their owner', (t) => {
@@ -173,10 +173,13 @@ test('default hooks stay out of a partial copy across sync while scripts follow 
   const user = { enabled: ['example'], excluded: [HOOKS] };
   fs.unlinkSync(hookPath);
   const catalog = f.catalog();
-  const eff = effective(catalog, user, []);
+  const eff = effective(catalog, user, {});
   const desired = desiredRegistrations(catalog, eff, (p, ids, disabled) => holderName(p, ids, disabled));
   assert.equal(desired.get('example'), path.basename(holder));
-  assert.equal(desiredRegistrations(catalog, effective(catalog, user, ['example']), () => 'copy').get('example'), f.dir);
+  assert.equal(
+    desiredRegistrations(catalog, effective(catalog, user, { enabled: ['example'], disabled: [] }), () => 'copy').get('example'),
+    f.dir,
+  );
   assert.deepEqual(toggle(catalog, user, 'example', true), { enabled: ['example'], excluded: [] });
 });
 
@@ -300,4 +303,27 @@ test('manifestOptions returns the chosen manifest and file, or candidate: false 
   assert.equal(picked.file, claude);
   assert.deepEqual(picked.manifest, { name: 'p', skills: './c' });
   assert.equal(picked.candidate, false);
+});
+
+test('projectDisabled disables plugin hooks and survives partial enable', (t) => {
+  const f = fixture(t);
+  f.json(DEFAULT, config('sessionEnd'));
+  const cat = { plugins: [f.plugin()], warnings: [] };
+  const eff1 = effective(cat, { enabled: ['example'], excluded: [] }, { enabled: [], disabled: [HOOKS] });
+  assert.equal(eff1.get('example').hooksDisabled, true);
+  assert.ok(!eff1.get('example').included.has(HOOKS));
+
+  // Even when hook config is temporarily missing, hooksDisabled stays true
+  const noHooksCat = {
+    plugins: [{ ...f.plugin(), children: f.plugin().children.filter((c) => c.kind !== 'hooks') }],
+    warnings: [],
+  };
+  const effMissing = effective(noHooksCat, { enabled: ['example'], excluded: [] }, { enabled: [], disabled: [HOOKS] });
+  assert.equal(effMissing.get('example').hooksDisabled, true);
+
+  // Disabling whole plugin while enabling one skill keeps hooksDisabled true
+  const eff2 = effective(cat, { enabled: ['example'], excluded: [] }, { enabled: [SKILL], disabled: ['example'] });
+  assert.equal(eff2.get('example').hooksDisabled, true);
+  assert.ok(eff2.get('example').included.has(SKILL));
+  assert.ok(!eff2.get('example').included.has(HOOKS));
 });

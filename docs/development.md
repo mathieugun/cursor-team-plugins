@@ -271,11 +271,13 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
 - A branch change of an entry switches its managed clone in place (an error if it has local changes). A URL change is
   another repository: a new clone, and the old one stays in the storage. An entry without a branch follows the
   repository's default branch, resolved at each sync, also when the team changes it.
-- Projects: **Add to this project** also writes the repository's `{ name, url, branch }` to the project's
-  `teamPlugins.projectRepositories` (a local clone: the URL of its `origin`; none: only logged). A window whose project
-  lists a repository the user doesn't follow (`missingRepos`, by normalised URL or by name) shows a notification once
-  per window and a `missing` node in the view; ids whose repository the project doesn't locate are only logged
-  (`unlocatedRepos`). Nothing is ever added without a click.
+- Projects: **Enable in this project** writes to `teamPlugins.projectEnabled` and also records the repository's
+  `{ name, url, branch }` in `teamPlugins.projectRepositories` (a local clone: the URL of its `origin`; none: only
+  logged). **Disable in this project** writes to `teamPlugins.projectDisabled` without adding to `projectRepositories`,
+  and **Use default** clears overrides from `projectEnabled`, deprecated `projectPlugins`, and `projectDisabled`. A
+  window whose project enables a repository the user doesn't follow (`missingRepos`, by normalised URL or by name) shows
+  a notification once per window and a `missing` node in the view; ids whose repository the project doesn't locate are
+  only logged (`unlocatedRepos`). Nothing is ever added without a click.
 - git runs without prompts (`GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`); a network command is stopped (with the
   processes it started) only after 2 minutes without output, so a long first clone works while data arrives. A
   `.git/index.lock` older than a minute (left by a killed git) is removed before the next operation, and leftover
@@ -690,7 +692,8 @@ interface to maintain for a one-off command).
 - Settings: the repositories (`repositories`, URLs and branches), the update interval and the selection (`enabled`,
   `excluded`) are `application` settings, the same in local and remote windows. `teamPlugins.localRepositories` is a
   `machine` setting: in a remote window it holds paths on the remote machine (stored in its remote settings). A
-  project's `projectPlugins` and `projectRepositories` are read from the remote project's `.vscode/settings.json`.
+  project's `projectEnabled`, `projectDisabled`, deprecated `projectPlugins`, and `projectRepositories` are read from
+  the remote project's `.vscode/settings.json`.
 - Each machine has its own clones: an agent's edit in a remote window lands in that machine's clone and shows in its
   Local changes; it is committed and pushed from a window on that machine. Several windows on the same remote machine
   share its clone, as local windows do.
@@ -714,14 +717,15 @@ interface to maintain for a one-off command).
 - The view's checkboxes have two states (`TreeItemCheckboxState` is `Unchecked`/`Checked` in Cursor 3.31, VS Code
   1.128): a partly enabled plugin stays unticked, with a `pie-chart` icon and a checkbox tooltip giving the count.
 - Project items are marked with a file decoration: plugin, skill and rule rows carry a `team-plugins:/<key>`
-  `resourceUri`, and the extension's `FileDecorationProvider` returns the colour (`teamPlugins.projectItemForeground`)
-  and the `P` badge (and the `N`/`M` marks of the update summary). Custom tree views apply
+  `resourceUri`, and the extension's `FileDecorationProvider` returns the colour (`teamPlugins.projectItemForeground`
+  for project-enabled, `teamPlugins.projectDisabledItemForeground` for project-disabled) and the `P` / `P-` badge (and
+  the `N`/`M` marks of the update summary, combining as `PN`/`PM`/`-N`/`-M`). Custom tree views apply
   `explorer.decorations.colors`/`badges` to them.
 - A selected row loses the project colour while the view has the keyboard focus. Cursor's stylesheet has
   `.monaco-list:focus .selected .monaco-icon-label, ...:after { color: inherit !important }` (label and badge take the
   selection foreground) and `.customview-tree .monaco-list-row.selected ... .custom-view-tree-node-item-icon.codicon
   { color: currentColor !important }` (icons lose their colour on any selected row, so a coloured icon would not help).
-  An extension can't override either. Checked by hand (Cursor 3.31): a row selected before **Add to this project**
+  An extension can't override either. Checked by hand (Cursor 3.31): a row selected before **Enable in this project**
   stays uncoloured; it turns purple when the focus moves to the editor or another row is selected, and loses the
   colour when clicked again. A right-click focuses a row without selecting it, so a row not selected beforehand turns
   purple at once (local and Remote-SSH windows alike). The decoration itself is updated at once.
@@ -839,7 +843,7 @@ interface to maintain for a one-off command).
 - Writing a plugin rewrites the `marketplace.json` or `mcp.json` it edits with `JSON.stringify(obj, null, 2)`: their
   formatting (indentation, key layout) changes.
 - Drafts are not backed up and not synced (on a Remote-SSH host they are on the remote machine). A draft has no
-  **Add to this project** (a project can't require a plugin other people don't have). A drafts folder created by another
+  **Enable in this project** / **Disable in this project** (a project can't override a plugin other people don't have). A drafts folder created by another
   window is shown by this one at its next apply (any sync or settings change), not at once.
 - Share with team: a Remote-SSH window's file system has no trash (`vscode.workspace.fs.delete` with `useTrash` fails
   with "Unable to delete file ... via trash because provider does not support it", live test 0.8.0 on a Linux host),

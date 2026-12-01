@@ -98,6 +98,24 @@
           "scope": "application",
           "description": "Items (skills, rules, commands, agents, MCP servers, hook groups) left out of plugins enabled in `teamPlugins.enabled`. Edited by the view."
         },
+        "teamPlugins.projectEnabled": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "scope": "resource",
+          "description": "Plugins or single items (`<repository>:<plugin>`, ...) enabled in this project (commit `.vscode/settings.json`). Read from workspace and folder settings only."
+        },
+        "teamPlugins.projectDisabled": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "scope": "resource",
+          "description": "Plugins or single items (`<repository>:<plugin>`, ...) disabled in this project even if enabled globally (commit `.vscode/settings.json`). Read from workspace and folder settings only."
+        },
         "teamPlugins.projectPlugins": {
           "type": "array",
           "items": {
@@ -105,6 +123,7 @@
           },
           "default": [],
           "scope": "resource",
+          "deprecationMessage": "Replaced by teamPlugins.projectEnabled (still read alongside it).",
           "description": "Plugins or single items (`<repository>:<plugin>`, ...) this project needs: enabled for everyone who opens it (commit `.vscode/settings.json`). Read from workspace and folder settings only."
         },
         "teamPlugins.projectRepositories": {
@@ -128,7 +147,7 @@
           },
           "default": [],
           "scope": "resource",
-          "description": "Where the repositories used by teamPlugins.projectPlugins are: someone who opens the project without following one is offered to add it. Written by \"Add to this project\" (commit .vscode/settings.json). Read from workspace and folder settings only."
+          "description": "Where the repositories used by teamPlugins.projectEnabled are: someone who opens the project without following one is offered to add it. Written by \"Enable in this project\" (commit .vscode/settings.json). Read from workspace and folder settings only."
         },
         "teamPlugins.repoUrl": {
           "type": "string",
@@ -156,12 +175,22 @@
     "colors": [
       {
         "id": "teamPlugins.projectItemForeground",
-        "description": "Colour of the plugins and items that the project enables (teamPlugins.projectPlugins) in the Team Plugins view.",
+        "description": "Colour of the plugins and items that the project enables (teamPlugins.projectEnabled) in the Team Plugins view.",
         "defaults": {
           "dark": "charts.purple",
           "light": "charts.purple",
           "highContrast": "charts.purple",
           "highContrastLight": "charts.purple"
+        }
+      },
+      {
+        "id": "teamPlugins.projectDisabledItemForeground",
+        "description": "Colour of the plugins and items that the project disables (teamPlugins.projectDisabled) in the Team Plugins view.",
+        "defaults": {
+          "dark": "disabledForeground",
+          "light": "disabledForeground",
+          "highContrast": "disabledForeground",
+          "highContrastLight": "disabledForeground"
         }
       },
       {
@@ -242,13 +271,18 @@
         "icon": "$(add)"
       },
       {
-        "command": "teamPlugins.addToProject",
-        "title": "Add to this project",
+        "command": "teamPlugins.enableInProject",
+        "title": "Enable in this project",
         "category": "Team Plugins"
       },
       {
-        "command": "teamPlugins.removeFromProject",
-        "title": "Remove from this project",
+        "command": "teamPlugins.disableInProject",
+        "title": "Disable in this project",
+        "category": "Team Plugins"
+      },
+      {
+        "command": "teamPlugins.useProjectDefault",
+        "title": "Use default",
         "category": "Team Plugins"
       },
       {
@@ -419,12 +453,16 @@
       ],
       "view/item/context": [
         {
-          "command": "teamPlugins.addToProject",
-          "when": "view == teamPlugins.plugins && viewItem =~ /^(plugin|child|hooks)$/"
+          "command": "teamPlugins.enableInProject",
+          "when": "view == teamPlugins.plugins && viewItem =~ /^(plugin|child|hooks)(\\.projectDisabled|\\.projectPartial)?$/"
         },
         {
-          "command": "teamPlugins.removeFromProject",
-          "when": "view == teamPlugins.plugins && viewItem =~ /\\.project$/"
+          "command": "teamPlugins.disableInProject",
+          "when": "view == teamPlugins.plugins && viewItem =~ /^(plugin|child|hooks)(\\.projectEnabled|\\.projectPartial)?$/"
+        },
+        {
+          "command": "teamPlugins.useProjectDefault",
+          "when": "view == teamPlugins.plugins && viewItem =~ /\\.project(Enabled|Disabled|Partial)$/"
         },
         {
           "command": "teamPlugins.commitAndPush",
@@ -473,7 +511,7 @@
         },
         {
           "command": "teamPlugins.showChanges",
-          "when": "view == teamPlugins.plugins && viewItem =~ /^child(\\.project)?$/",
+          "when": "view == teamPlugins.plugins && viewItem =~ /^child(\\.project(Enabled|Disabled))?$/",
           "group": "0_updates@1"
         },
         {
@@ -555,11 +593,15 @@
       ],
       "commandPalette": [
         {
-          "command": "teamPlugins.addToProject",
+          "command": "teamPlugins.enableInProject",
           "when": "false"
         },
         {
-          "command": "teamPlugins.removeFromProject",
+          "command": "teamPlugins.disableInProject",
+          "when": "false"
+        },
+        {
+          "command": "teamPlugins.useProjectDefault",
           "when": "false"
         },
         {
