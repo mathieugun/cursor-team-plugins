@@ -198,9 +198,12 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   reaches the repository`). `markCopySynced` needs nothing special: the next sync regenerates the file.
 - Hooks (`lib/hooks.js`) are one selectable item at `<plugin>/hooks`. The catalog lists recognized, nonempty events
   from the default `hooks/hooks.json`, a manifest's relative hook path, or a manifest's inline hook configuration.
-  The group and event rows open the original file. Script rows list the contents of plugin and skill `scripts/`
-  directories. They follow their owner and have no selection IDs. Hook rows stay out of the update summary because
-  an inline hook can share a manifest with unrelated settings.
+  The group and event rows open the original file. File rows list every file of a skill's folder but its `SKILL.md`
+  (none for a root skill; a nested skill's folder is left out), plus a plugin's `scripts/` under a `scripts` folder
+  row. They nest as folder rows, folders first; names starting with `.`, `node_modules` and `__pycache__` are skipped;
+  links are followed inside the plugin only and cycles stop; after 500 files a `more files not shown` row ends the
+  list. They have no selection IDs and follow their owner (a partial copy already carries the whole skill folder).
+  Hook rows stay out of the update summary because an inline hook can share a manifest with unrelated settings.
 - Partial copies without a selected hook group use a separate holder when there is a candidate hook configuration
   or a saved exclusion. Candidates include declarations shadowed by another manifest. `syncCopy` strips the hook
   table from the default file so other data, such as MCP servers, stays available. Hook-only files are omitted.
@@ -439,8 +442,8 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   and fixed error strings (never `command`,
   `url`, `args`, `env`, or raw parser errors). `match` traverses nested nodes recursively, skips name-matching for
   `hooks`/`hookEvent`, and matches `linked` physical paths for hooks too. Items under **Other plugins** are open-only
-  (`contextValue: 'outsideFile'`, no `shareable`). Bundled `scripts/`, per-chat precedence, context cost totals, and
-  loose `.claude/` files remain out of scope.
+  (`contextValue: 'outsideFile'`, no `shareable`). Bundled skill files and `scripts/`, per-chat precedence, context
+  cost totals, and loose `.claude/` files remain out of scope.
 - Share revalidates the snapshot row and passes the logical path through the regular copying and enablement flow.
   Nested commands and subagents use the leaf filename. Uppercase agent extensions become lowercase in the plugin.
   Share materializes a skill's directly linked `SKILL.md`, skips its other internal links, and offers to remove

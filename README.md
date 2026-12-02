@@ -88,7 +88,8 @@ cloud agents, or teammates without git access to the repository.
 ## Choosing plugins
 
 The **Team Plugins** view lists each repository's plugins and their items (skills, rules, commands, agents, MCP
-servers, hook groups and scripts). Click any item to open its file in a preview tab without leaving the sidebar.
+servers, hook groups and the files bundled with skills). Click any item to open its file in a preview tab without
+leaving the sidebar.
 
 <img src="https://raw.githubusercontent.com/mathieugun/cursor-team-plugins/main/docs/media/sidebar.png" alt="Team Plugins sidebar showing multiple repositories, per-item selection, context cost, project badges and Outside team plugins" width="470">
 
@@ -258,8 +259,9 @@ team-plugins/
 
 Skills, rules (`.mdc`/`.md`), commands (`.md`/`.mdc`/`.markdown`/`.txt`), agents (`.md`/`.mdc`/`.markdown`) and
 individual servers in `mcp.json`/`.mcp.json` are selectable one by one; `plugin.json` custom `skills`/`rules` paths are
-followed as Cursor reads them. **Hooks** (`hooks/hooks.json` or manifest-declared hooks) toggle as a group, and
-`scripts/` files appear as click-to-open rows.
+followed as Cursor reads them. **Hooks** (`hooks/hooks.json` or manifest-declared hooks) toggle as a group. The other
+files of a skill's folder (references, templates, `scripts/`) and a plugin's `scripts/` folder appear as folders and
+click-to-open rows that follow their skill or plugin.
 
 ## Several repositories
 
