@@ -118,7 +118,7 @@ test('hook group and script rows respect their respective selection and file own
   const hookPath = f.json(DEFAULT, config('afterFileEdit'));
   const pluginScript = writeFile(f.dir, 'scripts/tools/helper', 'plugin script');
   const skillScript = writeFile(f.dir, 'skills/check/scripts/check.py', 'skill script');
-  writeFile(f.dir, 'skills/check/references/example.js', 'reference');
+  const skillReference = writeFile(f.dir, 'skills/check/references/example.js', 'reference');
   const catalog = f.catalog();
   const whole = { enabled: ['example'], excluded: [] };
   const user = toggle(catalog, whole, HOOKS, false);
@@ -126,14 +126,24 @@ test('hook group and script rows respect their respective selection and file own
   const state = effective(catalog, user, {});
   assert.deepEqual([...state.get('example').included], [SKILL, RULE]);
   const [plugin] = buildTree(catalog, state, {});
-  const [skill, , hooks, script] = plugin.children;
+  const [skill, , hooks, scripts] = plugin.children;
   assert.equal(plugin.checked, false);
   assert.equal(hooks.checked, false);
   assert.equal(hooks.file, hookPath);
   assert.equal(hooks.contextValue, 'hooks');
   assert.deepEqual(hooks.children.map((row) => [row.label, row.file, row.checked]), [['afterFileEdit', hookPath, undefined]]);
-  assert.deepEqual(skill.children.map((row) => [row.label, row.file, row.checked]), [['check.py', skillScript, undefined]]);
-  assert.deepEqual([script.label, script.file, script.checked], ['tools/helper', pluginScript, undefined]);
+  assert.deepEqual(
+    skill.children.map((row) => [row.label, row.kind, row.checked]),
+    [['references', 'folder', undefined], ['scripts', 'folder', undefined]],
+  );
+  assert.deepEqual(
+    skill.children.map((row) => row.children.map((child) => [child.label, child.kind, child.file, child.checked])),
+    [[['example.js', 'file', skillReference, undefined]], [['check.py', 'file', skillScript, undefined]]],
+  );
+  assert.deepEqual([scripts.label, scripts.kind, scripts.checked], ['scripts', 'folder', undefined]);
+  assert.deepEqual(scripts.children.map((row) => [row.label, row.kind]), [['tools', 'folder']]);
+  const [helper] = scripts.children[0].children;
+  assert.deepEqual([helper.label, helper.kind, helper.file, helper.checked], ['helper', 'file', pluginScript, undefined]);
   assert.ok(!updateItems(catalog.plugins, f.root).some((item) => item.kind === 'hooks'));
 
   const effectiveForProject = (enabled) => effective(catalog, user, { enabled, disabled: [] }).get('example');

@@ -1720,7 +1720,9 @@ const TREE_ICONS = {
   mcp: 'plug',
   hooks: 'zap',
   hookEvent: 'symbol-event',
-  script: 'file-code',
+  folder: 'folder',
+  file: 'file',
+  more: 'ellipsis',
   error: 'warning',
   changes: 'git-commit',
   conflicts: 'warning',
@@ -2085,7 +2087,7 @@ class PluginTree {
       const checkState = node.checked ? vscode.TreeItemCheckboxState.Checked : vscode.TreeItemCheckboxState.Unchecked;
       item.checkboxState = node.checkboxTooltip ? { state: checkState, tooltip: node.checkboxTooltip } : checkState;
     }
-    if (node.file && (node.checked !== undefined || node.kind === 'hookEvent' || node.kind === 'script')) {
+    if (node.file && (node.checked !== undefined || node.kind === 'hookEvent' || node.kind === 'file')) {
       item.command = { command: 'teamPlugins.openItem', title: 'Open file', arguments: [node] };
     }
     return item;

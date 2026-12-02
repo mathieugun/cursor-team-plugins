@@ -104,10 +104,10 @@
 - A path of the copy under a skill or rule left out of the selection never reaches the clone: deleted from the copy when
   unchanged since the last sync, otherwise left there and reported.
 - A plugin's Hooks group is one item (`<repository>:<plugin>/hooks`). The catalog reads the hook configuration
-  Cursor would load, lists its events and opens the original file. Script rows under a plugin's or skill's `scripts/`
-  have no checkbox. Copies with hooks left out use a separate holder, strip the hook table from a default file
-  shared with MCP, and generate `hooks: {}` in manifests that declare hooks. A file containing only default hooks
-  is omitted. The holder stays filtered while a saved exclusion has no catalog item.
+  Cursor would load, lists its events and opens the original file. File rows (a skill's folder, a plugin's `scripts/`)
+  have no checkbox: a skill owns its whole folder in copies and updates, so its files follow it. Copies with hooks left
+  out use a separate holder, strip the hook table from a default file shared with MCP, and generate `hooks: {}` in
+  manifests that declare hooks. A file containing only default hooks is omitted. The holder stays filtered while a saved exclusion has no catalog item.
 - Two plugins registered with the same folder name both load, and both are named after that folder (Cursor 3.31.15,
   probe with two extension plugins `a/same` and `b/same`): so `mergeCatalogs` gives a plugin whose folder name is taken
   the folder `<folder>-<repository>` (`plugin.folder`), and `desiredRegistrations` always registers it from a copy

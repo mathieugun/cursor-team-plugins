@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const path = require('path');
 const { effective } = require('../lib/selection');
 const {
   buildTree,
@@ -344,6 +345,88 @@ test('item rows say their kind', () => {
   };
   const [k] = buildTree(cat, effective(cat, { enabled: ['K'], excluded: [] }, []), []);
   assert.deepEqual(k.children.map((c) => c.description), ['skill', 'rule', 'command', 'agent', 'MCP server']);
+});
+
+test('a skill and a plugin list their files as nested folder and file rows', () => {
+  const pluginDir = path.join(path.sep, 'repo', 'F');
+  const skillDir = path.join(pluginDir, 'skills', 's');
+  const inSkill = (name) => ({ name, file: path.join(skillDir, ...name.split('/')) });
+  const inScripts = (name) => ({ name, file: path.join(pluginDir, 'scripts', ...name.split('/')) });
+  const skill = {
+    ...child('F/skills/s', 'skill'),
+    file: path.join(skillDir, 'SKILL.md'),
+    files: [inSkill('references/deep/x.txt'), inSkill('references/api.md'), inSkill('forms.md')],
+    moreFiles: true,
+  };
+  const cat = {
+    plugins: [
+      {
+        name: 'F',
+        displayName: 'F',
+        version: '',
+        description: '',
+        dir: pluginDir,
+        children: [skill],
+        scripts: [inScripts('tools/helper'), inScripts('a.py')],
+        moreScripts: true,
+      },
+      catalog.plugins[0],
+    ],
+    warnings: [],
+  };
+  const [f, p1] = buildTree(cat, effective(cat, { enabled: ['F'], excluded: [] }, []), []);
+  const [skillRow, scriptsRow] = f.children;
+  const rows = skillRow.children;
+  assert.deepEqual(
+    rows.map((r) => [r.id, r.kind, r.label]),
+    [
+      ['folder:F/skills/s:references', 'folder', 'references'],
+      ['file:F/skills/s:forms.md', 'file', 'forms.md'],
+      ['more:F/skills/s:', 'more', 'more files not shown'],
+    ],
+  );
+  const [references, forms] = rows;
+  assert.equal(references.tooltip, path.join(skillDir, 'references'));
+  assert.deepEqual(
+    references.children.map((r) => [r.id, r.kind, r.label]),
+    [
+      ['folder:F/skills/s:references%2Fdeep', 'folder', 'deep'],
+      ['file:F/skills/s:references%2Fapi.md', 'file', 'api.md'],
+    ],
+  );
+  const [deep, api] = references.children;
+  assert.equal(deep.tooltip, path.join(skillDir, 'references', 'deep'));
+  assert.deepEqual(
+    deep.children.map((r) => [r.id, r.kind, r.label]),
+    [['file:F/skills/s:references%2Fdeep%2Fx.txt', 'file', 'x.txt']],
+  );
+  assert.equal(api.file, path.join(skillDir, 'references', 'api.md'));
+  assert.equal(api.tooltip, api.file);
+  assert.equal(forms.file, path.join(skillDir, 'forms.md'));
+  assert.equal(rows[2].file, undefined);
+  for (const row of [...rows, ...references.children, ...deep.children]) {
+    assert.equal(row.checked, undefined);
+    assert.equal(row.contextValue, undefined);
+  }
+
+  assert.deepEqual([scriptsRow.id, scriptsRow.kind, scriptsRow.label], ['folder:F:scripts', 'folder', 'scripts']);
+  assert.equal(scriptsRow.tooltip, path.join(pluginDir, 'scripts'));
+  assert.deepEqual(
+    scriptsRow.children.map((r) => [r.id, r.kind]),
+    [
+      ['folder:F:scripts%2Ftools', 'folder'],
+      ['file:F:scripts%2Fa.py', 'file'],
+      ['more:F:scripts', 'more'],
+    ],
+  );
+  assert.deepEqual(
+    scriptsRow.children[0].children.map((r) => [r.id, r.file]),
+    [['file:F:scripts%2Ftools%2Fhelper', path.join(pluginDir, 'scripts', 'tools', 'helper')]],
+  );
+  assert.equal(scriptsRow.checked, undefined);
+
+  assert.equal(p1.children.length, 3);
+  assert.ok(!p1.children.some((r) => r.kind === 'folder'));
 });
 
 test('buildTree with the update summary', () => {

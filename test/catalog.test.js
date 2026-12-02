@@ -736,7 +736,7 @@ test('declared empty string skills scans direct subfolders of the plugin root', 
   );
 });
 
-test('declared root SKILL.md follows Cursor naming rules and carries no scripts', (t) => {
+test('declared root SKILL.md follows Cursor naming rules and carries no files', (t) => {
   const root = fixture(t);
   makePlugin(root, 'p', {
     extra: {
@@ -750,7 +750,7 @@ test('declared root SKILL.md follows Cursor naming rules and carries no scripts'
   assert.equal(p.children[0].id, 'p/skills/SKILL.md');
   assert.equal(p.children[0].name, '.');
   assert.equal(p.children[0].root, true);
-  assert.equal(p.children[0].scripts, undefined);
+  assert.equal(p.children[0].files, undefined);
   assert.deepEqual(
     p.scripts.map((s) => s.name),
     ['run.sh'],
@@ -1182,12 +1182,123 @@ test('readPlugin respects budget and skips scripts walks when includeDeclared is
   const scriptDir = path.join(root, 'p-scripts');
   writeFile(scriptDir, 'skills/s/SKILL.md', '---\ndescription: s\n---\n# s\n');
   writeFile(scriptDir, 'skills/s/scripts/node_modules/a/b/c/index.js', 'module.exports = 1;\n');
+  writeFile(scriptDir, 'skills/s/notes.md', '# notes\n');
   writeFile(scriptDir, 'scripts/node_modules/x/y/z/run.js', 'module.exports = 2;\n');
   const scriptBudget = { left: 10, exhausted: false };
   const sp = readPlugin(scriptDir, { includeDeclared: true, budget: scriptBudget });
   assert.equal(scriptBudget.exhausted, false);
   assert.deepEqual(sp.scripts, []);
-  assert.equal(sp.children[0].scripts, undefined);
+  assert.equal(sp.moreScripts, false);
+  assert.equal(sp.children[0].files, undefined);
+});
+
+test('a skill lists the other files of its folder, nested, folders first, without hidden or cache entries', (t) => {
+  const root = fixture(t);
+  makePlugin(root, 'p', {
+    skills: ['a', 'b'],
+    extra: {
+      'skills/a/forms.md': 'forms',
+      'skills/a/references/api.md': 'api',
+      'skills/a/references/deep/x.txt': 'x',
+      'skills/a/scripts/run.sh': '#!/bin/sh\n',
+      'skills/a/.hidden': 'h',
+      'skills/a/.cache/c.txt': 'c',
+      'skills/a/node_modules/m/index.js': 'm',
+      'skills/a/references/__pycache__/c.pyc': 'c',
+      'skills/a/references/.DS_Store': 'd',
+    },
+  });
+  const [a, b] = readCatalog(root).plugins[0].children;
+  const names = ['references/deep/x.txt', 'references/api.md', 'scripts/run.sh', 'forms.md'];
+  assert.deepEqual(
+    a.files.map((f) => f.name),
+    names,
+  );
+  assert.deepEqual(
+    a.files.map((f) => f.file),
+    names.map((n) => path.join(root, 'p/skills/a', ...n.split('/'))),
+  );
+  assert.equal(a.moreFiles, undefined);
+  assert.equal(a.scripts, undefined);
+  assert.equal(b.files, undefined);
+});
+
+test('a skill lists at most 500 files and says when there are more', (t) => {
+  const root = fixture(t);
+  makePlugin(root, 'p', { skills: ['a'] });
+  for (let i = 0; i < 500; i++) {
+    writeFile(root, `p/skills/a/refs/f${String(i).padStart(3, '0')}.md`, 'x');
+  }
+  const [full] = readCatalog(root).plugins[0].children;
+  assert.equal(full.files.length, 500);
+  assert.equal(full.moreFiles, undefined);
+
+  writeFile(root, 'p/skills/a/refs/f500.md', 'x');
+  const [capped] = readCatalog(root).plugins[0].children;
+  assert.equal(capped.files.length, 500);
+  assert.equal(capped.files[499].name, 'refs/f499.md');
+  assert.equal(capped.moreFiles, true);
+});
+
+test('skill files follow links that stay inside the plugin and stop link cycles', (t) => {
+  const root = fixture(t);
+  makePlugin(root, 'p', { skills: ['a'], extra: { 'skills/a/notes.md': 'n', 'shared/x.md': 'x' } });
+  writeFile(root, 'outside/y.md', 'y');
+  try {
+    fs.symlinkSync(path.join(root, 'p/shared'), path.join(root, 'p/skills/a/shared'), 'junction');
+    fs.symlinkSync(path.join(root, 'outside'), path.join(root, 'p/skills/a/out'), 'junction');
+    fs.symlinkSync(path.join(root, 'p/skills/a'), path.join(root, 'p/skills/a/loop'), 'junction');
+  } catch (err) {
+    if (err.code !== 'EPERM' && err.code !== 'ENOSYS') {
+      throw err;
+    }
+    t.skip(`symlinks unavailable: ${err.code}`);
+    return;
+  }
+  const [a] = readCatalog(root).plugins[0].children;
+  assert.deepEqual(
+    a.files.map((f) => f.name),
+    ['shared/x.md', 'notes.md'],
+  );
+});
+
+test('a nested declared skill is left out of its parent skill\'s files', (t) => {
+  const root = fixture(t);
+  const skill = (name) => `---\nname: ${name}\ndescription: Skill ${name}.\n---\nbody\n`;
+  makePlugin(root, 'p', {
+    manifest: false,
+    extra: {
+      '.cursor-plugin/plugin.json': JSON.stringify({ name: 'p', skills: ['./x', './x/sub'] }),
+      'x/SKILL.md': skill('x'),
+      'x/notes.md': 'notes',
+      'x/sub/SKILL.md': skill('sub'),
+      'x/sub/deep.md': 'deep',
+    },
+  });
+  const children = readCatalog(root).plugins[0].children;
+  const byId = (id) => children.find((c) => c.id === id);
+  assert.deepEqual(
+    byId('p/skills/x').files.map((f) => f.name),
+    ['notes.md'],
+  );
+  assert.deepEqual(
+    byId('p/skills/x/sub').files.map((f) => f.name),
+    ['deep.md'],
+  );
+});
+
+test('a plugin lists its scripts folder nested without hidden files', (t) => {
+  const root = fixture(t);
+  makePlugin(root, 'p', {
+    skills: ['a'],
+    extra: { 'scripts/a.py': 'a', 'scripts/tools/helper': 'h', 'scripts/.env': 'secret' },
+  });
+  const p = readCatalog(root).plugins[0];
+  assert.deepEqual(
+    p.scripts.map((s) => s.name),
+    ['tools/helper', 'a.py'],
+  );
+  assert.equal(p.moreScripts, undefined);
 });
 
 test('listPluginNames matches readCatalog across marketplace, fallback, non-array, and missing repos', (t) => {

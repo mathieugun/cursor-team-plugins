@@ -8,8 +8,9 @@ const { readHooks } = require('../../lib/hooks');
 const PLUGIN = 'fixture-team:example';
 const GROUP = `item:${PLUGIN}/hooks`;
 const EVENT = `hookEvent:${PLUGIN}/hooks:sessionEnd`;
-const SCRIPT = `script:${PLUGIN}:tool.py`;
-const SKILL_SCRIPT = `script:${PLUGIN}/skills/check:check.py`;
+const SCRIPT = `file:${PLUGIN}:${encodeURIComponent('scripts/tool.py')}`;
+const SKILL_SCRIPT = `file:${PLUGIN}/skills/check:${encodeURIComponent('scripts/check.py')}`;
+const SKILL_FILE = `file:${PLUGIN}/skills/check:${encodeURIComponent('references/guide.md')}`;
 const DEFAULT = 'hooks/hooks.json';
 const CUSTOM = 'config/alternate.json';
 const HOOK_CONFIG = JSON.stringify({ version: 1, hooks: { sessionEnd: [{ command: 'echo fixture hook' }] } });
@@ -25,6 +26,7 @@ module.exports = {
       [DEFAULT]: HOOK_CONFIG,
       'scripts/tool.py': '# plugin script\n',
       'skills/check/scripts/check.py': '# skill script\n',
+      'skills/check/references/guide.md': '# guide\n',
     } });
     git(['init', '-q', '-b', 'main'], seed);
     const initial = commitAll(seed, 'Plugin with default hooks and scripts');
@@ -48,8 +50,19 @@ module.exports = {
 
     t.step('show one checkbox and open the original hook and script files');
     assert.equal(t.find(GROUP).checked, true);
+    const skillFolder = t.find(`folder:${PLUGIN}/skills/check:references`);
+    assert.equal(skillFolder.icon, 'folder');
+    assert.equal(skillFolder.checked, null);
+    assert.deepEqual(skillFolder.children.map((n) => n.label), ['guide.md']);
+    assert.equal(t.find(`folder:${PLUGIN}:scripts`).icon, 'folder');
+    assert.equal(t.find(SKILL_FILE).icon, 'file');
+    assert.deepEqual(t.find(`item:${PLUGIN}/skills/check`).children.map((n) => n.label), ['references', 'scripts']);
     for (const [id, file] of [
-      [GROUP, DEFAULT], [EVENT, DEFAULT], [SCRIPT, 'scripts/tool.py'], [SKILL_SCRIPT, 'skills/check/scripts/check.py'],
+      [GROUP, DEFAULT],
+      [EVENT, DEFAULT],
+      [SCRIPT, 'scripts/tool.py'],
+      [SKILL_SCRIPT, 'skills/check/scripts/check.py'],
+      [SKILL_FILE, 'skills/check/references/guide.md'],
     ]) {
       if (id !== GROUP) {
         assert.equal(t.find(id).checked, null);
@@ -69,6 +82,7 @@ module.exports = {
     assert.ok(!fs.existsSync(path.join(partial, DEFAULT)));
     assert.ok(fs.existsSync(path.join(partial, 'rules/style.mdc')));
     assert.ok(fs.existsSync(path.join(partial, 'skills/check/scripts/check.py')));
+    assert.ok(fs.existsSync(path.join(partial, 'skills/check/references/guide.md')));
     assert.ok(fs.existsSync(path.join(partial, 'scripts/tool.py')));
     assert.ok(vscode.workspace.getConfiguration('teamPlugins').get('excluded').includes(`${PLUGIN}/hooks`));
 
