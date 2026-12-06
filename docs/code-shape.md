@@ -36,9 +36,14 @@
 - Other `vscode.cursor.*` functions throw for a non-built-in extension: use nothing but `plugins`.
 - The exit code of `git rebase --autostash` can't be trusted (a stash that conflicts when re-applied exits 0, with
   conflict markers left in the files): `sync.checkConflicts` runs first.
-- Push to a branch cleans up with `git reset --keep @{u}`, not `reset --hard` + `clean`: editors and agents write to the
-  clone during the push; `--keep` keeps those edits and refuses, touching nothing, when one is on a file of the pushed
-  commit (probe, 2026-11-28).
+- The clone follows a branch it just pushed by renaming its local branch (`git branch -m`), not by a checkout or a
+  reset: editors and agents write to the clone during the push, and a rename touches no file, staged change or
+  untracked file. The upstream (`branch.<current>.merge refs/heads/<new>`) is set **before** the rename, which carries
+  it along: set after, a failure would leave a branch named like the new one that still tracks the old one, which the
+  sync never repairs (the names match) and where Commit and push would push to the old branch. A local branch already
+  named like the new one is kept under `refs/team-plugins/old/` and deleted first: `branch -M` over it would merge its
+  config into the renamed branch's (two `merge` values). The push source is the commit's hash, never `HEAD` (git 2.47
+  probe, 2026-12-06, request 41: a pushed hash updates `refs/remotes/origin/<new>`; status unchanged by the rename).
 - `git merge-tree --write-tree --name-only @{u} <git stash create>` finds the real conflicts (committed or not)
   without touching the clone: exit 1 lists the files; `stash create` skips untracked files, which are compared with
   `diff --name-only HEAD...@{u}`.
@@ -78,14 +83,15 @@
   A switch also keeps the tips of the local branches it deletes under `refs/team-plugins/old/<branch>`, with `%` and
   `/` written `%25` and `%2F` (`oldBranchRef` in `lib/sync.js`): git refuses a ref below another, so `old/wip` kept as is would
   make the later `old/wip/x` impossible and that switch would fail at every sync (git 2.47, `update-ref`).
-- **Create new branch** pushes `refs/remotes/origin/<current>:refs/heads/<new>` with
-  `--force-with-lease=refs/heads/<new>:` (an empty expected value). The source is the remote-tracking ref, never `HEAD`,
-  which may hold unpushed commits. The lease creates the branch only when it is absent: where it exists, even one the
-  push would fast-forward, git rejects it with `(stale info)` and changes nothing (measured with git 2.47).
+- **Create new branch** and **Push to a new branch** (`createBranch`) push a commit hash to `refs/heads/<new>` with
+  `--force-with-lease=refs/heads/<new>:` (an empty expected value): with local changes the commit that carries them,
+  without the hash of `refs/remotes/origin/<current>`, never `HEAD` by name. The lease creates the branch only when it
+  is absent: where it exists, even one the push would fast-forward, git rejects it with `(stale info)` and changes
+  nothing (measured with git 2.47).
 - A branch name is valid only when `git check-ref-format --branch <name>` exits 0 **and** prints the name:
   `@{-1}` exits 0 and prints the name of the previously checked-out branch.
 - Every operation that changes a managed clone holds that repository's lock file (`locks/<key>.lock`): `withLock`
-  (sync, commit and push, push to a branch, discard; the lock's mtime is refreshed every minute, so a 30-minute clone
+  (sync, commit and push, push to a new branch, discard; the lock's mtime is refreshed every minute, so a 30-minute clone
   is never taken for a stale lock) and `withLockSync` (partial-copy syncs, conflict resolution; in every mode, local mode included: windows with the
   same selection share a copy). Within a window they also go through the operation queue (`enqueue`). `doApply` never
   builds an initial partial copy while the repository lock is held: it defers registration and escalates the retry timer

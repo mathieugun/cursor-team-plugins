@@ -10,7 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const { makeGit } = require('../lib/git');
 const sync = require('../lib/sync');
-const { commitAndPush, pushToBranch } = require('../lib/contribute');
+const { commitAndPush, createBranch } = require('../lib/contribute');
 const { tmpDir, rmDir, writeFile, gitAvailable } = require('./helpers');
 const {
   fakeSshCommand,
@@ -264,8 +264,9 @@ test('http: a push refused by a server rule', async (t) => {
   assert.equal(r.step, 'push');
   assert.equal(r.reason, 'pushRejected');
   assert.ok(r.message.includes('main is protected'), r.message);
-  const b = await pushToBranch({ ...push, branch: 'live/x' });
-  assert.equal(b.kind, 'pushedBranch');
+  const b = await createBranch({ ...push, branch: 'live/x' });
+  assert.equal(b.kind, 'created');
+  assert.equal(b.carried, true);
 });
 
 test('http: a push denied by a read-only server', async (t) => {
@@ -288,7 +289,7 @@ test('http: a push denied by a read-only server', async (t) => {
   assert.equal(r.kind, 'error');
   assert.equal(r.reason, 'denied');
   assert.deepEqual(r.actions, ['pullRequest', 'showLog']);
-  const b = await pushToBranch({ ...push, branch: 'live/y' });
+  const b = await createBranch({ ...push, branch: 'live/y' });
   assert.equal(b.kind, 'error');
   assert.equal(b.reason, 'denied');
   assert.deepEqual(b.actions, ['showLog']);

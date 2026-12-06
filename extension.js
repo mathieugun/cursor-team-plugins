@@ -547,7 +547,7 @@ const ACTIONS = {
   },
   switchToDefault: { label: 'Switch to default branch', run: (d) => setRepositoryBranch(d, '') },
   pushToBranch: {
-    label: 'Push to a branch',
+    label: 'Push to a new branch…',
     run: (d) => vscode.commands.executeCommand('teamPlugins.pushToBranch', { repo: d.key }),
   },
   pullRequest: {
@@ -664,13 +664,13 @@ function notifyAfterSync(result, d, { hadClone, userInitiated }) {
       const more = result.files.length > 3 ? ` and ${result.files.length - 3} more` : '';
       ask(
         'showWarningMessage',
-        `Team plugins: ${result.behind} new commit(s) of ${name} conflict with your changes in ${shown}${more}, so its updates are paused. Push your changes to a branch to merge them in your own clone, or discard them.`,
-        'Push to a branch',
+        `Team plugins: ${result.behind} new commit(s) of ${name} conflict with your changes in ${shown}${more}, so its updates are paused. Push your changes to a new branch (this repository then follows it, and you can open a pull request), or discard them.`,
+        'Push to a new branch…',
         'Show changes',
         'Discard local changes',
       )
         .then((choice) => {
-          if (choice === 'Push to a branch') {
+          if (choice === 'Push to a new branch…') {
             return vscode.commands.executeCommand('teamPlugins.pushToBranch', { repo: d.key });
           }
           if (choice === 'Show changes') {
@@ -2013,7 +2013,7 @@ class PluginTree {
           copyConflicts.filter((c) => c.repo === d.key),
           d.key,
         ),
-        buildChangesNode(s.changes, d.key),
+        buildChangesNode(s.changes, d.key, remoteMachine()),
       ].filter((n) => n);
       let plugins = [];
       const summary = isActive(d) && d.kind !== 'drafts' ? s.updates : null;
@@ -2717,12 +2717,12 @@ async function setRepositoryBranch(d, branch) {
 // Says that the managed clone has changes that would leave it blocked on the new branch (fire and forget).
 function warnLocalChanges(d, files, unpushed) {
   ui.showWarningMessage(
-    `Team plugins: the managed clone of ${labelOf(d)} on ${remoteMachine() || 'this machine'} has local changes (${files} uncommitted file(s), ${unpushed} unpushed commit(s)): switching now would leave it blocked. Push them to a branch or discard them first.`,
-    'Push to a branch',
+    `Team plugins: the managed clone of ${labelOf(d)} on ${remoteMachine() || 'this machine'} has local changes (${files} uncommitted file(s), ${unpushed} unpushed commit(s)): switching now would leave it blocked. Push them to a new branch, or discard them first.`,
+    'Push to a new branch…',
     'Show changes',
   )
     .then((choice) => {
-      if (choice === 'Push to a branch') {
+      if (choice === 'Push to a new branch…') {
         return vscode.commands.executeCommand('teamPlugins.pushToBranch', { repo: d.key });
       }
       if (choice === 'Show changes') {
@@ -2776,7 +2776,7 @@ async function switchBranchCommand(arg) {
   }
   const cloned = fs.existsSync(path.join(d.dir, '.git'));
   if (picked.create) {
-    await createBranchFlow(d, { run, list, currentName: followed, cloned });
+    await newBranchFlow(d, { run, list });
     return;
   }
   if (picked.target === d.branch) {
@@ -2809,13 +2809,44 @@ async function switchBranchCommand(arg) {
   await setRepositoryBranch(d, picked.target);
 }
 
-// The Create new branch half of Switch branch: the name, the branch created on the server, then the setting.
-async function createBranchFlow(d, { run, list, currentName, cloned }) {
-  if (!cloned) {
+// The one flow of Push to a new branch… and Create new branch…: the name, the branch created on the server (from the
+// local changes when there are any, else from the followed branch), then the setting. `list`: the server's branches
+// when the caller has them. `wantsPage`: open the pull request page at once (Open a pull request).
+async function newBranchFlow(d, { run, list = null, wantsPage = false }) {
+  if (!fs.existsSync(path.join(d.dir, '.git'))) {
     ui.showErrorMessage(`Team plugins: ${labelOf(d)} is not cloned yet: sync it first, then create the branch.`);
     return;
   }
-  if (!list.branches.includes(currentName)) {
+  await flushPartials();
+  let blocking;
+  try {
+    blocking = await sync.withLock({ lockFile: d.lockFile, repo: d.dir, log }, () =>
+      sync.blockingChanges({ run, repo: d.dir }),
+    );
+  } catch (err) {
+    ui.showErrorMessage(`Team plugins (${labelOf(d)}): ${err.message}`);
+    return;
+  }
+  if (blocking.kind === 'busy') {
+    ui.showInformationMessage(BUSY_TEXT);
+    return;
+  }
+  const carry = blocking.files > 0 || blocking.unpushed > 0;
+  if (carry && !(await confirmChecks(d))) {
+    return;
+  }
+  if (!list) {
+    list = await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: 'Team plugins: reading the branches…' },
+      () => sync.listRemoteBranches({ run, cwd: storage, repoUrl: d.url }),
+    );
+    if (list.kind !== 'reachable') {
+      showRemoteError(list, d);
+      return;
+    }
+  }
+  const currentName = d.branch || list.defaultBranch;
+  if (!carry && !list.branches.includes(currentName)) {
     // currentName is empty when the server's HEAD names no branch
     const gone = currentName
       ? `branch ${currentName} of ${labelOf(d)} no longer exists on the server`
@@ -2831,11 +2862,18 @@ async function createBranchFlow(d, { run, list, currentName, cloned }) {
     if (invalid) {
       return invalid;
     }
-    return list.branches.includes(name) ? `Branch ${name} already exists: pick it in the list instead` : null;
+    if (!list.branches.includes(name)) {
+      return null;
+    }
+    return carry
+      ? `Branch ${name} already exists on the server: choose another name`
+      : `Branch ${name} already exists: pick it in the list instead`;
   };
   const user = await run(['config', 'user.name'], d.dir);
   const typed = await ui.showInputBox({
-    prompt: `New branch for ${labelOf(d)}, created on the server from ${currentName}. Every Cursor window, local or Remote-SSH, then follows it.`,
+    prompt: carry
+      ? `New branch for your local changes to ${labelOf(d)}. They are pushed there, and every Cursor window, local or Remote-SSH, then follows it.`
+      : `New branch for ${labelOf(d)}, created on the server from ${currentName}. Every Cursor window, local or Remote-SSH, then follows it.`,
     value: contribute.defaultBranchName(user.stdout, new Date()),
     ignoreFocusOut: true,
     validateInput: problem,
@@ -2850,6 +2888,14 @@ async function createBranchFlow(d, { run, list, currentName, cloned }) {
     ui.showErrorMessage(`Team plugins: ${invalid}`);
     return;
   }
+  let message = '';
+  if (carry && blocking.files > 0) {
+    const answer = await askCommitMessage(d);
+    if (answer === undefined) {
+      return;
+    }
+    message = answer.trim();
+  }
   // checked before the push too: a branch created on the server that no setting follows would be left behind
   if (!withBranch(globalList(cfg(), 'repositories'), d.normalized, name)) {
     ui.showErrorMessage(
@@ -2859,13 +2905,17 @@ async function createBranchFlow(d, { run, list, currentName, cloned }) {
   }
   const result = await enqueue(() =>
     vscode.window.withProgress(
-      { location: vscode.ProgressLocation.Notification, title: `Team plugins: creating branch ${name}…` },
+      {
+        location: vscode.ProgressLocation.Notification,
+        title: carry ? `Team plugins: pushing your changes to branch ${name}…` : `Team plugins: creating branch ${name}…`,
+      },
       () =>
         contribute.createBranch({
           run,
           repo: d.dir,
           branch: name,
-          from: currentName,
+          from: carry ? '' : currentName,
+          message,
           lockFile: d.lockFile,
           repoUrl: d.url,
           log,
@@ -2875,13 +2925,14 @@ async function createBranchFlow(d, { run, list, currentName, cloned }) {
   switch (result.kind) {
     case 'created':
       if (await setRepositoryBranch(d, name)) {
-        ui.showInformationMessage(
-          `Team plugins: created branch ${name} from ${result.from}. ${labelOf(d)} now follows it in every Cursor window.`,
-        );
+        if (result.carried) {
+          reportPushedBranch(result, d, wantsPage);
+        } else {
+          ui.showInformationMessage(
+            `Team plugins: created branch ${name} from ${result.from}. ${labelOf(d)} now follows it in every Cursor window.`,
+          );
+        }
       }
-      break;
-    case 'localChanges':
-      warnLocalChanges(d, result.files, result.unpushed);
       break;
     case 'busy':
       ui.showInformationMessage(BUSY_TEXT);
@@ -2893,6 +2944,7 @@ async function createBranchFlow(d, { run, list, currentName, cloned }) {
         ui.showErrorMessage(`Team plugins (${labelOf(d)}): ${result.message}`);
       }
   }
+  await refresh({ sync: false });
 }
 
 // ---- writing plugins: new plugin, new items, drafts ---------------------------------------------------------------
@@ -5103,57 +5155,54 @@ function askCommitMessage(d) {
   });
 }
 
-// Opens the hosting service's new pull request page of a pushed branch (result.pullRequest of pushToBranch).
+// Opens the hosting service's new pull request page of a pushed branch (result.pullRequest of createBranch).
 function openPullRequest(result) {
   return ui.openExternal(result.pullRequest.url);
 }
 
-// Shows the outcome of commitAndPush / pushToBranch on the repository d. openPullRequest: open the pull request page
-// of a pushed branch at once (the user chose Open a pull request).
-function reportContribution(result, nothingText, d, { openPullRequest: openPage = false } = {}) {
+// Tells that createBranch pushed the changes to a new branch that the repository now follows (fire and forget).
+// openPage: open the pull request page at once (the user chose Open a pull request).
+function reportPushedBranch(result, d, openPage) {
+  const branch = result.branch;
+  const label = labelOf(d);
+  const page = result.pullRequest;
+  const into = page && page.target ? ` into ${page.target}` : '';
+  const mergeText = `git fetch origin && git merge origin/${branch}`;
+  const merge = `git fetch origin\ngit merge origin/${branch}`;
+  if (page) {
+    log(`pull request page for ${branch}: ${page.url}`);
+  }
+  let text;
+  let buttons;
+  if (openPage && page) {
+    openPullRequest(result);
+    text = `Pushed your changes to branch ${branch} and opened the page to propose them as a pull request${into}. ${label} now follows ${branch} in every Cursor window.`;
+    buttons = ['Open pull request', 'Copy merge commands'];
+  } else if (page) {
+    text = `Pushed your changes to branch ${branch}: ${label} now follows it in every Cursor window. Open a pull request to have them reviewed and merged${into}, or merge it in your own clone: ${mergeText}`;
+    buttons = ['Open pull request', 'Copy merge commands'];
+  } else {
+    text = `Pushed your changes to branch ${branch}: ${label} now follows it in every Cursor window. Open a pull request from it on the hosting service, or merge it in your own clone: ${mergeText}`;
+    buttons = ['Copy merge commands'];
+  }
+  ui.showInformationMessage(text, ...buttons)
+    .then((choice) => {
+      if (choice === 'Open pull request') {
+        return openPullRequest(result);
+      }
+      return choice === 'Copy merge commands' ? vscode.env.clipboard.writeText(merge) : undefined;
+    })
+    .then(undefined, (err) => log(`branch action failed: ${err.message}`));
+}
+
+// Shows the outcome of commitAndPush on the repository d.
+function reportContribution(result, nothingText, d) {
   switch (result.kind) {
     case 'pushed':
       ui.showInformationMessage(
         `Pushed ${String(result.head).slice(0, 7)} to ${result.branch}: the team gets it at their next sync.`,
       );
       break;
-    case 'pushedBranch': {
-      const { branch, remote } = result;
-      const skipped = result.resetSkipped;
-      const what = skipped && skipped.files.length > 0 ? skipped.files.join(', ') : 'files';
-      const back = skipped
-        ? `The managed clone was left as it is because ${what} changed during the push: it still holds the pushed commit and those edits (push to a branch again, or discard them, when you are ready).`
-        : 'The managed clone is back on the team version.';
-      const merge = `git fetch ${remote}\ngit merge ${remote}/${branch}`;
-      const mergeText = `git fetch ${remote} && git merge ${remote}/${branch}`;
-      const page = result.pullRequest;
-      if (page) {
-        log(`pull request page for ${branch}: ${page.url}`);
-      }
-      const into = page && page.target ? ` into ${page.target}` : '';
-      let text;
-      let buttons;
-      if (openPage && page) {
-        openPullRequest(result);
-        text = `Pushed your changes to branch ${branch} and opened the page to propose them as a pull request${into}. ${back}`;
-        buttons = ['Open pull request', 'Copy merge commands'];
-      } else if (page) {
-        text = `Pushed your changes to branch ${branch}. ${back} Open a pull request to have them reviewed and merged${into}, or merge it in your own clone: ${mergeText}`;
-        buttons = ['Open pull request', 'Copy merge commands'];
-      } else {
-        text = `Pushed your changes to branch ${branch}. ${back} Open a pull request from it on the hosting service, or merge it in your own clone: ${mergeText}`;
-        buttons = ['Copy merge commands'];
-      }
-      ui[skipped ? 'showWarningMessage' : 'showInformationMessage'](text, ...buttons)
-        .then((choice) => {
-          if (choice === 'Open pull request') {
-            return openPullRequest(result);
-          }
-          return choice === 'Copy merge commands' ? vscode.env.clipboard.writeText(merge) : undefined;
-        })
-        .then(undefined, (err) => log(`branch action failed: ${err.message}`));
-      break;
-    }
     case 'nothing':
       ui.showInformationMessage(nothingText);
       break;
@@ -5164,11 +5213,11 @@ function reportContribution(result, nothingText, d, { openPullRequest: openPage 
       ui
         .showWarningMessage(
           `Your commit conflicts with team changes in ${result.files.join(', ')}. It is kept in the managed clone but not pushed.`,
-          'Push to a branch',
+          'Push to a new branch…',
           'Open repository folder',
         )
         .then((choice) => {
-          if (choice === 'Push to a branch') {
+          if (choice === 'Push to a new branch…') {
             return vscode.commands.executeCommand('teamPlugins.pushToBranch', { repo: d.key });
           }
           if (choice === 'Open repository folder') {
@@ -5337,51 +5386,17 @@ async function commitAndPushCommand(arg) {
 
 async function pushToBranchCommand(arg) {
   const wantsPage = !!(arg && arg.openPullRequest);
-  const d = await pickToContribute(arg, { placeHolder: 'Repository to push', nothingText: 'Nothing to push.' });
+  // given a managed repository (a button, a menu), the flow reads its changes itself: a clean clone (another name after
+  // a refused Create new branch) or commits whose upstream was pruned never read as "Nothing to push"
+  const given = repoFromArg(arg);
+  const d =
+    given && isManaged(given)
+      ? given
+      : await pickToContribute(arg, { placeHolder: 'Repository to push to a new branch', nothingText: 'Nothing to push.' });
   if (!d) {
     return;
   }
-  if (!(await confirmChecks(d))) {
-    return;
-  }
-  const { changes } = stateOf(d.key);
-  const run = makeGit(gitPath());
-  const name = await run(['config', 'user.name'], d.dir);
-  const branch = await ui.showInputBox({
-    prompt: 'Branch to push your changes to (then open a pull request from it, or merge it from your own clone)',
-    value: contribute.defaultBranchName(name.stdout, new Date()),
-    ignoreFocusOut: true,
-    validateInput: (v) => (v.trim() ? null : 'Enter a branch name'),
-  });
-  if (branch === undefined) {
-    return;
-  }
-  let message = '';
-  if (changes.files.length > 0) {
-    const typed = await askCommitMessage(d);
-    if (typed === undefined) {
-      return;
-    }
-    message = typed.trim();
-  }
-  const result = await enqueue(() =>
-    vscode.window.withProgress(
-      { location: vscode.ProgressLocation.Notification, title: 'Team plugins: pushing to a branch…' },
-      () =>
-        contribute.pushToBranch({
-          run,
-          repo: d.dir,
-          message,
-          branch: branch.trim(),
-          lockFile: d.lockFile,
-          stateFile: d.stateFile,
-          repoUrl: d.url,
-          log,
-        }),
-    ),
-  );
-  reportContribution(result, 'Nothing to push.', d, { openPullRequest: wantsPage });
-  await refresh({ sync: true, keys: new Set([d.key]) });
+  await newBranchFlow(d, { run: makeGit(gitPath()), wantsPage });
 }
 
 // The extension of the old publisher declares the same commands and view and registers the same plugins: while it is

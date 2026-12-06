@@ -79,6 +79,22 @@ the README text about the clone being left as it is.
   without writing transient dirty state into `settings.json`. Making the `Local changes` tooltip explicit on the
   editing machine gives the reminder cleanly with no settings churn.
 
+## Decisions at design (2026-12-06)
+
+- `lib/contribute.js` `createBranch` is the one lib function (`pushToBranch` goes): with local changes (uncommitted
+  files or unpushed commits) it commits them when needed and pushes that commit with the same lease as Create; without,
+  it pushes the followed branch's remote tip as today. The "clone must be on the followed branch" check applies only
+  without local changes, so a clone blocked on another branch can push its work to a new branch and get unblocked.
+- After the push, in both cases, the clone follows the new branch by renaming its local branch in place
+  (`git branch -M`, then the upstream config): working tree, index and untracked files stay untouched. A local branch
+  that already has the new name is kept under `refs/team-plugins/old/` first. A detached `HEAD` is refused.
+- The command id stays `teamPlugins.pushToBranch`, titled **Push to a new branch…**; the buttons that ran it get the
+  same label. The success message after pushing local changes keeps **Open pull request** and **Copy merge commands**.
+- The Local changes tooltip names the machine (the remote host in a Remote-SSH window).
+- Not handled: another window of the same machine syncing between the push and the settings write (it may switch the
+  clone back once, then forward again); a failed settings write after the push (the next sync puts the clone back on
+  the branch the setting names).
+
 ## Out of scope
 
 - Authoring branch prompts before `New plugin`, `New skill`, `Rename`, `Share with team`, or `Move to a repository`:

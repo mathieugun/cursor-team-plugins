@@ -285,6 +285,12 @@ under the temp folder, nothing installed) may be run without asking.
   review, 2026-12-06, git 2.47 `update-ref` in a scratch repository: `old/wip%2Fx` beside `old/wip` works).
 - `git check-ref-format --branch @{-1}` exits 0 and prints the previous branch's name: a name is valid only when the
   output equals the input (request 40, git 2.47).
+- `git branch -M <current> <new>` leaves the working tree, index and untracked files as they are, moves
+  `branch.<old>.*` to `branch.<new>.*` (merge still names the old branch: set the upstream before the rename),
+  silently overwrites a local `<new>` and merges that branch's config section into the moved one (two `merge` values:
+  delete `<new>` first, then `-m`), and fails on a detached HEAD; a lease push of a raw hash (`<hash>:refs/heads/<new>`) updates `refs/remotes/origin/<new>`;
+  the empty lease push of a commit the server's branch already has prints `Everything up-to-date`, exit 0 (request 41,
+  git 2.47 scratch repositories, 2026-12-06).
 
 ## Implementer lessons
 <!-- One line per project-specific mistake seen in review. -->

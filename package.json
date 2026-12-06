@@ -304,7 +304,7 @@
       },
       {
         "command": "teamPlugins.pushToBranch",
-        "title": "Push local changes to a branch",
+        "title": "Push to a new branch…",
         "category": "Team Plugins",
         "icon": "$(git-branch)"
       },

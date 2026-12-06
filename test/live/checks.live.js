@@ -130,13 +130,13 @@ module.exports = {
         assert.equal(await remoteRefs(), refsBefore);
       }
 
-      t.step('push to a branch anyway after the check fails');
+      t.step('push to a new branch anyway after the check fails');
       hook.clearCalls();
       hook.respond((c) => {
         if (c.kind === 'showWarningMessage' && c.message === warning) {
           return 'Push anyway';
         }
-        if (c.kind === 'showInputBox' && /^Branch to push/.test(c.prompt)) {
+        if (c.kind === 'showInputBox' && /^New branch for/.test(c.prompt)) {
           return 'live-check';
         }
         if (c.kind === 'showInputBox' && /^Commit message for your changes to/.test(c.prompt)) {
@@ -147,6 +147,12 @@ module.exports = {
       await vscode.commands.executeCommand('teamPlugins.pushToBranch', { repo: key });
       const branchLog = await t.git(['--git-dir', t.data.bare, 'log', '-1', '--format=%s', 'refs/heads/live-check']);
       assert.equal(branchLog.stdout, 'Live check branch commit', branchLog.stderr);
+      // the repository now follows live-check: the clone is on it
+      await t.waitFor(
+        async () => (await t.git(['rev-parse', '--abbrev-ref', 'HEAD'], clone)).stdout === 'live-check',
+        'the clone on live-check',
+        60000,
+      );
 
       t.step('commit and push anyway after the check fails');
       fs.writeFileSync(skill, `${FIXED}\nEdited by the live test.\n`);
@@ -160,8 +166,8 @@ module.exports = {
           : undefined;
       });
       await vscode.commands.executeCommand('teamPlugins.commitAndPush', { repo: key });
-      const mainLog = await t.git(['--git-dir', t.data.bare, 'log', '-1', '--format=%s', 'main']);
-      assert.equal(mainLog.stdout, 'Live check override commit', mainLog.stderr);
+      const branchLog2 = await t.git(['--git-dir', t.data.bare, 'log', '-1', '--format=%s', 'refs/heads/live-check']);
+      assert.equal(branchLog2.stdout, 'Live check override commit', branchLog2.stderr);
     } finally {
       hook.replaceChangedPaths(null);
     }

@@ -32,6 +32,7 @@ module.exports = {
 
   async run(t) {
     const { hook, assert, vscode } = t;
+    const userRepositories = () => vscode.workspace.getConfiguration('teamPlugins').inspect('repositories').globalValue;
     t.step('wait for review to be registered');
     const registered = await t.waitFor(() => hook.registrations()['team-test:review'], 'review registered', 60000);
     await t.idle();
@@ -53,7 +54,7 @@ module.exports = {
       if (c.kind === 'showErrorMessage' && /the server refused the push to main/.test(c.message)) {
         return 'Open a pull request';
       }
-      if (c.kind === 'showInputBox' && /^Branch to push your changes to/.test(c.prompt)) {
+      if (c.kind === 'showInputBox' && /^New branch for your local changes to/.test(c.prompt)) {
         return 'live/pr';
       }
       return undefined;
@@ -77,9 +78,19 @@ module.exports = {
           ),
       'the opened page message',
     );
+    assert.ok(opened.message.includes('now follows live/pr in every Cursor window'), opened.message);
     assert.deepEqual(opened.buttons, ['Open pull request', 'Copy merge commands']);
 
     t.step('check the team repository');
+    await t.waitFor(
+      () => JSON.stringify(userRepositories()) === JSON.stringify([{ url: t.data.bare, branch: 'live/pr' }]),
+      'the setting',
+    );
+    await t.waitFor(
+      async () => (await t.git(['rev-parse', '--abbrev-ref', 'HEAD'], clone)).stdout === 'live/pr',
+      'the clone on live/pr',
+      60000,
+    );
     const log = await t.git(['--git-dir', t.data.bare, 'log', '-1', '--format=%s', 'live/pr']);
     assert.equal(log.stdout, 'Live PR commit');
     const main = await t.git(['--git-dir', t.data.bare, 'log', '-1', '--format=%s', 'main']);
@@ -90,35 +101,45 @@ module.exports = {
       'the log has the page address',
     );
 
-    t.step('Push to a branch offers the page, without opening it');
+    t.step('Push to a new branch offers the page, without opening it');
     await t.idle();
     fs.appendFileSync(skill, '\nEdited again.\n');
     await t.waitFor(() => t.find(`changes:${key}`), 'the Local changes node again');
     hook.respond((c) => {
-      if (c.kind === 'showInputBox' && /^Branch to push your changes to/.test(c.prompt)) {
+      if (c.kind === 'showInputBox' && /^New branch for your local changes to/.test(c.prompt)) {
         return 'live/pr2';
       }
       if (c.kind === 'showInputBox' && /^Commit message for your changes to/.test(c.prompt)) {
         return 'Second';
       }
-      if (c.kind === 'showInformationMessage' && /^Pushed your changes to branch live\/pr2\. /.test(c.message)) {
+      if (c.kind === 'showInformationMessage' && /^Pushed your changes to branch live\/pr2: /.test(c.message)) {
         return 'Open pull request';
       }
       return undefined;
     });
     await vscode.commands.executeCommand('teamPlugins.pushToBranch', { repo: key });
     const second = await t.waitFor(
-      () => t.messages('showInformationMessage').find((c) => /^Pushed your changes to branch live\/pr2\. /.test(c.message)),
+      () => t.messages('showInformationMessage').find((c) => /^Pushed your changes to branch live\/pr2: /.test(c.message)),
       'the second Pushed message',
     );
     assert.ok(
       second.message.includes('Open a pull request to have them reviewed and merged, or merge it in your own clone:'),
       second.message,
     );
+    assert.ok(second.message.includes('now follows it in every Cursor window'), second.message);
     assert.deepEqual(second.buttons, ['Open pull request', 'Copy merge commands']);
     await t.waitFor(
       () => t.messages('openExternal').find((c) => c.url.endsWith('/pull/new/live/pr2')),
       'the second page opened',
+    );
+    await t.waitFor(
+      () => JSON.stringify(userRepositories()) === JSON.stringify([{ url: t.data.bare, branch: 'live/pr2' }]),
+      'the setting on live/pr2',
+    );
+    await t.waitFor(
+      async () => (await t.git(['rev-parse', '--abbrev-ref', 'HEAD'], clone)).stdout === 'live/pr2',
+      'the clone on live/pr2',
+      60000,
     );
     t.noSpinner();
   },

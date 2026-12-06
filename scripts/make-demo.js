@@ -299,7 +299,7 @@ function createDemo(root) {
   console.log('  3. Expand "docs" and tick "write-readme" (shows partial plugin 1/2 + pie chart).');
   console.log(`  4. Run: node scripts/make-demo.js push-update "${dir}"`);
   console.log('  5. Click "Sync now" in Cursor -> capture sidebar.png and what-changed.png.');
-  console.log('  6. Edit review/skills/code-review -> show Local changes diff -> Push to a branch for demo.gif.');
+  console.log('  6. Edit review/skills/code-review -> show Local changes diff -> Push to a new branch… for demo.gif.');
 }
 
 function pushUpdate(root) {
