@@ -69,7 +69,21 @@
   in place (`switchInPlace`: fetch the branch into `refs/team-plugins/switch`, `checkout -B`, then `set-url`, the
   upstream and the other branches; the URL changes last so a failed step is retried), never deletes it.
 - An entry of `teamPlugins.repositories` without a branch is resolved at each sync with
-  `git ls-remote --symref <url> HEAD` (`origin/HEAD` is only the default at clone time).
+  `git ls-remote --symref <url> HEAD` (`origin/HEAD` is only the default at clone time). With a branch set the same
+  call also names it, so every sync records the default branch and notices a deleted branch before it fetches.
+- The last upstream tip is kept under `refs/team-plugins/upstream` because a squash or rebase merge rewrites the pushed
+  commits and the server deletes the branch: `fetch --prune` then drops `origin/<branch>` (it prunes only
+  `refs/remotes/origin/*`, so the kept ref stays), and `--branches --not --remotes` would count the pushed commits as
+  unpushed. With `--glob=refs/team-plugins/*` only commits made after the kept tip count (measured with git 2.47).
+  A switch also keeps the tips of the local branches it deletes under `refs/team-plugins/old/<branch>`, with `%` and
+  `/` written `%25` and `%2F` (`oldBranchRef` in `lib/sync.js`): git refuses a ref below another, so `old/wip` kept as is would
+  make the later `old/wip/x` impossible and that switch would fail at every sync (git 2.47, `update-ref`).
+- **Create new branch** pushes `refs/remotes/origin/<current>:refs/heads/<new>` with
+  `--force-with-lease=refs/heads/<new>:` (an empty expected value). The source is the remote-tracking ref, never `HEAD`,
+  which may hold unpushed commits. The lease creates the branch only when it is absent: where it exists, even one the
+  push would fast-forward, git rejects it with `(stale info)` and changes nothing (measured with git 2.47).
+- A branch name is valid only when `git check-ref-format --branch <name>` exits 0 **and** prints the name:
+  `@{-1}` exits 0 and prints the name of the previously checked-out branch.
 - Every operation that changes a managed clone holds that repository's lock file (`locks/<key>.lock`): `withLock`
   (sync, commit and push, push to a branch, discard; the lock's mtime is refreshed every minute, so a 30-minute clone
   is never taken for a stale lock) and `withLockSync` (partial-copy syncs, conflict resolution; in every mode, local mode included: windows with the

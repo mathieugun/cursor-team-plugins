@@ -178,6 +178,17 @@ Background updates keep your local changes on top of new team commits. If the sa
 you push to a branch or discard. For partially enabled plugins, two-way copy conflicts appear under **Conflicts**, where
 you can compare and choose **Keep repository version** or **Keep copy version**.
 
+### Following another branch
+
+Right-click a team repository and choose **Switch branch…**. The list holds the server's branches, the team's default
+branch first. **Create new branch…** creates one on the server from the branch you follow. The choice is saved in your
+user settings (`teamPlugins.repositories`), so every Cursor window, local or Remote-SSH, follows it and switches its own
+clone. With local changes, push or discard them first: the switch is refused until then. The row shows the branch when
+it isn't the team's default, and its tooltip shows both.
+
+When the branch you follow is deleted on the server (a merged pull request, for example), the error offers **Switch to
+default branch**.
+
 ### Working on the plugins in your own clone
 
 Plugin maintainers can add their own checkout via **Add a local clone** (`teamPlugins.localRepositories`). The
@@ -297,7 +308,7 @@ If access fails, the error notification offers **Open terminal** to run `git ls-
 
 | Setting | Default | Description |
 | --- | --- | --- |
-| `teamPlugins.repositories` | `[]` | Repositories to follow: Git URLs or `{ "url", "branch" }` objects (omitted branch = default branch). |
+| `teamPlugins.repositories` | `[]` | Repositories to follow: Git URLs or `{ "url", "branch" }` objects (omitted branch = default branch); **Switch branch…** writes the branch for you. |
 | `teamPlugins.localRepositories` | `[]` | Your own local clones; each replaces the followed repository of the same name. |
 | `teamPlugins.updateIntervalMinutes` | `60` | Minutes between background syncs (`0` = startup and **Sync now** only). |
 | `teamPlugins.enabled` | `[]` | Plugins and single items enabled in every project (managed by the view). |
@@ -324,7 +335,7 @@ If access fails, the error notification offers **Open terminal** to run `git ls-
 | SSH could not log in | Server doesn't know your key, or the key has a passphrase. **Open terminal** to inspect. |
 | No stored credentials / credentials refused | **Open terminal**, sign in again, **Sync now**. |
 | No access to, or repository not found | Check the URL in `teamPlugins.repositories` and verify access. |
-| Branch not found | Check `branch` in `teamPlugins.repositories` (omit for default branch). |
+| Branch not found | Deleted after a merge, or misspelt: click **Switch to default branch**, or check `branch` in `teamPlugins.repositories`. |
 | No answer for 2 minutes | Git was waiting for a prompt: **Open terminal**, answer it, **Sync now**. |
 | The server refused the push | Protected branch or read-only: use **Open a pull request** (push to branch). Fork PRs are not supported. |
 

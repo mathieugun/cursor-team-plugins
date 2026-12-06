@@ -270,7 +270,7 @@ test('buildRepoNode', () => {
   assert.equal(node.icon, 'repo');
   assert.equal(node.contextValue, 'repo.managed');
   assert.deepEqual(node.children, [{ id: 'x' }]);
-  assert.ok(node.tooltip.includes('Repository: u (default branch)'), node.tooltip);
+  assert.ok(node.tooltip.startsWith("Repository: u\nBranch: team's default branch\nFolder: D"), node.tooltip);
   assert.ok(node.tooltip.includes('Folder: D'), node.tooltip);
   assert.ok(node.tooltip.includes('Commit: abcdef1'), node.tooltip);
   assert.ok(!node.tooltip.includes('Commit: abcdef12'), node.tooltip);
@@ -278,13 +278,48 @@ test('buildRepoNode', () => {
   assert.ok(!node.tooltip.includes('Last check'), node.tooltip);
 
   const checked = buildRepoNode({ ...MANAGED, branch: 'dev' }, { ...state, lastCheck: new Date(2026, 0, 2, 9, 5) }, []);
-  assert.ok(checked.tooltip.includes('Repository: u (dev)'), checked.tooltip);
+  assert.ok(checked.tooltip.startsWith('Repository: u\nBranch: dev\nFolder: D'), checked.tooltip);
   assert.ok(checked.tooltip.includes('Last check: 09:05'), checked.tooltip);
 
   const local = buildRepoNode(LOCAL, {}, []);
   assert.equal(local.contextValue, 'repo.local');
   assert.ok(local.tooltip.includes('Repository: /p/mine\n'), local.tooltip);
+  assert.ok(!local.tooltip.includes('Branch'), local.tooltip);
   assert.ok(!local.tooltip.includes('default branch'), local.tooltip);
+});
+
+test('buildRepoNode shows the followed branch and the team default branch', () => {
+  const up = { kind: 'upToDate' };
+  const branchLine = (desc, state) => buildRepoNode(desc, state, []).tooltip.split('\n')[1];
+  // no branch set: the default branch, named when it is known
+  assert.equal(branchLine(MANAGED, { lastResult: up, defaultBranch: 'main' }), "Branch: main (team's default branch)");
+  assert.equal(branchLine(MANAGED, { lastResult: up }), "Branch: team's default branch");
+  // a branch set that is the default
+  assert.equal(
+    branchLine({ ...MANAGED, branch: 'main' }, { lastResult: up, defaultBranch: 'main' }),
+    "Branch: main (team's default branch)",
+  );
+  // a branch set that is not
+  assert.equal(
+    branchLine({ ...MANAGED, branch: 'stable' }, { lastResult: up, defaultBranch: 'main' }),
+    "Branch: stable (team's default branch: main)",
+  );
+  assert.equal(branchLine({ ...MANAGED, branch: 'stable' }, { lastResult: up }), 'Branch: stable');
+
+  // the description starts with the branch only when it is not the default
+  const description = (branch, defaultBranch) =>
+    buildRepoNode({ ...MANAGED, branch }, { lastResult: up, defaultBranch }, []).description;
+  assert.equal(description('stable', 'main'), 'stable · up to date');
+  assert.equal(description('main', 'main'), 'up to date');
+  assert.equal(description('stable', undefined), 'stable · up to date');
+  assert.equal(description('', 'main'), 'up to date');
+  const failed = buildRepoNode(
+    { ...MANAGED, branch: 'stable' },
+    { lastResult: { kind: 'error', message: 'boom' }, defaultBranch: 'main' },
+    [],
+  );
+  assert.equal(failed.description, 'stable · error: boom');
+  assert.equal(buildRepoNode(LOCAL, { lastResult: up }, []).description, 'local clone');
 });
 
 const DRAFTS = { key: 'drafts', name: 'drafts', kind: 'drafts', source: '/s/drafts', branch: '', dir: '/s/drafts', duplicateOf: null, hiddenBy: null };

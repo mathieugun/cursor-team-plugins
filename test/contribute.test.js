@@ -8,7 +8,14 @@ const { spawnSync } = require('child_process');
 const { makeGit } = require('../lib/git');
 const { caseInsensitive } = require('../lib/materialize');
 const sync = require('../lib/sync');
-const { defaultBranchName, commitAndPush, pushToBranch, IDENTITY_MESSAGE } = require('../lib/contribute');
+const {
+  defaultBranchName,
+  commitAndPush,
+  pushToBranch,
+  branchNameError,
+  createBranch,
+  IDENTITY_MESSAGE,
+} = require('../lib/contribute');
 const { tmpDir, rmDir, writeFile, git, gitAvailable, commitAll } = require('./helpers');
 
 const fwd = (p) => p.replace(/\\/g, '/');
@@ -542,4 +549,140 @@ test('commitAndPush says how to set a missing git identity', async (t) => {
   assert.ok(r.message.startsWith("git doesn't know your name and email"), r.message);
   assert.ok(r.message.includes('git config --global user.email'));
   assert.equal(git(['status', '--porcelain'], f.clone), 'M g.md');
+});
+
+test('branchNameError accepts what git accepts and prints back unchanged', async (t) => {
+  if (!gitAvailable()) {
+    return t.skip('git is not available');
+  }
+  const f = await setup(t);
+  const check = (name) => branchNameError({ run: f.run, cwd: f.clone, name });
+  assert.equal(await check(''), 'Enter a branch name');
+  assert.equal(await check('   '), 'Enter a branch name');
+  assert.equal(await check('a..b'), 'a..b is not a valid branch name');
+  assert.equal(await check('wip/x'), null);
+  // `@{-1}` is a valid ref format that git prints as the previous branch's name: it is no name
+  git(['checkout', '-b', 'other'], f.clone);
+  git(['checkout', 'main'], f.clone);
+  assert.equal(await check('@{-1}'), '@{-1} is not a valid branch name');
+});
+
+test('createBranch creates the branch on the server from the followed branch and changes nothing here', async (t) => {
+  if (!gitAvailable()) {
+    return t.skip('git is not available');
+  }
+  const f = await setup(t);
+  const head = git(['rev-parse', 'HEAD'], f.clone);
+  const r = await createBranch({ ...f.args, branch: 'wip/x', repoUrl: fwd(f.origin) });
+  assert.deepEqual(r, { kind: 'created', branch: 'wip/x', from: 'main', head: git(['rev-parse', 'main'], f.origin) });
+  assert.equal(git(['rev-parse', 'refs/heads/wip/x'], f.origin), r.head);
+  assert.equal(git(['rev-parse', 'HEAD'], f.clone), head);
+  assert.equal(git(['rev-parse', '--abbrev-ref', 'HEAD'], f.clone), 'main');
+  assert.equal(git(['for-each-ref', '--format=%(refname:short)', 'refs/heads/'], f.clone), 'main');
+});
+
+test('createBranch refuses a clone with local changes and creates nothing', async (t) => {
+  if (!gitAvailable()) {
+    return t.skip('git is not available');
+  }
+  const f = await setup(t);
+  writeFile(f.clone, 'g.md', 'mine\n');
+  const dirty = await createBranch({ ...f.args, branch: 'wip/x', repoUrl: fwd(f.origin) });
+  assert.deepEqual(dirty, { kind: 'localChanges', files: 1, unpushed: 0 });
+  git(['add', '-A'], f.clone);
+  git([...OPTS, 'commit', '-m', 'mine'], f.clone);
+  const ahead = await createBranch({ ...f.args, branch: 'wip/x', repoUrl: fwd(f.origin) });
+  assert.deepEqual(ahead, { kind: 'localChanges', files: 0, unpushed: 1 });
+  assert.equal(git(['for-each-ref', 'refs/heads/wip'], f.origin), '');
+});
+
+test('createBranch never moves an existing branch, even one the push would fast-forward', async (t) => {
+  if (!gitAvailable()) {
+    return t.skip('git is not available');
+  }
+  const f = await setup(t);
+  const first = git(['rev-parse', 'HEAD'], f.work);
+  git(['push', 'origin', `${first}:refs/heads/stable`], f.work);
+  f.teamPush('g.md', 'team\n', 'team g');
+  assert.equal((await sync.syncManaged(f.sargs)).kind, 'updated');
+  const url = fwd(f.origin);
+  const r = await createBranch({ ...f.args, branch: 'stable', repoUrl: url });
+  assert.equal(r.kind, 'error');
+  assert.equal(r.reason, 'branchExists');
+  assert.equal(r.message, `branch stable already exists on ${url}: pick it in Switch branch, or choose another name`);
+  assert.equal(git(['rev-parse', 'refs/heads/stable'], f.origin), first);
+});
+
+test('createBranch refuses a clone that is not on the branch the user was told, or on no branch', async (t) => {
+  if (!gitAvailable()) {
+    return t.skip('git is not available');
+  }
+  const f = await setup(t);
+  git(['push', 'origin', 'main:refs/heads/stable'], f.work);
+  const other = await createBranch({ ...f.args, branch: 'wip/x', from: 'stable', repoUrl: fwd(f.origin) });
+  assert.equal(other.kind, 'error');
+  assert.equal(other.step, 'from');
+  assert.equal(other.message, 'the managed clone is on main, not stable: sync it first, then create the branch');
+  git(['checkout', '-q', '--detach'], f.clone);
+  const detached = await createBranch({ ...f.args, branch: 'wip/x', from: 'main', repoUrl: fwd(f.origin) });
+  assert.equal(detached.step, 'from');
+  assert.match(detached.message, /^the managed clone is on HEAD, not main:/);
+  assert.equal(git(['for-each-ref', 'refs/heads/wip'], f.origin), '');
+});
+
+test('createBranch reports an invalid name, a branch with no remote branch and a refused push', async (t) => {
+  if (!gitAvailable()) {
+    return t.skip('git is not available');
+  }
+  const f = await setup(t);
+  const url = fwd(f.origin);
+  const invalid = await createBranch({ ...f.args, branch: 'a..b', repoUrl: url });
+  assert.deepEqual(invalid, { kind: 'error', step: 'branch', message: 'a..b is not a valid branch name' });
+  git(['checkout', '-q', '-b', 'lonely'], f.clone);
+  const lonely = await createBranch({ ...f.args, branch: 'wip/x', repoUrl: url });
+  assert.equal(lonely.step, 'upstream');
+  assert.equal(lonely.message, 'the managed clone has no remote branch lonely to start from: sync it first');
+  git(['checkout', '-q', 'main'], f.clone);
+  git(['remote', 'set-url', 'origin', fwd(path.join(f.root, 'missing.git'))], f.clone);
+  const refused = await createBranch({ ...f.args, branch: 'wip/x', repoUrl: url });
+  assert.equal(refused.kind, 'error');
+  assert.equal(refused.step, 'push');
+  assert.notEqual(refused.reason, 'branchExists');
+  assert.equal(git(['for-each-ref', 'refs/heads/wip'], f.origin), '');
+});
+
+test('a second Commit and push after a squash merge keeps the pushed commits from blocking the switch', async (t) => {
+  if (!gitAvailable()) {
+    return t.skip('git is not available');
+  }
+  const f = await setup(t);
+  git(['push', 'origin', 'main:refs/heads/wip'], f.work);
+  assert.equal((await sync.syncManaged({ ...f.sargs, branch: 'wip' })).kind, 'switched');
+  writeFile(f.clone, 'g.md', 'on wip\n');
+  assert.equal((await commitAndPush(f.args)).kind, 'pushed'); // C: origin/wip moves, no sync saves it
+  git(['fetch', 'origin'], f.work);
+  git(['merge', '--squash', 'origin/wip'], f.work);
+  commitAll(f.work, 'squash of wip');
+  git(['push', 'origin', 'main'], f.work);
+  git(['branch', '-D', 'wip'], f.origin);
+  // nothing to commit: it still fetches with --prune first, which drops origin/wip
+  assert.deepEqual(await commitAndPush(f.args), { kind: 'nothing' });
+  assert.equal(git(['for-each-ref', 'refs/remotes/origin/wip'], f.clone), '');
+  const r = await sync.syncManaged({ ...f.sargs, branch: '' });
+  assert.equal(r.kind, 'switched', r.message);
+  assert.equal(git(['rev-parse', '--abbrev-ref', 'HEAD'], f.clone), 'main');
+});
+
+test('createBranch starts from the last fetched tip, not from a newer one on the server', async (t) => {
+  if (!gitAvailable()) {
+    return t.skip('git is not available');
+  }
+  const f = await setup(t);
+  const fetched = git(['rev-parse', 'refs/remotes/origin/main'], f.clone);
+  f.teamPush('g.md', 'team\n', 'team g');
+  const r = await createBranch({ ...f.args, branch: 'wip/x', repoUrl: fwd(f.origin) });
+  assert.equal(r.kind, 'created');
+  assert.equal(r.head, fetched);
+  assert.equal(git(['rev-parse', 'refs/heads/wip/x'], f.origin), fetched);
+  assert.notEqual(git(['rev-parse', 'refs/heads/main'], f.origin), fetched);
 });

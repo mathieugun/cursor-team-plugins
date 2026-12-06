@@ -129,6 +129,27 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   `https://h/org/a.git` and `git@h:org/a` are one repository; a local path becomes `file:<resolved path>` (lower-cased
   on Windows). Two entries with the same normalised URL are one repository (the later one is `listed twice`, key
   `dup-<index>`, never cloned).
+- The state file also records `defaultBranch`, the server's default branch (`writeState` keeps the last known one across
+  results that have none: offline, errors). Every sync starts with `checkRemote` (one `git ls-remote --symref`, also
+  before a clone): it gives the default branch and checks that the followed branch exists.
+- `refs/team-plugins/upstream` holds the last known upstream tip of the followed branch (saved before every
+  `fetch --prune`: at each sync start, by `blockingChanges` and before Commit and push's fetch): the commits it reaches
+  count as pushed, so a branch the server deleted after a squash or rebase merge doesn't block the switch to the
+  default branch. `refs/team-plugins/old/<branch>` (`/` written `%2F`, `%` written `%25`) holds the tip of each local
+  branch a switch deleted (the log names the ref and the hash): recover it by hand with `git branch <name> <that ref>`
+  in the clone (`git for-each-ref refs/team-plugins/old/` lists them). An upstream tip pruned before it was saved (a
+  hand `git fetch --prune` before a sync, or a clone from before this version) still blocks the switch once.
+- **Switch branch…** (`teamPlugins.switchBranch`, `lib/sync.js` `listRemoteBranches`) lists the server's branches and
+  writes the choice to the user-level `teamPlugins.repositories` (`lib/repos.js` `withBranch`); the settings change makes
+  every window sync its own clone onto it. It refuses a clone with local changes (`blockingChanges`) before writing,
+  unless the clone already is on the branch picked (only the setting changes). **Create new branch…**
+  (`lib/contribute.js` `createBranch`) pushes `refs/remotes/origin/<current>` to the new branch with
+  `--force-with-lease=refs/heads/<new>:` and writes the setting only after the push succeeds, so no window tries a
+  branch that doesn't exist yet. It refuses when the clone is not on the followed branch (a switch not done yet, a
+  detached `HEAD`), when the followed branch is gone from the server, and when the repository is not in the user
+  settings (checked before the push). With local changes it is refused for now (carrying them over: request 41). Not
+  handled: the two `ls-remote` calls after a settings change (the check of `syncRepo` and the sync's own), project
+  settings and invite links on a non-default branch.
 - Each repository has its own lock (`locks/<key>.lock`) and its own state file (`state/<key>.json`), so repositories
   sync in parallel and a long clone of one never blocks another. Local repositories have a lock too (the partial copies
   of their plugins are synced under it).
@@ -271,7 +292,8 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   NUL-delimited list of changed upstream paths. If that query fails, the update stops and reports the Git error.
   With several windows open, only one fetches per interval (a timed update leaves out each repository that another
   window synced less than half an interval ago, by its state file). The update interval has a floor of 5 minutes.
-- A branch change of an entry switches its managed clone in place (an error if it has local changes). A URL change is
+- A branch change of an entry switches its managed clone in place (an error naming the machine if it has local changes:
+  commits that were pushed don't count, see `refs/team-plugins/upstream`). A URL change is
   another repository: a new clone, and the old one stays in the storage. An entry without a branch follows the
   repository's default branch, resolved at each sync, also when the team changes it.
 - Projects: **Enable in this project** writes to `teamPlugins.projectEnabled` and also records the repository's

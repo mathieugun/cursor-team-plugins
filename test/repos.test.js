@@ -25,6 +25,8 @@ const {
   projectRepoEntry,
   withProjectRepo,
   withoutProjectRepo,
+  followsDefault,
+  withBranch,
 } = require('../lib/repos');
 const { tmpDir, rmDir, writeFile, makePlugin } = require('./helpers');
 
@@ -622,4 +624,36 @@ test('listRepos preserves existingClones when normalized origin matches', () => 
   });
   assert.equal(dedup[0].duplicateOf, null);
   assert.equal(dedup[1].duplicateOf, dedup[0].key);
+});
+
+test('followsDefault: no branch, or the recorded default branch', () => {
+  assert.equal(followsDefault('', ''), true);
+  assert.equal(followsDefault('', 'main'), true);
+  assert.equal(followsDefault('main', 'main'), true);
+  assert.equal(followsDefault('stable', 'main'), false);
+  // a branch set while the default was never recorded counts as not the default
+  assert.equal(followsDefault('stable', ''), false);
+  assert.equal(followsDefault('stable', undefined), false);
+});
+
+test('withBranch sets or clears the branch of the first matching entry', () => {
+  // `https://H/o/r.git` and `https://h/o/r` are the same repository
+  const list = ['u1', { url: 'https://H/o/r.git', branch: 'x', extra: 1 }];
+  const key = normalizeUrl('https://h/o/r', 'linux');
+  assert.deepEqual(withBranch(list, key, 'y', 'linux'), ['u1', { url: 'https://H/o/r.git', branch: 'y', extra: 1 }]);
+  assert.deepEqual(withBranch(list, key, '', 'linux'), ['u1', { url: 'https://H/o/r.git', extra: 1 }]);
+  assert.deepEqual(list, ['u1', { url: 'https://H/o/r.git', branch: 'x', extra: 1 }]);
+  // the entries that don't change are the same objects
+  assert.equal(withBranch(list, normalizeUrl('u1', 'linux'), 'y', 'linux')[1], list[1]);
+  // a string entry becomes an object when it gets a branch, and stays a string when it loses none
+  assert.deepEqual(withBranch(['u1'], normalizeUrl('u1', 'linux'), 'y', 'linux'), [{ url: 'u1', branch: 'y' }]);
+  assert.deepEqual(withBranch([' u1 '], normalizeUrl('u1', 'linux'), 'y', 'linux'), [{ url: 'u1', branch: 'y' }]);
+  assert.deepEqual(withBranch(['u1'], normalizeUrl('u1', 'linux'), '', 'linux'), ['u1']);
+  // no match, or nothing that can match
+  assert.equal(withBranch(list, normalizeUrl('u3', 'linux'), 'y', 'linux'), null);
+  assert.equal(withBranch([1, null, { branch: 'x' }, { url: 5 }], normalizeUrl('u1', 'linux'), 'y', 'linux'), null);
+  assert.equal(withBranch(undefined, normalizeUrl('u1', 'linux'), 'y', 'linux'), null);
+  // two entries with the same URL: only the first changes
+  const twice = [{ url: 'u1', branch: 'a' }, 'u1'];
+  assert.deepEqual(withBranch(twice, normalizeUrl('u1', 'linux'), 'z', 'linux'), [{ url: 'u1', branch: 'z' }, 'u1']);
 });

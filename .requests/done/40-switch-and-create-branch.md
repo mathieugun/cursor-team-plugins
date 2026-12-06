@@ -81,6 +81,16 @@ remote (for example after a PR is merged), recovery also requires editing `setti
   no cross-host filesystem access, each window reports its own clone's blocked switch cleanly rather than writing
   transient clone state into `settings.json`.
 
+## Decisions at design (2026-12-06)
+
+- Until 41-push-to-new-branch.md lands, **Create new branch…** on a clone with uncommitted or unpushed changes is
+  refused with the same warning as a switch to an existing branch (offering **Push to a branch** and **Show changes**);
+  41 lifts the refusal.
+- A switch deletes the local branch it leaves. Since pushed commits no longer block a switch, the tip of each deleted
+  local branch is first kept as `refs/team-plugins/old/<branch>` (slashes written `%2F`, found at review) and its
+  hash logged, so a branch deleted on the
+  server without a merge can still be recovered.
+
 ## Out of scope
 
 - Committing and pushing local changes in the shared new-branch flow, and its entry points

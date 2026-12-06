@@ -166,9 +166,10 @@ under the temp folder, nothing installed) may be run without asking.
 - Cursor's `marketplace.json` reader ignores unknown keys: its zod schemas in
   `resources/app/extensions/cursor-agent-host/dist/4846.js` never call `.strict()` on the marketplace objects (grep,
   Cursor 3.32.4, 2026-11-25).
-- In a live scenario `t.find(id)` returns the test hook's snapshot of a tree node (`id`, `label`, `contextValue`,
-  `children`), with no `kind` or `key`: a command that takes a node is called with `{ kind, key }` built by hand
-  (request 12 review, 2026-11-25).
+- In a live scenario `t.find(id)` returns the test hook's snapshot of a tree node (`id`, `label`, `description`,
+  `tooltip`, `icon`, `checked`, `contextValue`, `children`; `testTree` in `extension.js`), with no `kind` or `key`: a
+  command that takes a node is called with `{ kind, key }` built by hand (request 12 review, 2026-11-25; fields
+  re-read for request 40, 2026-12-06).
 
 - A tree item whose click command opens a file with plain `showTextDocument` moves the focus to the editor: a view
   keybinding (`focusedView == ...`) then no longer fires, F2 goes to the editor. Open with `preserveFocus: true` (hand
@@ -278,6 +279,12 @@ under the temp folder, nothing installed) may be run without asking.
   in user and workspace `.claude/settings{.local,}.json` (gated by internal `storageService` key
   `thirdPartyExtensibilityEnabled`, not `workspace.getConfiguration()`); all three use `72467.Y_` and run under the
   remote `os.homedir()` on Remote-SSH.
+
+- Git refuses a ref below another (`refs/x/wip` exists -> `update-ref refs/x/wip/y` fails "cannot lock ref ...
+  exists"), on the server's branches too: a plan that keeps refs named after branches flattens the name (request 40
+  review, 2026-12-06, git 2.47 `update-ref` in a scratch repository: `old/wip%2Fx` beside `old/wip` works).
+- `git check-ref-format --branch @{-1}` exits 0 and prints the previous branch's name: a name is valid only when the
+  output equals the input (request 40, git 2.47).
 
 ## Implementer lessons
 <!-- One line per project-specific mistake seen in review. -->
