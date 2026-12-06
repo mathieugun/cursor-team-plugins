@@ -7,6 +7,7 @@ const {
   remoteHost,
   describeRemote,
   remoteResult,
+  projectBranchResult,
   withoutCredentials,
   redactUrls,
   redactingUi,
@@ -207,6 +208,12 @@ test('the messages that point at a setting name teamPlugins.repositories', () =>
   assert.deepEqual(branch.actions, ['switchToDefault', 'repositories']);
   const noBranch = describeRemote('branchNotFound', { url: 'https://h/o/r.git' });
   assert.deepEqual(noBranch.actions, ['repositories']);
+  const pinned = describeRemote('branchNotFound', { url: 'https://h/o/r.git', branch: 'nope', inProject: true });
+  assert.equal(
+    pinned.message,
+    'branch nope not found on https://h/o/r.git: deleted after a merge, or misspelt. Switch to the default branch, or check the branch this project pins in .vscode/settings.json (teamPlugins.projectRepositories).',
+  );
+  assert.deepEqual(pinned.actions, ['switchToDefault']);
   const missing = describeRemote('notFound', { url: 'https://h/o/r.git' });
   assert.equal(
     missing.message,
@@ -321,4 +328,23 @@ test('redactingUi redacts the text and the detail of notifications, nothing else
     ['info', 'https://host.test/team.git'],
     ['input', { value: url }],
   ]);
+});
+
+test('projectBranchResult names the project settings for a branch not found, and only then', () => {
+  const checked = {
+    kind: 'error',
+    reason: 'branchNotFound',
+    defaultBranch: 'main',
+    message: 'branch gone not found on https://h/o/r.git: ... check its branch in teamPlugins.repositories.',
+    actions: ['switchToDefault', 'repositories'],
+  };
+  const pinned = projectBranchResult(checked, { url: 'https://tok:secret@h/o/r.git', branch: 'gone' });
+  assert.equal(pinned.kind, 'error');
+  assert.equal(pinned.defaultBranch, 'main');
+  assert.deepEqual(pinned.actions, ['switchToDefault']);
+  assert.match(pinned.message, /^branch gone not found on https:\/\/h\/o\/r\.git: .*\(teamPlugins\.projectRepositories\)\.$/);
+  assert.doesNotMatch(pinned.message, /secret/);
+  const offline = { kind: 'offline', reason: 'unreachable', message: 'm', actions: ['retry'] };
+  assert.equal(projectBranchResult(offline, { url: 'u', branch: 'b' }), offline);
+  assert.equal(projectBranchResult(undefined, { url: 'u', branch: 'b' }), undefined);
 });

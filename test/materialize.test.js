@@ -87,6 +87,11 @@ test('holderName depends on the plugin and the selection only', (t) => {
   assert.notEqual(holderName(plugin, ['p/skills/a']), a);
   fs.appendFileSync(path.join(plugin.dir, 'skills', 'a', 'SKILL.md'), 'more text');
   assert.equal(holderName(plugin, ids), a);
+  assert.equal(holderName({ ...plugin, projectBranch: '' }, ids), a);
+  const stable = holderName({ ...plugin, projectBranch: 'stable' }, ids);
+  const beta = holderName({ ...plugin, projectBranch: 'beta' }, ids);
+  assert.notEqual(stable, a);
+  assert.notEqual(stable, beta);
 });
 
 test('an edit of the copy goes to the repository', (t) => {

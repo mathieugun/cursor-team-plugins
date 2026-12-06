@@ -319,3 +319,8 @@
   and `mcp.json` with manifest overriding duplicates; undeclared `skills` includes root `SKILL.md` and undeclared
   `rules/` is recursive. Commands collide by leaf filename and subagents by plain name; MCP servers are namespaced per
   plugin. On Remote-SSH `cursor-agent-host` reads all three under remote `os.homedir()`.
+- A per-project branch override in `teamPlugins.projectRepositories` uses an isolated clone key
+  `<canonical>+<sha8(projectBranch)>` (`+` is never emitted by `safeFs`, so `listRepos` skips `key.includes('+')` in
+  `existingClones` and it never hijacks or warns on the global clone) and appends `\0branch:<projectBranch>` to
+  `holderName` in `lib/materialize.js`, so two windows on the global vs. project branch neither ping-pong one checkout
+  nor cross-contaminate through two-way `syncCopy`.

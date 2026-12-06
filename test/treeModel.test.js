@@ -857,3 +857,31 @@ test('repoStatus and buildRepoNode surface sibling clones on disk as a warning',
   assert.equal(node2.description, 'up to date · 2 other clones on disk');
   assert.ok(node2.tooltip.includes('/s/repos/a-old, /s/repos/a-other'), node2.tooltip);
 });
+
+test('buildRepoNode shows project branch override in description, contextValue and tooltip', () => {
+  const state = { lastResult: { kind: 'upToDate' }, defaultBranch: 'main' };
+  const pinned = buildRepoNode({ ...MANAGED, branch: 'stable', projectBranch: 'stable' }, state, []);
+  assert.equal(pinned.description, 'stable (project) · up to date');
+  assert.equal(pinned.contextValue, 'repo.managed.projectBranch');
+  assert.ok(
+    pinned.tooltip.includes("Branch: stable (set in this project; team's default branch: main)"),
+    pinned.tooltip,
+  );
+
+  // pinning the default branch in a project is still shown in description and tooltip
+  const pinnedDefault = buildRepoNode({ ...MANAGED, branch: 'main', projectBranch: 'main' }, state, []);
+  assert.equal(pinnedDefault.description, 'main (project) · up to date');
+  assert.equal(pinnedDefault.contextValue, 'repo.managed.projectBranch');
+  assert.ok(
+    pinnedDefault.tooltip.includes("Branch: main (set in this project; team's default branch)"),
+    pinnedDefault.tooltip,
+  );
+
+  // default branch unknown
+  const unknownDefault = buildRepoNode(
+    { ...MANAGED, branch: 'stable', projectBranch: 'stable' },
+    { lastResult: { kind: 'upToDate' } },
+    [],
+  );
+  assert.ok(unknownDefault.tooltip.includes('Branch: stable (set in this project)'), unknownDefault.tooltip);
+});

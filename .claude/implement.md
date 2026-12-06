@@ -291,6 +291,15 @@ under the temp folder, nothing installed) may be run without asking.
   delete `<new>` first, then `-m`), and fails on a detached HEAD; a lease push of a raw hash (`<hash>:refs/heads/<new>`) updates `refs/remotes/origin/<new>`;
   the empty lease push of a commit the server's branch already has prints `Everything up-to-date`, exit 0 (request 41,
   git 2.47 scratch repositories, 2026-12-06).
+- In a single-folder workspace (`vscode.workspace.workspaceFile === undefined`), `ConfigurationTarget.Workspace` and
+  `ConfigurationTarget.WorkspaceFolder` read (`inspect(...).workspaceValue` / `workspaceFolderValue`) and write the same
+  `<folder>/.vscode/settings.json`: clearing `workspaceValue` right after writing `workspaceFolderValue` erases what was
+  just written unless guarded by `if (vscode.workspace.workspaceFile)` (request 42, isolated Cursor live run, 2026-12-06).
+- A project branch override always gets its own clone `<canonical>+<sha8(projectBranch)>`, even when it names the
+  branch the global clone already follows: a project pinning `stable` while the global branch is `stable`, or pinning
+  `main` while the global entry follows the default `main`, makes a second clone of the same branch beside the global
+  one (and each pinned branch its own: `stable` then `beta` leaves two `+` clones). Nothing deletes them
+  (request 42, `listRepos` probe, Node 24, 2026-12-06).
 
 ## Implementer lessons
 <!-- One line per project-specific mistake seen in review. -->

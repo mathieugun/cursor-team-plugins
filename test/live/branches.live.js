@@ -27,12 +27,15 @@ module.exports = {
     const { hook, assert, vscode } = t;
     const bare = t.data.bare;
     const userRepositories = () => vscode.workspace.getConfiguration('teamPlugins').inspect('repositories').globalValue;
+    const projectSettingsPath = path.join(vscode.workspace.workspaceFolders[0].uri.fsPath, '.vscode', 'settings.json');
+    const readProjectSettings = () =>
+      fs.existsSync(projectSettingsPath) ? JSON.parse(fs.readFileSync(projectSettingsPath, 'utf8')) : {};
     const branchOf = async (dir) => (await t.git(['rev-parse', '--abbrev-ref', 'HEAD'], dir)).stdout;
     const bareRef = async (ref) => (await t.git(['--git-dir', bare, 'rev-parse', ref])).stdout;
-    const answer = (pick, input, message) =>
+    const answer = (pick, input, message, scope = 'Global') =>
       hook.respond((c) => {
         if (c.kind === 'showQuickPick') {
-          return pick;
+          return c.items.includes('Global') ? scope : pick;
         }
         if (c.kind === 'showInputBox' && /^New branch for/.test(c.prompt)) {
           return input;
@@ -61,7 +64,12 @@ module.exports = {
     hook.clearCalls();
     answer('stable');
     await vscode.commands.executeCommand('teamPlugins.switchBranch', { repo: key });
-    const pick = t.messages('showQuickPick')[0];
+    const picks = t.messages('showQuickPick');
+    assert.deepEqual(
+      picks[0].items.filter((label) => label !== ''),
+      ['Global', 'This project'],
+    );
+    const pick = picks[1];
     assert.deepEqual(
       pick.items.filter((label) => label !== ''),
       ['main', 'stable', CREATE],
@@ -163,6 +171,126 @@ module.exports = {
     await t.waitFor(async () => (await branchOf(clone)) === 'main', 'the clone on main', 60000);
     await t.idle();
     assert.equal((await t.git(['rev-parse', 'refs/team-plugins/old/live%2Fcarry'], clone)).stdout, pushed);
+
+    t.step('Enable in this project omits branch when global follows a non-default branch');
+    hook.clearCalls();
+    answer('stable');
+    await vscode.commands.executeCommand('teamPlugins.switchBranch', { repo: key });
+    await t.waitFor(async () => (await branchOf(clone)) === 'stable', 'the clone back on stable', 60000);
+    await t.idle();
+    hook.clearCalls();
+    await vscode.commands.executeCommand('teamPlugins.enableInProject', { key: 'team-test:docs' });
+    assert.equal(t.messages('showQuickPick').length, 0, JSON.stringify(t.messages('showQuickPick')));
+    await t.waitFor(
+      () =>
+        JSON.stringify(readProjectSettings()['teamPlugins.projectRepositories']) ===
+        JSON.stringify([{ name: 'team-test', url: bare }]),
+      'projectRepositories without branch',
+    );
+    assert.deepEqual(userRepositories(), [{ url: bare, branch: 'stable' }]);
+
+    t.step('Switch branch (This project) pins a separate clone in .vscode/settings.json');
+    hook.clearCalls();
+    answer('main');
+    await vscode.commands.executeCommand('teamPlugins.switchBranch', { repo: key });
+    await t.waitFor(() => JSON.stringify(userRepositories()) === JSON.stringify([{ url: bare }]), 'global back to main');
+    await t.waitFor(async () => (await branchOf(clone)) === 'main', 'global clone on main', 60000);
+    await t.idle();
+    hook.clearCalls();
+    answer('stable', undefined, undefined, 'This project');
+    await vscode.commands.executeCommand('teamPlugins.switchBranch', { repo: key });
+    await t.waitFor(
+      () =>
+        JSON.stringify(readProjectSettings()['teamPlugins.projectRepositories']) ===
+        JSON.stringify([{ name: 'team-test', url: bare, branch: 'stable' }]),
+      'projectRepositories with branch stable',
+    );
+    assert.deepEqual(userRepositories(), [{ url: bare }]);
+    const projectState = await t.waitFor(
+      () => hook.states().find((s) => s.key.startsWith(`${key}+`)),
+      'separate project-branch clone state',
+      60000,
+    );
+    const projectKey = projectState.key;
+    const projectRow = () => t.find(`repo:${projectKey}`);
+    await t.waitFor(
+      () =>
+        projectRow() &&
+        projectRow().contextValue === 'repo.managed.projectBranch' &&
+        projectRow().description.startsWith('stable (project) · ') &&
+        projectRow().tooltip.includes("Branch: stable (set in this project; team's default branch: main)"),
+      'project-branch row',
+      60000,
+    );
+    await t.idle();
+    const projectRegistered = await t.waitFor(() => hook.registrations()['team-test:review'], 'project review registered');
+    const projectClone = path.dirname(projectRegistered);
+    assert.notEqual(projectClone, clone);
+    assert.equal(await branchOf(projectClone), 'stable');
+    assert.equal(await branchOf(clone), 'main');
+
+    t.step('Use default keeps projectRepositories while it pins a project branch');
+    await vscode.commands.executeCommand('teamPlugins.useProjectDefault', { key: 'team-test:docs' });
+    await t.waitFor(() => readProjectSettings()['teamPlugins.projectEnabled'] === undefined, 'projectEnabled removed');
+    assert.deepEqual(readProjectSettings()['teamPlugins.projectRepositories'], [
+      { name: 'team-test', url: bare, branch: 'stable' },
+    ]);
+
+    t.step('Use global branch removes the override and returns to the global clone');
+    await vscode.commands.executeCommand('teamPlugins.useGlobalBranch', { repo: projectKey });
+    await t.waitFor(
+      () => readProjectSettings()['teamPlugins.projectRepositories'] === undefined,
+      'projectRepositories removed',
+    );
+    await t.waitFor(
+      () => row() && row().contextValue === 'repo.managed' && row().tooltip.includes("Branch: main (team's default branch)"),
+      'back to global repo row',
+      60000,
+    );
+    await t.idle();
+
+    t.step('a deleted project branch offers Switch to default branch and clears projectRepositories');
+    hook.clearCalls();
+    hook.respond((c) =>
+      c.kind === 'showErrorMessage' && c.message.includes('branch missing-proj not found')
+        ? 'Switch to default branch'
+        : undefined,
+    );
+    await vscode.workspace
+      .getConfiguration('teamPlugins', vscode.workspace.workspaceFolders[0].uri)
+      .update(
+        'projectRepositories',
+        [{ name: 'team-test', url: bare, branch: 'missing-proj' }],
+        vscode.ConfigurationTarget.WorkspaceFolder,
+      );
+    // the check after a settings change only logs its failure in a window without focus: Sync now shows it in any window
+    const missingState = await t.waitFor(
+      () => hook.states().find((s) => s.key.startsWith(`${key}+`) && s.result && s.result.reason === 'branchNotFound'),
+      'the project clone to record branch not found',
+      60000,
+    );
+    assert.match(missingState.result.message, /\.vscode\/settings\.json \(teamPlugins\.projectRepositories\)/);
+    if (!t.messages('showErrorMessage').some((c) => c.message.includes('branch missing-proj not found'))) {
+      await vscode.commands.executeCommand('teamPlugins.syncNow');
+    }
+    const missingError = await t.waitFor(
+      () => t.messages('showErrorMessage').find((c) => c.message.includes('branch missing-proj not found')),
+      'missing project branch error',
+      60000,
+    );
+    assert.equal(missingError.buttons[0], 'Switch to default branch');
+    assert.ok(!missingError.buttons.includes('Open settings'), JSON.stringify(missingError.buttons));
+    await t.waitFor(
+      () => readProjectSettings()['teamPlugins.projectRepositories'] === undefined,
+      'projectRepositories cleared after Switch to default branch',
+      60000,
+    );
+    await t.waitFor(
+      () => row() && row().contextValue === 'repo.managed' && row().tooltip.includes("Branch: main (team's default branch)"),
+      'returned to main after deleted project branch',
+      60000,
+    );
+    await t.idle();
     t.noSpinner();
   },
 };

@@ -148,7 +148,7 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   refuses when the clone is not on the followed branch (a switch not done yet) and when the followed branch is gone
   from the server; both modes refuse a detached `HEAD` and a repository that is not in the user settings (checked
   before the push). Not handled: the two `ls-remote` calls after a settings change (the check of `syncRepo` and the sync's
-  own), project settings and invite links on a non-default branch.
+  own).
 - Each repository has its own lock (`locks/<key>.lock`) and its own state file (`state/<key>.json`), so repositories
   sync in parallel and a long clone of one never blocks another. Local repositories have a lock too (the partial copies
   of their plugins are synced under it).
@@ -299,11 +299,15 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   another repository: a new clone, and the old one stays in the storage. An entry without a branch follows the
   repository's default branch, resolved at each sync, also when the team changes it.
 - Projects: **Enable in this project** writes to `teamPlugins.projectEnabled` and also records the repository's
-  `{ name, url, branch }` in `teamPlugins.projectRepositories` (a local clone: the URL of its `origin`; none: only
-  logged). **Disable in this project** writes to `teamPlugins.projectDisabled` without adding to `projectRepositories`,
-  and **Use default** clears overrides from `projectEnabled`, deprecated `projectPlugins`, and `projectDisabled`. A
+  `{ name, url }` (without `branch`) in `teamPlugins.projectRepositories` (a local clone: the URL of its `origin`; none:
+  only logged). An optional `branch` on a `projectRepositories` entry overrides the global branch for this window using
+  an isolated clone `<canonical>+<sha8(projectBranch)>` and a `holderName` branch marker; **Use global branch** removes
+  the override while leaving the unused clone on disk. **Disable in this project** writes to `teamPlugins.projectDisabled`
+  without adding to `projectRepositories`, and **Use default** clears overrides from `projectEnabled`, deprecated
+  `projectPlugins`, and `projectDisabled` (keeping `projectRepositories` if it pins a branch). A
   window whose project enables a repository the user doesn't follow (`missingRepos`, by normalised URL or by name) shows
-  a notification once per window and a `missing` node in the view; ids whose repository the project doesn't locate are
+  a notification once per window and a `missing` node in the view; **Add repository** adds `{ url }` without `branch` to
+  global `repositories`. Ids whose repository the project doesn't locate are
   only logged (`unlocatedRepos`). Nothing is ever added without a click.
 - git runs without prompts (`GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`); a network command is stopped (with the
   processes it started) only after 2 minutes without output, so a long first clone works while data arrives. A
@@ -837,8 +841,11 @@ interface to maintain for a one-off command).
 - A plugin with the same name installed from a marketplace conflicts with the one this extension registers.
 - A company index repository (one entry that lists the team repositories) and per-repository update intervals are not
   done: follow-ups.
-- Following two branches of one repository is not possible: the second entry is `listed twice`.
-- The clone of a repository removed from the list is not deleted (it stays in the extension's storage).
+- Following two branches of one repository is not possible: the second entry is `listed twice`. In a multi-root window,
+  two folders cannot follow two branches of the same repository at once (the first matching `projectRepositories`
+  `branch` wins).
+- The clone of a repository removed from the list, and an unused `<canonical>+<sha8>` project-branch clone after
+  **Use global branch**, are not deleted (they stay in `repos/` in the extension's storage).
 - Two URLs of one repository that differ only in the case of the path are two repositories (two clones).
 - Renaming a repository (its `marketplace.json` `name`) is followed through `repo-names.json` for the people who already
   follow it; someone who starts following it after the rename reads a project's old `<old name>:...` ids as unknown (the
