@@ -862,7 +862,7 @@ test('buildRepoNode shows project branch override in description, contextValue a
   const state = { lastResult: { kind: 'upToDate' }, defaultBranch: 'main' };
   const pinned = buildRepoNode({ ...MANAGED, branch: 'stable', projectBranch: 'stable' }, state, []);
   assert.equal(pinned.description, 'stable (project) · up to date');
-  assert.equal(pinned.contextValue, 'repo.managed.projectBranch');
+  assert.equal(pinned.contextValue, 'repo.managed.projectBranch.otherBranch');
   assert.ok(
     pinned.tooltip.includes("Branch: stable (set in this project; team's default branch: main)"),
     pinned.tooltip,
@@ -884,4 +884,28 @@ test('buildRepoNode shows project branch override in description, contextValue a
     [],
   );
   assert.ok(unknownDefault.tooltip.includes('Branch: stable (set in this project)'), unknownDefault.tooltip);
+});
+
+test('buildRepoNode context value tells the branch actions apart', () => {
+  const up = { lastResult: { kind: 'upToDate' } };
+  const GITHUB = 'https://github.com/o/r.git';
+  const context = (desc, state) => buildRepoNode({ ...MANAGED, ...desc }, { ...up, ...state }, []).contextValue;
+  // another branch than the known default: Merge default branch; Open pull request only for a host with a known page
+  assert.equal(context({ branch: 'stable' }, { defaultBranch: 'main' }), 'repo.managed.otherBranch');
+  assert.equal(
+    context({ branch: 'stable', url: GITHUB }, { defaultBranch: 'main' }),
+    'repo.managed.otherBranch.pullRequest',
+  );
+  assert.equal(
+    context({ branch: 'stable', projectBranch: 'stable', url: GITHUB }, { defaultBranch: 'main' }),
+    'repo.managed.projectBranch.otherBranch.pullRequest',
+  );
+  // the default branch is unknown, or it is the followed one: neither action
+  assert.equal(context({ branch: 'stable', url: GITHUB }, {}), 'repo.managed');
+  assert.equal(context({ branch: 'main', url: GITHUB }, { defaultBranch: 'main' }), 'repo.managed');
+  assert.equal(context({ branch: '', url: GITHUB }, { defaultBranch: 'main' }), 'repo.managed');
+  assert.equal(
+    context({ branch: 'main', projectBranch: 'main', url: GITHUB }, { defaultBranch: 'main' }),
+    'repo.managed.projectBranch',
+  );
 });

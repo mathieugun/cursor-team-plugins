@@ -88,6 +88,16 @@
   without the hash of `refs/remotes/origin/<current>`, never `HEAD` by name. The lease creates the branch only when it
   is absent: where it exists, even one the push would fast-forward, git rejects it with `(stale info)` and changes
   nothing (measured with git 2.47).
+- **Merge default branch into this branch** (`mergeDefault`, request 43) builds the merge commit with
+  `git merge-tree --write-tree` and `git commit-tree` and pushes it by hash before touching the clone, then
+  fast-forwards the clone (`git merge --ff-only`): a refused or raced push (`[rejected] ... (fetch first)`) then leaves
+  no merge commit and no conflict markers, so there is nothing to undo (`git reset --keep` would need a merge first).
+  The push is leased on the `HEAD` the checks saw: without a lease, a branch deleted on the server after the fetch (a
+  merged pull request) would be created again by the push (agy review of request 43). A fast-forward that fails after
+  the push writes no `upToDate` state: the clone is behind, and that record would make timed syncs skip it.
+  `commit-tree` does not read `commit.gpgSign`: the code passes `-S` when `git config --bool commit.gpgSign` is
+  `true`. It merges rather than rebases because the branch's pushed commits are shared with the user's other machines:
+  a rebase would need a forced push and leave the other clones diverged, while a merge fast-forwards them (git 2.47).
 - A branch name is valid only when `git check-ref-format --branch <name>` exits 0 **and** prints the name:
   `@{-1}` exits 0 and prints the name of the previously checked-out branch.
 - Every operation that changes a managed clone holds that repository's lock file (`locks/<key>.lock`): `withLock`

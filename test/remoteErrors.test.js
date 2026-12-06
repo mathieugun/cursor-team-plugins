@@ -193,6 +193,28 @@ test('a push refused by a GitHub ruleset quotes the server, not the progress', (
   );
 });
 
+test('describeRemote with op merge says that nothing was merged in the clone', () => {
+  const opts = { url: 'https://h/o/r.git', branch: 'stable', op: 'merge' };
+  const rejected = describeRemote('pushRejected', { ...opts, detail: 'error: stable is protected' });
+  assert.equal(
+    rejected.message,
+    'the server refused the push to stable (error: stable is protected): a protected branch or a server rule. Nothing was merged in your clone: propose the merge as a pull request on the hosting service instead.',
+  );
+  assert.deepEqual(rejected.actions, ['showLog']);
+  const raced = describeRemote('notFastForward', opts);
+  assert.equal(
+    raced.message,
+    'someone changed stable on the server in the meantime: nothing was merged in your clone. Sync now, then merge again.',
+  );
+  assert.deepEqual(raced.actions, ['retry']);
+  const denied = describeRemote('denied', opts);
+  assert.equal(
+    denied.message,
+    'you have no write access to https://h/o/r.git: nothing was merged in your clone. Ask for write access.',
+  );
+  assert.deepEqual(denied.actions, ['showLog']);
+});
+
 test('the messages that point at a setting name teamPlugins.repositories', () => {
   const denied = describeRemote('denied', { url: 'https://h/o/r.git', op: 'read' });
   assert.equal(

@@ -56,6 +56,20 @@ branch once the work is ready (after the initial push notification has been dism
   merging and switch back to the default branch (rather than reusing a squash-merged branch). That switch back works
   only because 40-switch-and-create-branch.md stops counting pushed commits as unpushed once their branch is gone.
 
+## Decisions (design review, 2026-12-06)
+
+- Merge, never rebase (confirmed by the user): the branch's pushed commits are never rewritten.
+- The clone is not touched until the push has succeeded: the merge commit is built from `git merge-tree --write-tree`
+  with `git commit-tree` (`-S` when `commit.gpgSign` is true) and pushed by its hash; only then the clone
+  fast-forwards to it (`git merge --ff-only`). Nothing to undo when the push fails (no `git reset --keep`).
+- When the branch has nothing of its own (its tip is an ancestor of `origin/<default>`), it is fast-forwarded to
+  `origin/<default>`: no merge commit.
+- Refused unless the clone is clean (untracked files included), level with its upstream and on the branch it follows.
+- Wording: menu **Merge default branch into this branch**, confirmation "Merge main into stable and push stable?" with
+  **Merge and push**; menu **Open pull request**, shown only when `pullRequestPage` builds the page from the URL
+  (GitHub, GitLab, Azure DevOps). Both are shown only when the clone follows a branch that is not the team's known
+  default branch.
+
 ## Out of scope
 
 - Resolving merge conflicts interactively inside the extension (report the conflicting files and point to **Open
