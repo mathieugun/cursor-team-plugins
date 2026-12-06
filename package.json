@@ -276,6 +276,16 @@
         "category": "Team Plugins"
       },
       {
+        "command": "teamPlugins.mergeDefault",
+        "title": "Merge default branch into this branch",
+        "category": "Team Plugins"
+      },
+      {
+        "command": "teamPlugins.openPullRequest",
+        "title": "Open pull request",
+        "category": "Team Plugins"
+      },
+      {
         "command": "teamPlugins.addProjectRepository",
         "title": "Add repository",
         "category": "Team Plugins",
@@ -517,7 +527,7 @@
         },
         {
           "command": "teamPlugins.whatChanged",
-          "when": "view == teamPlugins.plugins && viewItem =~ /^repo\\.(managed(\\.projectBranch)?|local)$/",
+          "when": "view == teamPlugins.plugins && viewItem =~ /^repo\\.(managed(\\.projectBranch)?(\\.otherBranch(\\.pullRequest)?)?|local)$/",
           "group": "0_updates@1"
         },
         {
@@ -527,13 +537,23 @@
         },
         {
           "command": "teamPlugins.switchBranch",
-          "when": "view == teamPlugins.plugins && viewItem =~ /^repo\\.managed(\\.projectBranch)?$/",
-          "group": "1_repo@0"
+          "when": "view == teamPlugins.plugins && viewItem =~ /^repo\\.managed(\\.projectBranch)?(\\.otherBranch(\\.pullRequest)?)?$/",
+          "group": "1_branch@0"
         },
         {
           "command": "teamPlugins.useGlobalBranch",
-          "when": "view == teamPlugins.plugins && viewItem == repo.managed.projectBranch",
-          "group": "1_repo@1"
+          "when": "view == teamPlugins.plugins && viewItem =~ /^repo\\.managed\\.projectBranch(\\.otherBranch(\\.pullRequest)?)?$/",
+          "group": "1_branch@1"
+        },
+        {
+          "command": "teamPlugins.mergeDefault",
+          "when": "view == teamPlugins.plugins && viewItem =~ /^repo\\.managed(\\.projectBranch)?\\.otherBranch/",
+          "group": "1_branch@2"
+        },
+        {
+          "command": "teamPlugins.openPullRequest",
+          "when": "view == teamPlugins.plugins && viewItem =~ /\\.pullRequest$/",
+          "group": "1_branch@3"
         },
         {
           "command": "teamPlugins.openRepo",
@@ -542,17 +562,17 @@
         },
         {
           "command": "teamPlugins.copyInviteLink",
-          "when": "view == teamPlugins.plugins && viewItem =~ /^repo\\.(managed(\\.projectBranch)?|local)$/",
+          "when": "view == teamPlugins.plugins && viewItem =~ /^repo\\.(managed(\\.projectBranch)?(\\.otherBranch(\\.pullRequest)?)?|local)$/",
           "group": "1_repo@3"
         },
         {
           "command": "teamPlugins.removeRepository",
-          "when": "view == teamPlugins.plugins && viewItem =~ /^repo\\.(managed(\\.projectBranch)?|local)$/",
+          "when": "view == teamPlugins.plugins && viewItem =~ /^repo\\.(managed(\\.projectBranch)?(\\.otherBranch(\\.pullRequest)?)?|local)$/",
           "group": "1_repo@4"
         },
         {
           "command": "teamPlugins.newPlugin",
-          "when": "view == teamPlugins.plugins && viewItem =~ /^repo\\.(managed(\\.projectBranch)?|local|drafts)$/",
+          "when": "view == teamPlugins.plugins && viewItem =~ /^repo\\.(managed(\\.projectBranch)?(\\.otherBranch(\\.pullRequest)?)?|local|drafts)$/",
           "group": "2_author@1"
         },
         {

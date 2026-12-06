@@ -216,7 +216,7 @@ module.exports = {
     await t.waitFor(
       () =>
         projectRow() &&
-        projectRow().contextValue === 'repo.managed.projectBranch' &&
+        projectRow().contextValue === 'repo.managed.projectBranch.otherBranch' &&
         projectRow().description.startsWith('stable (project) · ') &&
         projectRow().tooltip.includes("Branch: stable (set in this project; team's default branch: main)"),
       'project-branch row',

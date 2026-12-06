@@ -41,6 +41,7 @@ const { checkGit, gitCheckMessage, DOWNLOAD_URL } = require('./lib/gitCheck');
 const sync = require('./lib/sync');
 const updates = require('./lib/updates');
 const contribute = require('./lib/contribute');
+const { pullRequestPage } = require('./lib/pullRequest');
 const { pluginApi } = require('./lib/cursorApi');
 const { Registrar } = require('./lib/registrar');
 const {
@@ -5325,6 +5326,8 @@ function registerCommands(context) {
   reg('teamPlugins.createTeamRepository', createTeamRepositoryCommand);
   reg('teamPlugins.commitAndPush', commitAndPushCommand);
   reg('teamPlugins.pushToBranch', pushToBranchCommand);
+  reg('teamPlugins.mergeDefault', mergeDefaultCommand);
+  reg('teamPlugins.openPullRequest', openPullRequestCommand);
   reg('teamPlugins.openChange', openChangeCommand);
   reg('teamPlugins.openConflict', openConflictCommand);
   reg('teamPlugins.keepRepositoryVersion', (node) => resolveConflictCommand(node, 'source'));
@@ -5743,6 +5746,146 @@ async function pushToBranchCommand(arg) {
     return;
   }
   await newBranchFlow(d, { run: makeGit(gitPath()), wantsPage });
+}
+
+// A managed repository that follows a branch other than the team's known default branch.
+function onOtherBranch(d) {
+  const def = defaultBranchOf(d);
+  return isManaged(d) && !!d.branch && !!def && d.branch !== def;
+}
+
+// The repository Merge default branch / Open pull request act on, or undefined (after telling why).
+async function pickOtherBranchRepo(arg, placeHolder) {
+  const given = repoFromArg(arg);
+  if (given ? !onOtherBranch(given) : !listConfigured().some(onOtherBranch)) {
+    ui.showInformationMessage("No repository follows a branch other than the team's default branch.");
+    return undefined;
+  }
+  // undefined when the user cancels the pick: nothing to say then
+  return given || pickRepo(arg, { filter: onOtherBranch, placeHolder });
+}
+
+async function mergeDefaultCommand(arg) {
+  const d = await pickOtherBranchRepo(arg, 'Repository to merge the default branch into');
+  if (!d) {
+    return;
+  }
+  const def = defaultBranchOf(d);
+  const b = d.branch;
+  // edits waiting in partial copies reach the clone, so that the level check sees them
+  await flushPartials();
+  await refreshChanges();
+  const choice = await ui.showWarningMessage(
+    `Merge ${def} into ${b} and push ${b}?`,
+    {
+      modal: true,
+      detail: `Brings the team's latest ${def} into ${b} and pushes ${b} to ${d.url}: every Cursor window that follows ${b} gets it at its next sync.`,
+    },
+    'Merge and push',
+  );
+  if (choice !== 'Merge and push') {
+    return;
+  }
+  const result = await enqueue(() =>
+    vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: `Team plugins: merging ${def} into ${b}…` },
+      () =>
+        contribute.mergeDefault({
+          run: makeGit(gitPath()),
+          repo: d.dir,
+          branch: b,
+          defaultBranch: def,
+          lockFile: d.lockFile,
+          stateFile: d.stateFile,
+          repoUrl: d.url,
+          log,
+        }),
+    ),
+  );
+  reportMerge(result, d, def);
+  // a clone the fast-forward left behind (an edit saved during the push): sync it now, which puts the edit back on top
+  // of the merge or reports a conflict
+  await refresh(result.cloneBehind ? { sync: true, keys: new Set([d.key]) } : { sync: false });
+}
+
+// Opens the page that proposes the branch d follows as a pull request into the team's default branch.
+async function openPullRequestCommand(arg) {
+  const d = await pickOtherBranchRepo(arg, 'Repository to open a pull request for');
+  if (!d) {
+    return;
+  }
+  const def = defaultBranchOf(d);
+  const page = pullRequestPage({ url: d.url, branch: d.branch, target: def });
+  if (!page) {
+    ui.showInformationMessage(
+      `Open a pull request from ${d.branch} into ${def} on the hosting service of ${d.url}: the extension only knows the page of GitHub, GitLab and Azure DevOps.`,
+    );
+    return;
+  }
+  log(`pull request page for ${d.branch}: ${page.url}`);
+  await ui.openExternal(page.url);
+}
+
+// Shows the outcome of mergeDefault on the repository d (fire and forget).
+function reportMerge(result, d, def) {
+  const b = d.branch;
+  const label = labelOf(d);
+  const failed = (err) => log(`merge action failed: ${err.message}`);
+  switch (result.kind) {
+    case 'merged': {
+      const n = result.commits;
+      const commits = `${n} commit${n === 1 ? '' : 's'}`;
+      const text = result.fastForward
+        ? `${b} had nothing of its own: it now points at ${def} (${commits}), pushed. Your other Cursor windows get it at their next sync.`
+        : `Merged ${def} into ${b} (${commits}) and pushed ${b}: your other Cursor windows get it at their next sync.`;
+      const behindText = result.cloneBehind
+        ? ' A file saved in the managed clone during the push was in the way: the clone is synced now, which keeps your edit on top.'
+        : '';
+      const page = pullRequestPage({ url: d.url, branch: b, target: def });
+      ui.showInformationMessage(`${text}${behindText}`, ...(page ? ['Open pull request'] : []))
+        .then((choice) => {
+          if (choice === 'Open pull request' && page) {
+            log(`pull request page for ${b}: ${page.url}`);
+            return ui.openExternal(page.url);
+          }
+          return undefined;
+        })
+        .then(undefined, failed);
+      break;
+    }
+    case 'upToDate':
+      ui.showInformationMessage(`${b} already has everything of ${def}: nothing to merge.`);
+      break;
+    case 'notLevel':
+      if (result.files > 0 || result.ahead > 0) {
+        ui.showWarningMessage(
+          `${label} has local changes or unpushed commits: Commit and push or discard them first, so the merge doesn't publish them.`,
+        );
+      } else {
+        ui.showWarningMessage(`${b} has new commits on the server: sync first, then merge again.`, 'Sync now')
+          .then((choice) => (choice === 'Sync now' ? vscode.commands.executeCommand('teamPlugins.syncNow') : undefined))
+          .then(undefined, failed);
+      }
+      break;
+    case 'conflict':
+      ui.showWarningMessage(
+        `${def} and ${b} change the same lines in ${result.files.join(', ')}: nothing was merged. Merge them by hand in the repository folder (git merge origin/${def}), then Commit and push.`,
+        'Open repository folder',
+      )
+        .then((choice) =>
+          choice === 'Open repository folder'
+            ? vscode.commands.executeCommand('teamPlugins.openRepo', { repo: d.key })
+            : undefined,
+        )
+        .then(undefined, failed);
+      break;
+    case 'busy':
+      ui.showWarningMessage(BUSY_TEXT);
+      break;
+    default:
+      showRemoteError(result, d);
+      break;
+  }
 }
 
 // The extension of the old publisher declares the same commands and view and registers the same plugins: while it is

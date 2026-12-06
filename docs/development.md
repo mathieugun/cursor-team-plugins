@@ -289,6 +289,27 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   first `remote:` URL of the push output that names the branch (GitHub Enterprise, self-hosted GitLab, Bitbucket Cloud
   and Azure DevOps Services print one); the URL is logged. The target is the branch the clone was on. A refused Commit
   and push offers **Open a pull request** (Push to a new branch, then the page opens at once).
+- **Merge default branch into this branch** (`contribute.mergeDefault`, request 43) is offered on a managed repository
+  that follows a branch other than the team's known default branch: the row's `contextValue` is `repo.managed` or
+  `repo.managed.projectBranch`, then `.otherBranch` when the default branch is known and not the followed one, then
+  `.pullRequest` when `pullRequestPage` builds the page from the URL (the `when` clauses of `package.json` match
+  these suffixes). Under the lock it checks, in this order: git 2.38 or later, fetch, the clone is on the followed
+  branch, its upstream is `origin/<branch>`, `origin/<default>` exists, the clone is clean (untracked files included)
+  and level with its upstream, `origin/<default>` is not already an ancestor of `HEAD`. A branch whose tip is an
+  ancestor of `origin/<default>` is fast-forwarded to it (no merge commit); otherwise `git merge-tree --write-tree`
+  finds the conflicts (reported with the files, nothing changed) or the tree, `git commit-tree` makes the merge commit
+  (with `-S` when `commit.gpgSign` is true: `commit-tree` does not read that setting; it runs no hook) and the commit's
+  hash is pushed (`<hash>:refs/heads/<branch>` with `--force-with-lease=refs/heads/<branch>:<HEAD>`: a branch moved or
+  deleted on the server since the fetch gives `(stale info)`, reported like a rejected push, and is never overwritten
+  or created again). The clone is untouched until the push has succeeded, so a refused push leaves no merge commit and
+  nothing to undo; then `git merge --ff-only <hash>` brings it level. When that fails (a file saved in the clone during
+  the push, in a path the merge changes), the result says `cloneBehind`, no state is written (an `upToDate` record
+  would make timed syncs skip the clone) and the command syncs that repository at once, which puts the edit back on
+  top of the merge or reports a conflict. It never rebases: the branch's pushed commits are shared with the other
+  machines. Picked from the palette, both commands say so when no repository follows another branch, and nothing when
+  the pick is cancelled. **Open pull request** is the command `teamPlugins.openPullRequest`; on a host
+  whose page only comes from the push output (GitHub Enterprise, self-hosted GitLab, Bitbucket) the row has no such
+  item and the palette command explains.
 - The team's new commits are rebased under the local changes. Before rebasing, `git merge-tree --write-tree`
   (Git 2.38 or later) checks for conflicts with tracked changes. Untracked paths are compared with the untrimmed
   NUL-delimited list of changed upstream paths. If that query fails, the update stops and reports the Git error.
@@ -861,7 +882,8 @@ interface to maintain for a one-off command).
 - A JSONC `mcp.json` that `parseJsonc` rejects is refused by Add MCP server and skipped by Rename.
 - Pull requests from a fork (a user with no write access at all) are not supported: the message says to ask for write
   access.
-- The page of a branch pushed earlier (after the notification closed) is not offered again: its URL stays in the log.
+- The page of a branch pushed earlier (after the notification closed) is offered again by **Open pull request** on the
+  repository row, for GitHub, GitLab and Azure DevOps; other hosts still only get the URL in the log.
 - Hosts other than GitHub, GitLab and Azure DevOps get a page only when the server prints one on the push (Bitbucket
   Server, Azure DevOps Server and Gitea without the message get none: the message says to open the pull request on the
   hosting service). A printed page targets the server's default branch, not necessarily the branch the clone follows.
