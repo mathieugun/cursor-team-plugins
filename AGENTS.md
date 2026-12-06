@@ -32,7 +32,7 @@ only the current version, with no history). Internals, platform notes, detailed 
   diagnostics and before a push), `repos` (the list of repositories: `normalizeUrl`, `listRepos`
   (takes the `drafts` folder), `assignNames`, `mergeCatalogs`, `normalizeIds`, `followRenames`, `rememberNames`,
   `originUrl`, `migratedSettings`, `missingRepos`, `unlocatedRepos`, `projectRepoEntry`,
-  `withProjectRepo`, `withoutProjectRepo`, `followsDefault`, `withBranch`), `hooks` (plugin hook configuration discovery, `normalizeDeclaredPath`,
+  `withProjectRepo`, `withoutProjectRepo`, `withProjectBranch`, `projectBranchOf`, `followsDefault`, `withBranch`), `hooks` (plugin hook configuration discovery, `normalizeDeclaredPath`,
   `matchesDeclaredComponent`, `manifestFromEntries`, `manifestOptions`, event validation and manifest filtering), `selection` (selection model, on the merged catalog), `treeModel` (`buildTree`,
   `buildChangesNode`, `buildConflictsNode`, `repoStatus`, `buildRepoNode`, `buildMissingNodes`, `itemDecoration`), `materialize`
   (`holderName`, `copyRootOf`, `syncCopy`, `markCopySynced`, `resolveConflict`, `conflictVersions`, `hashCache`, `caseInsensitive`, `syncCopyLocked`, `createCopyRetry`: partial plugin copies kept
@@ -44,7 +44,7 @@ only the current version, with no history). Internals, platform notes, detailed 
   `noticeEntries`, `noticeText`, `noticeMessage`, `ago`, `shortDate`, `lastLine`, `readGitData`, `rangeHashes`,
   `treeFiles`: the update summary), `contribute` (`commitAndPush`, `branchNameError`, `createBranch`, `defaultBranchName`, `commitAll`, `IDENTITY_MESSAGE`), `pullRequest` (`parseRemote`,
   `pullRequestPage`: the hosting service's new pull request page of a pushed branch), `cursorApi`,
-  `registrar`, `remoteErrors` (`classify`, `remoteHost`, `describeRemote`, `remoteResult`, `TRANSPORT`, `withoutCredentials`, `redactUrls`,
+  `registrar`, `remoteErrors` (`classify`, `remoteHost`, `describeRemote`, `remoteResult`, `projectBranchResult`, `TRANSPORT`, `withoutCredentials`, `redactUrls`,
   `redactingUi`: classified git failures with a message and the actions to offer, and the credentials of URLs removed
   from settings, the log, messages and notifications), `authoring` (scaffolds and drafts: `nameError`, `serverNameError`, `yamlScalar`,
   `itemFile`, `createItem`, `splitCommandLine`, `mcpEntry`, `addMcpServer`, `topLevelNameError`, `pluginLocation`,

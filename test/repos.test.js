@@ -25,6 +25,8 @@ const {
   projectRepoEntry,
   withProjectRepo,
   withoutProjectRepo,
+  withProjectBranch,
+  projectBranchOf,
   followsDefault,
   withBranch,
 } = require('../lib/repos');
@@ -302,6 +304,33 @@ test('missingRepos', () => {
   assert.equal(missing[0].normalized, 'h/org/b');
 });
 
+test('missingRepos leaves out a named entry that only pins a branch', () => {
+  const entries = [
+    { name: 'pinned', url: 'https://h/org/p', branch: 'stable' },
+    { name: 'used', url: 'https://h/org/u', branch: 'beta' },
+    { name: '', url: 'https://h/org/nameless', branch: 'stable' },
+    { name: 'plain', url: 'https://h/org/plain' },
+  ];
+  const urls = (projectIds) => missingRepos(entries, FOLLOWED, projectIds).map((e) => e.url);
+  // no plugin of `pinned` is enabled: nothing to offer; a nameless entry and an entry without branch stay as before
+  assert.deepEqual(urls(['used:x']), ['https://h/org/u', 'https://h/org/nameless', 'https://h/org/plain']);
+  // without the ids (older callers): every entry, as before
+  assert.equal(urls(undefined).length, 4);
+});
+
+test('projectBranchOf', () => {
+  const list = [
+    'https://h/org/plain.git',
+    { name: 'team', url: 'git@h:org/team.git', branch: 'stable' },
+    { name: 'other', url: 'https://h/org/other.git', branch: 'beta' },
+  ];
+  // by normalised URL, by name, and '' when nothing pins it
+  assert.equal(projectBranchOf(list, { name: 'x', url: 'https://h/org/team' }), 'stable');
+  assert.equal(projectBranchOf(list, { name: 'other', url: 'https://h/org/renamed.git' }), 'beta');
+  assert.equal(projectBranchOf(list, { name: 'plain', url: 'https://h/org/plain.git' }), '');
+  assert.equal(projectBranchOf(undefined, { name: 'team', url: 'git@h:org/team.git' }), '');
+});
+
 test('unlocatedRepos', () => {
   assert.deepEqual(
     unlocatedRepos(['team-a:x', 'c:y', 'b:z', 'legacy'], [{ name: 'b', url: 'u' }], FOLLOWED),
@@ -310,14 +339,13 @@ test('unlocatedRepos', () => {
 });
 
 test('projectRepoEntry', () => {
-  assert.deepEqual(projectRepoEntry({ kind: 'managed', name: 'n', url: 'u', branch: 'dev' }, ''), {
-    name: 'n',
-    url: 'u',
-    branch: 'dev',
-  });
+  const withBranchDesc = projectRepoEntry({ kind: 'managed', name: 'n', url: 'u', branch: 'dev' }, '');
+  assert.deepEqual(withBranchDesc, { name: 'n', url: 'u' });
+  assert.ok(!('branch' in withBranchDesc));
   const noBranch = projectRepoEntry({ kind: 'managed', name: 'n', url: 'u', branch: '' }, '');
   assert.deepEqual(noBranch, { name: 'n', url: 'u' });
   assert.ok(!('branch' in noBranch));
+  assert.equal(projectRepoEntry({ kind: 'drafts', name: 'drafts', url: '' }, ''), null);
   assert.deepEqual(projectRepoEntry({ kind: 'local', name: 'n', url: '' }, 'u'), { name: 'n', url: 'u' });
   assert.equal(projectRepoEntry({ kind: 'local', name: 'n', url: '' }, ''), null);
   // the project's settings are committed: a user and token written in an HTTPS URL stay out of them
@@ -349,6 +377,102 @@ test('withoutProjectRepo', () => {
   const list = [{ name: 'a', url: 'u' }, { name: 'b', url: 'v' }];
   assert.deepEqual(withoutProjectRepo(list, 'a', ['a:x']), list);
   assert.deepEqual(withoutProjectRepo(list, 'a', ['b:y']), [{ name: 'b', url: 'v' }]);
+  const pinned = [{ name: 'a', url: 'u', branch: 'stable' }, { name: 'b', url: 'v' }];
+  assert.deepEqual(withoutProjectRepo(pinned, 'a', ['b:y']), pinned);
+});
+
+test('withProjectBranch', () => {
+  const added = withProjectBranch([], { name: 'a', url: 'https://u:tok@h/a.git' }, 'stable');
+  assert.deepEqual(added, [{ name: 'a', url: 'https://h/a.git', branch: 'stable' }]);
+
+  // updates in place by normalized URL (including string entries) and by name
+  assert.deepEqual(
+    withProjectBranch(['https://h/a.git'], { name: 'a', url: 'git@h:a' }, 'stable'),
+    [{ name: 'a', url: 'https://h/a.git', branch: 'stable' }],
+  );
+  assert.deepEqual(
+    withProjectBranch([{ name: 'a', url: 'https://h/a.git', branch: 'old' }], { name: 'a', url: 'https://h/a.git' }, 'new'),
+    [{ name: 'a', url: 'https://h/a.git', branch: 'new' }],
+  );
+  // matching by name alone updates a stale URL so listRepos (keyed by normalizeUrl) applies the override
+  assert.deepEqual(
+    withProjectBranch([{ name: 'a', url: 'https://old-host/a.git' }], { name: 'a', url: 'https://new-host/a.git' }, 'stable'),
+    [{ name: 'a', url: 'https://new-host/a.git', branch: 'stable' }],
+  );
+
+  // clearing branch keeps the entry without branch when projectIds still use it
+  assert.deepEqual(
+    withProjectBranch([{ name: 'a', url: 'https://h/a.git', branch: 'stable' }], { name: 'a', url: 'https://h/a.git' }, '', ['a:p']),
+    [{ name: 'a', url: 'https://h/a.git' }],
+  );
+  // clearing branch drops the entry when no projectIds use it
+  assert.deepEqual(
+    withProjectBranch([{ name: 'a', url: 'https://h/a.git', branch: 'stable' }], { name: 'a', url: 'https://h/a.git' }, '', ['b:p']),
+    [],
+  );
+});
+
+test('listRepos with projectRepositories and mergeCatalogs projectBranch', (t) => {
+  const url = 'https://github.com/org/plugins.git';
+  const base = {
+    repositories: [{ url, branch: 'wip/me' }],
+    localRepositories: [],
+    pluginsRoot: '/p',
+    storage: '/s',
+    platform: 'linux',
+  };
+
+  // without a branch in projectRepositories: canonical key, global branch, empty projectBranch
+  const [globalOnly] = listRepos({ ...base, projectRepositories: [{ name: 'plugins', url }] });
+  assert.equal(globalOnly.branch, 'wip/me');
+  assert.equal(globalOnly.globalBranch, 'wip/me');
+  assert.equal(globalOnly.projectBranch, '');
+  assert.ok(!globalOnly.key.includes('+'));
+  assert.equal(globalOnly.dir, `/p/repos/${globalOnly.key}`);
+  assert.equal(globalOnly.globalDir, globalOnly.dir);
+
+  // with a project branch override matching by normalized URL
+  const [overridden] = listRepos({
+    ...base,
+    projectRepositories: [{ url: 'git@github.com:org/plugins.git', branch: 'stable' }],
+  });
+  assert.equal(overridden.branch, 'stable');
+  assert.equal(overridden.globalBranch, 'wip/me');
+  assert.equal(overridden.projectBranch, 'stable');
+  assert.match(overridden.key, new RegExp(`^${globalOnly.key}\\+[0-9a-f]{8}$`));
+  assert.equal(overridden.dir, `/p/repos/${overridden.key}`);
+  assert.equal(overridden.globalDir, `/p/repos/${globalOnly.key}`);
+  assert.equal(overridden.globalLockFile, `/s/locks/${globalOnly.key}.lock`);
+  assert.equal(overridden.otherClones, undefined);
+
+  // an existing project-branch clone (<canonical>+<sha8>) is ignored when resolving the global clone
+  const [ignoringProj] = listRepos({
+    ...base,
+    existingClones: [{ key: overridden.key, origin: url }],
+  });
+  assert.equal(ignoringProj.key, globalOnly.key);
+  assert.equal(ignoringProj.otherClones, undefined);
+
+  // when two projectRepositories entries match the same URL with non-empty branches, the first wins
+  const [firstWins] = listRepos({
+    ...base,
+    projectRepositories: [
+      { url: 'git@github.com:org/plugins.git', branch: 'first' },
+      { url, branch: 'second' },
+    ],
+  });
+  assert.equal(firstWins.projectBranch, 'first');
+  assert.equal(firstWins.branch, 'first');
+
+  // mergeCatalogs sets plugin.projectBranch only when desc.projectBranch is non-empty
+  const one = makeRepo(t, (root) => makePlugin(root, 'review', {}));
+  const two = makeRepo(t, (root) => makePlugin(root, 'docs', {}));
+  const merged = mergeCatalogs([
+    { desc: { name: 'a', key: 'k1', projectBranch: 'stable' }, catalog: readCatalog(one) },
+    { desc: { name: 'b', key: 'k2', projectBranch: '' }, catalog: readCatalog(two) },
+  ]);
+  assert.equal(merged.plugins[0].projectBranch, 'stable');
+  assert.ok(!('projectBranch' in merged.plugins[1]));
 });
 
 test('mergeCatalogs prefixes the renamed records and builds formerNames', (t) => {

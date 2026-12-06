@@ -147,7 +147,7 @@
           },
           "default": [],
           "scope": "resource",
-          "description": "Where the repositories used by teamPlugins.projectEnabled are: someone who opens the project without following one is offered to add it. Written by \"Enable in this project\" (commit .vscode/settings.json). Read from workspace and folder settings only."
+          "description": "Where the repositories used by teamPlugins.projectEnabled are: someone who opens the project without following one is offered to add it. Written by \"Enable in this project\" (commit .vscode/settings.json). An entry's optional \"branch\" overrides your global branch for that repository in this project. Read from workspace and folder settings only."
         },
         "teamPlugins.repoUrl": {
           "type": "string",
@@ -269,6 +269,11 @@
         "title": "Switch branch…",
         "category": "Team Plugins",
         "icon": "$(git-branch)"
+      },
+      {
+        "command": "teamPlugins.useGlobalBranch",
+        "title": "Use global branch",
+        "category": "Team Plugins"
       },
       {
         "command": "teamPlugins.addProjectRepository",
@@ -512,7 +517,7 @@
         },
         {
           "command": "teamPlugins.whatChanged",
-          "when": "view == teamPlugins.plugins && viewItem =~ /^repo\\.(managed|local)$/",
+          "when": "view == teamPlugins.plugins && viewItem =~ /^repo\\.(managed(\\.projectBranch)?|local)$/",
           "group": "0_updates@1"
         },
         {
@@ -522,27 +527,32 @@
         },
         {
           "command": "teamPlugins.switchBranch",
-          "when": "view == teamPlugins.plugins && viewItem == repo.managed",
+          "when": "view == teamPlugins.plugins && viewItem =~ /^repo\\.managed(\\.projectBranch)?$/",
           "group": "1_repo@0"
+        },
+        {
+          "command": "teamPlugins.useGlobalBranch",
+          "when": "view == teamPlugins.plugins && viewItem == repo.managed.projectBranch",
+          "group": "1_repo@1"
         },
         {
           "command": "teamPlugins.openRepo",
           "when": "view == teamPlugins.plugins && viewItem =~ /^repo\\./",
-          "group": "1_repo@1"
-        },
-        {
-          "command": "teamPlugins.copyInviteLink",
-          "when": "view == teamPlugins.plugins && viewItem =~ /^repo\\.(managed|local)$/",
           "group": "1_repo@2"
         },
         {
-          "command": "teamPlugins.removeRepository",
-          "when": "view == teamPlugins.plugins && viewItem =~ /^repo\\.(managed|local)$/",
+          "command": "teamPlugins.copyInviteLink",
+          "when": "view == teamPlugins.plugins && viewItem =~ /^repo\\.(managed(\\.projectBranch)?|local)$/",
           "group": "1_repo@3"
         },
         {
+          "command": "teamPlugins.removeRepository",
+          "when": "view == teamPlugins.plugins && viewItem =~ /^repo\\.(managed(\\.projectBranch)?|local)$/",
+          "group": "1_repo@4"
+        },
+        {
           "command": "teamPlugins.newPlugin",
-          "when": "view == teamPlugins.plugins && viewItem =~ /^repo\\.(managed|local|drafts)$/",
+          "when": "view == teamPlugins.plugins && viewItem =~ /^repo\\.(managed(\\.projectBranch)?|local|drafts)$/",
           "group": "2_author@1"
         },
         {

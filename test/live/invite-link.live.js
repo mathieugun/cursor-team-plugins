@@ -5,7 +5,7 @@
 
 const http = require('http');
 const path = require('path');
-const { spawn } = require('child_process');
+const { execFileSync, spawn } = require('child_process');
 const { buildInviteLink } = require('../../lib/invite');
 
 function startOpenGitServer(root) {
@@ -93,7 +93,8 @@ function startOpenGitServer(root) {
 
 module.exports = {
   setup(ctx) {
-    ctx.makeTestRepo(path.join(ctx.repos, 'team.git'));
+    const bare = ctx.makeTestRepo(path.join(ctx.repos, 'team.git'));
+    execFileSync('git', ['--git-dir', bare, 'branch', 'stable', 'main']);
     ctx.makeTestRepo(path.join(ctx.repos, 'team-two.git'), { name: 'team-two' });
     return {
       settings: {},
@@ -140,6 +141,31 @@ module.exports = {
       assert.equal(hook.reveals().length, 1, JSON.stringify(hook.reveals()));
       assert.ok(hook.reveals()[0].startsWith('repo:'), JSON.stringify(hook.reveals()));
       assert.equal(vscode.workspace.getConfiguration('teamPlugins').get('repositories').length, 1);
+
+      t.step('copy invite link omits branch when following a non-default branch');
+      await vscode.workspace
+        .getConfiguration('teamPlugins')
+        .update('repositories', [{ url: repoOneUrl, branch: 'stable' }], vscode.ConfigurationTarget.Global);
+      await t.waitFor(
+        () => {
+          const r = hook.states().find((s) => s.key);
+          const node = r && t.find(`repo:${r.key}`);
+          return node && node.description.startsWith('stable · ');
+        },
+        'team-test on stable',
+        60000,
+      );
+      await t.idle();
+      hook.clearCalls();
+      await vscode.commands.executeCommand('teamPlugins.copyInviteLink');
+      assert.equal(t.messages('showQuickPick').length, 0, JSON.stringify(t.messages('showQuickPick')));
+      const stableClip = t.messages('writeClipboard');
+      assert.equal(stableClip.length, 1, JSON.stringify(stableClip));
+      assert.ok(!stableClip[0].text.includes('branch='), `unexpected branch in invite link: ${stableClip[0].text}`);
+      await vscode.workspace
+        .getConfiguration('teamPlugins')
+        .update('repositories', [repoOneUrl], vscode.ConfigurationTarget.Global);
+      await t.idle();
 
       t.step('open invite link for team-two and cancel modal');
       const linkTwo = buildInviteLink({ url: repoTwoUrl });

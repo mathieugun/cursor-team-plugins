@@ -190,10 +190,9 @@ test('parseInviteUri handles malformed percent sequences without throwing', () =
 });
 
 test('inviteTarget handles managed, local, drafts, missing origin, and non-network URLs', () => {
-  assert.deepEqual(
-    inviteTarget({ kind: 'managed', url: 'https://u:p@github.com/org/team.git', branch: 'dev' }),
-    { ok: true, url: 'https://github.com/org/team.git', branch: 'dev' },
-  );
+  const target = inviteTarget({ kind: 'managed', url: 'https://u:p@github.com/org/team.git', branch: 'dev' });
+  assert.deepEqual(target, { ok: true, url: 'https://github.com/org/team.git', branch: '' });
+  assert.ok(!buildInviteLink(target).includes('branch='));
   assert.deepEqual(
     inviteTarget({ kind: 'local', dir: '/work/team' }, { readOrigin: () => 'git@github.com:org/team.git' }),
     { ok: true, url: 'git@github.com:org/team.git', branch: '' },

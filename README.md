@@ -61,7 +61,8 @@ it.
 ### Invite link
 
 Right-click a repository (or run **Team Plugins: Copy invite link**) to share a
-`cursor://mathieugun.cursor-team-plugins/add?...` link. Opening it installs the extension if needed, confirms adding
+`cursor://mathieugun.cursor-team-plugins/add?...` link. Copied invite links always point to the team's default branch.
+Opening it installs the extension if needed, confirms adding
 the repository with plugins unticked, and opens the **Team Plugins** view so your teammate can pick what they want. If
 a chat app doesn't link `cursor://` URLs, paste it in a browser address bar or run `cursor --open-url "<link>"`.
 
@@ -133,8 +134,12 @@ then commit `.vscode/settings.json`:
 ```
 
 - **Enable in this project** turns a plugin or item on for everyone who opens the project, marked with a purple **P**
-  badge (`teamPlugins.projectItemForeground`). If a teammate does not follow a listed repository yet, the view and a
+  badge (`teamPlugins.projectItemForeground`). It records `{ "name", "url" }` in `teamPlugins.projectRepositories`
+  without a branch. If a teammate does not follow a listed repository yet, the view and a
   notification offer an **Add repository** button.
+- Setting `"branch"` on an entry in `teamPlugins.projectRepositories` (or choosing **This project** in **Switch
+  branch…**) pins that branch for this project only, overriding your global branch (**Use global branch** removes the
+  override).
 - **Disable in this project** turns a plugin or item off in this project even if enabled globally, marked as
   `disabled in this project` in muted grey (`teamPlugins.projectDisabledItemForeground`) with a **P-** badge. In a
   multi-root workspace, **Enable** and **Disable in this project** also clear conflicting overrides in the other
@@ -183,12 +188,15 @@ where you can compare and choose **Keep repository version** or **Keep copy vers
 
 ### Following another branch
 
-Right-click a team repository and choose **Switch branch…**. The list holds the server's branches, the team's default
+Right-click a team repository and choose **Switch branch…**. When a workspace folder is open, choose whether the change
+applies **Global** (your user settings, `teamPlugins.repositories`, so every Cursor window, local or Remote-SSH, follows
+it) or **This project** (saved as `"branch"` in `.vscode/settings.json`'s `teamPlugins.projectRepositories`, overriding
+your global branch in this project only; right-click the repository and choose **Use global branch** to remove the
+override). The list holds the server's branches, the team's default
 branch first. **Create new branch…** creates one on the server from the branch you follow, with your local changes if
-you have any (the same as **Push to a new branch…**). The choice is saved in your user settings
-(`teamPlugins.repositories`), so every Cursor window, local or Remote-SSH, follows it and switches its own clone. With
+you have any (the same as **Push to a new branch…**). With
 local changes, a switch to an existing branch is refused until you push or discard them. The row shows the branch when
-it isn't the team's default, and its tooltip shows both.
+it isn't the team's default (or `<branch> (project)` when pinned in this project), and its tooltip shows both.
 
 When the branch you follow is deleted on the server (a merged pull request, for example), the error offers **Switch to
 default branch**.
@@ -320,7 +328,7 @@ If access fails, the error notification offers **Open terminal** to run `git ls-
 | `teamPlugins.projectEnabled` | `[]` | Plugins or items enabled in a project (workspace/folder `.vscode/settings.json`). |
 | `teamPlugins.projectDisabled` | `[]` | Plugins or items disabled in a project even if enabled globally (workspace/folder `.vscode/settings.json`). |
 | `teamPlugins.projectPlugins` | `[]` | Deprecated alias for `teamPlugins.projectEnabled` (still read alongside it). |
-| `teamPlugins.projectRepositories` | `[]` | Repository URLs for `projectEnabled` so teammates can add them (written by **Enable in this project**). |
+| `teamPlugins.projectRepositories` | `[]` | Repository URLs for `projectEnabled` so teammates can add them (written by **Enable in this project**), plus an optional `"branch"` that overrides your global branch in this project (written by **Switch branch…** > **This project**; cleared by **Use global branch**). |
 
 ## Troubleshooting
 
