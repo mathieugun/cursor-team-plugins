@@ -202,9 +202,11 @@ test('the messages that point at a setting name teamPlugins.repositories', () =>
   const branch = describeRemote('branchNotFound', { url: 'https://h/o/r.git', branch: 'nope' });
   assert.equal(
     branch.message,
-    "branch nope not found on https://h/o/r.git. Check its branch in teamPlugins.repositories (none: the repository's default branch).",
+    'branch nope not found on https://h/o/r.git: deleted after a merge, or misspelt. Switch to the default branch, or check its branch in teamPlugins.repositories.',
   );
-  assert.deepEqual(branch.actions, ['repositories']);
+  assert.deepEqual(branch.actions, ['switchToDefault', 'repositories']);
+  const noBranch = describeRemote('branchNotFound', { url: 'https://h/o/r.git' });
+  assert.deepEqual(noBranch.actions, ['repositories']);
   const missing = describeRemote('notFound', { url: 'https://h/o/r.git' });
   assert.equal(
     missing.message,

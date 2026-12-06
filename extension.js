@@ -61,6 +61,7 @@ const {
   missingRepos,
   unlocatedRepos,
   projectRepoEntry,
+  withBranch,
 } = require('./lib/repos');
 
 const SECTION = 'teamPlugins';
@@ -171,10 +172,18 @@ function stateOf(key) {
       updates: null,
       updateNotice: null,
       updatesBaseline: false,
+      defaultBranch: undefined,
     };
     repoStates.set(key, s);
   }
   return s;
+}
+
+// Remembers the server's default branch a result carries (the sync and the state file record it).
+function noteDefaultBranch(s, result) {
+  if (result && typeof result.defaultBranch === 'string' && result.defaultBranch) {
+    s.defaultBranch = result.defaultBranch;
+  }
 }
 
 // ---- paths and settings ------------------------------------------------------------------------------------------
@@ -476,6 +485,7 @@ async function syncRepo(d, run, { userInitiated, check }) {
       });
       if (c.kind !== 'reachable') {
         s.lastResult = c;
+        noteDefaultBranch(s, c);
         checkFailed = true;
       } else if (vscode.window.state.focused) {
         ui.showInformationMessage(
@@ -494,7 +504,9 @@ async function syncRepo(d, run, { userInitiated, check }) {
         lockFile: d.lockFile,
         stateFile: d.stateFile,
         log,
+        machine: remoteMachine(),
       });
+      noteDefaultBranch(s, s.lastResult);
     }
   } finally {
     s.syncing = false;
@@ -533,6 +545,7 @@ const ACTIONS = {
     label: 'Open settings',
     run: () => vscode.commands.executeCommand('workbench.action.openSettings', 'teamPlugins.repositories'),
   },
+  switchToDefault: { label: 'Switch to default branch', run: (d) => setRepositoryBranch(d, '') },
   pushToBranch: {
     label: 'Push to a branch',
     run: (d) => vscode.commands.executeCommand('teamPlugins.pushToBranch', { repo: d.key }),
@@ -1990,6 +2003,11 @@ class PluginTree {
     const pluginNodes = [];
     const repoNodes = descs.filter((d) => !isEmptyDrafts(d)).map((d) => {
       const s = stateOf(d.key);
+      if (isManaged(d) && s.defaultBranch === undefined) {
+        // not synced in this window yet: the last default branch any window recorded
+        const recorded = readState(d.stateFile);
+        s.defaultBranch = recorded && typeof recorded.defaultBranch === 'string' ? recorded.defaultBranch : '';
+      }
       const children = [
         buildConflictsNode(
           copyConflicts.filter((c) => c.repo === d.key),
@@ -2363,6 +2381,7 @@ function readStateFile(d) {
   if (state && state.kind && state.kind !== 'busy') {
     const s = stateOf(d.key);
     s.lastResult = state;
+    noteDefaultBranch(s, state);
     s.lastCheck = state.at ? new Date(state.at) : s.lastCheck;
   }
 }
@@ -2676,6 +2695,204 @@ async function removeRepositoryCommand(arg) {
     next = list.filter((item) => !matches(item));
   }
   await config.update(key, next, vscode.ConfigurationTarget.Global);
+}
+
+// Writes the branch a managed repository follows (empty: the team's default branch) to the user settings; false, with
+// an error message, when the repository is not in them. No sync is started here: the settings change makes every
+// window, local or remote, sync its own clone onto the branch.
+async function setRepositoryBranch(d, branch) {
+  const config = cfg();
+  const next = withBranch(globalList(config, 'repositories'), d.normalized, branch);
+  if (!next) {
+    ui.showErrorMessage(
+      `Team plugins: ${d.url} is not in your user settings (teamPlugins.repositories): change its branch there.`,
+    );
+    return false;
+  }
+  await config.update('repositories', next, vscode.ConfigurationTarget.Global);
+  log(`${labelOf(d)} now follows ${branch || 'the default branch'} (teamPlugins.repositories)`);
+  return true;
+}
+
+// Says that the managed clone has changes that would leave it blocked on the new branch (fire and forget).
+function warnLocalChanges(d, files, unpushed) {
+  ui.showWarningMessage(
+    `Team plugins: the managed clone of ${labelOf(d)} on ${remoteMachine() || 'this machine'} has local changes (${files} uncommitted file(s), ${unpushed} unpushed commit(s)): switching now would leave it blocked. Push them to a branch or discard them first.`,
+    'Push to a branch',
+    'Show changes',
+  )
+    .then((choice) => {
+      if (choice === 'Push to a branch') {
+        return vscode.commands.executeCommand('teamPlugins.pushToBranch', { repo: d.key });
+      }
+      if (choice === 'Show changes') {
+        return vscode.commands.executeCommand(VIEW_COMMAND);
+      }
+      return undefined;
+    })
+    .then(undefined, (err) => log(`local changes action failed: ${err.message}`));
+}
+
+// Switch branch: the server's branches (the team's default first) and Create new branch. The choice goes to the user
+// settings, which every window follows.
+async function switchBranchCommand(arg) {
+  const d = await pickRepo(arg, { filter: isManaged, placeHolder: 'Repository whose branch to switch' });
+  if (!d) {
+    return;
+  }
+  const run = makeGit(gitPath());
+  const list = await vscode.window.withProgress(
+    { location: vscode.ProgressLocation.Notification, title: 'Team plugins: reading the branches…' },
+    () => sync.listRemoteBranches({ run, cwd: storage, repoUrl: d.url }),
+  );
+  if (list.kind !== 'reachable') {
+    showRemoteError(list, d);
+    return;
+  }
+  if (list.branches.length === 0) {
+    ui.showInformationMessage(`Team plugins: ${d.url} has no branch yet.`);
+    return;
+  }
+  const followed = d.branch || list.defaultBranch;
+  const items = [];
+  if (list.defaultBranch) {
+    items.push({
+      label: list.defaultBranch,
+      description: `team's default branch${followed === list.defaultBranch ? ' · followed' : ''}`,
+      target: '',
+    });
+  }
+  for (const name of list.branches.filter((b) => b !== list.defaultBranch)) {
+    items.push({ label: name, description: name === followed ? 'followed' : '', target: name });
+  }
+  items.push({ label: '', kind: vscode.QuickPickItemKind.Separator }, { label: '$(add) Create new branch…', create: true });
+  const picked = await ui.showQuickPick(items, {
+    title: `Switch branch: ${labelOf(d)}`,
+    placeHolder: 'Saved in your user settings: every Cursor window, local or Remote-SSH, follows this branch',
+    ignoreFocusOut: true,
+  });
+  if (!picked) {
+    return;
+  }
+  const cloned = fs.existsSync(path.join(d.dir, '.git'));
+  if (picked.create) {
+    await createBranchFlow(d, { run, list, currentName: followed, cloned });
+    return;
+  }
+  if (picked.target === d.branch) {
+    ui.showInformationMessage(`Team plugins: ${labelOf(d)} already follows ${picked.label}.`);
+    return;
+  }
+  // the clone moves only when the new branch is not the one it is on: `branch: main` set while main is the default, then
+  // the default picked, changes only the setting; so does going back to its branch while a switch is blocked
+  const onBranch = cloned ? (await run(['rev-parse', '--abbrev-ref', 'HEAD'], d.dir)).stdout : '';
+  if (cloned && (picked.target || list.defaultBranch) !== onBranch) {
+    // refuse before the shared setting changes: written first, it would leave this clone blocked
+    let blocking;
+    try {
+      blocking = await sync.withLock({ lockFile: d.lockFile, repo: d.dir, log }, () =>
+        sync.blockingChanges({ run, repo: d.dir }),
+      );
+    } catch (err) {
+      ui.showErrorMessage(`Team plugins (${labelOf(d)}): ${err.message}`);
+      return;
+    }
+    if (blocking.kind === 'busy') {
+      ui.showInformationMessage(BUSY_TEXT);
+      return;
+    }
+    if (blocking.files > 0 || blocking.unpushed > 0) {
+      warnLocalChanges(d, blocking.files, blocking.unpushed);
+      return;
+    }
+  }
+  await setRepositoryBranch(d, picked.target);
+}
+
+// The Create new branch half of Switch branch: the name, the branch created on the server, then the setting.
+async function createBranchFlow(d, { run, list, currentName, cloned }) {
+  if (!cloned) {
+    ui.showErrorMessage(`Team plugins: ${labelOf(d)} is not cloned yet: sync it first, then create the branch.`);
+    return;
+  }
+  if (!list.branches.includes(currentName)) {
+    // currentName is empty when the server's HEAD names no branch
+    const gone = currentName
+      ? `branch ${currentName} of ${labelOf(d)} no longer exists on the server`
+      : `${labelOf(d)} has no default branch on the server`;
+    ui.showErrorMessage(
+      `Team plugins: ${gone}: switch to an existing branch first, then create the new one from it.`,
+    );
+    return;
+  }
+  const problem = async (value) => {
+    const name = value.trim();
+    const invalid = await contribute.branchNameError({ run, cwd: d.dir, name });
+    if (invalid) {
+      return invalid;
+    }
+    return list.branches.includes(name) ? `Branch ${name} already exists: pick it in the list instead` : null;
+  };
+  const user = await run(['config', 'user.name'], d.dir);
+  const typed = await ui.showInputBox({
+    prompt: `New branch for ${labelOf(d)}, created on the server from ${currentName}. Every Cursor window, local or Remote-SSH, then follows it.`,
+    value: contribute.defaultBranchName(user.stdout, new Date()),
+    ignoreFocusOut: true,
+    validateInput: problem,
+  });
+  if (typed === undefined) {
+    return;
+  }
+  const name = typed.trim();
+  // the box validates while typing, but Test mode's never does: check the answer again
+  const invalid = await problem(name);
+  if (invalid) {
+    ui.showErrorMessage(`Team plugins: ${invalid}`);
+    return;
+  }
+  // checked before the push too: a branch created on the server that no setting follows would be left behind
+  if (!withBranch(globalList(cfg(), 'repositories'), d.normalized, name)) {
+    ui.showErrorMessage(
+      `Team plugins: ${d.url} is not in your user settings (teamPlugins.repositories): add it there before creating a branch.`,
+    );
+    return;
+  }
+  const result = await enqueue(() =>
+    vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: `Team plugins: creating branch ${name}…` },
+      () =>
+        contribute.createBranch({
+          run,
+          repo: d.dir,
+          branch: name,
+          from: currentName,
+          lockFile: d.lockFile,
+          repoUrl: d.url,
+          log,
+        }),
+    ),
+  );
+  switch (result.kind) {
+    case 'created':
+      if (await setRepositoryBranch(d, name)) {
+        ui.showInformationMessage(
+          `Team plugins: created branch ${name} from ${result.from}. ${labelOf(d)} now follows it in every Cursor window.`,
+        );
+      }
+      break;
+    case 'localChanges':
+      warnLocalChanges(d, result.files, result.unpushed);
+      break;
+    case 'busy':
+      ui.showInformationMessage(BUSY_TEXT);
+      break;
+    default:
+      if (result.actions) {
+        showRemoteError(result, d);
+      } else {
+        ui.showErrorMessage(`Team plugins (${labelOf(d)}): ${result.message}`);
+      }
+  }
 }
 
 // ---- writing plugins: new plugin, new items, drafts ---------------------------------------------------------------
@@ -4625,6 +4842,7 @@ function registerCommands(context) {
   reg('teamPlugins.addLocalRepository', addLocalRepositoryCommand);
   reg('teamPlugins.copyInviteLink', (arg) => copyInviteLinkCommand(arg, context));
   reg('teamPlugins.removeRepository', removeRepositoryCommand);
+  reg('teamPlugins.switchBranch', switchBranchCommand);
   reg('teamPlugins.addProjectRepository', (node) =>
     node && node.url ? addRepositoryEntry({ url: node.url, branch: node.branch }) : undefined,
   );
