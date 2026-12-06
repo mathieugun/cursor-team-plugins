@@ -1,0 +1,55 @@
+# 42. Merge team updates into a non-default branch and open pull request
+
+Drafted on 2026-12-06. Part 4 of 4 for the personal plugin branches workflow across local and Remote-SSH windows
+(builds on 39-switch-and-create-branch.md and 40-push-to-new-branch.md).
+
+## Problem
+
+While working on a personal branch across local and Remote-SSH windows, the team's default branch continues to move
+forward. Today there is no way inside the extension to pull those team updates into the personal branch without
+opening a terminal in the managed clone, nor is there a direct way to open a pull request for the current non-default
+branch once the work is ready (after the initial push notification has been dismissed).
+
+## Desired behaviour
+
+### Merge `<default>` into `<branch>`
+
+- On a managed repository currently following a non-default branch, offer **Merge `<default>` into `<branch>`** (or
+  **Update from `<default>`** — confirm final wording during design) in the repository context menu.
+- Under the repository lock (`withLock`):
+  1. Fetch `origin` (`git fetch --progress --prune origin`) and confirm both the current branch's upstream and the
+     remote default branch exist.
+  2. Refuse cleanly if the clone has uncommitted local changes or unpushed commits that should be handled first (or
+     only require a clean working tree — confirm during design; never leave half-merged conflict markers in the clone).
+  3. Check if `origin/<default>` is already an ancestor of `HEAD` (`already up to date` -> report and stop).
+  4. Pre-check for conflicts with `git merge-tree --write-tree --name-only HEAD origin/<default>` (reusing the git 2.38
+     check from `lib/sync.js` `checkConflicts`) before touching the working tree. If there are conflicts, leave the
+     clone untouched and report the conflicting files clearly (with **Open repository folder** for manual resolution).
+  5. Run `git merge --no-edit origin/<default>` and push to `origin/<branch>` so the other machine (local or
+     Remote-SSH) fast-forwards cleanly on its next sync.
+  6. Update the repository state file and refresh the view.
+
+### Open pull request
+
+- On a managed repository currently following a non-default branch, offer **Open pull request** in the repository
+  context menu when `lib/pullRequest.js` (`pullRequestPage`) recognizes the hosting service, opening the new PR page
+  targeting the team's default branch.
+
+## Design decisions
+
+- **Merge instead of rebase:** Both local and Remote-SSH windows follow the same personal branch. Rebasing rewrites
+  history and requires `git push --force-with-lease` (often blocked on shared remotes), and leaves the other machine's
+  clone diverged (`ahead > 0` and `behind > 0`), which can trigger false conflicts on its next sync even with no local
+  edits. `git merge origin/<default>` only moves history forward: normal `git push` works everywhere and the other
+  machine fast-forwards cleanly.
+- **Clean landing back into the default branch:** When the personal branch is later merged via PR (**Squash and merge**,
+  **Merge commit**, or **Rebase and merge**), the intermediate merges from `<default>` stay clean (collapsing into a
+  single commit under squash-merge). Document the recommended habit in `README.md`: delete the personal branch after
+  merging and switch back to the default branch (rather than reusing a squash-merged branch).
+
+## Out of scope
+
+- Resolving merge conflicts interactively inside the extension (report the conflicting files and point to **Open
+  repository folder**).
+- Deleting remote branches from the extension.
+- Automatic background merging of `<default>` into a non-default branch (always explicit user action).

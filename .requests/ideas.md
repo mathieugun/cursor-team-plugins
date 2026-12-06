@@ -35,30 +35,6 @@ is request 16.
 - **Try it with a sample project.** Add a walkthrough option with a small bundled catalog and one sample task. Enable
   a shared review skill and see it used in a new chat without setting up a remote or getting repository access.
 
-## Personal plugin branches for Remote-SSH
-
-Publish plugin work in progress from the local Cursor window and pick it up in an SSH window. Both windows already
-read the same user setting for the repository and branch, but each machine has its own clone. A branch carries the
-committed files between machines through the Git remote.
-
-- Show the current branch and the team's default branch on the repository row. Offer **Switch branch** and
-  **Create branch**. The picker also works for existing branches such as `stable` and `beta`. Make it clear that
-  choosing a branch affects both local and SSH windows. If a clone has edits that prevent switching, keep them and
-  report which machine could not switch.
-- Add **Publish work in progress** to publish existing edits, including edits made directly by an agent and new
-  untracked plugins, to a personal branch. Change the shared branch setting only after the push succeeds. Unlike the
-  existing **Push to a branch** review flow, publication should leave the authoring clone following the personal
-  branch. Later updates can use **Commit and push** and the existing sync. A plugin in **Drafts** needs to be moved
-  into the repository before it can be published.
-- When an authoring command writes to a managed repository on the team branch, offer to switch to or create a
-  personal branch before continuing. Use the same prompt for creating plugins and items, renaming, sharing, and
-  moving a draft into a repository.
-- Keep the personal branch out of shared project settings when using **Add to this project**. Work pushed to a
-  branch is visible to readers of its Git repository. Bring team updates into the personal branch with a Git merge.
-
-Start with **Publish work in progress** and **Switch branch** so the workflow also covers edits made outside the
-extension's commands. Add the authoring prompts afterward.
-
 ## Smaller follow-ups
 
 - **Presets in `marketplace.json`** (taken out of request 29 on 2026-11-28: enabling every plugin of a new repository is
