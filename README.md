@@ -15,7 +15,7 @@ improvements never reach everyone else. Team plugins keeps them in normal git re
 - **Per-project requirements.** Commit `.vscode/settings.json` to require specific plugins for everyone who opens a
   project.
 - **Improve skills in place.** Edit a team skill (or ask the agent to) while working; review it under **Local
-  changes**, then **Commit and push** or **Push to a branch** and open a pull request.
+  changes**, then **Commit and push** or **Push to a new branch…** and open a pull request.
 - **Author and share.** Create local drafts, scaffold new items, inspect items loaded **Outside team plugins**, and
   promote project rules or skills into a team plugin with one click.
 
@@ -79,7 +79,7 @@ work as-is (enable each plugin from one place only).
 | **What changed** | Not shown | Not shown | Notifications ("Alice updated code-review"), `N`/`M` badges and diffs |
 | **Granularity** | Whole plugins (MCP toggleable) | Whole plugins (MCP toggleable) | Whole plugins or individual skills, rules, commands, agents, MCP servers and hook groups, with context cost |
 | **Per project** | Chosen per user | Chosen per user | Committed in `.vscode/settings.json` for everyone who opens the project |
-| **Improving a skill** | Publish a personal skill to the Default marketplace and sync edits | Edit copy, carry files back to clone by hand, push and re-import | Edit in place (or ask the agent); **Local changes** diff; **Commit and push** or **Push to a branch** + PR |
+| **Improving a skill** | Publish a personal skill to the Default marketplace and sync edits | Edit copy, carry files back to clone by hand, push and re-import | Edit in place (or ask the agent); **Local changes** diff; **Commit and push** or **Push to a new branch…** + PR |
 | **Authoring** | Template repo; test in `~/.cursor/plugins/local` after reload | Template repo; test in `~/.cursor/plugins/local` after reload | Drafts, scaffolds, rename, share project items, create repo from existing files, pre-push checks |
 
 A team marketplace fits better when you need admin-enforced plugins or IdP group access, plugins in Cursor's hosted
@@ -164,26 +164,30 @@ skills, commands, subagents, MCP servers and **Hooks** (expand to see events).
 ## Improving a team skill
 
 Edit any team skill directly—or ask Cursor's agent to fix it while you work. Edits land in the extension's clone and
-appear under **Local changes** for that repository (click a file to view its diff):
+appear under **Local changes** for that repository (click a file to view its diff). They stay on this machine (the
+remote host in a Remote-SSH window) until you push them:
 
 - **Commit and push** commits all local changes in that repository, rebases onto the latest team commits and pushes.
-- **Push to a branch** pushes to a new branch, resets the clone to the team branch, and offers **Open pull request**
-  (GitHub, GitLab, Azure DevOps, or any server that prints a PR URL).
+- **Push to a new branch…** commits your local changes (an agent's edits and new files included), pushes them to a new
+  branch and keeps the repository on it: every Cursor window, local or Remote-SSH, then follows that branch, so you can
+  go on there and push more with **Commit and push**. It offers **Open pull request** (GitHub, GitLab, Azure DevOps, or
+  any server that prints a PR URL). **Switch branch…** takes you back to the team's default branch.
 - **Discard local changes** resets local edits after confirmation.
 
 Before pushing, the extension checks changed plugins for issues Cursor silently drops (invalid YAML frontmatter,
 missing descriptions, invalid JSON, conflict markers) and reports them in the view, Problems panel and push dialog.
 
 Background updates keep your local changes on top of new team commits. If the same lines conflict, updates pause until
-you push to a branch or discard. For partially enabled plugins, two-way copy conflicts appear under **Conflicts**, where
-you can compare and choose **Keep repository version** or **Keep copy version**.
+you push to a new branch or discard. For partially enabled plugins, two-way copy conflicts appear under **Conflicts**,
+where you can compare and choose **Keep repository version** or **Keep copy version**.
 
 ### Following another branch
 
 Right-click a team repository and choose **Switch branch…**. The list holds the server's branches, the team's default
-branch first. **Create new branch…** creates one on the server from the branch you follow. The choice is saved in your
-user settings (`teamPlugins.repositories`), so every Cursor window, local or Remote-SSH, follows it and switches its own
-clone. With local changes, push or discard them first: the switch is refused until then. The row shows the branch when
+branch first. **Create new branch…** creates one on the server from the branch you follow, with your local changes if
+you have any (the same as **Push to a new branch…**). The choice is saved in your user settings
+(`teamPlugins.repositories`), so every Cursor window, local or Remote-SSH, follows it and switches its own clone. With
+local changes, a switch to an existing branch is refused until you push or discard them. The row shows the branch when
 it isn't the team's default, and its tooltip shows both.
 
 When the branch you follow is deleted on the server (a merged pull request, for example), the error offers **Switch to
@@ -337,14 +341,14 @@ If access fails, the error notification offers **Open terminal** to run `git ls-
 | No access to, or repository not found | Check the URL in `teamPlugins.repositories` and verify access. |
 | Branch not found | Deleted after a merge, or misspelt: click **Switch to default branch**, or check `branch` in `teamPlugins.repositories`. |
 | No answer for 2 minutes | Git was waiting for a prompt: **Open terminal**, answer it, **Sync now**. |
-| The server refused the push | Protected branch or read-only: use **Open a pull request** (push to branch). Fork PRs are not supported. |
+| The server refused the push | Protected branch or read-only: use **Open a pull request** (pushes to a new branch and follows it). Fork PRs are not supported. |
 
 ## Known limitations
 
 - **SSH passphrases**: passphrase-protected SSH keys and terminal `ssh-agent` sessions are not supported; use a key
   without a passphrase for the team server.
 - **No three-way merge**: copy/repo conflicts are resolved by picking one version; upstream clashes with local changes
-  are resolved by pushing to a branch or discarding.
+  are resolved by pushing to a new branch or discarding.
 - **All-or-nothing commits**: **Commit and push** commits all local changes in that repository (no per-file staging).
 - **MCP servers**: config changes require a window reload; unticking stops a server after ~30 s. Partial-copy
   `mcp.json` files drop comments and local edits there are not pushed back.

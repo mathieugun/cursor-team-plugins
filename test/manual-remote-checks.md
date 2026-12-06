@@ -48,10 +48,11 @@ Run the commands in Git Bash. `<host>` and `<url>` are the server and the reposi
 
 - Setup: protect `main` of the throw-away repository (no direct push).
 - Action: change a team skill, **Commit and push**.
-- Expected: "the server refused the push to main (...): a protected branch or a server rule ..." with **Push to a
-  branch** and **Show log**; the server's own words are in the parentheses.
-- Fix: **Push to a branch**: the branch is pushed, the managed clone is back on the team version.
-- Restore: unprotect `main`; delete the pushed branch.
+- Expected: "the server refused the push to main (...): a protected branch or a server rule ..." with **Open a
+  pull request** and **Show log**; the server's own words are in the parentheses.
+- Fix: **Open a pull request**: the branch is pushed, the repository follows it (the setting gains its branch) and the
+  page opens.
+- Restore: unprotect `main`; **Switch branch…** back to the default branch; delete the pushed branch.
 
 ## 5. Windows OpenSSH (silent)
 

@@ -1,8 +1,8 @@
 'use strict';
 
 // Switch branch and Create new branch on a managed repository: the row shows the followed branch, the choice is saved
-// in the user settings, a clone with local changes refuses, and a branch deleted on the server offers Switch to
-// default branch.
+// in the user settings, a clone with local changes refuses to switch, Create new branch carries local changes to the
+// new branch, and a branch deleted on the server offers Switch to default branch.
 
 const fs = require('fs');
 const path = require('path');
@@ -29,13 +29,16 @@ module.exports = {
     const userRepositories = () => vscode.workspace.getConfiguration('teamPlugins').inspect('repositories').globalValue;
     const branchOf = async (dir) => (await t.git(['rev-parse', '--abbrev-ref', 'HEAD'], dir)).stdout;
     const bareRef = async (ref) => (await t.git(['--git-dir', bare, 'rev-parse', ref])).stdout;
-    const answer = (pick, input) =>
+    const answer = (pick, input, message) =>
       hook.respond((c) => {
         if (c.kind === 'showQuickPick') {
           return pick;
         }
         if (c.kind === 'showInputBox' && /^New branch for/.test(c.prompt)) {
           return input;
+        }
+        if (message && c.kind === 'showInputBox' && /^Commit message for your changes to/.test(c.prompt)) {
+          return message;
         }
         return undefined;
       });
@@ -72,7 +75,7 @@ module.exports = {
       'the row on stable',
     );
 
-    t.step('a clone with local changes refuses to switch and to create a branch');
+    t.step('a clone with local changes refuses to switch');
     const skill = path.join(clone, 'review', 'skills', 'code-review', 'SKILL.md');
     fs.appendFileSync(skill, '\nEdited by the branches live test.\n');
     await t.waitFor(() => t.find(`changes:${key}`), 'the Local changes node');
@@ -81,13 +84,7 @@ module.exports = {
     hook.clearCalls();
     answer('main');
     await vscode.commands.executeCommand('teamPlugins.switchBranch', { repo: key });
-    assert.deepEqual(warned().buttons, ['Push to a branch', 'Show changes']);
-    assert.deepEqual(userRepositories(), [{ url: bare, branch: 'stable' }]);
-    hook.clearCalls();
-    answer(CREATE, 'live/dirty');
-    await vscode.commands.executeCommand('teamPlugins.switchBranch', { repo: key });
-    assert.deepEqual(warned().buttons, ['Push to a branch', 'Show changes']);
-    assert.equal((await t.git(['--git-dir', bare, 'branch', '--list', 'live/dirty'])).stdout, '');
+    assert.deepEqual(warned().buttons, ['Push to a new branch…', 'Show changes']);
     assert.deepEqual(userRepositories(), [{ url: bare, branch: 'stable' }]);
     await t.git(['checkout', '--', 'review/skills/code-review/SKILL.md'], clone);
     await t.waitFor(() => !t.find(`changes:${key}`), 'the Local changes node to go');
@@ -100,6 +97,16 @@ module.exports = {
       t.messages('showErrorMessage').some((c) => c.message.includes('Branch stable already exists')),
       JSON.stringify(t.messages('showErrorMessage')),
     );
+    assert.deepEqual(userRepositories(), [{ url: bare, branch: 'stable' }]);
+
+    t.step('Push to a new branch on a clean clone asks for a name (a button after a refused new branch)');
+    hook.clearCalls();
+    hook.respond(() => undefined); // the name box is cancelled
+    await vscode.commands.executeCommand('teamPlugins.pushToBranch', { repo: key });
+    const asked = t.messages('showInputBox');
+    assert.equal(asked.length, 1, JSON.stringify(t.messages()));
+    assert.ok(asked[0].prompt.startsWith('New branch for team-test, created on the server from stable.'), asked[0].prompt);
+    assert.ok(!t.messages('showInformationMessage').some((c) => c.message === 'Nothing to push.'));
     assert.deepEqual(userRepositories(), [{ url: bare, branch: 'stable' }]);
 
     t.step('Create new branch creates it on the server, then follows it');
@@ -116,28 +123,46 @@ module.exports = {
     await t.waitFor(async () => (await branchOf(clone)) === 'live/new', 'the clone on live/new', 60000);
     await t.idle();
 
+    t.step('Create new branch carries local changes');
+    fs.appendFileSync(skill, '\nCarried to the new branch.\n');
+    await t.waitFor(() => t.find(`changes:${key}`), 'the Local changes node');
+    hook.clearCalls();
+    answer(CREATE, 'live/carry', 'Carried');
+    await vscode.commands.executeCommand('teamPlugins.switchBranch', { repo: key });
+    const carried = await t.waitFor(
+      () => t.messages('showInformationMessage').find((c) => c.message.startsWith('Pushed your changes to branch live/carry: ')),
+      'the pushed message',
+    );
+    assert.ok(carried.message.includes('now follows it in every Cursor window'), carried.message);
+    assert.equal((await t.git(['--git-dir', bare, 'log', '-1', '--format=%s', 'live/carry'])).stdout, 'Carried');
+    assert.equal(await bareRef('live/carry^'), await bareRef('refs/heads/live/new'));
+    await t.waitFor(() => JSON.stringify(userRepositories()) === JSON.stringify([{ url: bare, branch: 'live/carry' }]), 'the setting');
+    await t.waitFor(async () => (await branchOf(clone)) === 'live/carry', 'the clone on live/carry', 60000);
+    await t.waitFor(() => !t.find(`changes:${key}`), 'the Local changes node to go');
+    await t.idle();
+
     t.step('a branch deleted on the server offers Switch to default branch');
     fs.appendFileSync(skill, '\nPushed to the new branch.\n');
     await t.git([...IDENTITY, 'commit', '-q', '-am', 'live commit'], clone);
-    await t.git(['push', 'origin', 'live/new'], clone);
+    await t.git(['push', 'origin', 'live/carry'], clone);
     const pushed = (await t.git(['rev-parse', 'HEAD'], clone)).stdout;
-    await t.git(['--git-dir', bare, 'branch', '-D', 'live/new']);
+    await t.git(['--git-dir', bare, 'branch', '-D', 'live/carry']);
     await t.waitFor(() => !t.find(`changes:${key}`), 'the Local changes node to go');
     await t.idle();
     hook.clearCalls();
     hook.respond((c) =>
-      c.kind === 'showErrorMessage' && c.message.includes('branch live/new not found') ? 'Switch to default branch' : undefined,
+      c.kind === 'showErrorMessage' && c.message.includes('branch live/carry not found') ? 'Switch to default branch' : undefined,
     );
     await vscode.commands.executeCommand('teamPlugins.syncNow');
     const gone = await t.waitFor(
-      () => t.messages('showErrorMessage').find((c) => c.message.includes('branch live/new not found')),
+      () => t.messages('showErrorMessage').find((c) => c.message.includes('branch live/carry not found')),
       'the branch not found message',
     );
     assert.equal(gone.buttons[0], 'Switch to default branch');
     await t.waitFor(() => JSON.stringify(userRepositories()) === JSON.stringify([{ url: bare }]), 'the setting without a branch');
     await t.waitFor(async () => (await branchOf(clone)) === 'main', 'the clone on main', 60000);
     await t.idle();
-    assert.equal((await t.git(['rev-parse', 'refs/team-plugins/old/live%2Fnew'], clone)).stdout, pushed);
+    assert.equal((await t.git(['rev-parse', 'refs/team-plugins/old/live%2Fcarry'], clone)).stdout, pushed);
     t.noSpinner();
   },
 };

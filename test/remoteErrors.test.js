@@ -129,7 +129,7 @@ test('remoteResult', () => {
   assert.equal(rejected.kind, 'error');
   assert.equal(
     rejected.message,
-    'the server refused the push to main (GitLab: You are not allowed to push code to protected branches on this project.): a protected branch or a server rule. Open a pull request instead: your changes go to a new branch, and the hosting service\'s page to propose them opens.',
+    'the server refused the push to main (GitLab: You are not allowed to push code to protected branches on this project.): a protected branch or a server rule. Open a pull request instead: your changes go to a new branch that this repository then follows, and the hosting service\'s page to propose them opens.',
   );
   assert.deepEqual(rejected.actions, ['pullRequest', 'showLog']);
 
@@ -188,7 +188,7 @@ test('a push refused by a GitHub ruleset quotes the server, not the progress', (
   assert.equal(r.reason, 'pushRejected');
   assert.equal(
     r.message,
-    'the server refused the push to main (error: GH013: Repository rule violations found for refs/heads/main.): a protected branch or a server rule. Open a pull request instead: your changes go to a new branch, and the hosting service\'s page to propose them opens.',
+    'the server refused the push to main (error: GH013: Repository rule violations found for refs/heads/main.): a protected branch or a server rule. Open a pull request instead: your changes go to a new branch that this repository then follows, and the hosting service\'s page to propose them opens.',
   );
 });
 

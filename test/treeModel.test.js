@@ -214,6 +214,15 @@ test('buildConflictsNode', () => {
   );
 });
 
+test('the tooltip of the Local changes node says the changes stay on one machine', () => {
+  const changes = { files: [{ path: 'a.md', status: 'modified' }], ahead: 0 };
+  const here = buildChangesNode(changes, 'k');
+  assert.ok(here.tooltip.startsWith('Changes in the managed clone on this machine only:'), here.tooltip);
+  assert.ok(here.tooltip.includes('Push to a new branch…'), here.tooltip);
+  const remote = buildChangesNode(changes, 'k', 'gnosis');
+  assert.ok(remote.tooltip.startsWith('Changes in the managed clone on gnosis only:'), remote.tooltip);
+});
+
 test('buildChangesNode with a read error', () => {
   const node = buildChangesNode({ files: [], ahead: 0, error: 'git status failed: boom' }, 'k');
   assert.equal(node.id, 'changes:k');

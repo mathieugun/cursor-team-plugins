@@ -142,14 +142,13 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
 - **Switch branch…** (`teamPlugins.switchBranch`, `lib/sync.js` `listRemoteBranches`) lists the server's branches and
   writes the choice to the user-level `teamPlugins.repositories` (`lib/repos.js` `withBranch`); the settings change makes
   every window sync its own clone onto it. It refuses a clone with local changes (`blockingChanges`) before writing,
-  unless the clone already is on the branch picked (only the setting changes). **Create new branch…**
-  (`lib/contribute.js` `createBranch`) pushes `refs/remotes/origin/<current>` to the new branch with
-  `--force-with-lease=refs/heads/<new>:` and writes the setting only after the push succeeds, so no window tries a
-  branch that doesn't exist yet. It refuses when the clone is not on the followed branch (a switch not done yet, a
-  detached `HEAD`), when the followed branch is gone from the server, and when the repository is not in the user
-  settings (checked before the push). With local changes it is refused for now (carrying them over: request 41). Not
-  handled: the two `ls-remote` calls after a settings change (the check of `syncRepo` and the sync's own), project
-  settings and invite links on a non-default branch.
+  unless the clone already is on the branch picked (only the setting changes). **Create new branch…** is
+  **Push to a new branch…** (see below): with local changes it carries them (one `createBranch`). It writes the
+  setting only after the push succeeds, so no window tries a branch that doesn't exist yet. Without local changes it
+  refuses when the clone is not on the followed branch (a switch not done yet) and when the followed branch is gone
+  from the server; both modes refuse a detached `HEAD` and a repository that is not in the user settings (checked
+  before the push). Not handled: the two `ls-remote` calls after a settings change (the check of `syncRepo` and the sync's
+  own), project settings and invite links on a non-default branch.
 - Each repository has its own lock (`locks/<key>.lock`) and its own state file (`state/<key>.json`), so repositories
   sync in parallel and a long clone of one never blocks another. Local repositories have a lock too (the partial copies
   of their plugins are synced under it).
@@ -266,27 +265,30 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   window used for a week are deleted. The copy's folder name is the plugin name with characters other than letters,
   digits, `.`, `_` and `-` replaced by `_` (the plugin's own folder name, which Cursor uses, is unchanged).
 - Several windows share one clone: a lock file serialises every operation that changes it (sync, commit and push, push
-  to a branch, discard, partial-copy syncs, which take the lock in local mode too since windows with the same selection
+  to a new branch, discard, partial-copy syncs, which take the lock in local mode too since windows with the same selection
   share a copy), and the other windows notice the new state through the files of `state/`. An edit in a managed clone
   (another window's partial copy, or by hand) reaches this window's partial copies and view within a second.
-- Push to a branch commits, pushes, then runs `git reset --keep @{u}`: it undoes only what the pushed commit changed and
-  keeps edits saved after the commit; it refuses (and changes nothing) when one of them is on a file of the pushed commit
-  or a new file would be overwritten, and the result carries `resetSkipped`. Before the reset, the clone is also left as
-  it is when a change was staged during the push or when an ignored file or folder sits at a path the reset would
-  restore, below it (an ignored folder `cache/` for the file `cache`) or above it (an ignored file `cache` for
-  `cache/item.txt`), compared without case when `core.ignorecase` is set or the clone's folder looks names up without
-  case (`materialize.caseInsensitive`); `reset --keep` protects neither. The partial
-  copies are not marked synced afterwards (only Discard does): a pushed file equals its record entry and takes the team
-  version, a later copy edit
-  becomes a local change or a conflict.
-- Push to a branch returns the page from `pullRequest.pullRequestPage`: built from the repository URL for `github.com`
+- **Push to a new branch…** and **Create new branch…** are one flow (`newBranchFlow`) and one lib function
+  (`createBranch`): with local changes (`blockingChanges`) it commits them when needed and pushes that commit, else the
+  followed branch's remote tip, both with `--force-with-lease=refs/heads/<new>:` and the commit's hash as source; only
+  after the push it sets the current branch's upstream to `origin/<new>` and renames it (`git branch -m`), so the
+  working tree, index and untracked files are untouched (edits saved during the push stay local changes on the new
+  branch); a local branch that already had the name is kept as `refs/team-plugins/old/<name>` and deleted first; a
+  failed step is logged (`followError`) and the sync after the settings write switches the clone instead (the clone
+  keeps its old name whatever failed). Given a repository (a button, a menu), the command skips the "Nothing to push"
+  check: a clean clone gets the Create new branch prompt. The setting is written after the
+  push; two cases are not handled: another window syncing between the push and the write may switch the clone back to
+  the old branch once (it is clean then; `switchInPlace` keeps tips, and the next sync goes forward again), and a
+  settings write that throws leaves the branch on the server and the clone on it until the next sync puts it back on
+  the branch the setting names. The partial copies need nothing: no file changes.
+- Push to a new branch returns the page from `pullRequest.pullRequestPage`: built from the repository URL for `github.com`
   (`compare/<target>...<branch>?quick_pull=1`), `gitlab.com`
   (`-/merge_requests/new?merge_request[source_branch]=…&merge_request[target_branch]=…`) and Azure DevOps
   (`dev.azure.com`, `ssh.dev.azure.com`, `*.visualstudio.com`, `vs-ssh.visualstudio.com`:
   `…/_git/<repo>/pullrequestcreate?sourceRef=…&targetRef=…`), with the followed branch as the target; otherwise the
   first `remote:` URL of the push output that names the branch (GitHub Enterprise, self-hosted GitLab, Bitbucket Cloud
-  and Azure DevOps Services print one); the URL is logged. A refused Commit and push offers **Open a pull request**
-  (Push to a branch, then the page opens at once).
+  and Azure DevOps Services print one); the URL is logged. The target is the branch the clone was on. A refused Commit
+  and push offers **Open a pull request** (Push to a new branch, then the page opens at once).
 - The team's new commits are rebased under the local changes. Before rebasing, `git merge-tree --write-tree`
   (Git 2.38 or later) checks for conflicts with tracked changes. Untracked paths are compared with the untrimmed
   NUL-delimited list of changed upstream paths. If that query fails, the update stops and reports the Git error.
@@ -641,7 +643,7 @@ interface to maintain for a one-off command).
   carries `problems` (frontmatter, description, agent body, conflict markers, same name as an earlier skill or rule), a
   plugin carries those of its `plugin.json` and MCP files, the catalog those of `marketplace.json` and of the warnings
   that are not about one loaded plugin. `warnings` keep their texts (they are logged).
-- `pushProblems` (before **Commit and push** and **Push to a branch**, `confirmChecks` in `extension.js`) keeps the
+- `pushProblems` (before **Commit and push** and **Push to a new branch…**, `confirmChecks` in `extension.js`) keeps the
   repository-level problems, those of the plugins that contain a path the push carries (`sync.changedPaths`: the status
   files, and the files of the unpushed commits) and, for a changed file outside any item, a conflict marker check. The
   modal offers **Push anyway** and **Open files**. If the check throws, including a failed diff of unpushed commits,
@@ -796,8 +798,7 @@ interface to maintain for a one-off command).
 - A conflict between a partial copy and the repository is not merged line by line: the user keeps one of the two
   versions. A real conflict with the team's commits is never merged by the extension.
 - A file (not a folder) that can't be read makes the partial-copy sync fail (`cannot sync the partial copy of ...` in
-  the log). A copy edit made between Discard's confirmation and its reset is discarded with the rest, and an edit made
-  while the `git reset --keep` of Push to a branch runs is not covered.
+  the log). A copy edit made between Discard's confirmation and its reset is discarded with the rest.
 - The warning for an unreadable folder shows once per folder and reason per window, not again after it recovers and
   fails later.
 - The commit includes every change of the managed clone (`git add -A`); there is no per-file choice.
