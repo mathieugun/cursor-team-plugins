@@ -1,8 +1,8 @@
-# 40. Push to a new branch and follow it
+# 41. Push to a new branch and follow it
 
 Drafted on 2026-12-06. Part 2 of 4 for the personal plugin branches workflow across local and Remote-SSH windows
-(builds on 39-switch-and-create-branch.md; followed by 41-non-default-branch-guards.md and
-42-merge-default-into-branch.md).
+(builds on 40-switch-and-create-branch.md; followed by 42-non-default-branch-guards.md and
+43-merge-default-into-branch.md).
 
 ## Problem
 
@@ -35,6 +35,10 @@ branch, and **stays on it**:
 5. Keeps the **Open pull request** action in the success notification (when `lib/pullRequest.js` can build the PR URL).
 6. Subsequent edits on either machine use the existing **Commit and push** and sync flows.
 
+This is the same flow as **Create new branch…** in **Switch branch** (40-switch-and-create-branch.md): one name prompt
+and one lib function, which commits and pushes local changes when there are any and otherwise pushes the followed
+branch's remote tip.
+
 ### Entry points
 
 Use this unified flow everywhere `pushToBranch` is offered today:
@@ -43,6 +47,16 @@ Use this unified flow everywhere `pushToBranch` is offered today:
 - Conflict recovery when a sync on the team branch hits a conflict: pushing `HEAD` (with the local edits) to a new
   branch and staying on it resolves the blocked clone immediately; the user can switch back to the default branch via
   **Switch branch** whenever they want.
+
+These change meaning in `extension.js` and must all move to the new flow: the `pushToBranch` and `pullRequest`
+entries of `ACTIONS` (labels **Push to a branch** and **Open a pull request**, around line 536), and the conflict
+recovery that runs `teamPlugins.pushToBranch` (around lines 661 and 4954).
+
+### Code and docs that go away
+
+The new flow never resets the clone back, so all of the `resetSkipped` handling in `lib/contribute.js` `pushToBranch`
+(the staged-file, ignored-file and `reset --keep @{u}` checks, around lines 180-231) is removed, with its tests and
+the README text about the clone being left as it is.
 
 ### Machine-local clarity on Local changes
 
@@ -56,7 +70,7 @@ Use this unified flow everywhere `pushToBranch` is offered today:
   menu clutter and forces users to remember the difference. Staying on the new branch is strictly better for WIP,
   Remote-SSH, follow-up PR review commits, and conflict recovery — and removes the fragile `git reset --keep @{u}` /
   `resetSkipped` cleanup path in `lib/contribute.js`. Returning to the default branch is one click via **Switch
-  branch** (39-switch-and-create-branch.md).
+  branch** (40-switch-and-create-branch.md).
 - **Keep Drafts as-is:** Drafts remain the local-only scratchpad for users without a team repository, with read-only
   repo access, or who want a private space before pushing to a shared Git remote. Moving a draft into a managed
   repository (**Move to a repository**) followed by **Push to a new branch…** bridges drafts to Remote-SSH.
@@ -70,5 +84,5 @@ Use this unified flow everywhere `pushToBranch` is offered today:
 - Authoring branch prompts before `New plugin`, `New skill`, `Rename`, `Share with team`, or `Move to a repository`:
   skipped to avoid friction on quick edits, since **Push to a new branch…** moves existing local changes to a branch in
   one step.
-- Guarding project settings and invite links when on a non-default branch (41-non-default-branch-guards.md).
-- Merging team updates into a non-default branch (42-merge-default-into-branch.md).
+- Guarding project settings and invite links when on a non-default branch (42-non-default-branch-guards.md).
+- Merging team updates into a non-default branch (43-merge-default-into-branch.md).

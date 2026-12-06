@@ -1,7 +1,7 @@
-# 41. Keep non-default branches out of project settings and invite links
+# 42. Keep non-default branches out of project settings and invite links
 
 Drafted on 2026-12-06. Part 3 of 4 for the personal plugin branches workflow across local and Remote-SSH windows
-(follows 39-switch-and-create-branch.md and 40-push-to-new-branch.md; followed by 42-merge-default-into-branch.md).
+(follows 40-switch-and-create-branch.md and 41-push-to-new-branch.md; followed by 43-merge-default-into-branch.md).
 
 ## Problem
 
@@ -17,10 +17,14 @@ an invite pointing at the personal branch instead of the team's default branch.
 
 - When a managed repository is following a non-default branch (`desc.branch` is set and differs from the team's default
   branch), do **not** silently write that branch into `.vscode/settings.json`.
-- Default to writing the `projectRepositories` entry **without `branch`** (so teammates follow the team's default
-  branch). If a user intentionally wants to pin a shared branch such as `stable` or `beta`, either offer a quick
-  choice when adding the repository entry (defaulting to the team's default branch) or omit `branch` cleanly and note
-  it — confirm the exact UX during design.
+- Write the `projectRepositories` entry **without `branch`** by default (so teammates follow the team's default
+  branch). Only when the followed branch is non-default, offer a quick choice between the team's default branch
+  (first, no `branch`) and the followed branch (`branch: <current>`, for intentionally pinning a shared branch such as
+  `stable` or `beta`).
+- A `branch` that names the team's default branch (`branch: main` when `main` is the default) counts as the default:
+  no question, and no `branch` written.
+- The team's default branch comes from the state file recorded by 40-switch-and-create-branch.md. When it was never
+  recorded, treat any set branch as non-default and ask. The same holds for **Copy invite link** below.
 - Keep existing behaviour unchanged when `desc.branch` is empty (default branch) or when the repository is already
   listed in `teamPlugins.projectRepositories`.
 

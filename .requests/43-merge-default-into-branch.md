@@ -1,7 +1,7 @@
-# 42. Merge team updates into a non-default branch and open pull request
+# 43. Merge team updates into a non-default branch and open pull request
 
 Drafted on 2026-12-06. Part 4 of 4 for the personal plugin branches workflow across local and Remote-SSH windows
-(builds on 39-switch-and-create-branch.md and 40-push-to-new-branch.md).
+(builds on 40-switch-and-create-branch.md and 41-push-to-new-branch.md).
 
 ## Problem
 
@@ -16,17 +16,25 @@ branch once the work is ready (after the initial push notification has been dism
 
 - On a managed repository currently following a non-default branch, offer **Merge `<default>` into `<branch>`** (or
   **Update from `<default>`** — confirm final wording during design) in the repository context menu.
+- Because every non-default branch is treated the same, this can push straight to a shared branch such as `stable`.
+  Ask for confirmation first, naming the branch that will be pushed (for example "Merge main into stable and push
+  stable?").
 - Under the repository lock (`withLock`):
   1. Fetch `origin` (`git fetch --progress --prune origin`) and confirm both the current branch's upstream and the
      remote default branch exist.
-  2. Refuse cleanly if the clone has uncommitted local changes or unpushed commits that should be handled first (or
-     only require a clean working tree — confirm during design; never leave half-merged conflict markers in the clone).
+  2. Refuse cleanly unless the clone has a clean working tree **and** is level with its upstream (ahead 0, behind 0):
+     run a normal sync first. Behind means the other machine pushed, and the push after the merge would be rejected;
+     ahead means unpushed commits the merge push would publish unasked. Never leave half-merged conflict markers in the
+     clone.
   3. Check if `origin/<default>` is already an ancestor of `HEAD` (`already up to date` -> report and stop).
   4. Pre-check for conflicts with `git merge-tree --write-tree --name-only HEAD origin/<default>` (reusing the git 2.38
      check from `lib/sync.js` `checkConflicts`) before touching the working tree. If there are conflicts, leave the
      clone untouched and report the conflicting files clearly (with **Open repository folder** for manual resolution).
   5. Run `git merge --no-edit origin/<default>` and push to `origin/<branch>` so the other machine (local or
-     Remote-SSH) fast-forwards cleanly on its next sync.
+     Remote-SSH) fast-forwards cleanly on its next sync. The merge commit needs a git identity: without one, report it
+     with `IDENTITY_MESSAGE` (`lib/contribute.js`). When the push fails (rejected, protected branch, offline: reuse
+     `lib/remoteErrors.js`), undo the merge (`git reset --keep` to the head before it), so no unpushed merge commit is
+     left in the clone.
   6. Update the repository state file and refresh the view.
 
 ### Open pull request
@@ -45,7 +53,8 @@ branch once the work is ready (after the initial push notification has been dism
 - **Clean landing back into the default branch:** When the personal branch is later merged via PR (**Squash and merge**,
   **Merge commit**, or **Rebase and merge**), the intermediate merges from `<default>` stay clean (collapsing into a
   single commit under squash-merge). Document the recommended habit in `README.md`: delete the personal branch after
-  merging and switch back to the default branch (rather than reusing a squash-merged branch).
+  merging and switch back to the default branch (rather than reusing a squash-merged branch). That switch back works
+  only because 40-switch-and-create-branch.md stops counting pushed commits as unpushed once their branch is gone.
 
 ## Out of scope
 
