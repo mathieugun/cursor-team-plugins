@@ -203,6 +203,24 @@ test('git settings of the caller do not reach setup or Cursor', async (t) => {
   assert.equal(result.env.TP_FAKE_VAR, 'kept');
   assert.ok(Number(result.env.deadline) > before, result.env.deadline);
   assert.ok(Number(result.env.deadline) <= after + 90000, result.env.deadline);
+  assert.equal(path.basename(result.opened), 'ws');
+});
+
+test("a scenario with folders opens a code-workspace with each folder's settings", async (t) => {
+  const { options } = setup(t);
+  const run = await runAll({ ...options, names: ['multiroot'], jobs: 1 });
+  assert.equal(run.passed, 1);
+  const result = readJson(path.join(run.results[0].out, 'result.json'));
+  assert.equal(path.basename(result.opened), 'team.code-workspace');
+  const ws = path.dirname(result.opened);
+  assert.equal(path.basename(ws), 'ws');
+  assert.deepEqual(readJson(result.opened), { folders: [{ path: 'a' }, { path: 'b' }], settings: { 'x.z': 2 } });
+  assert.deepEqual(readJson(path.join(ws, 'a', '.vscode', 'settings.json')), { 'x.y': 1 });
+  assert.ok(fs.statSync(path.join(ws, 'b', '.vscode')).isDirectory());
+  assert.ok(!fs.existsSync(path.join(ws, 'b', '.vscode', 'settings.json')));
+  assert.equal(result.env.GIT_CONFIG_COUNT, '1');
+  assert.equal(result.env.GIT_CONFIG_KEY_0, 'url.x.insteadOf');
+  assert.equal(result.env.GIT_CONFIG_VALUE_0, 'https://example.test/x');
 });
 
 test('two simultaneous runs take different slots', async (t) => {

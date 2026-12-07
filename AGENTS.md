@@ -69,7 +69,7 @@ only the current version, with no history). Internals, platform notes, detailed 
   (hand live tests in the user's Cursor: logs since an install or reload, installed files against the working tree,
   install, settings backup and restore; local or over SSH; `test`: the suite here and on a Linux host at once, before
   a merge; stdlib Python, not packaged), `live_check_test.py` (stdlib `unittest` of `live_check.py`'s archive check,
-  run by CI on Ubuntu and Windows: `python scripts/live_check_test.py`), `check_vsix.py` (stdlib Python, independent check of a
+  `working_tree_archive` and a stalled test run (fake local and ssh commands), run by CI on Ubuntu and Windows: `python scripts/live_check_test.py`), `check_vsix.py` (stdlib Python, independent check of a
   VSIX: CRCs, XML, manifest assets, content types; not packaged) and `check_vsix_test.py` (its `unittest`, run by CI on
   Ubuntu and Windows), `make_icon.py` (regenerates `resources/icon.png`: three stacked package boxes on a blue rounded square, drawn from no source image: `uv run --with pillow python scripts/make_icon.py`; not packaged). Nothing under `lib/` or `scripts/`
   may require `vscode`.

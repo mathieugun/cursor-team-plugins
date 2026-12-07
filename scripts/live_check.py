@@ -545,14 +545,15 @@ exit $c
 HOST_GRACE = 15
 
 
-def cmd_test(args):
+def cmd_test(args, local_command=("node", "scripts/test.js"), ssh_command=None):
+    # local_command and ssh_command exist for live_check_test.py: fakes stand in for node and for ssh.
     repo = Path(args.repo).resolve()
     archive = working_tree_archive(repo)
-    local_node = subprocess.run(["node", "--version"], capture_output=True, text=True).stdout.strip()
+    local_node = subprocess.run([local_command[0], "--version"], capture_output=True, text=True).stdout.strip()
     remote = "bash -c " + shlex.quote(REMOTE_TEST.replace("TIMEOUT", str(args.timeout)))
     # -T: no terminal, so the archive on stdin stays binary. ServerAlive: a connection that goes silent fails after a
     # minute instead of hanging.
-    ssh = [SSH, "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15",
+    ssh = [*(ssh_command or [SSH]), "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15",
            "-o", "ServerAliveCountMax=4", args.host, remote]
     group = {} if os.name == "nt" else {"start_new_session": True}
     procs = {}
@@ -564,7 +565,7 @@ def cmd_test(args):
         logs = {n: open(Path(tmp) / f"{n}.log", "w+b") for n in ("local", "host")}
         try:
             start = time.monotonic()
-            procs["local"] = subprocess.Popen(["node", "scripts/test.js"], cwd=repo, stdin=subprocess.DEVNULL,
+            procs["local"] = subprocess.Popen(list(local_command), cwd=repo, stdin=subprocess.DEVNULL,
                                               stdout=logs["local"], stderr=subprocess.STDOUT, **group)
             with open(archive_file, "rb") as stdin:
                 procs["host"] = subprocess.Popen(ssh, stdin=stdin, stdout=logs["host"], stderr=subprocess.STDOUT,

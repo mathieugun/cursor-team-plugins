@@ -94,7 +94,10 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
 - **`scripts/live-test.js`** runs scenarios in an isolated Cursor instance (own profile and extensions folder, nothing
   installed, the user's profile untouched). A scenario is `test/live/<name>.live.js`, exporting `{ timeoutSec?,
   setup(ctx), run(t) }`: `setup` runs in the script's process (it builds repositories with `ctx.makeTestRepo` and
-  returns the `settings` written to the profile, optional `workspaceSettings`, `env` and `data`) and `run` runs in
+  returns the `settings` written to the profile, optional `workspaceSettings`, `folders` (`[{ name, settings }]`: a
+  multi-root workspace, opened as `ws/team.code-workspace` with `workspaceFileSettings` as its settings; a scenario
+  never removes the first folder, which restarts the extension host), `env` (also git settings for the launch, e.g.
+  `url.<bare>.insteadOf` so that a hosting URL stays local: `merge-default`) and `data`) and `run` runs in
   Cursor's extension host, where `test/live/runner.js` gives it `t` (`vscode`, `assert`, `hook`, `data`, `step`,
   `waitFor`, `idle`, `find`, `git`, `messages`, `noSpinner`, and the readers of Cursor's own logs: `pluginsLog`,
   `mcpLogs`). The window closes when the runner finishes, and Cursor exits with code 0 even when it fails, so the
@@ -180,7 +183,8 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   regular file or a folder, would overwrite the archive itself, or on Windows has a device name (`NUL`, `COM1`, `COM¹`,
   with any extension). `python
   scripts/live_check_test.py` (stdlib `unittest`, run by CI on Ubuntu and Windows: the device-name cases run only on
-  Windows) tests it.
+  Windows) tests it, and also `working_tree_archive` (line endings, the index left alone, `export-ignore` refused) and
+  a stalled run: `cmd_test`'s `local_command` and `ssh_command` arguments put fakes in place of node and ssh.
 
 ## How it works
 

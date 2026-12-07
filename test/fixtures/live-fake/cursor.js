@@ -42,6 +42,7 @@ async function main() {
       steps: ['one', 'two'],
       timings: { started, activated, ended, steps: [step('one', one), step('two', two)] },
       data,
+      opened: process.argv[process.argv.length - 1],
       env: {
         GIT_CONFIG_COUNT: env.GIT_CONFIG_COUNT ?? null,
         GIT_CONFIG_KEY_0: env.GIT_CONFIG_KEY_0 ?? null,

@@ -1,7 +1,8 @@
 'use strict';
 
 // A refused Commit and push offers Open a pull request: the changes go to a new branch and the page that proposes them
-// opens. The server prints that page's address (a pre-receive hook), as GitHub Enterprise or GitLab do.
+// opens. The server prints that page's address (a pre-receive hook), as GitHub Enterprise or GitLab do. A local
+// repository has no page of its own, so Open pull request on the followed branch only says so.
 
 const fs = require('fs');
 const path = require('path');
@@ -141,6 +142,23 @@ module.exports = {
       'the clone on live/pr2',
       60000,
     );
+
+    t.step('Open pull request has no page for a local repository');
+    await t.idle();
+    await t.waitFor(
+      () => t.find(`repo:${key}`) && t.find(`repo:${key}`).contextValue.startsWith('repo.managed.otherBranch'),
+      'the row of a repository on another branch',
+      60000,
+    );
+    hook.clearCalls();
+    await vscode.commands.executeCommand('teamPlugins.openPullRequest', { repo: key });
+    assert.ok(
+      t
+        .messages('showInformationMessage')
+        .some((c) => c.message.startsWith('Open a pull request from live/pr2 into main on the hosting service of')),
+      JSON.stringify(t.messages('showInformationMessage')),
+    );
+    assert.equal(t.messages('openExternal').length, 0);
     t.noSpinner();
   },
 };

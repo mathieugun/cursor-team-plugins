@@ -323,6 +323,13 @@ under the temp folder, nothing installed) may be run without asking.
   with `git status --ignored` and `git check-attr`, 2026-12-07, request 47). `scripts/test.js` therefore sets
   `XDG_CONFIG_HOME` to a missing folder too: a test that swaps in its own global config stays isolated.
 
+- Live scenarios (isolated Cursor 3.x, 2026-12-07, request 49 probes in a scratch copy, each run twice): a scenario's
+  `folders` opens `ws/team.code-workspace`; a `showWorkspaceFolderPick` answered with the runner's
+  `workspaceFolders[i]` is accepted by the extension; `updateWorkspaceFolders(1, 1)` keeps the extension host (removing
+  folder 0 restarts it: not probed, never do it). `GIT_CONFIG_COUNT`/`KEY_0`/`VALUE_0` in a scenario's `env`
+  (`url.<bare>.insteadOf`) reach the extension's git, so a hosting URL clones from a local bare; such a row's
+  contextValue gets a `.pullRequest` suffix.
+
 ## Implementer lessons
 <!-- One line per project-specific mistake seen in review. -->
 
