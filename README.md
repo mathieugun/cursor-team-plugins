@@ -242,7 +242,8 @@ working and sync retries automatically.
   remove the original).
 - **Rename** (`F2` or right-click a plugin or item): renames the folder, file, frontmatter `name`, or `mcp.json` key,
   updates `marketplace.json` and records the rename in `marketplace.json`'s `renamed` list so teammates' selections and
-  project settings follow automatically on their next sync.
+  project settings follow automatically on their next sync. If a write fails partway, Rename puts back what it
+  changed, and the error names anything it could not put back.
 
 ## Creating a team repository
 

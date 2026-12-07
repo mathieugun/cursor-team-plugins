@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const { readCatalog } = require('../lib/catalog');
 const { NAME_RULE, SERVER_RULE, createItem } = require('../lib/authoring');
+const { parseJsonc } = require('../lib/checks');
 const { recordRename, renameItem, renamePlugin } = require('../lib/rename');
 const { shareItem, shareKind } = require('../lib/share');
 const { tmpDir, rmDir, writeFile, makePlugin } = require('./helpers');
@@ -559,4 +560,341 @@ test('renamePlugin collision check handles listed/unlisted manifest names withou
     readPaths.some((p) => /SKILL\.md|r2\.mdc|c2\.md|a2\.md|mcp\.json/.test(p)),
     false,
   );
+});
+
+const eio = () => Object.assign(new Error('EIO: i/o error, write'), { code: 'EIO' });
+const baseIs = (file, prefix) => path.basename(String(file)).startsWith(prefix);
+const noTemp = (...dirs) => dirs.every((d) => !fs.readdirSync(d).some((n) => n.includes('.tmp-')));
+const bytes = (root, rel) => fs.readFileSync(path.join(root, rel));
+
+// Writes 5 characters of the data, then fails, for the paths whose basename starts with `prefix`.
+function shortWrite(t, prefix) {
+  const write = fs.writeFileSync;
+  t.mock.method(fs, 'writeFileSync', (file, data, options) => {
+    if (baseIs(file, prefix)) {
+      write(file, String(data).slice(0, 5), options);
+      throw eio();
+    }
+    return write(file, data, options);
+  });
+}
+
+// Fails (with EIO) the calls of fs.renameSync that match a rule { to, from?, nth? }: the basename of the destination
+// (and of the source), and which matching call (1 based; every one when nth is missing). Returns the mock.
+function failRenames(t, rules) {
+  const rename = fs.renameSync;
+  const counts = rules.map(() => 0);
+  return t.mock.method(fs, 'renameSync', (from, to) => {
+    const fails = rules.some((rule, i) => {
+      if (path.basename(String(to)) !== rule.to || (rule.from && path.basename(String(from)) !== rule.from)) {
+        return false;
+      }
+      counts[i]++;
+      return rule.nth === undefined || counts[i] === rule.nth;
+    });
+    if (fails) {
+      throw eio();
+    }
+    return rename(from, to);
+  });
+}
+
+const MCP_DOT = '{\n  // first\n  "mcpServers": { "b": { "command": "x" } }\n}\n';
+const MCP_PLAIN = '{ "b": { "command": "y" },   "c": {} }  // tail\n';
+
+function twoMcpFiles(root) {
+  makePlugin(root, 'review', {});
+  writeFile(root, 'review/.mcp.json', MCP_DOT);
+  writeFile(root, 'review/mcp.json', MCP_PLAIN);
+}
+
+test('renameItem leaves both MCP files as they were when the second write fails part way', (t) => {
+  const root = fixture(t);
+  twoMcpFiles(root);
+  const item = itemOf(root, 'mcp', 'b');
+  shortWrite(t, 'mcp.json');
+  const result = renameItem(item, 'z', { repoDir: root, record: true });
+  assert.deepEqual(bytes(root, 'review/.mcp.json'), Buffer.from(MCP_DOT));
+  assert.deepEqual(bytes(root, 'review/mcp.json'), Buffer.from(MCP_PLAIN));
+  assert.deepEqual(result, { error: 'Rename failed, nothing was changed: EIO: i/o error, write' });
+  assert.ok(noTemp(path.join(root, 'review')));
+  assert.ok(!has(root, MARKET));
+});
+
+test('renameItem puts back the first MCP file and says so when that restore fails', (t) => {
+  const root = fixture(t);
+  twoMcpFiles(root);
+  const item = itemOf(root, 'mcp', 'b');
+  shortWrite(t, 'mcp.json');
+  failRenames(t, [{ to: '.mcp.json', nth: 2 }]); // the first is the publish, the second the restore
+  const result = renameItem(item, 'z', { repoDir: root, record: true });
+  assert.deepEqual(result, { error: 'Rename failed: EIO: i/o error, write. Not undone: review/.mcp.json has the server named z.' });
+  const text = read(root, 'review/.mcp.json');
+  assert.deepEqual(parseJsonc(text), { mcpServers: { z: { command: 'x' } } });
+  assert.ok(text.includes('// first'));
+  assert.deepEqual(bytes(root, 'review/mcp.json'), Buffer.from(MCP_PLAIN));
+  assert.ok(noTemp(path.join(root, 'review')));
+});
+
+test('renameItem names the temporary file it could not remove', (t) => {
+  const root = fixture(t);
+  twoMcpFiles(root);
+  const item = itemOf(root, 'mcp', 'b');
+  shortWrite(t, 'mcp.json');
+  const mock = failRemove(t, 'mcp.json.tmp-');
+  const result = renameItem(item, 'z', { repoDir: root, record: true });
+  mock.mock.restore(); // the fixture's cleanup removes the file left behind
+  assert.match(
+    result.error,
+    /^Rename failed: EIO: i\/o error, write\. Not undone: temporary file review\/mcp\.json\.tmp-\d+-[0-9a-f]{8} was left behind\.$/,
+  );
+  assert.deepEqual(bytes(root, 'review/.mcp.json'), Buffer.from(MCP_DOT));
+  assert.deepEqual(bytes(root, 'review/mcp.json'), Buffer.from(MCP_PLAIN));
+});
+
+test('renameItem moves a skill folder back when its frontmatter write fails', (t) => {
+  const root = fixture(t);
+  listed(root);
+  makePlugin(root, 'review', { skills: ['old'] });
+  const skill = bytes(root, 'review/skills/old/SKILL.md');
+  const market = bytes(root, MARKET);
+  const item = itemOf(root, 'skill', 'old');
+  shortWrite(t, 'SKILL.md');
+  const result = renameItem(item, 'new', { repoDir: root, record: true });
+  assert.deepEqual(result, { error: 'Rename failed, nothing was changed: EIO: i/o error, write' });
+  assert.deepEqual(bytes(root, 'review/skills/old/SKILL.md'), skill);
+  assert.ok(!has(root, 'review/skills/new'));
+  assert.deepEqual(bytes(root, MARKET), market);
+  assert.ok(noTemp(path.join(root, 'review', 'skills', 'old')));
+});
+
+// fs.rmSync fails for the paths whose basename starts with `prefix`; returns the mock (restore it before the fixture's
+// cleanup, which removes the file left behind)
+function failRemove(t, prefix) {
+  const remove = fs.rmSync;
+  return t.mock.method(fs, 'rmSync', (file, options) => {
+    if (baseIs(file, prefix)) {
+      throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' });
+    }
+    return remove(file, options);
+  });
+}
+
+test('renameItem names the temporary file a failed restore left behind', (t) => {
+  const root = fixture(t);
+  twoMcpFiles(root);
+  const item = itemOf(root, 'mcp', 'b');
+  shortWrite(t, 'mcp.json');
+  failRenames(t, [{ to: '.mcp.json', nth: 2 }]);
+  const mock = failRemove(t, '.mcp.json.tmp-');
+  const result = renameItem(item, 'z', { repoDir: root, record: true });
+  mock.mock.restore();
+  assert.match(
+    result.error,
+    /^Rename failed: EIO: i\/o error, write\. Not undone: review\/\.mcp\.json has the server named z; temporary file review\/\.mcp\.json\.tmp-\d+-[0-9a-f]{8} was left behind\.$/,
+  );
+  const left = result.error.match(/temporary file (\S+) was left/)[1];
+  assert.ok(has(root, left));
+  assert.deepEqual(bytes(root, 'review/mcp.json'), Buffer.from(MCP_PLAIN));
+});
+
+test('renameItem names the temporary file where the folder moved back took it', (t) => {
+  const root = fixture(t);
+  listed(root);
+  makePlugin(root, 'review', { skills: ['old'] });
+  const item = itemOf(root, 'skill', 'old');
+  shortWrite(t, 'SKILL.md');
+  const mock = failRemove(t, 'SKILL.md.tmp-');
+  const result = renameItem(item, 'new', { repoDir: root, record: true });
+  mock.mock.restore();
+  assert.match(
+    result.error,
+    /^Rename failed: EIO: i\/o error, write\. Not undone: temporary file review\/skills\/old\/SKILL\.md\.tmp-\d+-[0-9a-f]{8} was left behind\.$/,
+  );
+  assert.ok(has(root, result.error.match(/temporary file (\S+) was left/)[1]));
+  assert.ok(!has(root, 'review/skills/new'));
+});
+
+test('renameItem puts both MCP files back when the marketplace write fails', (t) => {
+  const root = fixture(t);
+  twoMcpFiles(root);
+  const item = itemOf(root, 'mcp', 'b');
+  shortWrite(t, 'marketplace.json');
+  const result = renameItem(item, 'z', { repoDir: root, record: true });
+  assert.deepEqual(result, { error: 'Rename failed, nothing was changed: EIO: i/o error, write' });
+  assert.deepEqual(bytes(root, 'review/.mcp.json'), Buffer.from(MCP_DOT));
+  assert.deepEqual(bytes(root, 'review/mcp.json'), Buffer.from(MCP_PLAIN));
+  assert.ok(!has(root, '.cursor-plugin'));
+  assert.ok(noTemp(path.join(root, 'review')));
+});
+
+test('renameItem names the skill file and the folder when neither could be put back', (t) => {
+  const root = fixture(t);
+  listed(root);
+  makePlugin(root, 'review', { skills: ['old'] });
+  const item = itemOf(root, 'skill', 'old');
+  shortWrite(t, 'marketplace.json');
+  failRenames(t, [{ to: 'SKILL.md', nth: 2 }, { from: 'new', to: 'old' }]);
+  const result = renameItem(item, 'new', { repoDir: root, record: true });
+  assert.deepEqual(result, {
+    error:
+      'Rename failed: EIO: i/o error, write. Not undone: review/skills/new/SKILL.md still has the name new; ' +
+      'review/skills/new was not moved back to review/skills/old.',
+  });
+  assert.match(read(root, 'review/skills/new/SKILL.md'), /^name: new$/m);
+});
+
+test('renameItem names the skill file whose name it could not put back', (t) => {
+  const root = fixture(t);
+  listed(root);
+  makePlugin(root, 'review', { skills: ['old'] });
+  const item = itemOf(root, 'skill', 'old');
+  const write = fs.writeFileSync;
+  t.mock.method(fs, 'writeFileSync', (file, data, options) => {
+    if (baseIs(file, 'marketplace.json')) {
+      throw eio();
+    }
+    return write(file, data, options);
+  });
+  failRenames(t, [{ to: 'SKILL.md', nth: 2 }]); // the first is the publish, the second the restore
+  const result = renameItem(item, 'new', { repoDir: root, record: true });
+  assert.deepEqual(result, { error: 'Rename failed: EIO: i/o error, write. Not undone: review/skills/old/SKILL.md still has the name new.' });
+  assert.ok(!has(root, 'review/skills/new'));
+  assert.match(read(root, 'review/skills/old/SKILL.md'), /^name: new$/m);
+});
+
+test('renameItem removes the .cursor-plugin folder it created when the marketplace write fails', (t) => {
+  const root = fixture(t);
+  makePlugin(root, 'review', { skills: ['old'] });
+  const skill = bytes(root, 'review/skills/old/SKILL.md');
+  const item = itemOf(root, 'skill', 'old');
+  shortWrite(t, 'marketplace.json');
+  const result = renameItem(item, 'new', { repoDir: root, record: true });
+  assert.deepEqual(result, { error: 'Rename failed, nothing was changed: EIO: i/o error, write' });
+  assert.ok(!has(root, '.cursor-plugin')); // empty once its temporary file was removed
+  assert.deepEqual(bytes(root, 'review/skills/old/SKILL.md'), skill);
+  assert.ok(!has(root, 'review/skills/new'));
+});
+
+const PLUGIN = { pluginName: 'review' };
+const MANIFEST = '{ "version": "1.0.0",\n "name": "review" }\n';
+const MANIFEST_REL = 'review/.cursor-plugin/plugin.json';
+
+// a listed plugin whose files have unusual layouts: a rewrite is told from the original by its bytes
+function spacedPlugin(root) {
+  makePlugin(root, 'review', { skills: ['s'] });
+  writeFile(root, MANIFEST_REL, MANIFEST);
+  const plugins = [{ name: 'review', source: './review', description: 'Reviews' }];
+  writeFile(root, MARKET, JSON.stringify({ name: 'team', plugins }, null, 4) + '\n\n');
+  return { dir: path.join(root, 'review'), ...PLUGIN };
+}
+
+const renameToAudit = (plugin, root) => renamePlugin(plugin, 'audit', { repoDir: root, record: true });
+const NOTHING = 'Rename failed, nothing was changed: EIO: i/o error, write';
+
+function assertUntouched(root) {
+  assert.ok(has(root, 'review') && !has(root, 'audit'));
+  assert.deepEqual(bytes(root, MANIFEST_REL), Buffer.from(MANIFEST));
+  assert.ok(noTemp(root, path.join(root, '.cursor-plugin'), path.join(root, 'review', '.cursor-plugin')));
+}
+
+test('renamePlugin changes nothing when the marketplace cannot be published', (t) => {
+  const root = fixture(t);
+  const plugin = spacedPlugin(root);
+  const market = bytes(root, MARKET);
+  failRenames(t, [{ to: 'marketplace.json' }]);
+  assert.deepEqual(renameToAudit(plugin, root), { error: NOTHING });
+  assertUntouched(root);
+  assert.deepEqual(bytes(root, MARKET), market);
+});
+
+test('renamePlugin changes nothing when the manifest write fails part way', (t) => {
+  const root = fixture(t);
+  const plugin = spacedPlugin(root);
+  const market = bytes(root, MARKET);
+  shortWrite(t, 'plugin.json');
+  assert.deepEqual(renameToAudit(plugin, root), { error: NOTHING });
+  assertUntouched(root);
+  assert.deepEqual(bytes(root, MARKET), market);
+});
+
+test('renamePlugin names the temporary file where the folder moved back took it', (t) => {
+  const root = fixture(t);
+  const plugin = spacedPlugin(root);
+  shortWrite(t, 'plugin.json');
+  const mock = failRemove(t, 'plugin.json.tmp-');
+  const result = renameToAudit(plugin, root);
+  mock.mock.restore();
+  assert.match(
+    result.error,
+    /^Rename failed: EIO: i\/o error, write\. Not undone: temporary file review\/\.cursor-plugin\/plugin\.json\.tmp-\d+-[0-9a-f]{8} was left behind\.$/,
+  );
+  assert.ok(has(root, result.error.match(/temporary file (\S+) was left/)[1]));
+  assert.ok(has(root, 'review') && !has(root, 'audit'));
+  assert.deepEqual(bytes(root, MANIFEST_REL), Buffer.from(MANIFEST));
+});
+
+test('renamePlugin names the folder it could not move back', (t) => {
+  const root = fixture(t);
+  const plugin = spacedPlugin(root);
+  failRenames(t, [{ to: 'marketplace.json' }, { from: 'audit', to: 'review' }]);
+  assert.deepEqual(renameToAudit(plugin, root), {
+    error: 'Rename failed: EIO: i/o error, write. Not undone: audit was not moved back to review.',
+  });
+  assert.ok(!has(root, 'review') && has(root, 'audit'));
+  assert.deepEqual(bytes(root, 'audit/.cursor-plugin/plugin.json'), Buffer.from(MANIFEST));
+});
+
+test('renamePlugin names the manifest whose name it could not put back', (t) => {
+  const root = fixture(t);
+  const plugin = spacedPlugin(root);
+  const market = bytes(root, MARKET);
+  failRenames(t, [{ to: 'marketplace.json' }, { to: 'plugin.json', nth: 2 }]);
+  assert.deepEqual(renameToAudit(plugin, root), {
+    error: 'Rename failed: EIO: i/o error, write. Not undone: review/.cursor-plugin/plugin.json still names audit.',
+  });
+  assert.ok(has(root, 'review') && !has(root, 'audit'));
+  assert.equal(readJson(root, MANIFEST_REL).name, 'audit');
+  assert.deepEqual(bytes(root, MARKET), market);
+});
+
+test('renamePlugin names both the manifest and the folder it could not put back', (t) => {
+  const root = fixture(t);
+  const plugin = spacedPlugin(root);
+  failRenames(t, [{ to: 'marketplace.json' }, { to: 'plugin.json', nth: 2 }, { from: 'audit', to: 'review' }]);
+  assert.deepEqual(renameToAudit(plugin, root), {
+    error:
+      'Rename failed: EIO: i/o error, write. Not undone: audit/.cursor-plugin/plugin.json still names audit; ' +
+      'audit was not moved back to review.',
+  });
+  assert.equal(readJson(root, 'audit/.cursor-plugin/plugin.json').name, 'audit');
+});
+
+test('renameItem keeps a link to an MCP file inside the repository a link', (t) => {
+  const root = fixture(t);
+  const pluginDir = path.join(root, 'review');
+  makePlugin(root, 'review', {});
+  const shared = writeFile(root, 'shared/mcp.json', JSON.stringify({ mcpServers: { b: { command: 'x' } } }));
+  const link = path.join(pluginDir, 'mcp.json');
+  try {
+    fs.symlinkSync(shared, link, 'file');
+  } catch (err) {
+    if (err.code === 'EPERM') return t.skip('creating a file symlink needs a permission this account lacks');
+    throw err;
+  }
+  const item = { pluginDir, pluginName: 'review', kind: 'mcp', name: 'b', file: link };
+  assert.equal(renameItem(item, 'z', { repoDir: root, record: false }).id, 'review/mcp/z');
+  assert.ok(fs.lstatSync(link).isSymbolicLink());
+  assert.deepEqual(readJson(root, 'shared/mcp.json'), { mcpServers: { z: { command: 'x' } } });
+  assert.ok(noTemp(path.join(root, 'shared')));
+});
+
+test('renameItem keeps the mode of an MCP file', (t) => {
+  if (process.platform === 'win32') return t.skip('Windows has no file mode bits');
+  const root = fixture(t);
+  makePlugin(root, 'review', {});
+  const file = writeFile(root, 'review/mcp.json', JSON.stringify({ mcpServers: { b: { command: 'x' } } }));
+  fs.chmodSync(file, 0o640);
+  assert.equal(renameItem(itemOf(root, 'mcp', 'b'), 'z', { repoDir: root, record: false }).id, 'review/mcp/z');
+  assert.equal(fs.statSync(file).mode & 0o777, 0o640);
 });

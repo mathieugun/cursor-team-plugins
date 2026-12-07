@@ -456,6 +456,11 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   that is written: the item file of New item, the MCP file of Add MCP server, the destination of Share, the
   marketplace file of New plugin, Move and the record of Rename, the files Rename of an item or a plugin changes
   (a link leading outside, or a broken one, is refused before anything is written); `pluginDirError` uses it.
+  Existing files are rewritten through `authoring.publishFile`: Rename's files and its restores, the MCP file of
+  Add MCP server, and the marketplace entry of New plugin and Move to a repository. It writes a temporary file beside
+  the file and renames it over it, so a failed write leaves the old bytes. A failed Rename undoes its steps, latest
+  first, and its error lists what it could not undo (`Not undone: ...`, paths relative to the repository). A crash
+  between two files of one rename can still leave the set half-renamed (each file whole).
 - MCP files and frontmatter values written by the extension: `mcp.json` is JSONC, so Add MCP server
   (`authoring.addMcpServer`) and Rename of a server (`renameItem`) edit its text with `lib/jsonc.js` instead of
   writing `JSON.stringify` of the parsed object, which would drop the comments. `tokens` reads the text (BOM, comments

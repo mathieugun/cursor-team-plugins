@@ -263,6 +263,14 @@
   (comments, trailing commas): `parseJsonc` reads it, `checkJsonText` reports what Cursor would ignore.
 - Add MCP server and Rename edit `mcp.json` as text (`lib/jsonc.js`), not `JSON.stringify` of the parsed object: a
   rewrite would drop the comments Cursor accepts there.
+- Rename, Add MCP server and the marketplace entry rewrite existing files with `publishFile` (temporary file and
+  rename), never `writeFileSync` in place: a short write in place truncated `mcp.json` with no undo (request 46). It
+  follows a link (a rename over the link would replace it with a plain file), keeps the permission bits off Windows
+  (the temporary file is created `0o600` first, so a private `mcp.json` is never readable by others meanwhile), and
+  retries `EPERM`/`EACCES`/`EBUSY` (on Windows a rename over a file another process has open fails, even a Node reader:
+  probe, Node 24.22.1, 2026-12-07). Removing a failed temporary file retries too (`rmSync`'s `maxRetries` works only
+  with `recursive: true`). Rename pushes an undo step only after its change returns: a publish that throws changed
+  nothing; a temporary file left in a folder that the undo moves back is reported at its new place.
 - The agent's `ReadLints` tool reads an extension's diagnostics of any file by absolute path (code reading, not seen
   live yet; only errors and warnings;
   markers older than an open document's version are dropped): `updateDiagnostics` runs at every apply, sets the
