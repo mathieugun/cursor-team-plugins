@@ -1,30 +1,44 @@
-# 49. Run Cursor smoke tests in CI and extend integration coverage
+# 49. Extend the Cursor integration scenarios and test live_check.py
 
 ## Problem
 
-On 9a52266 the Windows Node suite reported 95.3% line and 91.5% branch coverage of the modules it loaded.
-It did not load extension.js. The Checks workflow runs the Node suite, lint and Python tests. The 19 isolated
-Cursor scenarios passed locally with Cursor 3.33.23 after clearing inherited Git config overrides.
+On 9a52266 the Windows Node suite reported 95.3% line and 91.5% branch coverage of the modules it loaded. It did not
+load extension.js, which only the isolated Cursor scenarios of test/live/ exercise. Some command paths of
+extension.js have no scenario yet: a stale conflict choice, overrides across several workspace roots, cancelling a
+merge of the default branch, and the pull request page the extension builds itself. scripts/live_check.py runs the
+suite on the Linux host before each merge, but its Python tests cover only archive extraction.
 
-## Cursor coverage
+No Cursor runs in CI: the full scenario suite stays a local check (scripts/live-test.js), Linux is covered through the
+Remote-SSH host only, and the real-provider checks stay in test/manual-remote-checks.md.
 
-- Add a small CI smoke job using a known Cursor version in an isolated profile. Start with `startup` and
-  `selection`, which exercise activation, real plugin registration and deferred partial-copy creation.
-  Reuse the runner isolation from 48-live-test-isolation-and-performance.md. Keep the full scenario command
-  available for local verification and keep the real-provider checks in test/manual-remote-checks.md.
-- Add a conflict scenario through the registered commands. Create a partial-copy conflict, open the diff,
-  and edit a side while confirmation is open. Verify that the stale choice leaves both files untouched, then
-  confirm again and check the chosen content, cleared conflict and visible state. The library-level stale-hash
-  tests in test/materialize.test.js already cover the lower-level guard.
-- Extend the project-overrides scenario to two workspace roots with conflicting settings. Apply an override
-  from one root and remove that root. Verify each folder's settings file, active selection and registration.
-- Extend the merge-default scenario with cancellation and a recognized hosting URL. Check that cancellation
-  preserves local and remote refs and that the direct Open pull request command sends the correct source
-  and target to the recorded external-open action. A local bare repository can still provide Git operations.
+## Cursor scenarios
 
-## Linux test handoff
+- Add a conflict scenario through the registered commands. Create a partial-copy conflict and open the diff
+  (teamPlugins.openConflict). Run Keep repository version or Keep copy version, and edit a side while its
+  confirmation is open: the Test mode responder may change a file before it answers. Verify that the stale choice
+  leaves both files untouched and shows the "changed since you chose" warning. The extension syncs the partial copies
+  after a stale choice: confirm again on the conflict as that sync leaves it, then check the chosen content, the
+  cleared conflict and the visible state. The library-level stale-hash tests in test/materialize.test.js already cover
+  the lower-level guard.
+- Extend the project-overrides scenario to two workspace roots with conflicting overrides. scripts/live-test.js opens
+  a single folder today: let a scenario open a multi-root workspace, each folder with its own .vscode/settings.json.
+  Apply an override from the second root and check what README.md documents: Enable and Disable in this project
+  clear the conflicting overrides of the other folders. Then remove the second root and verify each folder's settings
+  file, the active selection and the registration. Remove the second root, not the first: VS Code restarts the
+  extension host when the first workspace folder changes, which would end the scenario.
+- Extend the merge-default scenario:
+  - Cancel the Merge and push confirmation and check that local and remote refs are unchanged.
+  - Give the repository a recognized hosting URL (a GitHub URL) and run Open pull request directly. Check that the
+    recorded openExternal call has the followed branch as source and the default branch as target. The test-owned git
+    configuration maps that URL to the local bare repository (url.<bare>.insteadOf), so the Git operations stay
+    local. test/live/pull-request.live.js covers the URL printed by a push; this covers the one lib/pullRequest.js
+    builds.
 
-Use a temporary Git repository to test `working_tree_archive` in scripts/live_check.py. Check that added, edited
-and deleted files arrive as intended, checkout attributes produce LF where expected, and the original index is
-preserved. Add a fake child or SSH process test for a stalled run, with a bounded exit and useful local and remote
-results. The existing Python tests primarily cover archive extraction.
+## live_check.py tests
+
+- Test working_tree_archive on a temporary Git repository: added, edited and deleted files arrive as intended,
+  checkout attributes produce LF where expected, and the original index is preserved.
+- Test a stalled run of the test command with a fake child or SSH process: the run ends within its time limit and
+  reports useful local and remote results. The time limit and kill already exist; this tests them. A fake ssh on
+  PATH is not used on Windows: the SSH constant takes Windows' own OpenSSH by its full path when it exists, and Python
+  would not start a .cmd shim without a shell anyway. An override of the ssh command for tests is simpler.
