@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
@@ -19,5 +20,11 @@ const files = fs
   .sort()
   .map((n) => path.join(dir, n));
 
-const result = spawnSync(process.execPath, ['--test', ...files], { stdio: 'inherit', env: process.env });
+// at least 8 files at once: the tests mostly wait on git processes, so Node's default (one less than the cores, 3 on a
+// 4-vCPU CI runner) leaves time unused (request 45: Windows CI median 82 s at 3, 68 s at 8)
+const concurrency = Math.max(os.availableParallelism() - 1, 8);
+const result = spawnSync(process.execPath, ['--test', `--test-concurrency=${concurrency}`, ...files], {
+  stdio: 'inherit',
+  env: process.env,
+});
 process.exit(result.status === null ? 1 : result.status);

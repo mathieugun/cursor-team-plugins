@@ -60,7 +60,13 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   `git update-index --refresh` first. `contribute` and `sync` are split into several files (`contribute-branch`,
   `contribute-merge`, `sync-files`, `sync-server`, with `contribute-helpers.js` and `sync-helpers.js`) so `node --test`
   runs them in parallel: git process starts are about ten times slower on Windows, and the slowest file sets the
-  suite's wall time. CI runs them on Ubuntu and Windows with Node 24 on branch pushes and `v*` release tags.
+  suite's wall time. `scripts/test.js` runs at least 8 files at once (`--test-concurrency`, Node's default is one
+  less than the cores). On a 4-vCPU hosted runner that is still faster: the Windows median was 82 s at 3, 77 s at 6
+  and 68 s at 8, Ubuntu 12.5 s at 3 and 10.0 s at 8 (request 45, 2026-12-07). The runner's processors are then
+  saturated, so the summed test time grows with the concurrency, and the same job varies by about ±30% between
+  runners. Starting the native `git.exe` instead of the `Git\cmd` or `Git\bin` launcher saves about 8 ms per call
+  there (19 against 27.5 ms), too little to see in the suite: CI keeps the launcher, as users have it. CI runs them
+  on Ubuntu and Windows with Node 24 on branch pushes and `v*` release tags.
 - **`test/remote.test.js`** stands in for a real server, with real git: a fake ssh script (`test/fake-ssh.js`, set
   through `core.sshCommand`; it prints the real ssh messages for an unknown or changed host key and a refused login, or
   stays silent) and a node `http` server that runs `git http-backend` behind basic auth (`test/remote-helpers.js`). It
