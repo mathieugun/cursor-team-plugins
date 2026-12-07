@@ -23,6 +23,9 @@ const {
   declaredPathsError,
   pluginDirError,
   destinationError,
+  publishFile,
+  publishError,
+  repoRelative,
 } = require('../lib/authoring');
 const { tmpDir, rmDir, writeFile, makePlugin } = require('./helpers');
 
@@ -626,4 +629,212 @@ test('createPlugin collision check handles listed/unlisted manifest names withou
     readPaths.some((p) => /SKILL\.md|r1\.mdc|c1\.md|a1\.md|mcp\.json/.test(p)),
     false,
   );
+});
+
+const eio = () => Object.assign(new Error('EIO: i/o error, write'), { code: 'EIO' });
+const tempNames = (dir) => fs.readdirSync(dir).filter((n) => n.includes('.tmp-'));
+
+// Writes 5 characters of the data, then fails, for the paths whose basename starts with `prefix`.
+function shortWrite(t, prefix) {
+  const write = fs.writeFileSync;
+  t.mock.method(fs, 'writeFileSync', (file, data, options) => {
+    if (path.basename(String(file)).startsWith(prefix)) {
+      write(file, String(data).slice(0, 5), options);
+      throw eio();
+    }
+    return write(file, data, options);
+  });
+}
+
+test('publishFile creates a missing file and replaces an existing one', (t) => {
+  const dir = fixture(t);
+  const file = path.join(dir, 'a.json');
+  publishFile(file, 'one');
+  assert.equal(readText(file), 'one');
+  publishFile(file, Buffer.from('two\n'));
+  assert.deepEqual(fs.readFileSync(file), Buffer.from('two\n'));
+  assert.deepEqual(fs.readdirSync(dir), ['a.json']);
+});
+
+test('publishFile retries a rename that fails on a file another process has open', (t) => {
+  const dir = fixture(t);
+  const file = writeFile(dir, 'a.json', 'old');
+  const rename = fs.renameSync;
+  const codes = ['EPERM', 'EACCES', 'EBUSY'];
+  let calls = 0;
+  const mock = t.mock.method(fs, 'renameSync', (from, to) => {
+    const code = codes[calls++];
+    if (code) {
+      throw Object.assign(new Error(`${code}: rename`), { code });
+    }
+    return rename(from, to);
+  });
+  publishFile(file, 'new');
+  assert.equal(readText(file), 'new');
+  assert.equal(mock.mock.callCount(), 4);
+  assert.deepEqual(fs.readdirSync(dir), ['a.json']);
+});
+
+test('publishFile creates the temporary file of an existing file private, and of a new file with the default mode', (t) => {
+  const dir = fixture(t);
+  const file = path.join(dir, 'a.json');
+  const write = fs.writeFileSync;
+  const mock = t.mock.method(fs, 'writeFileSync', (name, data, options) => write(name, data, options));
+  publishFile(file, 'one');
+  publishFile(file, 'two');
+  assert.deepEqual(mock.mock.calls.map((c) => c.arguments[2]), [{ flag: 'wx' }, { flag: 'wx', mode: 0o600 }]);
+  if (process.platform !== 'win32') {
+    fs.chmodSync(file, 0o640);
+    publishFile(file, 'three');
+    assert.equal(fs.statSync(file).mode & 0o777, 0o640);
+  }
+});
+
+test('publishFile names no temporary file that is not there, and removes none it did not create', (t) => {
+  const dir = fixture(t);
+  const file = writeFile(dir, 'a.json', 'old');
+  const remove = t.mock.method(fs, 'rmSync', () => {
+    throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+  });
+  const write = t.mock.method(fs, 'writeFileSync', () => {
+    throw Object.assign(new Error('EACCES: permission denied, open'), { code: 'EACCES' });
+  });
+  assert.throws(() => publishFile(file, 'new'), (err) => err.code === 'EACCES' && err.tempFile === undefined);
+  assert.equal(remove.mock.callCount(), 1);
+  remove.mock.resetCalls();
+  write.mock.mockImplementation(() => {
+    throw Object.assign(new Error('EEXIST: file already exists, open'), { code: 'EEXIST' });
+  });
+  assert.throws(() => publishFile(file, 'new'), (err) => err.code === 'EEXIST' && err.tempFile === undefined);
+  assert.equal(remove.mock.callCount(), 0);
+  remove.mock.restore(); // the fixture's cleanup removes the folder
+  write.mock.restore();
+});
+
+test('repoRelative gives a real path relative to a repository reached through a link', (t) => {
+  const root = fixture(t);
+  const real = path.join(root, 'real');
+  fs.mkdirSync(path.join(real, 'p'), { recursive: true });
+  const alias = path.join(root, 'alias');
+  fs.symlinkSync(real, alias, 'junction');
+  const temp = path.join(fs.realpathSync(real), 'p', 'mcp.json.tmp-1-abcdef01');
+  assert.equal(repoRelative(alias, temp), 'p/mcp.json.tmp-1-abcdef01');
+  assert.equal(repoRelative(alias, path.join(alias, 'p', 'x')), 'p/x');
+});
+
+test('publishFile gives up after 5 tries, and does not retry another error', (t) => {
+  const dir = fixture(t);
+  const file = writeFile(dir, 'a.json', 'old');
+  const mock = t.mock.method(fs, 'renameSync', () => {
+    throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' });
+  });
+  assert.throws(() => publishFile(file, 'new'), { code: 'EPERM' });
+  assert.equal(mock.mock.callCount(), 5);
+  assert.equal(readText(file), 'old');
+  assert.deepEqual(tempNames(dir), []);
+
+  mock.mock.resetCalls();
+  mock.mock.mockImplementation(() => {
+    throw eio();
+  });
+  assert.throws(() => publishFile(file, 'new'), { code: 'EIO' });
+  assert.equal(mock.mock.callCount(), 1);
+  assert.deepEqual(tempNames(dir), []);
+});
+
+test('publishFile leaves the old bytes when the write fails part way', (t) => {
+  const dir = fixture(t);
+  const file = writeFile(dir, 'a.json', 'old bytes');
+  shortWrite(t, 'a.json');
+  assert.throws(() => publishFile(file, 'new bytes'), { code: 'EIO' });
+  assert.equal(readText(file), 'old bytes');
+  assert.deepEqual(tempNames(dir), []);
+});
+
+test('publishFile names the temporary file it could not remove', (t) => {
+  const dir = fixture(t);
+  const file = writeFile(dir, 'a.json', 'old bytes');
+  shortWrite(t, 'a.json');
+  const remove = fs.rmSync;
+  const mock = t.mock.method(fs, 'rmSync', (target, options) => {
+    if (path.basename(String(target)).includes('.tmp-')) {
+      throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' });
+    }
+    return remove(target, options);
+  });
+  let caught;
+  try {
+    publishFile(file, 'new bytes');
+  } catch (err) {
+    caught = err;
+  }
+  mock.mock.restore(); // the fixture's cleanup removes the file left behind
+  assert.equal(caught.code, 'EIO');
+  assert.equal(path.dirname(caught.tempFile), path.dirname(file));
+  assert.match(path.basename(caught.tempFile), /^a\.json\.tmp-\d+-[0-9a-f]{8}$/);
+  assert.ok(fs.existsSync(caught.tempFile));
+  assert.equal(publishError(caught, dir), `EIO: i/o error, write (temporary file ${path.basename(caught.tempFile)} was left behind)`);
+  assert.equal(publishError(new Error('x'), dir), 'x');
+  assert.equal(readText(file), 'old bytes');
+});
+
+test('addMcpServer leaves the file as it was when the write fails part way', (t) => {
+  const root = fixture(t);
+  makePlugin(root, 'p', { extra: { 'mcp.json': JSONC_IN } });
+  const p = path.join(root, 'p');
+  shortWrite(t, 'mcp.json');
+  assert.deepEqual(addMcpServer(p, 'b', { command: 'y' }), { error: 'EIO: i/o error, write' });
+  assert.equal(readText(p, 'mcp.json'), JSONC_IN);
+  assert.deepEqual(tempNames(p), []);
+});
+
+test('addMcpServer names the temporary file it could not remove, relative to the repository', (t) => {
+  const root = fixture(t);
+  makePlugin(root, 'p', { extra: { 'mcp.json': JSONC_IN } });
+  const p = path.join(root, 'p');
+  shortWrite(t, 'mcp.json');
+  const remove = fs.rmSync;
+  const mock = t.mock.method(fs, 'rmSync', (target, options) => {
+    if (path.basename(String(target)).includes('.tmp-')) {
+      throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' });
+    }
+    return remove(target, options);
+  });
+  const r = addMcpServer(p, 'b', { command: 'y' }, root);
+  mock.mock.restore(); // the fixture's cleanup removes the file left behind
+  assert.match(r.error, /^EIO: i\/o error, write \(temporary file p\/mcp\.json\.tmp-\d+-[0-9a-f]{8} was left behind\)$/);
+  assert.equal(readText(p, 'mcp.json'), JSONC_IN);
+});
+
+test('createPlugin removes the new folder and keeps the marketplace when its rewrite fails', (t) => {
+  const root = fixture(t);
+  teamRepo(root);
+  const before = fs.readFileSync(path.join(root, '.cursor-plugin', 'marketplace.json'));
+  const rename = fs.renameSync;
+  t.mock.method(fs, 'renameSync', (from, to) => {
+    if (path.basename(String(to)) === 'marketplace.json') {
+      throw eio();
+    }
+    return rename(from, to);
+  });
+  assert.deepEqual(createPlugin(root, { name: 'tool', description: 'A tool.' }), { error: 'EIO: i/o error, write' });
+  assert.deepEqual(fs.readFileSync(path.join(root, '.cursor-plugin', 'marketplace.json')), before);
+  assert.equal(fs.existsSync(path.join(root, 'tool')), false);
+  assert.deepEqual(tempNames(path.join(root, '.cursor-plugin')), []);
+});
+
+test('movePlugin removes its copy and keeps the draft when the marketplace rewrite fails', (t) => {
+  const drafts = fixture(t);
+  const target = fixture(t);
+  makePlugin(drafts, 'tool', { skills: ['s'] });
+  teamRepo(target);
+  const src = path.join(drafts, 'tool');
+  const before = fs.readFileSync(path.join(target, '.cursor-plugin', 'marketplace.json'));
+  shortWrite(t, 'marketplace.json');
+  assert.deepEqual(movePlugin(src, 'tool', 'A tool.', target), { error: 'EIO: i/o error, write' });
+  assert.deepEqual(fs.readFileSync(path.join(target, '.cursor-plugin', 'marketplace.json')), before);
+  assert.equal(fs.existsSync(path.join(target, 'tool')), false);
+  assert.ok(fs.existsSync(path.join(src, 'skills', 's', 'SKILL.md')));
+  assert.ok(fs.existsSync(path.join(src, '.cursor-plugin', 'plugin.json')));
+  assert.deepEqual(tempNames(path.join(target, '.cursor-plugin')), []);
 });

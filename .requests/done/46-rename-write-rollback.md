@@ -21,3 +21,12 @@ the first write.
   frontmatter or manifest write after a move as well.
 - Successful renames keep the current folder layout, JSONC behavior, and rename records. Check what happens when
   publishing or restoring a file fails so that the reported result describes the state the user can recover.
+
+## Decisions (2026-12-07)
+
+- Every file Rename rewrites is published through a temporary file beside it and a rename over it, so it holds either
+  its old or its new bytes. Restores go the same way and put back the original bytes.
+- A failed rename reports what it could not undo, with paths relative to the repository.
+- The same publish helper also covers the two other in-place rewrites of an existing file found during the
+  investigation: Add MCP server (`mcp.json`) and the marketplace entry written by New plugin and Move to a repository.
+  Share's `SKILL.md` rewrite stays as it is: it only writes the fresh copy, which a failure deletes.
