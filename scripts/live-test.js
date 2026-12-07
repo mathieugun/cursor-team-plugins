@@ -346,6 +346,21 @@ async function runLaunch(launch, { cursor, slot, worker, outRoot, gitconfig, tim
     fs.mkdirSync(path.join(dirs.ws, '.vscode'), { recursive: true });
     fs.writeFileSync(path.join(dirs.ws, '.vscode', 'settings.json'), JSON.stringify(s.workspaceSettings, null, 2));
   }
+  // `folders` ([{ name, settings }]): a multi-root workspace, opened as ws/team.code-workspace
+  let openTarget = dirs.ws;
+  if (Array.isArray(s.folders) && s.folders.length) {
+    for (const folder of s.folders) {
+      fs.mkdirSync(path.join(dirs.ws, folder.name, '.vscode'), { recursive: true });
+      if (folder.settings) {
+        fs.writeFileSync(path.join(dirs.ws, folder.name, '.vscode', 'settings.json'), JSON.stringify(folder.settings, null, 2));
+      }
+    }
+    openTarget = path.join(dirs.ws, 'team.code-workspace');
+    fs.writeFileSync(
+      openTarget,
+      JSON.stringify({ folders: s.folders.map((f) => ({ path: f.name })), settings: s.workspaceFileSettings || {} }, null, 2),
+    );
+  }
   const dataFile = path.join(out, 'data.json');
   const resultFile = path.join(out, 'result.json');
   fs.writeFileSync(dataFile, JSON.stringify(s.data || {}));
@@ -359,7 +374,7 @@ async function runLaunch(launch, { cursor, slot, worker, outRoot, gitconfig, tim
     '--skip-welcome',
     '--skip-release-notes',
     '--new-window',
-    dirs.ws,
+    openTarget,
   ];
   const timeoutSec = timeoutOpt || scenario.timeoutSec || DEFAULT_TIMEOUT_SEC;
   const timeoutMs = timeoutSec * 1000;

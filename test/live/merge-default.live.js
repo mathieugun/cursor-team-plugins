@@ -1,13 +1,15 @@
 'use strict';
 
 // A repository that follows a branch other than the team's default branch offers Merge default branch into this branch
-// (a merge commit pushed to the branch, the clone untouched until the push succeeded) and Open pull request (no page
-// for a local repository).
+// (a merge commit pushed to the branch, the clone untouched until the push succeeded) and Open pull request. The
+// repository has a GitHub URL that the test-owned git configuration maps to the local bare (`url.<bare>.insteadOf`), so
+// Open pull request builds GitHub's page and git stays local.
 
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 
+const GITHUB_URL = 'https://github.com/example/team.git';
 const IDENTITY = ['-c', 'user.name=Live', '-c', 'user.email=live@example.test', '-c', 'commit.gpgsign=false'];
 
 module.exports = {
@@ -18,10 +20,15 @@ module.exports = {
     execFileSync('git', ['--git-dir', bare, 'branch', 'stable', 'main']);
     return {
       settings: {
-        'teamPlugins.repositories': [{ url: bare, branch: 'stable' }],
+        'teamPlugins.repositories': [{ url: GITHUB_URL, branch: 'stable' }],
         'teamPlugins.enabled': ['team-test:review'],
       },
-      data: { bare },
+      env: {
+        GIT_CONFIG_COUNT: '1',
+        GIT_CONFIG_KEY_0: `url.${ctx.url(bare)}.insteadOf`,
+        GIT_CONFIG_VALUE_0: GITHUB_URL,
+      },
+      data: { bare, url: GITHUB_URL },
     };
   },
 
@@ -42,7 +49,7 @@ module.exports = {
     const key = states[0].key;
     const row = () => t.find(`repo:${key}`);
     await t.waitFor(
-      () => row() && row().contextValue === 'repo.managed.otherBranch',
+      () => row() && row().contextValue === 'repo.managed.otherBranch.pullRequest',
       'the row of a repository on another branch',
       60000,
     );
@@ -71,6 +78,27 @@ module.exports = {
     );
     await t.idle();
 
+    t.step('cancelling Merge and push changes nothing');
+    const refs = async () => [
+      await bareRef('refs/heads/stable'),
+      await bareRef('refs/heads/main'),
+      (await t.git(['rev-parse', 'HEAD'], clone)).stdout,
+      (await t.git(['rev-parse', 'refs/remotes/origin/stable'], clone)).stdout,
+    ];
+    const refsBefore = await refs();
+    hook.clearCalls();
+    hook.respond(() => undefined);
+    await vscode.commands.executeCommand('teamPlugins.mergeDefault', { repo: key });
+    await t.idle();
+    const warnings = t.messages('showWarningMessage');
+    assert.equal(warnings.length, 1, JSON.stringify(warnings));
+    assert.equal(warnings[0].message, MERGE);
+    assert.equal(warnings[0].modal, true);
+    assert.deepEqual(warnings[0].buttons, ['Merge and push']);
+    assert.equal(warnings[0].answer, null);
+    assert.deepEqual(await refs(), refsBefore);
+    assert.ok(!t.messages('showInformationMessage').some((c) => c.message.startsWith('Merged')));
+
     t.step('Merge default branch into this branch merges and pushes');
     hook.clearCalls();
     respondMerge();
@@ -83,7 +111,7 @@ module.exports = {
       'the merged message',
       60000,
     );
-    assert.deepEqual(merged.buttons, []);
+    assert.deepEqual(merged.buttons, ['Open pull request']);
     const tip = await bareRef('refs/heads/stable');
     assert.equal((await t.git(['--git-dir', bare, 'rev-list', '--parents', '-n1', 'stable'])).stdout.split(' ').length, 3);
     assert.equal((await t.git(['rev-parse', 'HEAD'], clone)).stdout, tip);
@@ -104,16 +132,14 @@ module.exports = {
     );
     assert.equal(await bareRef('refs/heads/stable'), tip);
 
-    t.step('Open pull request has no page for a local repository');
+    t.step('Open pull request opens the page GitHub uses for stable into main');
     hook.clearCalls();
     await vscode.commands.executeCommand('teamPlugins.openPullRequest', { repo: key });
-    assert.ok(
-      t
-        .messages('showInformationMessage')
-        .some((c) => c.message.startsWith('Open a pull request from stable into main on the hosting service of')),
-      JSON.stringify(t.messages('showInformationMessage')),
+    assert.deepEqual(
+      t.messages('openExternal').map((c) => c.url),
+      ['https://github.com/example/team/compare/main...stable?quick_pull=1'],
     );
-    assert.equal(t.messages('openExternal').length, 0);
+    assert.equal(t.messages('showInformationMessage').length, 0, JSON.stringify(t.messages('showInformationMessage')));
     t.noSpinner();
   },
 };
