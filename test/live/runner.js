@@ -31,7 +31,32 @@ function findFiles(dir, name, found = []) {
 }
 
 exports.run = async () => {
-  const result = { ok: false, error: null, steps: [], calls: [], log: [] };
+  const result = {
+    ok: false,
+    // the launch that wrote this file: scripts/live-test.js ignores a result of another launch
+    launch: process.env.TEAM_PLUGINS_LIVE_LAUNCH || null,
+    error: null,
+    steps: [],
+    // when each part started, for the timing report (the elapsed times of waitFor, idle and git can overlap)
+    timings: { started: Date.now(), activated: null, ended: null, steps: [] },
+    calls: [],
+    log: [],
+  };
+  // Adds the time `fn` takes to the `key` of the step running now.
+  const timed = async (key, fn, count = false) => {
+    const entry = result.timings.steps[result.timings.steps.length - 1];
+    const from = Date.now();
+    try {
+      return await fn();
+    } finally {
+      if (entry) {
+        entry[key] += Date.now() - from;
+        if (count) {
+          entry.gitCount += 1;
+        }
+      }
+    }
+  };
   const save = () => {
     try {
       fs.writeFileSync(process.env.TEAM_PLUGINS_LIVE_RESULT, JSON.stringify(result, null, 2));
@@ -42,22 +67,15 @@ exports.run = async () => {
   let hook;
   try {
     hook = await vscode.extensions.getExtension(EXTENSION_ID).activate();
+    result.timings.activated = Date.now();
     if (!hook) {
       throw new Error('no test hook: the extension did not start in Test mode');
     }
     const scenario = require(process.env.TEAM_PLUGINS_LIVE_SCENARIO);
     const data = JSON.parse(fs.readFileSync(process.env.TEAM_PLUGINS_LIVE_DATA, 'utf8'));
 
-    const t = {
-      vscode,
-      assert,
-      hook,
-      data,
-      step(text) {
-        result.steps.push(text);
-        save();
-      },
-      async waitFor(fn, what, timeoutMs = 20000) {
+    const waitFor = (fn, what, timeoutMs = 20000) =>
+      timed('waitMs', async () => {
         const end = Date.now() + timeoutMs;
         let lastError = null;
         for (;;) {
@@ -74,8 +92,20 @@ exports.run = async () => {
           }
           await new Promise((resolve) => setTimeout(resolve, 200));
         }
+      });
+
+    const t = {
+      vscode,
+      assert,
+      hook,
+      data,
+      step(text) {
+        result.steps.push(text);
+        result.timings.steps.push({ text, at: Date.now(), idleMs: 0, waitMs: 0, gitMs: 0, gitCount: 0 });
+        save();
       },
-      idle: () => hook.idle(),
+      waitFor,
+      idle: () => timed('idleMs', () => hook.idle()),
       find(id) {
         const walk = (nodes) => {
           for (const n of nodes) {
@@ -104,19 +134,29 @@ exports.run = async () => {
         }
       },
       git: (args, cwd) =>
-        new Promise((resolve) => {
-          execFile('git', args, { cwd, windowsHide: true }, (err, stdout, stderr) => {
-            resolve({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, stdout: String(stdout).trim(), stderr: String(stderr) });
-          });
-        }),
+        timed(
+          'gitMs',
+          () =>
+            new Promise((resolve) => {
+              execFile('git', args, { cwd, windowsHide: true }, (err, stdout, stderr) => {
+                resolve({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, stdout: String(stdout).trim(), stderr: String(stderr) });
+              });
+            }),
+          true,
+        ),
       messages: (kind) => hook.calls().filter((c) => !kind || c.kind === kind),
       noSpinner: () => assert.ok(!hook.status().text.includes('~spin'), `status bar still spinning: ${hook.status().text}`),
     };
 
-    const limitSec = (scenario.timeoutSec || 90) - 10;
+    // the launcher's deadline, a little before it kills Cursor, so this result gets saved
+    const deadline = Number(process.env.TEAM_PLUGINS_LIVE_DEADLINE);
+    const limitMs = deadline > 0 ? Math.max(0, deadline - Date.now()) : ((scenario.timeoutSec || 90) - 10) * 1000;
     let limit;
     const expired = new Promise((_resolve, reject) => {
-      limit = setTimeout(() => reject(new Error(`scenario still running after ${limitSec} s`)), limitSec * 1000);
+      limit = setTimeout(
+        () => reject(new Error(`scenario still running at its deadline (${Math.round(limitMs / 1000)} s after the runner started)`)),
+        limitMs,
+      );
     });
     try {
       await Promise.race([scenario.run(t), expired]);
@@ -128,6 +168,7 @@ exports.run = async () => {
     result.ok = false;
     result.error = err.stack || String(err);
   } finally {
+    result.timings.ended = Date.now();
     if (hook) {
       try {
         result.calls = hook.calls();

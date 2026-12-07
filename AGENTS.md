@@ -64,7 +64,7 @@ only the current version, with no history). Internals, platform notes, detailed 
 - `scripts/`: `test.js` (test runner; first removes `team-plugins-*` temp folders over an hour old), `zip.js` + `package.js` (VSIX writer), `make-test-repo.js` (bare test team
   repository for live tests, from `test/fixtures/team-repo`; `--name` gives a copy another repository name),
   `make-demo.js` (seeds a sample `acme` repo and `acme-web` workspace for README screenshots/GIFs; `push-update` pushes a commit by Alice),
-  `live-test.js` (isolated-Cursor scenario runner, one launch per scenario, root `%TEMP%\tp-live`), `live_check.py`
+  `live-test.js` (isolated-Cursor scenario runner, one launch per scenario, parallel workers with `--jobs`, root `%TEMP%\tp-live`), `live_check.py`
   (hand live tests in the user's Cursor: logs since an install or reload, installed files against the working tree,
   install, settings backup and restore; local or over SSH; `test`: the suite here and on a Linux host at once, before
   a merge; stdlib Python, not packaged), `live_check_test.py` (stdlib `unittest` of `live_check.py`'s archive check,
@@ -79,7 +79,8 @@ only the current version, with no history). Internals, platform notes, detailed 
   `make-test-repo.test.js` checks its catalog, so change the two together. `remote.test.js` with `remote-helpers.js`
   and `fake-ssh.js` runs the remote cases against a fake ssh and a `git http-backend` server, with git isolated from the
   user's config. `live/` (`runner.js`, the scenarios `*.live.js`) needs Cursor's extension host and is not run by
-  `scripts/test.js`. `outside.live.js` checks the lazy view, opening, refresh, team marks and Share.
+  `scripts/test.js`. `live-test.test.js` runs the launcher against a fake Cursor (`fixtures/live-fake/`).
+  `outside.live.js` checks the lazy view, opening, refresh, team marks and Share.
   `manual-remote-checks.md` is the short hand checklist for what these can't cover (the real ssh and
   credential manager, a protected branch on a real server).
 - `biome.json`: read-only JavaScript correctness checks for `extension.js`, `lib/`, `scripts/` and `test/`.
@@ -111,7 +112,7 @@ node --check extension.js
 node scripts/test.js
 node scripts/package.js
 node scripts/make-test-repo.js <target.git> [--name <marketplace name>]
-node scripts/live-test.js [scenario ...]
+node scripts/live-test.js [scenario ...] [--jobs <n>] [--timeout <seconds>]
 python scripts/live_check_test.py
 ```
 

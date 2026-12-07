@@ -76,14 +76,46 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   Cursor's extension host, where `test/live/runner.js` gives it `t` (`vscode`, `assert`, `hook`, `data`, `step`,
   `waitFor`, `idle`, `find`, `git`, `messages`, `noSpinner`, and the readers of Cursor's own logs: `pluginsLog`,
   `mcpLogs`). The window closes when the runner finishes, and Cursor exits with code 0 even when it fails, so the
-  runner writes `out/<scenario>/result.json`.
-  - Root: `%TEMP%\tp-live` (short: under a long path git hits MAX_PATH). `ud` and `ext` (profile), `repos` and `ws` (the
-    workspace folder, always the same path) are wiped before each scenario; `out/<scenario>/` holds `result.json`,
-    `cursor.log`, `data.json` and, on failure, `logs/` (Cursor's newest session). `out/` is wiped at each start.
-  - Outside the temp folder it writes only `~/.cursor/projects/<slug of %TEMP%\tp-live\ws>` (Cursor makes it for any
-    workspace; leave it).
-  - Usage: `scripts/live-test.js [scenario ...] [--timeout <seconds>]`; Cursor is `CURSOR_EXE`, else the runtime that
-    runs the script, else the default Windows install.
+  runner writes `result.json` of the launch.
+  - Root: `%TEMP%\tp-live` (short: under a long path git hits MAX_PATH), with `gitconfig` and `durations.json` (the
+    seconds of each scenario's last passing launch) and one folder `s<N>` per run slot. A slot's `lock` holds the pid
+    of the run using it, so two invocations at the same time use `s1` and `s2` and never share folders; the lock of a
+    run that is gone is taken over. In a slot, `w<M>/` is one worker's `ud` and `ext` (profile), `repos` and `ws` (the
+    workspace folder), wiped before each launch, and `out/` (wiped at the start of the run) holds `<NN>-<name>/` per
+    launch (`NN` its position in the requested list, so a scenario given twice has two folders) with `result.json`,
+    `cursor.log`, `data.json` and, on failure, `logs/` (Cursor's newest session), and `summary.json` of the run. The
+    paths are fixed, never random, because of the next point.
+  - Outside the temp folder it writes only `~/.cursor/projects/<slug of each worker's ws>` (Cursor makes it for any
+    workspace path; leave it): the fixed paths bound it to one folder per slot and worker.
+  - Usage: `scripts/live-test.js [scenario ...] [--jobs <n>] [--timeout <seconds>]`; Cursor is `CURSOR_EXE`, else the
+    runtime that runs the script, else the default Windows install. `--jobs` (default `DEFAULT_JOBS` in the script)
+    runs that many launches at once, each in its own worker folders and Cursor instance, longest first by
+    `durations.json` (else the scenario's `timeoutSec`, else 90 s); `--jobs 1` keeps the requested order, for
+    diagnosis. `--timeout` overrides the `timeoutSec` of every scenario. The launcher kills Cursor at the timeout and
+    tells the runner a deadline `min(10 s, 25%)` earlier (`TEAM_PLUGINS_LIVE_DEADLINE`), so the runner can save its
+    result first. Ctrl+C on the launcher leaves the Cursor windows open and the slot's lock behind (the next run takes
+    it over once the pid is gone).
+  - Results and timings: every launch gets an id (`TEAM_PLUGINS_LIVE_LAUNCH`) that the runner writes into its
+    `result.json`. A missing or unparsable result, one that isn't a runner result, one with another launch's id (a
+    leftover of an earlier launch can't pass) or a Cursor that can't start each fail that launch. The `PASS` line
+    splits the time into setup (wipes, fixtures), start (Cursor to the first step), steps and shutdown; at the end
+    `Slowest steps:` lists the five longest steps of all launches (`idle`, `wait` and `git` are the time spent in
+    `t.idle`, `t.waitFor` and `t.git`; a `git` inside a `waitFor` counts in both) and the last line the wall time and
+    workers; `out/summary.json` has the same per launch.
+  - Git environment: `gitconfig` is the test-owned global git config for the fixtures built by `setup` and for
+    Cursor (`GIT_CONFIG_GLOBAL`). `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>`, `GIT_CONFIG_VALUE_<n>` and
+    `GIT_CONFIG_PARAMETERS` of the caller are removed (Cursor drops empty values and then fails with `missing config
+    value`); the system config stays. A scenario's `env` wins over the launcher's.
+  - Profile (2026-12-07, Cursor 3.33.23, `branches` and `updates`): `t.idle()` takes 1.4-1.8 s per call (the watcher's
+    1 s debounce, the apply, then 300 ms quiet in the hook's `idle`), 17 of the 31 s of `branches` and 12.5 of the 21 s
+    of `updates`; `t.git` is at most 0.5 s per step. The scenarios keep their idle waits (they are what the tests check
+    after) and `t.git` keeps using `git` (a native `git.exe` would test another Git than the one users run).
+    Full suite, same machine (16 logical cores, Windows, Cursor 3.33.23, 2026-12-07), 19/19 in every run: 264.9 s
+    with `--jobs 1`; 137.8, 136.9 and 138.6 s with `--jobs 2`; 101.8 and 102.0 s with `--jobs 3`, hence
+    `DEFAULT_JOBS = 3`. Three windows at once add about 0.8 s to each launch's start (5.1 s to 5.9 s for `startup`).
+    On another machine (or a CI runner) measure again and pass `--jobs`.
+  - Two runs that take over the same dead slot lock in the same instant can both end up in that slot (one removes
+    the stale lock just after the other created its own): only right after a crashed run, within milliseconds.
   - To add a scenario: create `test/live/<name>.live.js` (it must not `require('vscode')`; `run` gets it as `t.vscode`).
     Answer dialogs with `t.hook.respond(fn)` and read what was shown with `t.messages(kind)`: use **Sync now**
     (`teamPlugins.syncNow`) to get an error message reliably (a sync that isn't user-initiated shows it once, and the

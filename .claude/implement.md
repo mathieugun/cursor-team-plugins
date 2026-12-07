@@ -144,7 +144,16 @@ under the temp folder, nothing installed) may be run without asking.
 - Settings written with `getConfiguration(...).update` from a runner persist in the isolated profile's
   `User/settings.json` for the next launch: write the file fresh before every launch (probe, Cursor 3.31, 2026-11-25).
 - The isolated instance creates `~/.cursor/projects/<slug of the workspace path>/` in the real user home: keep one fixed
-  workspace path and leave the folder (probe, Cursor 3.31, 2026-11-25).
+  workspace path and leave the folder (probe, Cursor 3.31, 2026-11-25). Random per-run roots left 13 such folders
+  (`ls ~/.cursor/projects | grep tp-`, 2026-12-07): `scripts/live-test.js` keeps fixed slot and worker paths.
+- An isolated Cursor launched with `windowsHide: true` (SW_HIDE) shows no window but its hidden window still becomes
+  the foreground window; started with SW_SHOWMINNOACTIVE (Python `STARTUPINFO`) it shows normally and takes the
+  foreground: Cursor activates its own window (probe: `GetForegroundWindow`/`EnumWindows` sampled every 0.2 s during
+  a `startup` launch, Cursor 3.33.23, 2026-12-07, request 48). Untested: a separate desktop (`CreateDesktop`), or a
+  process chain not started by the foreground app.
+- In live scenarios `t.idle()` costs 1.4-1.8 s per call (the 1 s watcher debounce, the apply, 300 ms quiet), most of
+  a long scenario's step time; `t.git` polling is negligible (step profile of `branches`/`updates`, Cursor 3.33.23,
+  2026-12-07, request 48; now printed by every run as `Slowest steps:`). Removing an idle risks racing a pending apply.
 - `extension.js` splits some calls over two lines (`vscode.window` then `.showErrorMessage(` on the next line: 11 of the
   81 dialog calls, request 10 review, 2026-11-25): count or check call sites with a multiline search
   (`vscode\.window\s*\.\s*show`), never a single-line grep.
