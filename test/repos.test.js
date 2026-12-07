@@ -32,6 +32,17 @@ const {
 } = require('../lib/repos');
 const { tmpDir, rmDir, writeFile, makePlugin } = require('./helpers');
 
+// one configured repository, with the paths and platform the clone-key tests share
+const listOne = (url, opts = {}) =>
+  listRepos({
+    repositories: [{ url, branch: '' }],
+    localRepositories: [],
+    pluginsRoot: '/p',
+    storage: '/s',
+    platform: 'linux',
+    ...opts,
+  })[0];
+
 test('normalizeUrl', () => {
   assert.equal(normalizeUrl('https://github.com/org/plugins.git'), 'github.com/org/plugins');
   assert.equal(normalizeUrl('git@github.com:org/plugins.git'), 'github.com/org/plugins');
@@ -605,31 +616,18 @@ test('normalizeUrl strips credentials, transport prefixes, and @-containing user
 });
 
 test('listRepos keeps stable keys for normal URLs', () => {
-  const crypto = require('crypto');
-  const sha8 = (s) => crypto.createHash('sha1').update(s).digest('hex').slice(0, 8);
-  const expected = `plugins-${sha8('github.com/org/plugins')}`;
   for (const url of [
     'https://github.com/org/plugins.git',
     'git@github.com:org/plugins.git',
     'ssh://git@GitHub.com:22/org/plugins/',
   ]) {
-    const [d] = listRepos({
-      repositories: [{ url, branch: '' }],
-      localRepositories: [],
-      pluginsRoot: '/p',
-      storage: '/s',
-      platform: 'linux',
-    });
-    assert.equal(d.key, expected);
+    assert.equal(listOne(url).key, 'plugins-c335223c');
   }
 });
 
-test('listRepos preserves existingClones when normalized origin matches', () => {
-  // Reuse old key for credential URL and cleaned URL
+test('existing clones: a credential URL and its cleaned form keep the old key', () => {
   for (const url of ['https://u:p@ss@host/o/r', 'https://host/o/r']) {
-    const [d] = listRepos({
-      repositories: [{ url, branch: '' }],
-      localRepositories: [],
+    const d = listOne(url, {
       pluginsRoot: 'C:\\p',
       storage: 'C:\\s',
       existingClones: [{ key: 'r-deadbeef', origin: 'https://u:p@ss@host/o/r' }],
@@ -638,104 +636,76 @@ test('listRepos preserves existingClones when normalized origin matches', () => 
     assert.equal(d.key, 'r-deadbeef');
     assert.ok(d.dir.endsWith('repos\\r-deadbeef'), d.dir);
   }
+});
 
-  // Reuse old key for transport-prefixed URL
-  const [transport] = listRepos({
-    repositories: [{ url: 'https::https://u:p@host/o/r', branch: '' }],
-    localRepositories: [],
-    pluginsRoot: '/p',
-    storage: '/s',
+test('existing clones: a transport-prefixed URL keeps the old key', () => {
+  const transport = listOne('https::https://u:p@host/o/r', {
     existingClones: [{ key: 'r-cafe1234', origin: 'https::https://u:p@host/o/r' }],
-    platform: 'linux',
   });
   assert.equal(transport.key, 'r-cafe1234');
+});
 
-  // Canonical key wins for a clean URL when both exist, and the sibling clone is reported in otherClones
-  const [fresh] = listRepos({
-    repositories: [{ url: 'https://host/o/r', branch: '' }],
-    localRepositories: [],
-    pluginsRoot: '/p',
-    storage: '/s',
-    platform: 'linux',
-  });
+test('existing clones: the canonical key wins for a clean URL, and the other clone is reported', () => {
+  const fresh = listOne('https://host/o/r');
+  assert.equal(fresh.key, 'r-c4417432');
   assert.equal(fresh.otherClones, undefined);
-  const [canonicalWins] = listRepos({
-    repositories: [{ url: 'https://host/o/r', branch: '' }],
-    localRepositories: [],
-    pluginsRoot: '/p',
-    storage: '/s',
+  const canonicalWins = listOne('https://host/o/r', {
     existingClones: [
       { key: 'r-00000000', origin: 'https://u:p@ss@host/o/r' },
-      { key: fresh.key, origin: 'https://host/o/r' },
+      { key: 'r-c4417432', origin: 'https://host/o/r' },
     ],
-    platform: 'linux',
   });
-  assert.equal(canonicalWins.key, fresh.key);
+  assert.equal(canonicalWins.key, 'r-c4417432');
   assert.deepEqual(canonicalWins.otherClones, ['/p/repos/r-00000000']);
+});
 
-  // Previous-release (0.9.3) key wins over canonical when the configured URL still uses the old credential/transport form
-  const crypto = require('crypto');
-  const sha8 = (s) => crypto.createHash('sha1').update(s).digest('hex').slice(0, 8);
-  const prevAtPassKey = `r-${sha8('ss@host/o/r')}`;
-  const [prevWins] = listRepos({
-    repositories: [{ url: 'https://u:p@ss@host/o/r', branch: '' }],
-    localRepositories: [],
-    pluginsRoot: '/p',
-    storage: '/s',
+test('existing clones: the 0.9.3 key wins while the URL keeps its credentials', () => {
+  // 0.9.3 keyed this URL by the hash of `ss@host/o/r`
+  const prevWins = listOne('https://u:p@ss@host/o/r', {
     existingClones: [
-      { key: fresh.key, origin: 'https://host/o/r' },
-      { key: prevAtPassKey, origin: 'https://u:p@ss@host/o/r' },
+      { key: 'r-c4417432', origin: 'https://host/o/r' },
+      { key: 'r-dd0c97f9', origin: 'https://u:p@ss@host/o/r' },
     ],
-    platform: 'linux',
   });
-  assert.equal(prevWins.key, prevAtPassKey);
-  assert.deepEqual(prevWins.otherClones, [`/p/repos/${fresh.key}`]);
+  assert.equal(prevWins.key, 'r-dd0c97f9');
+  assert.deepEqual(prevWins.otherClones, ['/p/repos/r-c4417432']);
+});
 
-  const prevTransportKey = `r-${sha8('https/:https:/u:p@host/o/r')}`;
-  const [prevTransportWins] = listRepos({
-    repositories: [{ url: 'https::https://u:p@host/o/r', branch: '' }],
-    localRepositories: [],
-    pluginsRoot: '/p',
-    storage: '/s',
+test('existing clones: the 0.9.3 key wins while the URL keeps its transport prefix', () => {
+  // 0.9.3 keyed this URL by the hash of `https/:https:/u:p@host/o/r`
+  const prevTransportWins = listOne('https::https://u:p@host/o/r', {
     existingClones: [
-      { key: fresh.key, origin: 'https://host/o/r' },
-      { key: prevTransportKey, origin: 'https::https://u:p@host/o/r' },
+      { key: 'r-c4417432', origin: 'https://host/o/r' },
+      { key: 'r-cc2468f0', origin: 'https::https://u:p@host/o/r' },
     ],
-    platform: 'linux',
   });
-  assert.equal(prevTransportWins.key, prevTransportKey);
-  assert.deepEqual(prevTransportWins.otherClones, [`/p/repos/${fresh.key}`]);
+  assert.equal(prevTransportWins.key, 'r-cc2468f0');
+  assert.deepEqual(prevTransportWins.otherClones, ['/p/repos/r-c4417432']);
+});
 
+test('existing clones: the legacy repo folder wins over the existing clones', () => {
   // legacyOrigin wins over existingClones and reports sibling clones under repos/
-  const [legacyWins] = listRepos({
-    repositories: [{ url: 'https://host/o/r', branch: '' }],
-    localRepositories: [],
-    pluginsRoot: '/p',
-    storage: '/s',
+  const legacyWins = listOne('https://host/o/r', {
     legacyOrigin: 'https://host/o/r',
     existingClones: [{ key: 'r-deadbeef', origin: 'https://host/o/r' }],
-    platform: 'linux',
   });
   assert.equal(legacyWins.key, 'repo');
   assert.deepEqual(legacyWins.otherClones, ['/p/repos/r-deadbeef']);
+});
 
-  // Ignored entries in existingClones are never reused
-  const [ignored] = listRepos({
-    repositories: [{ url: 'https://host/o/r', branch: '' }],
-    localRepositories: [],
-    pluginsRoot: '/p',
-    storage: '/s',
+test('existing clones: ignored folders are never reused', () => {
+  const ignored = listOne('https://host/o/r', {
     existingClones: [
       { key: 'repo', origin: 'https://host/o/r' },
       { key: 'drafts', origin: 'https://host/o/r' },
       { key: 'dup-0', origin: 'https://host/o/r' },
       { key: 'r-12345678.tmp-1', origin: 'https://host/o/r' },
     ],
-    platform: 'linux',
   });
-  assert.equal(ignored.key, fresh.key);
+  assert.equal(ignored.key, 'r-c4417432');
+});
 
-  // Deduplication across credential and transport-prefixed variants
+test('listRepos marks credential and transport variants of one URL as duplicates', () => {
   const dedup = listRepos({
     repositories: [
       { url: 'https://u:p@ss@host/o/r', branch: '' },

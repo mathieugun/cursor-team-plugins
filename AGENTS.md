@@ -61,18 +61,21 @@ only the current version, with no history). Internals, platform notes, detailed 
   `checkEmptyRemote`, `initAndCommit`, `pushNew`, `remoteBranchState`, `repositoryEntry`, `originalsOf`, `removeServers`,
   `urlError`: creating a team repository from existing items), `invite` (`isNetworkGitUrl`, `buildInviteLink`,
   `parseInviteUri`, `inviteTarget`, `findConfiguredRepo`, `alreadyConfiguredMessage`: `cursor://` invite links). `git` also has `cleanProgress`.
-- `scripts/`: `test.js` (test runner; first removes `team-plugins-*` temp folders over an hour old), `zip.js` + `package.js` (VSIX writer), `make-test-repo.js` (bare test team
+- `scripts/`: `test.js` (test runner: requires git, test-owned global git config and `XDG_CONFIG_HOME`, no inherited
+  `GIT_*` variable, takes test file names or paths and Node's `--flag=value` flags; first removes `team-plugins-*` temp folders over an hour old), `zip.js` + `package.js` (VSIX writer), `make-test-repo.js` (bare test team
   repository for live tests, from `test/fixtures/team-repo`; `--name` gives a copy another repository name),
   `make-demo.js` (seeds a sample `acme` repo and `acme-web` workspace for README screenshots/GIFs; `push-update` pushes a commit by Alice),
   `live-test.js` (isolated-Cursor scenario runner, one launch per scenario, parallel workers with `--jobs`, root `%TEMP%\tp-live`), `win_desktop_run.py` (stdlib Python, hidden Win32 desktop launcher for `live-test.js`, not packaged), `live_check.py`
   (hand live tests in the user's Cursor: logs since an install or reload, installed files against the working tree,
   install, settings backup and restore; local or over SSH; `test`: the suite here and on a Linux host at once, before
   a merge; stdlib Python, not packaged), `live_check_test.py` (stdlib `unittest` of `live_check.py`'s archive check,
-  run by CI on Ubuntu and Windows: `python scripts/live_check_test.py`), `make_icon.py` (regenerates `resources/icon.png`: three stacked package boxes on a blue rounded square, drawn from no source image: `uv run --with pillow python scripts/make_icon.py`; not packaged). Nothing under `lib/` or `scripts/`
+  run by CI on Ubuntu and Windows: `python scripts/live_check_test.py`), `check_vsix.py` (stdlib Python, independent check of a
+  VSIX: CRCs, XML, manifest assets, content types; not packaged) and `check_vsix_test.py` (its `unittest`, run by CI on
+  Ubuntu and Windows), `make_icon.py` (regenerates `resources/icon.png`: three stacked package boxes on a blue rounded square, drawn from no source image: `uv run --with pillow python scripts/make_icon.py`; not packaged). Nothing under `lib/` or `scripts/`
   may require `vscode`.
 - `test/`: one test file per module (`*.test.js`, `node:test`; `contribute` and `sync` are split in three each, their
   shared code in `contribute-helpers.js` and `sync-helpers.js`), `helpers.js` for fixtures (`copyFixture`: a git
-  fixture built once per file and copied for each test). Tests use only local bare
+  fixture built once per file and copied for each test), `test-runner.test.js` (tests of `scripts/test.js`). Tests use only local bare
   git repositories, no network. `fixtures/team-repo/` is the test team repository (plugins `review`: skills
   `code-review`, `security-check`, rule `style.mdc`, command `review-pr`, agent `reviewer` and `mcp.json` with servers
   `lint` and `tickets`; `docs`: skill `write-readme`, with a folded description);
@@ -87,8 +90,8 @@ only the current version, with no history). Internals, platform notes, detailed 
 - `.githooks/pre-commit`: Python, the same Biome lint as CI before each commit (LF line endings: `.gitattributes`).
 - `.claude/settings.json` and `.claude/hooks/lint.py`: Claude Code `Stop` and `SubagentStop` hooks that run the
   pre-commit hook, so an agent fixes the lint before it finishes (not `PostToolUse`: half-written code would be flagged).
-- `.github/workflows/checks.yml`: runs tests on Ubuntu and Windows and lint on Ubuntu on all branch pushes and when
-  called by the release workflow.
+- `.github/workflows/checks.yml`: runs tests on Ubuntu and Windows, lint on Ubuntu, and the Python checks on both, on
+  all branch pushes and when called by the release workflow.
 - `.github/workflows/release.yml`: on a `v*` tag, requires the shared checks to pass, checks the tag against
   `package.json`, builds the VSIX, fast-forwards `main` with `GITHUB_TOKEN`, makes a GitHub release and publishes to
   Open VSX when the `OVSX_PAT` secret is set (`curl` to `https://open-vsx.org/api/-/publish?token=`).
@@ -109,11 +112,12 @@ Node 24 is on `PATH` (24.22.1, the version inside Cursor 3.31's runtime; CI uses
 
 ```
 node --check extension.js
-node scripts/test.js
+node scripts/test.js [name | path ...] [--node-test-flag=value ...]
 node scripts/package.js
 node scripts/make-test-repo.js <target.git> [--name <marketplace name>]
 node scripts/live-test.js [scenario ...] [--jobs <n>] [--timeout <seconds>] [--visible]
 python scripts/live_check_test.py
+python scripts/check_vsix_test.py
 ```
 
 `live-test.js` runs the scenarios of `test/live/` in an isolated Cursor instance.

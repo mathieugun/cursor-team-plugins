@@ -82,43 +82,42 @@ test('checkGit: no name and no email configured', async () => {
 
 test('gitCheckMessage: git is missing', () => {
   const missing = { status: 'missing', version: '', name: '', email: '', error: 'spawn git ENOENT' };
-  assert.deepEqual(gitCheckMessage(missing), {
-    level: 'error',
-    message: 'git was not found (git is not on PATH). Install git 2.38 or later, then restart Cursor.',
-    actions: ['downloadGit'],
-  });
-  assert.equal(
-    gitCheckMessage(missing, { gitPath: 'C:\\tools\\git.exe', machine: 'devbox' }).message,
-    'git was not found on devbox (git.path is C:\\tools\\git.exe). Install git 2.38 or later, then restart Cursor.',
-  );
+  const r = gitCheckMessage(missing);
+  assert.equal(r.level, 'error');
+  assert.deepEqual(r.actions, ['downloadGit']);
+  assert.ok(r.message.includes('git is not on PATH'), r.message);
+  assert.ok(r.message.includes('2.38'), r.message);
+  const named = gitCheckMessage(missing, { gitPath: 'C:\\tools\\git.exe', machine: 'devbox' }).message;
+  assert.ok(named.includes('devbox'), named);
+  assert.ok(named.includes('git.path is C:\\tools\\git.exe'), named);
 });
 
 test('gitCheckMessage: git fails to run', () => {
-  const r = { status: 'error', version: '', name: '', email: '', error: 'fatal: x' };
-  assert.deepEqual(gitCheckMessage(r), { level: 'error', message: 'cannot run git: fatal: x', actions: [] });
+  const r = gitCheckMessage({ status: 'error', version: '', name: '', email: '', error: 'fatal: x' });
+  assert.equal(r.level, 'error');
+  assert.deepEqual(r.actions, []);
+  assert.ok(r.message.includes('fatal: x'), r.message);
 });
 
 test('gitCheckMessage: git is too old', () => {
-  const r = { status: 'old', version: '2.30.1', name: 'Ann', email: 'a@b.c', error: '' };
-  assert.deepEqual(gitCheckMessage(r), {
-    level: 'warning',
-    message:
-      'git 2.30.1 is too old: 2.38 or later is needed to merge team updates with your local changes. Update git, then run Check git again.',
-    actions: ['downloadGit'],
-  });
+  const r = gitCheckMessage({ status: 'old', version: '2.30.1', name: 'Ann', email: 'a@b.c', error: '' });
+  assert.equal(r.level, 'warning');
+  assert.deepEqual(r.actions, ['downloadGit']);
+  assert.ok(r.message.includes('2.30.1'), r.message);
+  assert.ok(r.message.includes('2.38'), r.message);
 });
 
 test('gitCheckMessage: git is ready', () => {
-  const r = { status: 'ok', version: '2.47.0', name: 'Ann', email: 'ann@example.com', error: '' };
-  assert.deepEqual(gitCheckMessage(r, { machine: 'devbox' }), {
-    level: 'info',
-    message: 'git 2.47.0 is ready on devbox.',
-    actions: [],
-  });
-  assert.equal(
-    gitCheckMessage({ ...r, email: '' }).message,
-    'git 2.47.0 is ready. To commit changes to a team repository, git also needs your name and email: git config --global user.name "Your Name" and git config --global user.email "you@example.com".',
-  );
+  const ready = { status: 'ok', version: '2.47.0', name: 'Ann', email: 'ann@example.com', error: '' };
+  const r = gitCheckMessage(ready, { machine: 'devbox' });
+  assert.equal(r.level, 'info');
+  assert.deepEqual(r.actions, []);
+  assert.ok(r.message.includes('2.47.0'), r.message);
+  assert.ok(r.message.includes('devbox'), r.message);
+  assert.ok(!r.message.includes('git config'), r.message);
+  const noEmail = gitCheckMessage({ ...ready, email: '' }).message;
+  assert.ok(noEmail.includes('git config --global user.name "Your Name"'), noEmail);
+  assert.ok(noEmail.includes('git config --global user.email "you@example.com"'), noEmail);
 });
 
 test('the download page', () => {

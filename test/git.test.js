@@ -4,12 +4,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { makeGit, cleanProgress } = require('../lib/git');
 const path = require('path');
-const { gitAvailable, tmpDir, rmDir } = require('./helpers');
+const { tmpDir, rmDir } = require('./helpers');
 
-test('run trims stdout unless asked not to', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
+test('run trims stdout unless asked not to', async () => {
   const run = makeGit('git');
   const trimmed = await run(['--version'], process.cwd());
   assert.equal(trimmed.code, 0);

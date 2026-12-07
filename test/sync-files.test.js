@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const sync = require('../lib/sync');
-const { writeFile, git, gitAvailable, commitAll, IDENTITY, copyFixture } = require('./helpers');
+const { writeFile, git, commitAll, IDENTITY, copyFixture } = require('./helpers');
 const { makeOrigin, setupOf, pushCommit, MIN2_AGO } = require('./sync-helpers');
 
 const EIGHT = '1\n2\n3\n4\n5\n6\n7\n8\n';
@@ -35,9 +35,6 @@ const stashes = (f) => git(['stash', 'list'], f.clone);
 const lines = (n, text) => EIGHT.split('\n').map((l) => (l === String(n) ? text : l)).join('\n');
 
 test('a local edit survives an update of other files', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setupFiles(t);
   writeFile(f.clone, 'a.md', 'local\n');
   pushCommit(f.work, 'b.md', 'team\n', 'team b');
@@ -50,9 +47,6 @@ test('a local edit survives an update of other files', async (t) => {
 });
 
 test('a local edit and a team edit of other lines of a file are both kept', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setupFiles(t);
   writeFile(f.clone, 'f.md', lines(8, 'local8'));
   pushCommit(f.work, 'f.md', lines(1, 'team1'), 'team f');
@@ -63,9 +57,6 @@ test('a local edit and a team edit of other lines of a file are both kept', asyn
 });
 
 test('the same lines changed locally and by the team is a conflict that changes nothing', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setupFiles(t);
   const head = git(['rev-parse', 'HEAD'], f.clone);
   writeFile(f.clone, 'f.md', lines(1, 'local1'));
@@ -82,9 +73,6 @@ test('the same lines changed locally and by the team is a conflict that changes 
 });
 
 test('a local commit is rebased on the team commits', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setupFiles(t);
   writeFile(f.clone, 'a.md', 'local\n');
   git(['add', '-A'], f.clone);
@@ -98,9 +86,6 @@ test('a local commit is rebased on the team commits', async (t) => {
 });
 
 test('a local commit on the same lines as the team is a conflict', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setupFiles(t);
   writeFile(f.clone, 'f.md', lines(1, 'local1'));
   git(['add', '-A'], f.clone);
@@ -115,9 +100,6 @@ test('a local commit on the same lines as the team is a conflict', async (t) => 
 });
 
 test('an untracked local file that the team also adds is a conflict', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setupFiles(t);
   writeFile(f.clone, 'skills/new/SKILL.md', 'local\n');
   pushCommit(f.work, 'skills/new/SKILL.md', 'team\n', 'team adds it');
@@ -128,9 +110,6 @@ test('an untracked local file that the team also adds is a conflict', async (t) 
 });
 
 test('an untracked conflict preserves a leading space in the first diff path', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setupFiles(t);
   const file = ' leading.md';
   writeFile(f.clone, file, 'local\n');
@@ -142,9 +121,6 @@ test('an untracked conflict preserves a leading space in the first diff path', a
 });
 
 test('sync stops before rebasing when the upstream path diff fails', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setupFiles(t);
   const head = git(['rev-parse', 'HEAD'], f.clone);
   writeFile(f.clone, 'untracked.md', 'local\n');
@@ -164,9 +140,6 @@ test('sync stops before rebasing when the upstream path diff fails', async (t) =
 });
 
 test('localChanges lists modified, untracked and deleted files and the unpushed commits', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setupFiles(t);
   writeFile(f.clone, 'a.md', 'local\n');
   writeFile(f.clone, 'new/dir/x.md', 'x\n');
@@ -182,9 +155,6 @@ test('localChanges lists modified, untracked and deleted files and the unpushed 
 });
 
 test('a stale index.lock no longer blocks the sync', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setupFiles(t);
   pushCommit(f.work, 'a.txt', 'a', 'team');
   fs.writeFileSync(path.join(f.clone, 'p', 'skills', 's', 'SKILL.md'), 'local edit');
@@ -197,9 +167,6 @@ test('a stale index.lock no longer blocks the sync', async (t) => {
 });
 
 test('discard is busy while the lock is held', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setupFiles(t);
   writeFile(f.clone, 'a.md', 'local\n');
   fs.writeFileSync(f.args.lockFile, 'other');
@@ -217,9 +184,6 @@ function withGitVersion(run, text) {
 }
 
 test('a new team commit changes the conflict upstream', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setupFiles(t);
   writeFile(f.clone, 'f.md', lines(1, 'local1'));
   pushCommit(f.work, 'f.md', lines(1, 'team1'), 'team f');
@@ -234,9 +198,6 @@ test('a new team commit changes the conflict upstream', async (t) => {
 });
 
 test('an old git is reported before an update', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setupFiles(t);
   const head = git(['rev-parse', 'HEAD'], f.clone);
   pushCommit(f.work, 'other.md', 'x\n', 'team other');
@@ -250,9 +211,6 @@ test('an old git is reported before an update', async (t) => {
 });
 
 test('changedPaths lists what a push carries, once each and sorted', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setupFiles(t);
   writeFile(f.clone, 'a.md', 'local\n');
   writeFile(f.clone, 'new/dir/x.md', 'x\n');

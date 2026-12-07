@@ -36,6 +36,6 @@ jobs:
           "$biome" lint --error-on-warnings extension.js lib scripts test
 
       # both systems: the Windows device-name cases run only on Windows
-      - name: Test live_check.py
+      - name: Python checks
         if: ${{ !cancelled() }}
-        run: ${{ matrix.os == 'windows-latest' && 'python' || 'python3' }} scripts/live_check_test.py
+        run: ${{ matrix.os == 'windows-latest' && 'python' || 'python3' }} scripts/live_check_test.py && ${{ matrix.os == 'windows-latest' && 'python' || 'python3' }} scripts/check_vsix_test.py

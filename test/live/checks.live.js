@@ -153,21 +153,6 @@ module.exports = {
         'the clone on live-check',
         60000,
       );
-
-      t.step('commit and push anyway after the check fails');
-      fs.writeFileSync(skill, `${FIXED}\nEdited by the live test.\n`);
-      hook.clearCalls();
-      hook.respond((c) => {
-        if (c.kind === 'showWarningMessage' && c.message === warning) {
-          return 'Push anyway';
-        }
-        return c.kind === 'showInputBox' && /^Commit message for your changes to/.test(c.prompt)
-          ? 'Live check override commit'
-          : undefined;
-      });
-      await vscode.commands.executeCommand('teamPlugins.commitAndPush', { repo: key });
-      const branchLog2 = await t.git(['--git-dir', t.data.bare, 'log', '-1', '--format=%s', 'refs/heads/live-check']);
-      assert.equal(branchLog2.stdout, 'Live check override commit', branchLog2.stderr);
     } finally {
       hook.replaceChangedPaths(null);
     }

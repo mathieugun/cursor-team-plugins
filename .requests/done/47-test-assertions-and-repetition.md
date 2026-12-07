@@ -37,3 +37,15 @@ global ignore rule for all Markdown files also broke fixture creation. Require G
 point, use a test-owned config, and clear inherited Git overrides. Keep deliberate config tests able to supply
 their own settings. Forward test selection and Node reporter and coverage flags through scripts/test.js so focused
 runs use the same setup as CI. See 45-windows-ci-time.md for measuring process-launch changes on Windows.
+
+## Decisions (2026-12-07)
+
+- The entry point replaces only git's global config (a test-owned file that also points `core.excludesFile` and
+  `core.attributesFile` at a missing file, since git reads the XDG `ignore` and `attributes` files whatever
+  `GIT_CONFIG_GLOBAL` says) and keeps the installation's system config, as users and CI have it. Every inherited
+  `GIT_*` variable is cleared. The per-test `gitAvailable()` skips go.
+- `scripts/test.js` takes test file names (`contribute`) or paths, and forwards every `--flag=value` to `node --test`.
+- The ZIP and XML check is a new stdlib `scripts/check_vsix.py` with its own `unittest` file, run in the existing
+  Python CI step. The required-file and excluded-file checks stay in `test/package.test.js`.
+- The scaffold and Git-message tests are `itemFile`, the four `gitCheckMessage` tests and four `remoteErrors` tests.
+- Timing is compared locally (paired runs), with no CI push.

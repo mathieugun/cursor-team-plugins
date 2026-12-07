@@ -315,6 +315,11 @@ under the temp folder, nothing installed) may be run without asking.
   see `GetForegroundWindow() === 0`, so zero focus steal on `WinSta0\Default` requires a hand check from a normal
   terminal.
 
+- git reads `$XDG_CONFIG_HOME/git/ignore` and `attributes` (else `~/.config/git/...`) even when `GIT_CONFIG_GLOBAL`
+  points elsewhere; `GIT_CONFIG_GLOBAL` does replace `$XDG_CONFIG_HOME/git/config` (Git 2.47 for Windows, scratch repo
+  with `git status --ignored` and `git check-attr`, 2026-12-07, request 47). `scripts/test.js` therefore sets
+  `XDG_CONFIG_HOME` to a missing folder too: a test that swaps in its own global config stays isolated.
+
 ## Implementer lessons
 <!-- One line per project-specific mistake seen in review. -->
 

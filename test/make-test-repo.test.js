@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const { readCatalog } = require('../lib/catalog');
 const { makeTestRepo, FIXTURE } = require('../scripts/make-test-repo');
-const { tmpDir, rmDir, git, gitAvailable } = require('./helpers');
+const { tmpDir, rmDir, git } = require('./helpers');
 
 // The baseline the live tests rely on: change it together with test/fixtures/team-repo.
 function assertBaseline(repoDir, name = 'team-test') {
@@ -45,9 +45,6 @@ test('the fixture team repository', () => {
 });
 
 test('makeTestRepo builds a bare repository of the fixture', (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const root = tmpDir();
   t.after(() => rmDir(root));
   const bare = makeTestRepo(path.join(root, 'nested', 'team.git'));
@@ -62,9 +59,6 @@ test('makeTestRepo builds a bare repository of the fixture', (t) => {
 });
 
 test('makeTestRepo with a name gives the copy another repository name', (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const root = tmpDir();
   t.after(() => rmDir(root));
   const bare = makeTestRepo(path.join(root, 'two.git'), { name: 'team-two' });

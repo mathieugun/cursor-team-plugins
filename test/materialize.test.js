@@ -754,12 +754,6 @@ test('an unselected linked skill is not reported', (t) => {
   assert.deepEqual(r.skipped, []);
 });
 
-test('copyRootOf is the copy root that syncCopy returns', (t) => {
-  const f = setup(t);
-  const holder = holderFor(f, IDS);
-  assert.equal(copyRootOf(f.plugin, holder), syncCopy(f.plugin, IDS, holder).copyRoot);
-});
-
 const NOT_SELECTED = 'not in the selection: never copied to the repository';
 
 test('a file at an excluded path in the copy never reaches the repository', (t) => {
@@ -1684,142 +1678,46 @@ test('createCopyRetry schedules, escalates to onApply, preserves pending apply, 
   assert.equal(timers.size, 0);
 });
 
-test('deferred initial copy keeps retrying past 60 s with backoff and registers once the lock clears', async (t) => {
-  const { Registrar } = require('../lib/registrar');
-  const f = setup(t);
-  const filteredRoot = path.join(f.root, 'filtered');
-  const lockFile = path.join(f.root, 'locks', 'k.lock');
-  fs.mkdirSync(path.dirname(lockFile), { recursive: true });
-  fs.writeFileSync(lockFile, 'other-window');
-
-  // Fake clock & timer queue
-  let now = 0;
-  let nextId = 1;
-  const scheduled = new Map();
+test('a deferred copy build keeps retrying past maxRetries with backoff, and a clean apply stops it', () => {
   const delays = [];
-  const setTimer = (fn, ms) => {
-    const id = nextId++;
-    delays.push(ms);
-    scheduled.set(id, { at: now + ms, fn });
-    return id;
-  };
-  const clearTimer = (id) => {
-    scheduled.delete(id);
-  };
-  const advanceTo = async (targetMs) => {
-    for (;;) {
-      let next = null;
-      for (const [id, entry] of scheduled) {
-        if (entry.at <= targetMs && (!next || entry.at < next.entry.at)) {
-          next = { id, entry };
-        }
-      }
-      if (!next) {
-        now = targetMs;
-        return;
-      }
-      scheduled.delete(next.id);
-      now = next.entry.at;
-      await next.entry.fn();
-    }
-  };
-
-  const added = [];
-  const registrar = new Registrar({ add: async (p) => added.push(p), remove: async () => {} });
-  let selectedIds = ['p/skills/a'];
+  let timer = null;
   const logs = [];
-
-  const runApply = async () => {
-    const desired = new Map();
-    let retryReason = '';
-    let retryApply = false;
-    if (selectedIds.length > 0) {
-      const holder = path.join(filteredRoot, holderName(f.plugin, selectedIds));
-      const copyRoot = copyRootOf(f.plugin, holder);
-      const res = syncCopyLocked({
-        lockFile,
-        copyRoot,
-        syncOne: () => syncCopy(f.plugin, selectedIds, holder).copyRoot,
-        keep: () => copyRoot,
-      });
-      if (res.retry) {
-        retryReason = res.retry;
-      }
-      if (res.retryApply) {
-        retryApply = true;
-      }
-      if (res.path) {
-        desired.set(f.plugin.name, res.path);
-      }
-    }
-    retry.finishApply({ retry: retryReason, retryApply });
-    await registrar.apply(desired);
-  };
-
+  let applies = 0;
   const retry = createCopyRetry({
     delayMs: 2000,
     maxRetries: 30,
     maxBackoffMs: 30000,
-    onSync: () => {},
-    onApply: () => {
-      pendingApply = runApply();
-    },
+    onSync: () => assert.fail('a deferred build retries the apply, not the sync'),
+    onApply: () => applies++,
     log: (m) => logs.push(m),
-    setTimer,
-    clearTimer,
+    setTimer: (fn, ms) => {
+      delays.push(ms);
+      timer = fn;
+      return 1;
+    },
+    clearTimer: () => {
+      timer = null;
+    },
   });
-  let pendingApply = Promise.resolve();
-
-  // Initial apply sees lock busy -> defers copy
-  await runApply();
-  assert.equal(registrar.current.size, 0);
-  assert.equal(retry.pending(), true);
-
-  // Advance 90 seconds (past the 60 s / 30-attempt threshold into exponential backoff)
-  await advanceTo(90000);
-  await pendingApply;
-  assert.equal(registrar.current.size, 0);
-  assert.equal(retry.pending(), true);
+  for (let i = 0; i < 35; i++) {
+    retry.finishApply({ retry: 'another window holds the sync lock', retryApply: true });
+    assert.equal(retry.pending(), true);
+    const fire = timer;
+    timer = null;
+    fire();
+  }
+  assert.equal(applies, 35);
+  assert.deepEqual(delays.slice(0, 30), Array(30).fill(2000));
+  assert.deepEqual(delays.slice(30), [4000, 8000, 16000, 30000, 30000]);
   assert.equal(logs.length, 1);
-  assert.match(logs[0], /retrying with backoff/);
-  assert.ok(delays.slice(0, 30).every((d) => d === 2000));
-  assert.deepEqual(delays.slice(30, 33), [4000, 8000, 16000]);
-
-  // Release the lock after > 60 s: next backoff tick builds and registers the copy
-  fs.unlinkSync(lockFile);
-  await advanceTo(150000);
-  await pendingApply;
+  assert.match(logs[0], /after 30 retries \(another window holds the sync lock\): retrying with backoff/);
+  // the lock is free: the apply built the copy, nothing is retried
+  retry.finishApply({});
   assert.equal(retry.pending(), false);
-  const regPath = registrar.current.get(f.plugin.name);
-  assert.ok(regPath && fs.existsSync(path.join(regPath, 'skills', 'a', 'SKILL.md')), regPath);
-  assert.ok(!fs.existsSync(path.join(regPath, 'skills', 'b')));
-  assert.equal(added.length, 1);
-
-  // Selection change during backoff drops obsolete work or switches to the new selection
-  fs.writeFileSync(lockFile, 'other-window');
-  selectedIds = ['p/rules/x.mdc'];
-  await runApply();
-  assert.equal(retry.pending(), true);
-  // Switch selection to a different partial copy while locked
-  selectedIds = ['p/rules/y.mdc'];
-  await runApply();
-  assert.equal(retry.pending(), true);
-  fs.unlinkSync(lockFile);
-  await advanceTo(now + 5000);
-  await pendingApply;
-  assert.equal(retry.pending(), false);
-  const regPath2 = registrar.current.get(f.plugin.name);
-  assert.ok(regPath2 && fs.existsSync(path.join(regPath2, 'rules', 'y.mdc')), regPath2);
-  assert.ok(!fs.existsSync(path.join(regPath2, 'rules', 'x.mdc')));
-
-  // Clearing selection while locked drops the obsolete retry completely
-  fs.writeFileSync(lockFile, 'other-window');
-  selectedIds = ['p/skills/b'];
-  await runApply();
-  assert.equal(retry.pending(), true);
-  selectedIds = [];
-  await runApply();
-  assert.equal(retry.pending(), false);
+  // a later busy apply starts again at the short delay
+  retry.finishApply({ retry: 'another window holds the sync lock', retryApply: true });
+  assert.equal(delays.at(-1), 2000);
+  retry.stop();
 });
 
 test('intervening finishSync while a queued apply is in flight preserves backoff and one-time log', () => {

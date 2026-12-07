@@ -9,13 +9,10 @@ const os = require('os');
 const path = require('path');
 const { makeGit } = require('../lib/git');
 const sync = require('../lib/sync');
-const { tmpDir, rmDir, writeFile, git, gitAvailable, IDENTITY } = require('./helpers');
+const { tmpDir, rmDir, writeFile, git, IDENTITY } = require('./helpers');
 const { fwd, makeOrigin, setup, pushCommit, refsOf, pushDev, MIN2_AGO } = require('./sync-helpers');
 
 test('sync lifecycle: clone, upToDate, updated, discard', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   const { args } = f;
   const sha0 = git(['rev-parse', 'HEAD'], f.work);
@@ -58,9 +55,6 @@ function addMarker(f) {
 }
 
 test('sync switches in place when the url changes', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   const clone = f.args.managedRepo;
   assert.equal((await sync.syncManaged(f.args)).kind, 'cloned');
@@ -79,9 +73,6 @@ test('sync switches in place when the url changes', async (t) => {
 });
 
 test('sync switches in place when the branch changes', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   const clone = f.args.managedRepo;
   pushDev(f);
@@ -98,9 +89,6 @@ test('sync switches in place when the branch changes', async (t) => {
 });
 
 test('an empty branch setting goes back to the default branch', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   const clone = f.args.managedRepo;
   pushDev(f);
@@ -115,9 +103,6 @@ test('an empty branch setting goes back to the default branch', async (t) => {
 });
 
 test('an empty branch setting follows a new default branch', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   pushDev(f);
   await sync.syncManaged(f.args);
@@ -129,9 +114,6 @@ test('an empty branch setting follows a new default branch', async (t) => {
 });
 
 test('a missing branch is an error that changes nothing', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   const clone = f.args.managedRepo;
   await sync.syncManaged(f.args);
@@ -146,9 +128,6 @@ test('a missing branch is an error that changes nothing', async (t) => {
 });
 
 test('a missing repository is an error that changes nothing', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   const clone = f.args.managedRepo;
   await sync.syncManaged(f.args);
@@ -161,9 +140,6 @@ test('a missing repository is an error that changes nothing', async (t) => {
 });
 
 test('a local edit blocks the switch', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   const clone = f.args.managedRepo;
   pushDev(f);
@@ -178,9 +154,6 @@ test('a local edit blocks the switch', async (t) => {
 });
 
 test('a failing git never deletes the managed clone', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   await sync.syncManaged(f.args);
   const file = path.join(f.args.managedRepo, 'p', 'skills', 's', 'SKILL.md');
@@ -193,9 +166,6 @@ test('a failing git never deletes the managed clone', async (t) => {
 });
 
 test('a clone without origin is reported, not deleted', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   await sync.syncManaged(f.args);
   git(['remote', 'remove', 'origin'], f.args.managedRepo);
@@ -206,9 +176,6 @@ test('a clone without origin is reported, not deleted', async (t) => {
 });
 
 test('a commit on a branch without upstream blocks the switch', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   await sync.syncManaged(f.args);
   const clone = f.args.managedRepo;
@@ -225,9 +192,6 @@ test('a commit on a branch without upstream blocks the switch', async (t) => {
 });
 
 test('sync lock: a fresh lock is busy, a stale one is replaced', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   fs.mkdirSync(f.store, { recursive: true });
   fs.writeFileSync(f.args.lockFile, 'other');
@@ -251,9 +215,6 @@ test('sync lock: a fresh lock is busy, a stale one is replaced', async (t) => {
 });
 
 test('a failing clone leaves nothing behind', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   const r = await sync.syncManaged({ ...f.args, repoUrl: fwd(path.join(f.root, 'missing.git')) });
   assert.equal(r.kind, 'error');
@@ -300,9 +261,6 @@ test('removeStaleIndexLock removes only an old index.lock', (t) => {
 });
 
 test('leftover temporary clones are removed', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   const parent = path.dirname(f.args.managedRepo);
   const leftover = path.join(parent, 'repo.tmp-1-2');
@@ -317,9 +275,6 @@ test('leftover temporary clones are removed', async (t) => {
 });
 
 test('network commands have no total limit, a stall limit and --progress', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   const calls = [];
   const run = (args, cwd, timeoutMs, opts) => {
@@ -439,9 +394,6 @@ test('a vanished lock is tried again, never deleted', (t) => {
 });
 
 test('an interrupted url switch is completed by the next sync', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   const clone = f.args.managedRepo;
   assert.equal((await sync.syncManaged(f.args)).kind, 'cloned');
@@ -748,9 +700,6 @@ test('checkRemote logs and returns no credentials', async () => {
 });
 
 test('the message about local changes holds no credentials of the origin URL', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   assert.equal((await sync.syncManaged(f.args)).kind, 'cloned');
   const clone = f.args.managedRepo;
@@ -1026,16 +975,10 @@ test('acquireLock does not let Worker B take over when Worker A pauses after its
   assert.deepEqual(leftoverLockFiles(root), []);
 });
 
-test('concurrent workers racing on a dead lock and dead claim-0 advance to claim-1 with at most one winner', async (t) => {
-  const root = tmpDir();
-  t.after(() => rmDir(root));
-  const lock = path.join(root, 'x.lock');
+// Starts `count` node processes that race for `lock`; each holder creates `active` exclusively (a second holder at the
+// same time would throw EEXIST), keeps it 80 ms, then releases. Resolves with each process's { code, out, err }.
+function raceForLock(root, lock, count) {
   const active = path.join(root, 'active');
-  writeDeadLock(lock);
-  const id = lockFingerprint(lock);
-  const claim0 = `${lock}.recover-${id}-0`;
-  writeDeadLock(claim0);
-
   const syncPath = path.resolve(__dirname, '..', 'lib', 'sync.js');
   const script = `
     const fs = require('fs');
@@ -1068,7 +1011,10 @@ test('concurrent workers racing on a dead lock and dead claim-0 advance to claim
       child.on('close', (code) => resolve({ code, out, err }));
     });
 
-  const results = await Promise.all(Array.from({ length: 4 }, runChild));
+  return Promise.all(Array.from({ length: count }, runChild));
+}
+
+function assertOneHolderAtATime(results, root, lock) {
   for (const r of results) {
     assert.equal(r.code, 0, r.err);
     assert.equal(r.err, '');
@@ -1077,56 +1023,29 @@ test('concurrent workers racing on a dead lock and dead claim-0 advance to claim
   assert.ok(acquired >= 1, `expected at least 1 acquisition, got ${acquired}`);
   assert.equal(fs.existsSync(lock), false);
   assert.deepEqual(leftoverLockFiles(root), []);
+}
+
+test('concurrent workers racing on a dead lock and dead claim-0 advance to claim-1 with at most one winner', async (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  const lock = path.join(root, 'x.lock');
+  writeDeadLock(lock);
+  const id = lockFingerprint(lock);
+  const claim0 = `${lock}.recover-${id}-0`;
+  writeDeadLock(claim0);
+
+  const results = await raceForLock(root, lock, 4);
+  assertOneHolderAtATime(results, root, lock);
 });
 
 test('multi-process stale-lock race allows at most one concurrent holder', async (t) => {
   const root = tmpDir();
   t.after(() => rmDir(root));
   const lock = path.join(root, 'x.lock');
-  const active = path.join(root, 'active');
   writeDeadLock(lock);
 
-  const syncPath = path.resolve(__dirname, '..', 'lib', 'sync.js');
-  const script = `
-    const fs = require('fs');
-    const sync = require(${JSON.stringify(syncPath)});
-    const lock = ${JSON.stringify(lock)};
-    const active = ${JSON.stringify(active)};
-    if (sync.acquireLock(lock)) {
-      const fd = fs.openSync(active, 'wx');
-      fs.closeSync(fd);
-      setTimeout(() => {
-        fs.unlinkSync(active);
-        sync.releaseLock(lock);
-        process.stdout.write('ACQUIRED\\n');
-      }, 80);
-    }
-  `;
-
-  const runChild = () =>
-    new Promise((resolve, reject) => {
-      const child = spawn(process.execPath, ['-e', script], { stdio: ['ignore', 'pipe', 'pipe'] });
-      let out = '';
-      let err = '';
-      child.stdout.on('data', (d) => {
-        out += d.toString();
-      });
-      child.stderr.on('data', (d) => {
-        err += d.toString();
-      });
-      child.on('error', reject);
-      child.on('close', (code) => resolve({ code, out, err }));
-    });
-
-  const results = await Promise.all(Array.from({ length: 6 }, runChild));
-  for (const r of results) {
-    assert.equal(r.code, 0, r.err);
-    assert.equal(r.err, '');
-  }
-  const acquired = results.filter((r) => r.out.includes('ACQUIRED')).length;
-  assert.ok(acquired >= 1, `expected at least 1 acquisition, got ${acquired}`);
-  assert.equal(fs.existsSync(lock), false);
-  assert.deepEqual(leftoverLockFiles(root), []);
+  const results = await raceForLock(root, lock, 6);
+  assertOneHolderAtATime(results, root, lock);
 });
 
 test('withLock heartbeat and release do not touch a lock owned by someone else', async (t) => {
@@ -1147,9 +1066,6 @@ test('withLock heartbeat and release do not touch a lock owned by someone else',
 });
 
 test('post-rebase git diff -z preserves leading spaces and reports non-zero exit', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   assert.equal((await sync.syncManaged(f.args)).kind, 'cloned');
   // Local change on an unrelated file + remote commit so syncManaged takes the rebase path

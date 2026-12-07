@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { tmpDir, removeOldTempDirs, rmDir, writeFile, git, gitAvailable, commitAll, copyFixture } = require('./helpers');
+const { tmpDir, removeOldTempDirs, rmDir, writeFile, git, commitAll, copyFixture } = require('./helpers');
 
 const fwd = (p) => p.replace(/\\/g, '/');
 
@@ -47,9 +47,6 @@ function buildK1(root) {
 }
 
 test('build runs once, copies are separate', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const a = await copyFixture(t, 'k1', buildK1);
   const b = await copyFixture(t, 'k1', buildK1);
   assert.equal(k1Calls, 1);
@@ -61,9 +58,6 @@ test('build runs once, copies are separate', async (t) => {
 });
 
 test('paths point into the copy', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const root = await copyFixture(t, 'k1', buildK1);
   assert.equal(git(['remote', 'get-url', 'origin'], path.join(root, 'work')), fwd(path.join(root, 'origin.git')));
   const templateName = Buffer.from(path.basename(k1Template));
@@ -73,9 +67,6 @@ test('paths point into the copy', async (t) => {
 });
 
 test('the template is untouched', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const root = await copyFixture(t, 'k1', buildK1);
   const work = path.join(root, 'work');
   writeFile(work, 'g.md', 'g\n');

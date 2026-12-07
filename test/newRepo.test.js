@@ -11,7 +11,7 @@ const { checkRemote } = require('../lib/sync');
 const { projectItems } = require('../lib/share');
 const { nameError } = require('../lib/authoring');
 const n = require('../lib/newRepo');
-const { tmpDir, rmDir, writeFile, git, gitAvailable, commitAll } = require('./helpers');
+const { tmpDir, rmDir, writeFile, git, commitAll } = require('./helpers');
 
 function fixture(t) {
   const root = tmpDir();
@@ -626,9 +626,6 @@ function bare(root, name, branch = 'trunk') {
 }
 
 test('checkEmptyRemote', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const root = fixture(t);
   const run = makeRun();
   const empty = bare(root, 'empty.git');
@@ -651,9 +648,6 @@ test('checkEmptyRemote', async (t) => {
 });
 
 test('initAndCommit and pushNew create the branch the entry names', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const root = fixture(t);
   const run = makeRun();
   const { options } = builtRepository(root);
@@ -676,9 +670,6 @@ test('initAndCommit and pushNew create the branch the entry names', async (t) =>
 });
 
 test('initAndCommit refuses a commit that left a file out', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const root = fixture(t);
   const src = project(root, 'p', {
     '.cursor/skills/s/SKILL.md': skillText('s'),
@@ -701,9 +692,6 @@ test('initAndCommit refuses a commit that left a file out', async (t) => {
 });
 
 test('remoteBranchState', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const root = fixture(t);
   const run = makeRun();
   const { options } = builtRepository(root);
@@ -723,9 +711,6 @@ test('remoteBranchState', async (t) => {
 });
 
 test('gitReady needs a git identity', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const root = fixture(t);
   const home = path.join(root, 'home');
   fs.mkdirSync(home);
