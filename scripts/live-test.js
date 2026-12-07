@@ -3,7 +3,7 @@
 // Runs the live scenarios (test/live/*.live.js) in an isolated Cursor instance: one launch per scenario, with its own
 // profile and extensions folder under the temp folder. The extension is loaded from this working tree in Test mode
 // (--extensionDevelopmentPath + --extensionTestsPath), nothing is installed and the user's profile is never touched.
-//   node scripts/live-test.js [scenario ...] [--jobs <n>] [--timeout <seconds>]
+//   node scripts/live-test.js [scenario ...] [--jobs <n>] [--timeout <seconds>] [--visible]
 // Cursor: CURSOR_EXE, else the runtime running this script when it is Cursor's, else the Windows default install.
 //
 // Folders, all under <temp>/tp-live (short paths and always the same ones: Cursor keeps a folder in the real home for
@@ -28,7 +28,8 @@ const DEFAULT_JOBS = 3;
 const MAX_SLOTS = 8;
 const GITCONFIG_TEXT = '[user]\n\tname = test\n\temail = test@example.com\n[commit]\n\tgpgsign = false\n';
 const GIT_CONFIG_VARIABLE = /^GIT_CONFIG_(COUNT|PARAMETERS|KEY_\d+|VALUE_\d+)$/i;
-const USAGE = 'usage: node scripts/live-test.js [scenario ...] [--jobs <n>] [--timeout <seconds>]';
+const USAGE = 'usage: node scripts/live-test.js [scenario ...] [--jobs <n>] [--timeout <seconds>] [--visible]';
+const DESKTOP_HELPER = path.join(__dirname, 'win_desktop_run.py');
 
 class UsageError extends Error {
   constructor(message) {
@@ -107,12 +108,48 @@ function readJson(file) {
   }
 }
 
+function findPython() {
+  if (process.env.PYTHON) {
+    const res = spawnSync(process.env.PYTHON, ['--version'], { stdio: 'ignore', windowsHide: true });
+    if (res.status === 0) {
+      return { command: process.env.PYTHON, args: [] };
+    }
+    throw new UsageError(`PYTHON is set but failed to run: ${process.env.PYTHON}`);
+  }
+  for (const candidate of [
+    { command: 'python', args: [] },
+    { command: 'py', args: ['-3'] },
+  ]) {
+    const res = spawnSync(candidate.command, [...candidate.args, '--version'], { stdio: 'ignore', windowsHide: true });
+    if (res.status === 0) {
+      return candidate;
+    }
+  }
+  throw new UsageError('Python 3 not found (needed for the hidden Windows desktop; install Python 3 or pass --visible)');
+}
+
+function launchCommand(cursor, { desktop = false, desktopName = '', python = null, platform = process.platform } = {}) {
+  if (desktop && platform === 'win32') {
+    return {
+      command: python.command,
+      args: [...python.args, DESKTOP_HELPER, desktopName, cursor.command, ...cursor.args],
+      windowsHide: true,
+    };
+  }
+  return { command: cursor.command, args: cursor.args, windowsHide: false };
+}
+
 function parseArgs(argv) {
   const names = [];
   let jobs = DEFAULT_JOBS;
   let timeoutSec = 0;
+  let visible = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
+    if (arg === '--visible') {
+      visible = true;
+      continue;
+    }
     if (arg !== '--jobs' && arg !== '--timeout') {
       names.push(arg);
       continue;
@@ -134,7 +171,7 @@ function parseArgs(argv) {
       timeoutSec = seconds;
     }
   }
-  return { names, jobs, timeoutSec };
+  return { names, jobs, timeoutSec, visible };
 }
 
 // A copy of `base` for git and for Cursor: the test-owned global config, and none of the settings an outer git or
@@ -280,7 +317,7 @@ function launchTimings(result, { launchStart, spawnAt, exitAt }) {
 
 // Runs one launch of a scenario on a worker's folders and returns its record. `launch` is { index, nn, name, file,
 // scenario }, `worker` { dir }, `slot` { name }.
-async function runLaunch(launch, { cursor, slot, worker, outRoot, gitconfig, timeoutSec: timeoutOpt, log }) {
+async function runLaunch(launch, { cursor, slot, worker, outRoot, gitconfig, timeoutSec: timeoutOpt, desktop = false, python = null, log }) {
   const launchStart = Date.now();
   const { name, file, scenario } = launch;
   const launchId = `${slot.name}-${launch.nn}-${crypto.randomBytes(4).toString('hex')}`;
@@ -338,14 +375,17 @@ async function runLaunch(launch, { cursor, slot, worker, outRoot, gitconfig, tim
   };
   delete env.ELECTRON_RUN_AS_NODE;
 
+  const desktopName = `tp-live-${slot.name}-${worker.name}`;
+  const launchCmd = launchCommand(cursor, { desktop, desktopName, python });
   const cursorLog = path.join(out, 'cursor.log');
   const logFd = fs.openSync(cursorLog, 'w');
-  const child = spawn(cursor.command, [...cursor.args, ...args], {
+  const child = spawn(launchCmd.command, [...launchCmd.args, ...args], {
     env,
     stdio: ['ignore', logFd, logFd],
-    // true hides the window but it still takes the foreground (keys typed elsewhere would go to it), and a minimized
-    // start is ignored: Cursor activates its own window (request 48 probes, Cursor 3.33.23)
-    windowsHide: false,
+    // when launching Cursor directly (--visible), true hides the window but it still takes the foreground (keys typed
+    // elsewhere would go to it), and a minimized start is ignored: Cursor activates its own window (request 48 probes,
+    // Cursor 3.33.23)
+    windowsHide: launchCmd.windowsHide,
     detached: process.platform !== 'win32',
   });
   let killed = false;
@@ -467,7 +507,17 @@ function writeDurations(file, durations, results) {
 // Runs the scenarios `names` (all when empty) on up to `jobs` workers and returns { passed, total, results, order,
 // wallSeconds, slot }: `results` in the requested order (one per launch, a name given twice is launched twice), `order`
 // the 1-based positions in the order the launches started. cursor: { command, args }.
-async function runAll({ names = [], jobs = DEFAULT_JOBS, timeoutSec = 0, cursor, liveDir = LIVE_DIR, tmp = os.tmpdir(), log = console.log } = {}) {
+async function runAll({
+  names = [],
+  jobs = DEFAULT_JOBS,
+  timeoutSec = 0,
+  desktop = false,
+  python = null,
+  cursor,
+  liveDir = LIVE_DIR,
+  tmp = os.tmpdir(),
+  log = console.log,
+} = {}) {
   const all = scenarioNames(liveDir);
   const chosen = names.length ? names : all;
   for (const n of chosen) {
@@ -529,7 +579,7 @@ async function runAll({ names = [], jobs = DEFAULT_JOBS, timeoutSec = 0, cursor,
         }
         order.push(launch.index);
         try {
-          results[launch.index - 1] = await runLaunch(launch, { cursor, slot, worker, outRoot, gitconfig, timeoutSec, log });
+          results[launch.index - 1] = await runLaunch(launch, { cursor, slot, worker, outRoot, gitconfig, timeoutSec, desktop, python, log });
         } catch (err) {
           // an unexpected error ends the run, once the launches in progress are over
           failed = failed || err;
@@ -584,9 +634,14 @@ async function main() {
     throw err;
   }
   const cursor = { command: findCursor(), args: [] };
+  const desktop = process.platform === 'win32' && !args.visible;
+  let python = null;
   let summary;
   try {
-    summary = await runAll({ ...args, cursor });
+    if (desktop) {
+      python = findPython();
+    }
+    summary = await runAll({ ...args, desktop, python, cursor });
   } catch (err) {
     if (err instanceof UsageError) {
       console.error(`live-test: ${err.message}`);
@@ -604,4 +659,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { parseArgs, gitEnv, acquireSlot, graceMs, runAll, DEFAULT_JOBS };
+module.exports = { parseArgs, gitEnv, acquireSlot, graceMs, findPython, launchCommand, runAll, DEFAULT_JOBS };

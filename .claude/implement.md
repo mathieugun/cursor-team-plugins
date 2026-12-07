@@ -309,6 +309,11 @@ under the temp folder, nothing installed) may be run without asking.
   `main` while the global entry follows the default `main`, makes a second clone of the same branch beside the global
   one (and each pinned branch its own: `stable` then `beta` leaves two `+` clones). Nothing deletes them
   (request 42, `listRepos` probe, Node 24, 2026-12-06).
+- Win32 secondary desktop (`CreateDesktopW` + `STARTUPINFOW.lpDesktop = "WinSta0\\<name>"` + Job Object with
+  `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) runs isolated Cursor without showing windows or needing GPU flags: 19/19 passed
+  in 94.0 s with `--jobs 3` (Cursor 3.33.23, Windows 11, 2026-12-07, request 50). Agent shells on `exebox-*` desktops
+  see `GetForegroundWindow() === 0`, so zero focus steal on `WinSta0\Default` requires a hand check from a normal
+  terminal.
 
 ## Implementer lessons
 <!-- One line per project-specific mistake seen in review. -->

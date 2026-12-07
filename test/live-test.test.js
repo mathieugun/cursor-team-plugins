@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { parseArgs, gitEnv, acquireSlot, graceMs, runAll, DEFAULT_JOBS } = require('../scripts/live-test');
+const { parseArgs, gitEnv, acquireSlot, graceMs, findPython, launchCommand, runAll, DEFAULT_JOBS } = require('../scripts/live-test');
 const { tmpDir, rmDir } = require('./helpers');
 
 const FAKE = path.join(__dirname, 'fixtures', 'live-fake');
@@ -40,15 +40,41 @@ function setup(t) {
 
 const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 
-test('parseArgs reads scenario names, --jobs and --timeout', () => {
-  assert.deepEqual(parseArgs(['a', '--jobs', '3', '--timeout', '30', 'b']), { names: ['a', 'b'], jobs: 3, timeoutSec: 30 });
-  assert.deepEqual(parseArgs([]), { names: [], jobs: DEFAULT_JOBS, timeoutSec: 0 });
+test('parseArgs reads scenario names, --jobs, --timeout and --visible', () => {
+  assert.deepEqual(parseArgs(['a', '--jobs', '3', '--timeout', '30', 'b']), { names: ['a', 'b'], jobs: 3, timeoutSec: 30, visible: false });
+  assert.deepEqual(parseArgs([]), { names: [], jobs: DEFAULT_JOBS, timeoutSec: 0, visible: false });
+  assert.deepEqual(parseArgs(['--visible', 'a']), { names: ['a'], jobs: DEFAULT_JOBS, timeoutSec: 0, visible: true });
+  assert.deepEqual(parseArgs(['a', '--visible', '--jobs', '1']), { names: ['a'], jobs: 1, timeoutSec: 0, visible: true });
   for (const argv of [['--jobs', '0'], ['--jobs', 'x'], ['--jobs', '1.5'], ['--jobs']]) {
     assert.throws(() => parseArgs(argv), /--jobs/, argv.join(' '));
   }
   for (const argv of [['--timeout', '0'], ['--timeout', 'x'], ['--timeout']]) {
     assert.throws(() => parseArgs(argv), /--timeout/, argv.join(' '));
   }
+});
+
+test('launchCommand wraps Cursor with win_desktop_run.py only on Windows when desktop is true', () => {
+  const helper = path.resolve(__dirname, '..', 'scripts', 'win_desktop_run.py');
+  assert.deepEqual(launchCommand(CURSOR, { desktop: false, desktopName: 'tp-live-s1-w1', platform: 'win32' }), {
+    command: CURSOR.command,
+    args: CURSOR.args,
+    windowsHide: false,
+  });
+  assert.deepEqual(launchCommand(CURSOR, { desktop: false, desktopName: 'tp-live-s1-w1', platform: 'linux' }), {
+    command: CURSOR.command,
+    args: CURSOR.args,
+    windowsHide: false,
+  });
+  assert.deepEqual(launchCommand(CURSOR, { desktop: true, desktopName: 'tp-live-s1-w1', python: { command: 'python', args: [] }, platform: 'linux' }), {
+    command: CURSOR.command,
+    args: CURSOR.args,
+    windowsHide: false,
+  });
+  assert.deepEqual(launchCommand(CURSOR, { desktop: true, desktopName: 'tp-live-s1-w1', python: { command: 'py', args: ['-3'] }, platform: 'win32' }), {
+    command: 'py',
+    args: ['-3', helper, 'tp-live-s1-w1', CURSOR.command, ...CURSOR.args],
+    windowsHide: true,
+  });
 });
 
 test('gitEnv drops the inherited git config variables and sets the global config', () => {
@@ -267,4 +293,14 @@ test('a Cursor that cannot start fails its launch', async (t) => {
 test('an unknown scenario name is a usage error', async (t) => {
   const { options } = setup(t);
   await assert.rejects(runAll({ ...options, names: ['nope'] }), (err) => err.name === 'UsageError' && err.message.startsWith('no scenario nope (have: '));
+});
+
+test('hidden Windows desktop runs pass, hang and crash through win_desktop_run.py', { skip: process.platform !== 'win32' }, async (t) => {
+  const { options } = setup(t);
+  const run = await runAll({ ...options, names: ['pass', 'hang', 'crash'], jobs: 2, desktop: true, python: findPython() });
+  assert.equal(run.results[0].ok, true);
+  assert.equal(run.results[1].ok, false);
+  assert.equal(run.results[1].failure, 'timed out after 1 s');
+  assert.equal(run.results[2].ok, false);
+  assert.match(run.results[2].failure, /^no result \(Cursor exited with code 3/);
 });

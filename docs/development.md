@@ -87,14 +87,17 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
     paths are fixed, never random, because of the next point.
   - Outside the temp folder it writes only `~/.cursor/projects/<slug of each worker's ws>` (Cursor makes it for any
     workspace path; leave it): the fixed paths bound it to one folder per slot and worker.
-  - Usage: `scripts/live-test.js [scenario ...] [--jobs <n>] [--timeout <seconds>]`; Cursor is `CURSOR_EXE`, else the
-    runtime that runs the script, else the default Windows install. `--jobs` (default `DEFAULT_JOBS` in the script)
-    runs that many launches at once, each in its own worker folders and Cursor instance, longest first by
+  - Usage: `scripts/live-test.js [scenario ...] [--jobs <n>] [--timeout <seconds>] [--visible]`; Cursor is `CURSOR_EXE`,
+    else the runtime that runs the script, else the default Windows install. `--jobs` (default `DEFAULT_JOBS` in the
+    script) runs that many launches at once, each in its own worker folders and Cursor instance, longest first by
     `durations.json` (else the scenario's `timeoutSec`, else 90 s); `--jobs 1` keeps the requested order, for
-    diagnosis. `--timeout` overrides the `timeoutSec` of every scenario. The launcher kills Cursor at the timeout and
-    tells the runner a deadline `min(10 s, 25%)` earlier (`TEAM_PLUGINS_LIVE_DEADLINE`), so the runner can save its
-    result first. Ctrl+C on the launcher leaves the Cursor windows open and the slot's lock behind (the next run takes
-    it over once the pid is gone).
+    diagnosis. `--timeout` overrides the `timeoutSec` of every scenario. On Windows each worker launches Cursor on its
+    own hidden Win32 desktop (`tp-live-<slot>-<worker>`) through `scripts/win_desktop_run.py` (stdlib Python, Job Object
+    with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` for clean process-tree teardown), so Cursor windows don't appear or steal
+    focus; `--visible` runs on the user's desktop for diagnosing a scenario by eye (no-op on non-Windows). The launcher
+    kills Cursor at the timeout and tells the runner a deadline `min(10 s, 25%)` earlier (`TEAM_PLUGINS_LIVE_DEADLINE`),
+    so the runner can save its result first. Ctrl+C on the launcher leaves the Cursor windows open and the slot's lock
+    behind (the next run takes it over once the pid is gone).
   - Results and timings: every launch gets an id (`TEAM_PLUGINS_LIVE_LAUNCH`) that the runner writes into its
     `result.json`. A missing or unparsable result, one that isn't a runner result, one with another launch's id (a
     leftover of an earlier launch can't pass) or a Cursor that can't start each fail that launch. The `PASS` line
@@ -111,9 +114,10 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
     of `updates`; `t.git` is at most 0.5 s per step. The scenarios keep their idle waits (they are what the tests check
     after) and `t.git` keeps using `git` (a native `git.exe` would test another Git than the one users run).
     Full suite, same machine (16 logical cores, Windows, Cursor 3.33.23, 2026-12-07), 19/19 in every run: 264.9 s
-    with `--jobs 1`; 137.8, 136.9 and 138.6 s with `--jobs 2`; 101.8 and 102.0 s with `--jobs 3`, hence
-    `DEFAULT_JOBS = 3`. Three windows at once add about 0.8 s to each launch's start (5.1 s to 5.9 s for `startup`).
-    On another machine (or a CI runner) measure again and pass `--jobs`.
+    with `--jobs 1`; 137.8, 136.9 and 138.6 s with `--jobs 2`; 101.8 and 102.0 s with `--jobs 3` on the visible desktop,
+    and 94.0 s with `--jobs 3` on hidden desktops, hence `DEFAULT_JOBS = 3`. Three windows at once add about 0.8 s to
+    each launch's start (5.1 s to 5.9 s for `startup`). On another machine (or a CI runner) measure again and pass
+    `--jobs`.
   - Two runs that take over the same dead slot lock in the same instant can both end up in that slot (one removes
     the stale lock just after the other created its own): only right after a crashed run, within milliseconds.
   - To add a scenario: create `test/live/<name>.live.js` (it must not `require('vscode')`; `run` gets it as `t.vscode`).
