@@ -6,21 +6,15 @@ const fs = require('fs');
 const path = require('path');
 const { makeGit } = require('../lib/git');
 const { defaultBranchName, commitAndPush, branchNameError, createBranch, IDENTITY_MESSAGE } = require('../lib/contribute');
-const { writeFile, git, gitAvailable } = require('./helpers');
+const { writeFile, git } = require('./helpers');
 const { withLine, OPTS, setup } = require('./contribute-helpers');
 
 test('nothing to push on a clean clone', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   assert.deepEqual(await commitAndPush(f.args), { kind: 'nothing' });
 });
 
 test('commitAndPush commits files and pushes them', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   writeFile(f.clone, 'f.md', withLine(1, 'mine'));
   writeFile(f.clone, 'skills/new/SKILL.md', 'new\n');
@@ -34,12 +28,11 @@ test('commitAndPush commits files and pushes them', async (t) => {
   assert.equal(state.kind, 'upToDate');
   assert.equal(state.head, r.head);
   assert.equal(r.head, git(['rev-parse', 'HEAD'], f.clone));
+  assert.equal(git(['show', 'main:f.md'], f.origin), withLine(1, 'mine').trim());
+  assert.equal(git(['show', 'main:skills/new/SKILL.md'], f.origin), 'new');
 });
 
 test('commitAndPush pushes an unpushed local commit', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   writeFile(f.clone, 'g.md', 'mine\n');
   git(['add', '-A'], f.clone);
@@ -51,9 +44,6 @@ test('commitAndPush pushes an unpushed local commit', async (t) => {
 });
 
 test('commitAndPush rebases on team commits to other files', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   writeFile(f.clone, 'f.md', withLine(1, 'mine'));
   f.teamPush('g.md', 'team\n', 'team g');
@@ -63,9 +53,6 @@ test('commitAndPush rebases on team commits to other files', async (t) => {
 });
 
 test('commitAndPush reports a conflict and keeps the commit', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   const before = git(['rev-parse', 'main'], f.origin);
   writeFile(f.clone, 'f.md', withLine(1, 'mine'));
@@ -81,9 +68,6 @@ test('commitAndPush reports a conflict and keeps the commit', async (t) => {
 });
 
 test('commitAndPush reports a rejected push', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   const hook = '#!/bin/sh\necho "GitLab: You are not allowed to push code to protected branches on this project." >&2\nexit 1\n';
   writeFile(f.origin, 'hooks/pre-receive', hook);
@@ -98,9 +82,6 @@ test('commitAndPush reports a rejected push', async (t) => {
 });
 
 test('commitAndPush reports an unreachable server', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   git(['remote', 'set-url', 'origin', 'http://127.0.0.1:1/x.git'], f.clone);
   writeFile(f.clone, 'g.md', 'mine\n');
@@ -111,9 +92,6 @@ test('commitAndPush reports an unreachable server', async (t) => {
 });
 
 test('a push and a fetch that fail never leak the credentials of the URL', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   const secretUrl = 'https://user:secret@127.0.0.1:9/team.git';
   // the wording of an older git, which repeats the URL with its user info
@@ -145,18 +123,12 @@ test('a push and a fetch that fail never leak the credentials of the URL', async
 });
 
 test('commitAndPush is busy while the lock is held', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   fs.writeFileSync(f.args.lockFile, 'other');
   assert.deepEqual(await commitAndPush(f.args), { kind: 'busy' });
 });
 
 test('commitAndPush is not blocked by a stale index.lock', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   writeFile(f.clone, 'f.md', withLine(1, 'mine'));
   const lock = path.join(f.clone, '.git', 'index.lock');
@@ -174,9 +146,6 @@ test('defaultBranchName', () => {
 });
 
 test('commitAndPush reports an old git', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   writeFile(f.clone, 'f.md', withLine(1, 'mine'));
   f.teamPush('f.md', withLine(1, 'team'), 'team f');
@@ -191,9 +160,6 @@ test('commitAndPush reports an old git', async (t) => {
 });
 
 test('a failing status is an error, not "nothing"', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   const run = (args, cwd, timeoutMs, opts) =>
     args.includes('status')
@@ -210,9 +176,6 @@ test('a failing status is an error, not "nothing"', async (t) => {
 });
 
 test('commitAndPush says how to set a missing git identity', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   // no global or system identity, no guessing from the machine: as on a computer where git was never set up
   const emptyConfig = writeFile(f.root, 'empty.gitconfig', '');
@@ -241,9 +204,6 @@ test('commitAndPush says how to set a missing git identity', async (t) => {
 });
 
 test('branchNameError accepts what git accepts and prints back unchanged', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   const check = (name) => branchNameError({ run: f.run, cwd: f.clone, name });
   assert.equal(await check(''), 'Enter a branch name');

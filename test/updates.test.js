@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const updates = require('../lib/updates');
 const { makeGit } = require('../lib/git');
-const { tmpDir, rmDir, writeFile, git, gitAvailable, commitAll } = require('./helpers');
+const { tmpDir, rmDir, writeFile, git, commitAll } = require('./helpers');
 
 const ALICE = ['-c', 'user.name=Alice', '-c', 'user.email=alice@example.com', '-c', 'commit.gpgsign=false'];
 
@@ -590,9 +590,6 @@ function makeRepo(t) {
 }
 
 test('readGitData, rangeHashes and treeFiles on a repository', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const { root, repo } = makeRepo(t);
   const run = makeGit();
   const items = [
@@ -639,9 +636,6 @@ test('readGitData, rangeHashes and treeFiles on a repository', async (t) => {
 });
 
 test('readGitData pins HEAD and provides committed removal and rename evidence', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const { repo } = makeRepo(t);
   const run = makeGit();
   const skill = item('review/skills/code-review');
@@ -783,9 +777,6 @@ test('computeMarks does not mistake a skill directory named SKILL.md for a root 
 });
 
 test('readGitData and computeMarks report manifest-only removals once committed', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const root = tmpDir();
   t.after(() => rmDir(root));
   const repo = path.join(root, 'repo');
@@ -845,9 +836,6 @@ test('readGitData and computeMarks report manifest-only removals once committed'
 });
 
 test('local manifest addition of a tracked rule does not produce a new badge before commit', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const root = tmpDir();
   t.after(() => rmDir(root));
   const repo = path.join(root, 'repo');
@@ -885,9 +873,6 @@ test('local manifest addition of a tracked rule does not produce a new badge bef
 });
 
 test('committed matching reports removal when a parent SKILL.md replaces a fallback child skill', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const root = tmpDir();
   t.after(() => rmDir(root));
   const repo = path.join(root, 'repo');
@@ -938,9 +923,6 @@ test('committed matching reports removal when a parent SKILL.md replaces a fallb
 });
 
 test('manifest-only removal is attributed to the manifest commit author, not the file author', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const root = tmpDir();
   t.after(() => rmDir(root));
   const repo = path.join(root, 'repo');
@@ -993,9 +975,6 @@ test('manifest-only removal is attributed to the manifest commit author, not the
 });
 
 test('nested example plugin.json inside a declared rules folder does not shadow the real plugin manifest', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const root = tmpDir();
   t.after(() => rmDir(root));
   const repo = path.join(root, 'repo');
@@ -1038,9 +1017,6 @@ test('nested example plugin.json inside a declared rules folder does not shadow 
 });
 
 test('readGitData strips a leading UTF-8 BOM from committed marketplace.json', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const root = tmpDir();
   t.after(() => rmDir(root));
   const repo = path.join(root, 'repo');

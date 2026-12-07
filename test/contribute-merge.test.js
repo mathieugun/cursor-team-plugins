@@ -7,7 +7,7 @@ const path = require('path');
 const { makeGit } = require('../lib/git');
 const sync = require('../lib/sync');
 const { mergeDefault, IDENTITY_MESSAGE } = require('../lib/contribute');
-const { writeFile, git, gitAvailable, commitAll, copyFixture } = require('./helpers');
+const { writeFile, git, commitAll, copyFixture } = require('./helpers');
 const { fwd, withLine, fixtureOf, buildSetup, setup } = require('./contribute-helpers');
 
 // setup(), plus `stable` created from main on the origin, a second clone of the origin on `stable` (the teammate or the
@@ -50,9 +50,6 @@ async function setupStable(t, { own = false } = {}) {
 }
 
 test('mergeDefault merges the default branch into the branch and pushes it', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setupStable(t, { own: true });
   f.teamPush('f.md', withLine(1, 'team'), 'team f');
   const r = await f.merge();
@@ -74,9 +71,6 @@ test('mergeDefault merges the default branch into the branch and pushes it', asy
 });
 
 test('mergeDefault fast-forwards a branch with nothing of its own', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setupStable(t);
   f.teamPush('f.md', withLine(1, 'team'), 'team f');
   const r = await f.merge();
@@ -88,9 +82,6 @@ test('mergeDefault fast-forwards a branch with nothing of its own', async (t) =>
 });
 
 test('mergeDefault has nothing to do when the branch has the default branch', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setupStable(t, { own: true });
   const before = f.tip('stable');
   assert.deepEqual(await f.merge(), { kind: 'upToDate' });
@@ -98,9 +89,6 @@ test('mergeDefault has nothing to do when the branch has the default branch', as
 });
 
 test('mergeDefault reports conflicting files and leaves the clone and the server untouched', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setupStable(t);
   f.stablePush('f.md', withLine(1, 'stable'), 'stable f');
   assert.equal((await sync.syncManaged({ ...f.sargs, branch: 'stable' })).kind, 'updated');
@@ -116,9 +104,6 @@ test('mergeDefault reports conflicting files and leaves the clone and the server
 });
 
 test('mergeDefault refuses a clone that is not clean and level', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setupStable(t, { own: true });
   f.teamPush('f.md', withLine(1, 'team'), 'team f');
   const before = f.tip('stable');
@@ -145,9 +130,6 @@ test('mergeDefault refuses a clone that is not clean and level', async (t) => {
 });
 
 test('mergeDefault reports a push that lost the race and leaves the clone as it was', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setupStable(t, { own: true });
   f.teamPush('f.md', withLine(1, 'team'), 'team f');
   const head = git(['rev-parse', 'HEAD'], f.clone);
@@ -171,9 +153,6 @@ test('mergeDefault reports a push that lost the race and leaves the clone as it 
 });
 
 test('mergeDefault says how to set a missing git identity', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setupStable(t, { own: true });
   f.teamPush('f.md', withLine(1, 'team'), 'team f');
   const before = f.tip('stable');
@@ -200,9 +179,6 @@ test('mergeDefault says how to set a missing git identity', async (t) => {
 });
 
 test('mergeDefault refuses a repository that is not on the branch it follows', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t); // the clone is on main
   let r = await mergeDefault({ ...f.args, branch: 'stable', defaultBranch: 'main', repoUrl: fwd(f.origin) });
   assert.equal(r.kind, 'error');
@@ -216,9 +192,6 @@ test('mergeDefault refuses a repository that is not on the branch it follows', a
 });
 
 test('mergeDefault reports a default branch missing on the server', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setupStable(t);
   const r = await f.merge({ defaultBranch: 'nope' });
   assert.equal(r.kind, 'error');
@@ -227,18 +200,12 @@ test('mergeDefault reports a default branch missing on the server', async (t) =>
 });
 
 test('mergeDefault is busy while the lock is held', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setupStable(t);
   fs.writeFileSync(f.args.lockFile, 'other');
   assert.deepEqual(await f.merge(), { kind: 'busy' });
 });
 
 test('mergeDefault reports unrelated histories', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setupStable(t, { own: true });
   git(['checkout', '--orphan', 'unrelated'], f.other);
   git(['rm', '-rf', '-q', '.'], f.other);
@@ -254,9 +221,6 @@ test('mergeDefault reports unrelated histories', async (t) => {
 });
 
 test('mergeDefault reports an old git', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setupStable(t, { own: true });
   f.teamPush('f.md', withLine(1, 'team'), 'team f');
   const run = (args, cwd, timeoutMs, opts) =>
@@ -270,9 +234,6 @@ test('mergeDefault reports an old git', async (t) => {
 });
 
 test('mergeDefault signs the merge commit only when commit.gpgSign is true', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   // not f.run: its `-c commit.gpgsign=false` would hide the clone's own setting from `git config --bool`
   const plain = makeGit('git');
   const seen = [];
@@ -295,9 +256,6 @@ test('mergeDefault signs the merge commit only when commit.gpgSign is true', asy
 });
 
 test('mergeDefault refuses a branch without upstream or whose remote branch was deleted', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setupStable(t, { own: true });
   f.teamPush('f.md', withLine(1, 'team'), 'team f');
   git(['branch', '--unset-upstream'], f.clone);
@@ -315,9 +273,6 @@ test('mergeDefault refuses a branch without upstream or whose remote branch was 
 });
 
 test('mergeDefault never creates again a branch deleted on the server after its fetch', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setupStable(t, { own: true });
   f.teamPush('f.md', withLine(1, 'team'), 'team f');
   const head = git(['rev-parse', 'HEAD'], f.clone);
@@ -339,9 +294,6 @@ test('mergeDefault never creates again a branch deleted on the server after its 
 });
 
 test('mergeDefault leaves a clone the fast-forward could not move behind, unrecorded, with the edit kept', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setupStable(t, { own: true });
   f.teamPush('f.md', withLine(1, 'team'), 'team f');
   const head = git(['rev-parse', 'HEAD'], f.clone);

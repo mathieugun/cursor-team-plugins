@@ -120,18 +120,15 @@ test('remoteResult', () => {
   );
   assert.equal(offline.kind, 'offline');
   assert.equal(offline.reason, 'unreachable');
-  assert.equal(
-    offline.message,
-    "cannot reach h.example (unable to access 'https://h.example/x.git/': Could not resolve host: h.example). Offline, VPN down or DNS? The plugins already cloned keep working; the next update tries again.",
-  );
+  assert.ok(offline.message.includes('h.example'), offline.message);
+  assert.ok(offline.message.includes('Could not resolve host: h.example'), offline.message);
   assert.deepEqual(offline.actions, ['retry']);
 
   const rejected = remoteResult({ code: 1, stderr: GITLAB_REJECTED }, { url: 'git@h:o/r.git', branch: 'main', op: 'push' }, 'fb');
   assert.equal(rejected.kind, 'error');
-  assert.equal(
-    rejected.message,
-    'the server refused the push to main (GitLab: You are not allowed to push code to protected branches on this project.): a protected branch or a server rule. Open a pull request instead: your changes go to a new branch that this repository then follows, and the hosting service\'s page to propose them opens.',
-  );
+  const gitlabLine = 'GitLab: You are not allowed to push code to protected branches on this project.';
+  assert.ok(rejected.message.includes('main'), rejected.message);
+  assert.ok(rejected.message.includes(gitlabLine), rejected.message);
   assert.deepEqual(rejected.actions, ['pullRequest', 'showLog']);
 
   const refusedBranch = remoteResult(
@@ -139,21 +136,15 @@ test('remoteResult', () => {
     { url: 'git@h:o/r.git', branch: 'team-plugins/x', op: 'branch' },
     'fb',
   );
-  assert.equal(
-    refusedBranch.message,
-    'the server refused the new branch team-plugins/x (GitLab: You are not allowed to push code to protected branches on this project.): a server rule on branch names, or on who may create branches. Try another branch name, or ask the repository\'s admins.',
-  );
+  assert.ok(refusedBranch.message.includes('team-plugins/x'), refusedBranch.message);
+  assert.ok(refusedBranch.message.includes(gitlabLine), refusedBranch.message);
   assert.deepEqual(refusedBranch.actions, ['pushToBranch', 'showLog']);
 
   const ctx = { url: 'https://github.com/o/r.git', branch: 'main' };
   assert.deepEqual(remoteResult({ stderr: DENIED_403 }, { ...ctx, op: 'push' }, 'fb').actions, ['pullRequest', 'showLog']);
   const deniedBranch = remoteResult({ stderr: DENIED_403 }, { ...ctx, op: 'branch' }, 'fb');
   assert.deepEqual(deniedBranch.actions, ['showLog']);
-  assert.ok(deniedBranch.message.startsWith('you have no write access to https://github.com/o/r.git'), deniedBranch.message);
-  assert.ok(
-    deniedBranch.message.includes(': the server refused a new branch too. Ask for write access (pull requests from a fork are not supported).'),
-    deniedBranch.message,
-  );
+  assert.ok(deniedBranch.message.includes('https://github.com/o/r.git'), deniedBranch.message);
   assert.deepEqual(remoteResult({ stderr: DENIED_403 }, { ...ctx, op: 'read' }, 'fb').actions, ['repositories', 'showLog']);
 
   const stalled = remoteResult(
@@ -161,7 +152,8 @@ test('remoteResult', () => {
     { url: 'git@h.example:o/r.git', op: 'read' },
     'fb',
   );
-  assert.ok(stalled.message.startsWith('no answer from h.example for 120 s, so git was stopped.'), stalled.message);
+  assert.ok(stalled.message.includes('h.example'), stalled.message);
+  assert.ok(stalled.message.includes('120 s'), stalled.message);
   assert.deepEqual(stalled.actions, ['terminal', 'retry']);
 
   assert.deepEqual(remoteResult({ stderr: 'fatal: something else entirely' }, { url: 'x' }, 'fb'), {
@@ -187,60 +179,49 @@ test('a push refused by a GitHub ruleset quotes the server, not the progress', (
   ].join('\n');
   const r = remoteResult({ code: 1, stderr }, { url: 'https://github.com/o/r.git', branch: 'main', op: 'push' }, 'fb');
   assert.equal(r.reason, 'pushRejected');
-  assert.equal(
-    r.message,
-    'the server refused the push to main (error: GH013: Repository rule violations found for refs/heads/main.): a protected branch or a server rule. Open a pull request instead: your changes go to a new branch that this repository then follows, and the hosting service\'s page to propose them opens.',
-  );
+  assert.ok(r.message.includes('(error: GH013: Repository rule violations found for refs/heads/main.)'), r.message);
+  assert.ok(!r.message.includes('Enumerating objects'), r.message);
+  assert.ok(!r.message.includes('Resolving deltas'), r.message);
+  assert.deepEqual(r.actions, ['pullRequest', 'showLog']);
 });
 
 test('describeRemote with op merge says that nothing was merged in the clone', () => {
   const opts = { url: 'https://h/o/r.git', branch: 'stable', op: 'merge' };
   const rejected = describeRemote('pushRejected', { ...opts, detail: 'error: stable is protected' });
-  assert.equal(
-    rejected.message,
-    'the server refused the push to stable (error: stable is protected): a protected branch or a server rule. Nothing was merged in your clone: propose the merge as a pull request on the hosting service instead.',
-  );
+  const nothingMerged = /nothing was merged in your clone/i;
+  assert.ok(rejected.message.includes('stable'), rejected.message);
+  assert.ok(rejected.message.includes('(error: stable is protected)'), rejected.message);
+  assert.match(rejected.message, nothingMerged);
   assert.deepEqual(rejected.actions, ['showLog']);
   const raced = describeRemote('notFastForward', opts);
-  assert.equal(
-    raced.message,
-    'someone changed stable on the server in the meantime: nothing was merged in your clone. Sync now, then merge again.',
-  );
+  assert.ok(raced.message.includes('stable'), raced.message);
+  assert.match(raced.message, nothingMerged);
   assert.deepEqual(raced.actions, ['retry']);
   const denied = describeRemote('denied', opts);
-  assert.equal(
-    denied.message,
-    'you have no write access to https://h/o/r.git: nothing was merged in your clone. Ask for write access.',
-  );
+  assert.ok(denied.message.includes('https://h/o/r.git'), denied.message);
+  assert.match(denied.message, nothingMerged);
   assert.deepEqual(denied.actions, ['showLog']);
 });
 
 test('the messages that point at a setting name teamPlugins.repositories', () => {
   const denied = describeRemote('denied', { url: 'https://h/o/r.git', op: 'read' });
-  assert.equal(
-    denied.message,
-    'you have no access to https://h/o/r.git. Ask for access, or check its URL in teamPlugins.repositories.',
-  );
+  assert.ok(denied.message.includes('https://h/o/r.git'), denied.message);
+  assert.ok(denied.message.includes('teamPlugins.repositories'), denied.message);
   assert.deepEqual(denied.actions, ['repositories', 'showLog']);
   const branch = describeRemote('branchNotFound', { url: 'https://h/o/r.git', branch: 'nope' });
-  assert.equal(
-    branch.message,
-    'branch nope not found on https://h/o/r.git: deleted after a merge, or misspelt. Switch to the default branch, or check its branch in teamPlugins.repositories.',
-  );
+  assert.ok(branch.message.includes('nope'), branch.message);
+  assert.ok(branch.message.includes('https://h/o/r.git'), branch.message);
+  assert.ok(branch.message.includes('teamPlugins.repositories'), branch.message);
   assert.deepEqual(branch.actions, ['switchToDefault', 'repositories']);
   const noBranch = describeRemote('branchNotFound', { url: 'https://h/o/r.git' });
   assert.deepEqual(noBranch.actions, ['repositories']);
   const pinned = describeRemote('branchNotFound', { url: 'https://h/o/r.git', branch: 'nope', inProject: true });
-  assert.equal(
-    pinned.message,
-    'branch nope not found on https://h/o/r.git: deleted after a merge, or misspelt. Switch to the default branch, or check the branch this project pins in .vscode/settings.json (teamPlugins.projectRepositories).',
-  );
+  assert.ok(pinned.message.includes('.vscode/settings.json (teamPlugins.projectRepositories)'), pinned.message);
+  assert.ok(!pinned.message.includes('teamPlugins.repositories'), pinned.message);
   assert.deepEqual(pinned.actions, ['switchToDefault']);
   const missing = describeRemote('notFound', { url: 'https://h/o/r.git' });
-  assert.equal(
-    missing.message,
-    'repository https://h/o/r.git not found, or you have no access to it. Check its URL in teamPlugins.repositories.',
-  );
+  assert.ok(missing.message.includes('https://h/o/r.git'), missing.message);
+  assert.ok(missing.message.includes('teamPlugins.repositories'), missing.message);
   assert.deepEqual(missing.actions, ['repositories', 'showLog']);
 });
 

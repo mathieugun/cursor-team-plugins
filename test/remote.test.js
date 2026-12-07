@@ -11,7 +11,7 @@ const path = require('path');
 const { makeGit } = require('../lib/git');
 const sync = require('../lib/sync');
 const { commitAndPush, createBranch } = require('../lib/contribute');
-const { tmpDir, rmDir, writeFile, gitAvailable } = require('./helpers');
+const { tmpDir, rmDir, writeFile } = require('./helpers');
 const {
   fakeSshCommand,
   isolateGit,
@@ -85,9 +85,6 @@ function protectMain(bare) {
 }
 
 test('ssh: an unknown host key', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const { dir } = fixture(t);
   const r = await sync.checkRemote({ run: sshRun('unknown'), cwd: dir, repoUrl: SSH_URL });
   assert.equal(r.kind, 'error');
@@ -97,9 +94,6 @@ test('ssh: an unknown host key', async (t) => {
 });
 
 test('ssh: a changed host key', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const { dir } = fixture(t);
   const r = await sync.checkRemote({ run: sshRun('changed'), cwd: dir, repoUrl: SSH_URL });
   assert.equal(r.kind, 'error');
@@ -108,9 +102,6 @@ test('ssh: a changed host key', async (t) => {
 });
 
 test('ssh: login refused', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const { dir } = fixture(t);
   const r = await sync.checkRemote({ run: sshRun('auth'), cwd: dir, repoUrl: SSH_URL });
   assert.equal(r.kind, 'error');
@@ -119,9 +110,6 @@ test('ssh: login refused', async (t) => {
 });
 
 test('ssh: a silent ssh is stopped, with its process', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const { dir } = fixture(t);
   const pidFile = path.join(dir, 'pid');
   setPidFile(t, pidFile);
@@ -134,9 +122,6 @@ test('ssh: a silent ssh is stopped, with its process', async (t) => {
 });
 
 test('ssh: a silent ssh during the first clone leaves nothing behind', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const { dir } = fixture(t);
   const pidFile = path.join(dir, 'pid');
   setPidFile(t, pidFile);
@@ -163,9 +148,6 @@ test('ssh: a silent ssh during the first clone leaves nothing behind', async (t)
 });
 
 test('http: no stored credentials', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const s = await served(t);
   const r = await sync.checkRemote({ run: makeGit('git'), cwd: s.dir, repoUrl: s.url() });
   assert.equal(r.kind, 'error');
@@ -174,9 +156,6 @@ test('http: no stored credentials', async (t) => {
 });
 
 test('http: refused credentials', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const s = await served(t);
   const run = withConfig(makeGit('git'), [credentialHelper('u', 'wrong')]);
   const r = await sync.checkRemote({ run, cwd: s.dir, repoUrl: s.url() });
@@ -185,9 +164,6 @@ test('http: refused credentials', async (t) => {
 });
 
 test('http: a wrong URL', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const s = await served(t);
   const r = await sync.checkRemote({ run: s.run, cwd: s.dir, repoUrl: s.url('missing.git') });
   assert.equal(r.kind, 'error');
@@ -196,9 +172,6 @@ test('http: a wrong URL', async (t) => {
 });
 
 test('http: a wrong branch', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const s = await served(t);
   const check = await sync.checkRemote({ run: s.run, cwd: s.dir, repoUrl: s.url(), branch: 'nope' });
   assert.equal(check.kind, 'error');
@@ -211,9 +184,6 @@ test('http: a wrong branch', async (t) => {
 });
 
 test('an unreachable server is offline', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const { dir } = fixture(t);
   const r = await sync.checkRemote({ run: makeGit('git'), cwd: dir, repoUrl: 'http://127.0.0.1:1/team.git' });
   assert.equal(r.kind, 'offline');
@@ -222,9 +192,6 @@ test('an unreachable server is offline', async (t) => {
 });
 
 test('http: a valid repository is checked, cloned and updated', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const s = await served(t);
   const check = await sync.checkRemote({ run: s.run, cwd: s.dir, repoUrl: s.url() });
   assert.deepEqual(check, { kind: 'reachable', defaultBranch: 'main', empty: false });
@@ -243,9 +210,6 @@ test('http: a valid repository is checked, cloned and updated', async (t) => {
 });
 
 test('http: a push refused by a server rule', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const s = await served(t);
   protectMain(s.bare);
   const args = s.sargs();
@@ -270,9 +234,6 @@ test('http: a push refused by a server rule', async (t) => {
 });
 
 test('http: a push denied by a read-only server', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const s = await served(t, { readOnly: true });
   const args = s.sargs();
   assert.equal((await sync.syncManaged(args)).kind, 'cloned');

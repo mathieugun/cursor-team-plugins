@@ -6,13 +6,10 @@ const fs = require('fs');
 const path = require('path');
 const sync = require('../lib/sync');
 const { commitAndPush, createBranch } = require('../lib/contribute');
-const { writeFile, git, gitAvailable, commitAll } = require('./helpers');
+const { writeFile, git, commitAll } = require('./helpers');
 const { fwd, EIGHT, withLine, OPTS, setup } = require('./contribute-helpers');
 
 test('a push refused on main goes through Push to a new branch', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   const hook =
     '#!/bin/sh\nwhile read old new ref; do\n  if [ "$ref" = refs/heads/main ]; then echo "protected branch" >&2; exit 1; fi\n  echo "     https://git.example.test/o/r/pull/new/${ref#refs/heads/}" >&2\ndone\nexit 0\n';
@@ -35,9 +32,6 @@ test('a push refused on main goes through Push to a new branch', async (t) => {
 });
 
 test('createBranch reports a refused new branch', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   writeFile(f.origin, 'hooks/pre-receive', '#!/bin/sh\necho "branch names must start with feature/" >&2\nexit 1\n');
   fs.chmodSync(path.join(f.origin, 'hooks', 'pre-receive'), 0o755);
@@ -53,9 +47,6 @@ test('createBranch reports a refused new branch', async (t) => {
 });
 
 test('createBranch carries the changes out of a conflict', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   writeFile(f.clone, 'f.md', withLine(1, 'mine'));
   f.teamPush('f.md', withLine(1, 'team'), 'team f');
@@ -87,9 +78,6 @@ function writeAfterPush(f, after) {
 }
 
 test('createBranch keeps edits saved during the push', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   writeFile(f.clone, 'g.md', 'mine\n');
   const run = writeAfterPush(f, () => {
@@ -110,9 +98,6 @@ test('createBranch keeps edits saved during the push', async (t) => {
 });
 
 test('createBranch keeps the tip of a local branch that has the new name', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   git(['checkout', '-b', 'wip/x'], f.clone);
   writeFile(f.clone, 'side.md', 'side\n');
@@ -131,9 +116,6 @@ test('createBranch keeps the tip of a local branch that has the new name', async
 });
 
 test('createBranch pushes unpushed commits without a new commit', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   writeFile(f.clone, 'g.md', 'mine\n');
   git([...OPTS, 'add', '-A'], f.clone);
@@ -147,9 +129,6 @@ test('createBranch pushes unpushed commits without a new commit', async (t) => {
 });
 
 test('createBranch carries the changes of a clone a blocked switch left on another branch', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   // the setting follows stable, but the clone stays on main because of its local changes
   git(['push', 'origin', 'main:refs/heads/stable'], f.work);
@@ -163,9 +142,6 @@ test('createBranch carries the changes of a clone a blocked switch left on anoth
 });
 
 test('createBranch refuses a detached HEAD', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   git(['checkout', '-q', '--detach'], f.clone);
   writeFile(f.clone, 'g.md', 'mine\n');
@@ -180,9 +156,6 @@ test('createBranch refuses a detached HEAD', async (t) => {
 });
 
 test('createBranch needs a message for uncommitted files', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   writeFile(f.clone, 'g.md', 'mine\n');
   const r = await createBranch({ ...f.args, message: '  ', branch: 'wip/nomessage' });
@@ -196,9 +169,6 @@ test('createBranch needs a message for uncommitted files', async (t) => {
 });
 
 test('createBranch with local changes never moves an existing branch', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   const first = git(['rev-parse', 'main'], f.origin);
   f.teamPush('g.md', 'team\n', 'team g');
@@ -224,9 +194,6 @@ for (const [what, failing, upstream] of [
   ['the rename', (args) => args[0] === 'branch' && args[1] === '-m', 'wip/fail'],
 ]) {
   test(`a failed follow (${what}) leaves the clone for the next sync`, async (t) => {
-    if (!gitAvailable()) {
-      return t.skip('git is not available');
-    }
     const f = await setup(t);
     const run = (args, cwd, timeoutMs, opts) =>
       failing(args) ? Promise.resolve({ code: 1, stdout: '', stderr: 'boom' }) : f.run(args, cwd, timeoutMs, opts);
@@ -251,9 +218,6 @@ for (const [what, failing, upstream] of [
 }
 
 test('createBranch follows a branch named like the one the clone is on', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   // the clone follows wip, then the server deletes it (a merged pull request): the same name pushed again
   git(['push', 'origin', 'main:refs/heads/wip'], f.work);
@@ -270,9 +234,6 @@ test('createBranch follows a branch named like the one the clone is on', async (
 });
 
 test('createBranch commits the files on top of the unpushed commits and pushes both', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   writeFile(f.clone, 'g.md', 'ahead\n');
   git([...OPTS, 'add', '-A'], f.clone);
@@ -286,9 +247,6 @@ test('createBranch commits the files on top of the unpushed commits and pushes b
 });
 
 test('createBranch gives the pull request page of a known host, into the branch the clone was on', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   writeFile(f.clone, 'g.md', 'mine\n');
   // repoUrl names the page and the messages; the push goes to the clone's origin
@@ -299,9 +257,6 @@ test('createBranch gives the pull request page of a known host, into the branch 
 });
 
 test('createBranch creates the branch on the server from the followed branch and follows it here', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   const head = git(['rev-parse', 'HEAD'], f.clone);
   const r = await createBranch({ ...f.args, branch: 'wip/x', repoUrl: fwd(f.origin) });
@@ -320,9 +275,6 @@ test('createBranch creates the branch on the server from the followed branch and
 });
 
 test('createBranch never moves an existing branch, even one the push would fast-forward', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   const first = git(['rev-parse', 'HEAD'], f.work);
   git(['push', 'origin', `${first}:refs/heads/stable`], f.work);
@@ -337,9 +289,6 @@ test('createBranch never moves an existing branch, even one the push would fast-
 });
 
 test('createBranch refuses a clone that is not on the branch the user was told, or on no branch', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   git(['push', 'origin', 'main:refs/heads/stable'], f.work);
   const other = await createBranch({ ...f.args, branch: 'wip/x', from: 'stable', repoUrl: fwd(f.origin) });
@@ -354,9 +303,6 @@ test('createBranch refuses a clone that is not on the branch the user was told, 
 });
 
 test('createBranch reports an invalid name, a branch with no remote branch and a refused push', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   const url = fwd(f.origin);
   const invalid = await createBranch({ ...f.args, branch: 'a..b', repoUrl: url });
@@ -375,9 +321,6 @@ test('createBranch reports an invalid name, a branch with no remote branch and a
 });
 
 test('a second Commit and push after a squash merge keeps the pushed commits from blocking the switch', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   git(['push', 'origin', 'main:refs/heads/wip'], f.work);
   assert.equal((await sync.syncManaged({ ...f.sargs, branch: 'wip' })).kind, 'switched');
@@ -397,9 +340,6 @@ test('a second Commit and push after a squash merge keeps the pushed commits fro
 });
 
 test('createBranch starts from the last fetched tip, not from a newer one on the server', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   const fetched = git(['rev-parse', 'refs/remotes/origin/main'], f.clone);
   f.teamPush('g.md', 'team\n', 'team g');

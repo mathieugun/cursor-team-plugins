@@ -13,7 +13,6 @@ const {
   serverNameError,
   yamlScalar,
   itemFile,
-  clashError,
   createItem,
   splitCommandLine,
   mcpEntry,
@@ -92,24 +91,22 @@ test('a new item reads back its description, whatever it looks like', (t) => {
 });
 
 test('itemFile', () => {
-  assert.deepEqual(itemFile('skill', 'code-review', 'Review a change.'), {
-    rel: 'skills/code-review/SKILL.md',
-    text:
-      '---\nname: code-review\ndescription: Review a change.\n---\n\n# Code review\n\n' +
-      'Describe when the agent should use this skill and the steps to follow.\n',
-  });
-  assert.deepEqual(itemFile('rule', 'style', 'House style.'), {
-    rel: 'rules/style.mdc',
-    text: '---\ndescription: House style.\nalwaysApply: false\n---\n\nWrite the rule here.\n',
-  });
-  assert.deepEqual(itemFile('command', 'review-pr', 'Review the open pull request.'), {
-    rel: 'commands/review-pr.md',
-    text: '---\ndescription: Review the open pull request.\n---\n\nWrite what the agent does when this command runs.\n',
-  });
-  assert.deepEqual(itemFile('agent', 'reviewer', 'Reviews a diff.'), {
-    rel: 'agents/reviewer.md',
-    text: "---\nname: reviewer\ndescription: Reviews a diff.\n---\n\nDescribe the agent's role and how it works.\n",
-  });
+  // the path and the frontmatter block are the contract; the body is a placeholder for the author to replace
+  const cases = [
+    [itemFile('skill', 'code-review', 'Review a change.'), 'skills/code-review/SKILL.md', '---\nname: code-review\ndescription: Review a change.\n---\n'],
+    [itemFile('rule', 'style', 'House style.'), 'rules/style.mdc', '---\ndescription: House style.\nalwaysApply: false\n---\n'],
+    [
+      itemFile('command', 'review-pr', 'Review the open pull request.'),
+      'commands/review-pr.md',
+      '---\ndescription: Review the open pull request.\n---\n',
+    ],
+    [itemFile('agent', 'reviewer', 'Reviews a diff.'), 'agents/reviewer.md', '---\nname: reviewer\ndescription: Reviews a diff.\n---\n'],
+  ];
+  for (const [r, rel, block] of cases) {
+    assert.equal(r.rel, rel);
+    assert.ok(r.text.startsWith(block), r.text);
+    assert.ok(r.text.slice(block.length).trim().length > 0, rel);
+  }
   assert.ok(itemFile('skill', 'x', 'Fix: bugs').text.includes('\ndescription: "Fix: bugs"\n'));
 });
 
@@ -147,15 +144,6 @@ test('createItem writes files the catalog reads back', (t) => {
   assert.deepEqual(createItem(dir, 'command', 'y', 'd'), { error: 'commands/y.txt already exists' });
   assert.deepEqual(createItem(dir, 'agent', 'Bad', 'd'), { error: NAME_RULE });
   assert.equal(fs.existsSync(path.join(dir, 'agents', 'Bad.md')), false);
-});
-
-test('clashError', (t) => {
-  const root = fixture(t);
-  makePlugin(root, 'p');
-  const dir = path.join(root, 'p');
-  assert.equal(clashError(dir, 'skill', 'x'), '');
-  createItem(dir, 'skill', 'x', 'd');
-  assert.equal(clashError(dir, 'skill', 'x'), 'skills/x already exists');
 });
 
 test('splitCommandLine', () => {

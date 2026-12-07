@@ -5,13 +5,10 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const sync = require('../lib/sync');
-const { tmpDir, rmDir, writeFile, git, gitAvailable, commitAll, IDENTITY } = require('./helpers');
+const { tmpDir, rmDir, writeFile, git, commitAll, IDENTITY } = require('./helpers');
 const { fwd, setup, refsOf, pushDev } = require('./sync-helpers');
 
 test('a missing branch at the first clone is reported', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   const r = await sync.syncManaged({ ...f.args, branch: 'nope' });
   assert.equal(r.kind, 'error');
@@ -22,9 +19,6 @@ test('a missing branch at the first clone is reported', async (t) => {
 });
 
 test('a branch deleted on the server is reported and changes nothing', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   const clone = f.args.managedRepo;
   pushDev(f);
@@ -40,9 +34,6 @@ test('a branch deleted on the server is reported and changes nothing', async (t)
 });
 
 test('an unreachable server is offline and changes nothing', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const dead = 'http://127.0.0.1:1/team.git';
   const f = await setup(t);
   let r = await sync.syncManaged({ ...f.args, repoUrl: dead });
@@ -63,9 +54,6 @@ test('an unreachable server is offline and changes nothing', async (t) => {
 });
 
 test('checkRemote', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   const base = { run: f.args.run, cwd: f.root };
   assert.deepEqual(await sync.checkRemote({ ...base, repoUrl: f.origin }), {
@@ -92,9 +80,6 @@ test('checkRemote', async (t) => {
 });
 
 test('listRemoteBranches lists the branches, the default one and no tag', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   git(['push', 'origin', 'main:refs/heads/stable'], f.work);
   git(['tag', 'v1'], f.work);
@@ -119,9 +104,6 @@ test('listRemoteBranches lists the branches, the default one and no tag', async 
 });
 
 test('a sync records the default branch of the server, whichever branch is followed', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   pushDev(f);
   const args = { ...f.args, branch: 'dev' };
@@ -161,9 +143,6 @@ test('writeState keeps the default branch across results that have none', (t) =>
 });
 
 test('an offline sync returns the default branch recorded by the earlier one', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   assert.equal((await sync.syncManaged(f.args)).defaultBranch, 'main');
   const r = await sync.syncManaged({ ...f.args, repoUrl: 'http://127.0.0.1:1/team.git' });
@@ -197,9 +176,6 @@ async function wipMergedAndDeleted(t) {
 }
 
 test('pushed commits of a deleted branch do not block the switch to the default branch', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const { f, args, clone, pushed } = await wipMergedAndDeleted(t);
   const missing = await sync.syncManaged(args);
   assert.equal(missing.kind, 'error');
@@ -216,9 +192,6 @@ test('pushed commits of a deleted branch do not block the switch to the default 
 });
 
 test('local commits after the pushed tip still block the switch, and the message names the machine', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const { f, clone } = await wipMergedAndDeleted(t);
   writeFile(clone, 'p/later.txt', 'later');
   git(['add', '-A'], clone);
@@ -236,9 +209,6 @@ test('local commits after the pushed tip still block the switch, and the message
 });
 
 test('blockingChanges counts uncommitted files and unpushed commits, and a failing git throws', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   assert.equal((await sync.syncManaged(f.args)).kind, 'cloned');
   const { run, managedRepo } = f.args;
@@ -255,9 +225,6 @@ test('blockingChanges counts uncommitted files and unpushed commits, and a faili
 });
 
 test('blockingChanges counts each untracked file of a new folder, as Local changes does', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   assert.equal((await sync.syncManaged(f.args)).kind, 'cloned');
   writeFile(f.args.managedRepo, 'new-skill/SKILL.md', 'a');
@@ -266,9 +233,6 @@ test('blockingChanges counts each untracked file of a new folder, as Local chang
 });
 
 test('a missing branch before the first clone creates no clone and still records the default branch', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   const r = await sync.syncManaged({ ...f.args, branch: 'nope' });
   assert.equal(r.kind, 'error');
@@ -280,9 +244,6 @@ test('a missing branch before the first clone creates no clone and still records
 });
 
 test('a followed default branch gone during the sync offers no Switch to default branch', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   assert.equal((await sync.syncManaged(f.args)).kind, 'cloned');
   // the server's HEAD then names no branch: the check passes, the fetch prunes origin/main
@@ -295,9 +256,6 @@ test('a followed default branch gone during the sync offers no Switch to default
 });
 
 test('a switch keeps the tip of the local branch it leaves', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   pushDev(f);
   const clone = f.args.managedRepo;
@@ -309,9 +267,6 @@ test('a switch keeps the tip of the local branch it leaves', async (t) => {
 });
 
 test('the kept tips of dev and dev/x live side by side', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
   const f = await setup(t);
   pushDev(f);
   const clone = f.args.managedRepo;

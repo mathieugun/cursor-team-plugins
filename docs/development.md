@@ -43,7 +43,8 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   `.claude/hooks/lint.py`): a failure is handed back to the agent, once per stop, so it can't loop.
 - `.github/workflows/checks.yml` runs the same lint command on Ubuntu on every branch push and release tag. CI
   verifies the Linux binary's SHA-256 before running it. Lint still runs after a test failure unless the job is
-  cancelled.
+  cancelled. The last step, `Python checks`, runs `scripts/live_check_test.py` and `scripts/check_vsix_test.py` on both
+  systems.
 
 ## Tests
 
@@ -67,6 +68,21 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   runners. Starting the native `git.exe` instead of the `Git\cmd` or `Git\bin` launcher saves about 8 ms per call
   there (19 against 27.5 ms), too little to see in the suite: CI keeps the launcher, as users have it. CI runs them
   on Ubuntu and Windows with Node 24 on branch pushes and `v*` release tags.
+  `scripts/test.js` is the only entry point (full and focused runs, CI and `live_check.py test`). It requires git (it
+  exits 1 with a message otherwise, so no test skips for a missing git) and runs the files with a test-owned global git
+  config and without any inherited `GIT_*` variable. The config holds only `core.excludesFile` and
+  `core.attributesFile`, pointed at a missing file, because git reads the XDG `ignore` and `attributes` files whatever
+  `GIT_CONFIG_GLOBAL` says; `XDG_CONFIG_HOME` is also set to a missing folder, so a test that supplies its own global
+  config (the identity tests, `test/remote-helpers.js`) doesn't read them either. It has no identity, as on CI; the
+  system config stays, as users have it. `node scripts/test.js contribute sync --test-name-pattern=push` runs two
+  files with a filter (test files by name or path; Node's flags that take a value as `--flag=value`, refused without
+  the `=`). A direct `node --test test/x.test.js` skips that setup.
+- **`scripts/check_vsix.py`** (stdlib Python, not packaged) checks a VSIX on its own: the ZIP and its CRCs, that
+  `[Content_Types].xml` and `extension.vsixmanifest` are well-formed XML, that every asset and the icon the manifest
+  names are in the file, and that every entry has a content type. Without an argument it builds the working tree's
+  VSIX first. `scripts/zip.js`'s `readZip` doesn't check CRCs, so a ZIP writer that emitted zero CRCs passed
+  `test/package.test.js` (which keeps the required-file and excluded-file checks). CI runs
+  `scripts/check_vsix_test.py` (its `unittest`, with one broken copy per check) in the Python step.
 - **`test/remote.test.js`** stands in for a real server, with real git: a fake ssh script (`test/fake-ssh.js`, set
   through `core.sshCommand`; it prints the real ssh messages for an unknown or changed host key and a refused login, or
   stays silent) and a node `http` server that runs `git http-backend` behind basic auth (`test/remote-helpers.js`). It

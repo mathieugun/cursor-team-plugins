@@ -75,11 +75,6 @@ function git(args, cwd) {
   return r.stdout.trim();
 }
 
-function gitAvailable() {
-  const r = spawnSync('git', ['--version'], { encoding: 'utf8' });
-  return !r.error && r.status === 0;
-}
-
 function commitAll(cwd, message) {
   git(['add', '-A'], cwd);
   git([...IDENTITY, 'commit', '-m', message], cwd);
@@ -158,4 +153,4 @@ async function copyFixture(t, key, build) {
   return root;
 }
 
-module.exports = { tmpDir, removeOldTempDirs, rmDir, writeFile, makePlugin, git, gitAvailable, commitAll, IDENTITY, copyFixture };
+module.exports = { tmpDir, removeOldTempDirs, rmDir, writeFile, makePlugin, git, commitAll, IDENTITY, copyFixture };
