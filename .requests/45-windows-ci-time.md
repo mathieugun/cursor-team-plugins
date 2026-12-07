@@ -1,0 +1,57 @@
+# 45. Windows CI test step under 60 s
+
+Drafted on 2026-12-07, after request 44.
+
+## Problem
+
+Request 44 (44-faster-windows-tests.md) copied the git fixtures from per-file templates and split
+`test/contribute.test.js` and `test/sync.test.js` in three files each. Locally the suite fell from 80.9 s to 25.4 s
+on Windows (16 cores) and from 36.4 s to 31.5 s on Linux. In CI the Windows Test step fell less and is still above
+the 60 s target:
+
+| `node scripts/test.js` step | v1.0.10 (run 47714921515) | after request 44 (run 47770111589) |
+| --- | ---: | ---: |
+| `windows-latest` | 134 s | 86 s |
+| `ubuntu-latest` | 16 s | 12 s |
+
+Request 44 estimated 60-65 s for Windows: about 185 s of summed test time over the 3 files `node --test` runs at
+once on a 4-vCPU runner (`os.availableParallelism() - 1`). The real figure is higher, so either the summed time on
+the runner is larger than estimated or the files run less in parallel than assumed.
+
+## Leads to measure
+
+1. **Which git the runner starts.** If `git` resolves to `C:\Program Files\Git\cmd\git.exe` (a shim that starts
+   `mingw64\bin\git.exe`), every git call costs two process starts. An earlier draft (request 37, never committed,
+   an untracked file in the Codex worktree) measured locally, on 2026-12-01: suite 47.4 s with the shim first on
+   `PATH`, 40.6 s with `mingw64\bin\git.exe` first; median `git --version` 16 ms -> 7.5 ms, `git status --porcelain`
+   31 ms -> 16 ms. Check `where git` on the runner, then try `mingw64\bin` first on `PATH` in `checks.yml` (a
+   runner setting, not code: the extension still finds git the way users have it).
+2. **More files at once.** `--test-concurrency` above the default 3 in `scripts/test.js` (or only in CI), in case
+   process starts on the runner wait more than they compute. Measure 3, 4 and 6.
+3. **Where the time goes on the runner.** The per-file summed durations of the Windows run (from the job log's test
+   durations) against the local ones: which files now set the wall time, and whether one file is still far above the
+   rest.
+
+Windows Defender or other runner settings stay out unless the measurements point there.
+
+## Local measurements after request 44
+
+The 2026-12-07 test audit repeated the launcher comparison at 9a52266 on Windows with Node 24.22.1 and Git
+2.47.0.windows.1. In one paired full-suite run, the default launcher took 27.8 s and the native executable
+took 23.4 s, about 16% faster. Both runs had 698 passes and the same two filesystem skips. Over 12 alternating
+samples per executable, median `git --version` took 12.8 ms with the launcher and 6.1 ms with the native
+executable. This is local evidence for lead 1. Repeat the comparison on the hosted runner before setting PATH.
+
+`sync-server` and `contribute-merge` each accounted for about 26 s of summed test time in a separate 28 s run.
+The test tree has 129 call sites for `gitAvailable()`, and 24 of 28 fixture `commitAll()` call sites discard the
+SHA obtained with `rev-parse`. If launcher and concurrency changes leave a gap, measure a single entry-point
+probe and skip the fixture SHA lookup where callers only need the commit. Keep Git operations that are
+the behavior under test. Coordinate the entry-point change with 47-test-assertions-and-repetition.md.
+
+## Constraints
+
+- A CI number needs a push, and every push needs the maintainer's explicit OK. `checks.yml` runs on every branch push:
+  measuring on a throwaway branch (pushed with OK, deleted afterwards) avoids pushing experiments to `main`.
+- Same suite on both systems, no slower Linux run, no new dependency, tests still on local bare repositories only.
+- The code under test (the lib's own git calls) stays out of scope, as in request 44.
+- Record each CI run measured (run id, Windows and Ubuntu Test step times) in the plan.
