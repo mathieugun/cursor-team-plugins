@@ -55,3 +55,33 @@ the behavior under test. Coordinate the entry-point change with 47-test-assertio
 - Same suite on both systems, no slower Linux run, no new dependency, tests still on local bare repositories only.
 - The code under test (the lib's own git calls) stays out of scope, as in request 44.
 - Record each CI run measured (run id, Windows and Ubuntu Test step times) in the plan.
+
+## Measurements (2026-12-07)
+
+On a throwaway branch `measure/45-ci-timing` cut from 9a52266, pushed with the maintainer's OK and deleted afterwards.
+`windows-latest`: 4 vCPUs (`os.availableParallelism()` 4), Git 2.56.1.windows.1. `where git` lists
+`Git\bin\git.exe`, `Git\cmd\git.exe`, then `Git\ucrt64\bin\git.exe`: the native executable is in `ucrt64\bin`, not
+`mingw64\bin` (`git --exec-path`: `C:/Program Files/Git/ucrt64/libexec/git-core`).
+
+- Run 47770111589 (main, before): Windows Test step 86 s, Ubuntu 12 s; summed test time 224 s on Windows. Slowest
+  files: `contribute-branch` 38 s, `contribute-merge` 36 s.
+- Runs 47913918931 (Measure) and 47913918490 (Checks): the "native" jobs added `mingw64\bin`, which doesn't exist on
+  the runner, so every job used the launcher. Windows suite wall times at 3/4/6 files at once: 79, 69, 111, 94 /
+  101, 77, 84, 100 / 89, 56, 64, 71 s; Checks 100 s. Ubuntu 12.5 / 10.3 / 10.4 s.
+- Runs 47915227691 (Measure) and 47915227614 (Checks), native folder from `git --exec-path`: median `git --version`
+  27.5 ms (`bin`), 27.8 ms (`cmd`), 19.0 ms (`ucrt64\bin`); `git status --porcelain` 30.9 / 31.3 / 22.6 ms. Windows
+  wall times, launcher at 3/6/8: 71, 72, 114 / 89, 88, 66 / 78, 68, 68 s; native at 3/6/8: 86, 89, 67 / 81, 80, 74 /
+  62, 73, 47 s; Checks 79 s. Ubuntu at 8: 10.0 s. All 39 jobs passed (698 tests on Windows, 682 on Ubuntu).
+- The summed test time grows with the concurrency (about 200 s at 3, 300-460 s at 6, 420-490 s at 8): the runner's
+  processors are saturated, and the same configuration varies by about ±30% between runners.
+- The suite starts 2,833 git processes (counted locally with a `child_process` hook): `contribute-branch` 627,
+  `contribute-merge` 494, `sync` 447, `sync-server` 345, `sync-files` 300.
+- Node's `--test-shard=1/2` splits the files round-robin: 104 s against 45 s of summed time locally.
+
+## Decision
+
+Option A, chosen by the maintainer: `scripts/test.js` passes `--test-concurrency=max(availableParallelism() - 1, 8)`
+(pooled Windows medians: 82 s at 3, 77 s at 6, 68 s at 8). Not done: native git first on `PATH` in CI (about 8 ms per
+call, within the runner noise, and CI would no longer start git as users do), splitting the Windows tests over two
+runners (a hand-kept file list to rebalance as tests are added), Defender. The Windows step stays above 60 s at the
+median; the remaining work (fewer git processes per test) goes with 47-test-assertions-and-repetition.md.

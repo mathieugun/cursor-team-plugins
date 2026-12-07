@@ -317,3 +317,8 @@ under the temp folder, nothing installed) may be run without asking.
 
 ## Implementer lessons
 <!-- One line per project-specific mistake seen in review. -->
+
+- GitHub's `windows-latest` (4 vCPUs, Git 2.56.1, 2026-12-07) has native git in `Git\ucrt64\bin`, not `mingw64\bin`
+  (a missing folder on `PATH` fails silently; find it with `git --exec-path`), and `Git\bin\git.exe` (a launcher) first
+  on `PATH`. Suite timings there vary by about ±30% between runners with the same configuration: compare medians of
+  several jobs, never one run (request 45, throwaway-branch runs 47913918931 and 47915227691).
