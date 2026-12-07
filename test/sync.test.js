@@ -9,61 +9,14 @@ const os = require('os');
 const path = require('path');
 const { makeGit } = require('../lib/git');
 const sync = require('../lib/sync');
-const { tmpDir, rmDir, writeFile, makePlugin, git, gitAvailable, commitAll, IDENTITY } = require('./helpers');
-
-const fwd = (p) => p.replace(/\\/g, '/');
-
-// git with an identity and without line-ending conversion, whatever the machine's configuration
-const OPTS = ['-c', 'user.name=test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false'];
-function makeRun() {
-  const run = makeGit('git');
-  return (args, cwd, timeoutMs, opts) => run([...OPTS, ...args], cwd, timeoutMs, opts);
-}
-
-// origin.git (bare) + work clone with one commit pushed to main
-function makeOrigin(root, name = 'origin') {
-  const origin = path.join(root, `${name}.git`);
-  const work = path.join(root, `${name}-work`);
-  fs.mkdirSync(origin);
-  git(['init', '--bare', '-b', 'main'], origin);
-  fs.mkdirSync(work);
-  git(['init', '-b', 'main'], work);
-  writeFile(work, '.cursor-plugin/marketplace.json', JSON.stringify({ plugins: [{ name: 'p', source: './p' }] }));
-  makePlugin(work, 'p', { skills: ['s'] });
-  commitAll(work, 'initial');
-  git(['remote', 'add', 'origin', fwd(origin)], work);
-  git(['push', '-u', 'origin', 'main'], work);
-  return { origin: fwd(origin), work };
-}
-
-function setup(t) {
-  const root = tmpDir();
-  t.after(() => rmDir(root));
-  const store = path.join(root, 'store');
-  const o = makeOrigin(root);
-  const args = {
-    run: makeRun(),
-    managedRepo: path.join(store, '.cursor', 'plugins', 'repo'),
-    repoUrl: o.origin,
-    branch: '',
-    lockFile: path.join(store, 'sync.lock'),
-    stateFile: path.join(store, 'state.json'),
-  };
-  return { root, store, ...o, args };
-}
-
-function pushCommit(work, file, text, message) {
-  writeFile(work, file, text);
-  const sha = commitAll(work, message);
-  git(['push', 'origin', 'main'], work);
-  return sha;
-}
+const { tmpDir, rmDir, writeFile, git, gitAvailable, IDENTITY } = require('./helpers');
+const { fwd, makeOrigin, setup, pushCommit, refsOf, pushDev, MIN2_AGO } = require('./sync-helpers');
 
 test('sync lifecycle: clone, upToDate, updated, discard', async (t) => {
   if (!gitAvailable()) {
     return t.skip('git is not available');
   }
-  const f = setup(t);
+  const f = await setup(t);
   const { args } = f;
   const sha0 = git(['rev-parse', 'HEAD'], f.work);
 
@@ -97,8 +50,6 @@ test('sync lifecycle: clone, upToDate, updated, discard', async (t) => {
   assert.equal(r.kind, 'updated');
 });
 
-const refsOf = (clone, pattern) => git(['for-each-ref', '--format=%(refname:short)', pattern], clone);
-
 // a marker inside .git: it survives only if the managed clone is switched in place, never deleted and cloned again
 function addMarker(f) {
   const marker = path.join(f.args.managedRepo, '.git', 'team-marker');
@@ -106,20 +57,11 @@ function addMarker(f) {
   return marker;
 }
 
-// a `dev` branch on origin with p/dev.txt
-function pushDev(f) {
-  git(['checkout', '-b', 'dev'], f.work);
-  writeFile(f.work, 'p/dev.txt', 'dev');
-  commitAll(f.work, 'dev commit');
-  git(['push', 'origin', 'dev'], f.work);
-  git(['checkout', 'main'], f.work);
-}
-
 test('sync switches in place when the url changes', async (t) => {
   if (!gitAvailable()) {
     return t.skip('git is not available');
   }
-  const f = setup(t);
+  const f = await setup(t);
   const clone = f.args.managedRepo;
   assert.equal((await sync.syncManaged(f.args)).kind, 'cloned');
   const marker = addMarker(f);
@@ -140,7 +82,7 @@ test('sync switches in place when the branch changes', async (t) => {
   if (!gitAvailable()) {
     return t.skip('git is not available');
   }
-  const f = setup(t);
+  const f = await setup(t);
   const clone = f.args.managedRepo;
   pushDev(f);
   assert.equal((await sync.syncManaged(f.args)).kind, 'cloned');
@@ -159,7 +101,7 @@ test('an empty branch setting goes back to the default branch', async (t) => {
   if (!gitAvailable()) {
     return t.skip('git is not available');
   }
-  const f = setup(t);
+  const f = await setup(t);
   const clone = f.args.managedRepo;
   pushDev(f);
   await sync.syncManaged(f.args);
@@ -176,7 +118,7 @@ test('an empty branch setting follows a new default branch', async (t) => {
   if (!gitAvailable()) {
     return t.skip('git is not available');
   }
-  const f = setup(t);
+  const f = await setup(t);
   pushDev(f);
   await sync.syncManaged(f.args);
   git(['symbolic-ref', 'HEAD', 'refs/heads/dev'], f.origin);
@@ -190,7 +132,7 @@ test('a missing branch is an error that changes nothing', async (t) => {
   if (!gitAvailable()) {
     return t.skip('git is not available');
   }
-  const f = setup(t);
+  const f = await setup(t);
   const clone = f.args.managedRepo;
   await sync.syncManaged(f.args);
   const marker = addMarker(f);
@@ -207,7 +149,7 @@ test('a missing repository is an error that changes nothing', async (t) => {
   if (!gitAvailable()) {
     return t.skip('git is not available');
   }
-  const f = setup(t);
+  const f = await setup(t);
   const clone = f.args.managedRepo;
   await sync.syncManaged(f.args);
   const r = await sync.syncManaged({ ...f.args, repoUrl: fwd(path.join(f.root, 'missing.git')) });
@@ -222,7 +164,7 @@ test('a local edit blocks the switch', async (t) => {
   if (!gitAvailable()) {
     return t.skip('git is not available');
   }
-  const f = setup(t);
+  const f = await setup(t);
   const clone = f.args.managedRepo;
   pushDev(f);
   await sync.syncManaged(f.args);
@@ -239,7 +181,7 @@ test('a failing git never deletes the managed clone', async (t) => {
   if (!gitAvailable()) {
     return t.skip('git is not available');
   }
-  const f = setup(t);
+  const f = await setup(t);
   await sync.syncManaged(f.args);
   const file = path.join(f.args.managedRepo, 'p', 'skills', 's', 'SKILL.md');
   fs.writeFileSync(file, 'edited');
@@ -254,7 +196,7 @@ test('a clone without origin is reported, not deleted', async (t) => {
   if (!gitAvailable()) {
     return t.skip('git is not available');
   }
-  const f = setup(t);
+  const f = await setup(t);
   await sync.syncManaged(f.args);
   git(['remote', 'remove', 'origin'], f.args.managedRepo);
   const r = await sync.syncManaged(f.args);
@@ -267,7 +209,7 @@ test('a commit on a branch without upstream blocks the switch', async (t) => {
   if (!gitAvailable()) {
     return t.skip('git is not available');
   }
-  const f = setup(t);
+  const f = await setup(t);
   await sync.syncManaged(f.args);
   const clone = f.args.managedRepo;
   git(['checkout', '-b', 'local'], clone);
@@ -286,7 +228,7 @@ test('sync lock: a fresh lock is busy, a stale one is replaced', async (t) => {
   if (!gitAvailable()) {
     return t.skip('git is not available');
   }
-  const f = setup(t);
+  const f = await setup(t);
   fs.mkdirSync(f.store, { recursive: true });
   fs.writeFileSync(f.args.lockFile, 'other');
   let r = await sync.syncManaged(f.args);
@@ -312,7 +254,7 @@ test('a failing clone leaves nothing behind', async (t) => {
   if (!gitAvailable()) {
     return t.skip('git is not available');
   }
-  const f = setup(t);
+  const f = await setup(t);
   const r = await sync.syncManaged({ ...f.args, repoUrl: fwd(path.join(f.root, 'missing.git')) });
   assert.equal(r.kind, 'error');
   assert.equal(r.reason, 'notFound');
@@ -331,156 +273,6 @@ test('acquireLock / releaseLock', (t) => {
   assert.equal(sync.acquireLock(lock), true);
 });
 
-const EIGHT = '1\n2\n3\n4\n5\n6\n7\n8\n';
-
-// a synced clone whose origin also holds a.md, b.md and the eight-line f.md
-async function setupFiles(t) {
-  const f = setup(t);
-  writeFile(f.work, 'a.md', 'a\n');
-  writeFile(f.work, 'b.md', 'b\n');
-  writeFile(f.work, 'f.md', EIGHT);
-  commitAll(f.work, 'files');
-  git(['push', 'origin', 'main'], f.work);
-  const r = await sync.syncManaged(f.args);
-  assert.equal(r.kind, 'cloned');
-  f.clone = f.args.managedRepo;
-  git(['config', 'core.autocrlf', 'false'], f.clone);
-  f.read = (rel) => fs.readFileSync(path.join(f.clone, rel), 'utf8');
-  return f;
-}
-
-const stashes = (f) => git(['stash', 'list'], f.clone);
-const lines = (n, text) => EIGHT.split('\n').map((l) => (l === String(n) ? text : l)).join('\n');
-
-test('a local edit survives an update of other files', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
-  const f = await setupFiles(t);
-  writeFile(f.clone, 'a.md', 'local\n');
-  pushCommit(f.work, 'b.md', 'team\n', 'team b');
-  const r = await sync.syncManaged(f.args);
-  assert.equal(r.kind, 'updated');
-  assert.equal(r.kept, 1);
-  assert.equal(f.read('a.md'), 'local\n');
-  assert.equal(f.read('b.md'), 'team\n');
-  assert.equal(stashes(f), '');
-});
-
-test('a local edit and a team edit of other lines of a file are both kept', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
-  const f = await setupFiles(t);
-  writeFile(f.clone, 'f.md', lines(8, 'local8'));
-  pushCommit(f.work, 'f.md', lines(1, 'team1'), 'team f');
-  const r = await sync.syncManaged(f.args);
-  assert.equal(r.kind, 'updated');
-  assert.equal(f.read('f.md'), lines(1, 'team1').replace('\n8\n', '\nlocal8\n'));
-  assert.equal(stashes(f), '');
-});
-
-test('the same lines changed locally and by the team is a conflict that changes nothing', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
-  const f = await setupFiles(t);
-  const head = git(['rev-parse', 'HEAD'], f.clone);
-  writeFile(f.clone, 'f.md', lines(1, 'local1'));
-  pushCommit(f.work, 'f.md', lines(1, 'team1'), 'team f');
-  const r = await sync.syncManaged(f.args);
-  assert.equal(r.kind, 'conflict');
-  assert.deepEqual(r.files, ['f.md']);
-  assert.equal(r.behind, 1);
-  assert.equal(r.head, head);
-  assert.equal(r.upstream, git(['rev-parse', 'HEAD'], f.work));
-  assert.equal(git(['rev-parse', 'HEAD'], f.clone), head);
-  assert.equal(f.read('f.md'), lines(1, 'local1'));
-  assert.equal(stashes(f), '');
-});
-
-test('a local commit is rebased on the team commits', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
-  const f = await setupFiles(t);
-  writeFile(f.clone, 'a.md', 'local\n');
-  git(['add', '-A'], f.clone);
-  git([...IDENTITY, 'commit', '-m', 'local'], f.clone);
-  pushCommit(f.work, 'b.md', 'team\n', 'team b');
-  const r = await sync.syncManaged(f.args);
-  assert.equal(r.kind, 'updated');
-  assert.equal(r.kept, 1);
-  assert.equal(git(['rev-list', '--count', '@{u}..HEAD'], f.clone), '1');
-  assert.equal(f.read('b.md'), 'team\n');
-});
-
-test('a local commit on the same lines as the team is a conflict', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
-  const f = await setupFiles(t);
-  writeFile(f.clone, 'f.md', lines(1, 'local1'));
-  git(['add', '-A'], f.clone);
-  git([...IDENTITY, 'commit', '-m', 'local'], f.clone);
-  const head = git(['rev-parse', 'HEAD'], f.clone);
-  pushCommit(f.work, 'f.md', lines(1, 'team1'), 'team f');
-  const r = await sync.syncManaged(f.args);
-  assert.equal(r.kind, 'conflict');
-  assert.deepEqual(r.files, ['f.md']);
-  assert.equal(git(['rev-parse', 'HEAD'], f.clone), head);
-  assert.ok(!fs.existsSync(path.join(f.clone, '.git', 'rebase-merge')));
-});
-
-test('an untracked local file that the team also adds is a conflict', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
-  const f = await setupFiles(t);
-  writeFile(f.clone, 'skills/new/SKILL.md', 'local\n');
-  pushCommit(f.work, 'skills/new/SKILL.md', 'team\n', 'team adds it');
-  const r = await sync.syncManaged(f.args);
-  assert.equal(r.kind, 'conflict');
-  assert.deepEqual(r.files, ['skills/new/SKILL.md']);
-  assert.equal(f.read('skills/new/SKILL.md'), 'local\n');
-});
-
-test('an untracked conflict preserves a leading space in the first diff path', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
-  const f = await setupFiles(t);
-  const file = ' leading.md';
-  writeFile(f.clone, file, 'local\n');
-  pushCommit(f.work, file, 'team\n', 'team adds it');
-  const r = await sync.syncManaged(f.args);
-  assert.equal(r.kind, 'conflict');
-  assert.deepEqual(r.files, [file]);
-  assert.equal(f.read(file), 'local\n');
-});
-
-test('sync stops before rebasing when the upstream path diff fails', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
-  const f = await setupFiles(t);
-  const head = git(['rev-parse', 'HEAD'], f.clone);
-  writeFile(f.clone, 'untracked.md', 'local\n');
-  pushCommit(f.work, 'b.md', 'team\n', 'team updates b');
-  const run = (args, ...rest) => {
-    if (args[0] === 'diff' && args.includes('HEAD...@{u}')) {
-      return { code: 128, stdout: '', stderr: 'cannot read upstream tree' };
-    }
-    return f.args.run(args, ...rest);
-  };
-
-  const r = await sync.syncManaged({ ...f.args, run });
-  assert.equal(r.kind, 'error');
-  assert.match(r.message, /git diff failed: cannot read upstream tree/);
-  assert.equal(git(['rev-parse', 'HEAD'], f.clone), head);
-  assert.equal(f.read('untracked.md'), 'local\n');
-});
-
 test('parseStatusZ', () => {
   assert.deepEqual(sync.parseStatusZ('R  new.md\0old.md\0 M a b.md\0?? d/e.md\0 D gone.md\0A  added.md\0'), [
     { path: 'new.md', status: 'renamed', from: 'old.md' },
@@ -490,26 +282,6 @@ test('parseStatusZ', () => {
     { path: 'added.md', status: 'added' },
   ]);
 });
-
-test('localChanges lists modified, untracked and deleted files and the unpushed commits', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
-  const f = await setupFiles(t);
-  writeFile(f.clone, 'a.md', 'local\n');
-  writeFile(f.clone, 'new/dir/x.md', 'x\n');
-  fs.rmSync(path.join(f.clone, 'b.md'));
-  let c = await sync.localChanges({ run: f.args.run, repo: f.clone });
-  assert.equal(c.ahead, 0);
-  const byPath = Object.fromEntries(c.files.map((x) => [x.path, x.status]));
-  assert.deepEqual(byPath, { 'a.md': 'modified', 'b.md': 'deleted', 'new/dir/x.md': 'untracked' });
-  git(['add', '-A'], f.clone);
-  git([...IDENTITY, 'commit', '-m', 'local'], f.clone);
-  c = await sync.localChanges({ run: f.args.run, repo: f.clone });
-  assert.deepEqual(c, { files: [], ahead: 1 });
-});
-
-const MIN2_AGO = () => new Date(Date.now() - 2 * 60 * 1000);
 
 test('removeStaleIndexLock removes only an old index.lock', (t) => {
   const root = tmpDir();
@@ -527,26 +299,11 @@ test('removeStaleIndexLock removes only an old index.lock', (t) => {
   assert.match(messages[0], /removed a stale .*index\.lock/);
 });
 
-test('a stale index.lock no longer blocks the sync', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
-  const f = await setupFiles(t);
-  pushCommit(f.work, 'a.txt', 'a', 'team');
-  fs.writeFileSync(path.join(f.clone, 'p', 'skills', 's', 'SKILL.md'), 'local edit');
-  const lock = path.join(f.clone, '.git', 'index.lock');
-  fs.writeFileSync(lock, '');
-  fs.utimesSync(lock, MIN2_AGO(), MIN2_AGO());
-  const r = await sync.syncManaged(f.args);
-  assert.equal(r.kind, 'updated');
-  assert.ok(!fs.existsSync(lock));
-});
-
 test('leftover temporary clones are removed', async (t) => {
   if (!gitAvailable()) {
     return t.skip('git is not available');
   }
-  const f = setup(t);
+  const f = await setup(t);
   const parent = path.dirname(f.args.managedRepo);
   const leftover = path.join(parent, 'repo.tmp-1-2');
   writeFile(parent, 'repo.tmp-1-2/x.txt', 'x');
@@ -563,7 +320,7 @@ test('network commands have no total limit, a stall limit and --progress', async
   if (!gitAvailable()) {
     return t.skip('git is not available');
   }
-  const f = setup(t);
+  const f = await setup(t);
   const calls = [];
   const run = (args, cwd, timeoutMs, opts) => {
     calls.push([args, timeoutMs, opts]);
@@ -632,64 +389,11 @@ test('withLockSync', (t) => {
   assert.ok(!fs.existsSync(lockFile));
 });
 
-test('discard is busy while the lock is held', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
-  const f = await setupFiles(t);
-  writeFile(f.clone, 'a.md', 'local\n');
-  fs.writeFileSync(f.args.lockFile, 'other');
-  const d = await sync.discardLocalChanges({ run: f.args.run, managedRepo: f.clone, lockFile: f.args.lockFile });
-  assert.equal(d.ok, false);
-  assert.equal(d.busy, true);
-  assert.equal(typeof d.message, 'string');
-  assert.equal(f.read('a.md'), 'local\n');
-});
-
-// run that answers `git version` with `text` (the real run for everything else)
-function withGitVersion(run, text) {
-  return (args, cwd, timeoutMs, opts) =>
-    args[args.length - 1] === 'version' ? Promise.resolve({ code: 0, stdout: text, stderr: '' }) : run(args, cwd, timeoutMs, opts);
-}
-
-test('a new team commit changes the conflict upstream', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
-  const f = await setupFiles(t);
-  writeFile(f.clone, 'f.md', lines(1, 'local1'));
-  pushCommit(f.work, 'f.md', lines(1, 'team1'), 'team f');
-  const first = await sync.syncManaged(f.args);
-  assert.equal(first.kind, 'conflict');
-  pushCommit(f.work, 'other.md', 'x\n', 'team other');
-  const second = await sync.syncManaged(f.args);
-  assert.equal(second.kind, 'conflict');
-  assert.equal(second.head, first.head);
-  assert.notEqual(second.upstream, first.upstream);
-  assert.equal(second.upstream, git(['rev-parse', 'HEAD'], f.work));
-});
-
 test('gitVersionOf', () => {
   assert.deepEqual(sync.gitVersionOf('git version 2.47.0.windows.1'), [2, 47, 0]);
   assert.deepEqual(sync.gitVersionOf('git version 2.38'), [2, 38, 0]);
   assert.deepEqual(sync.gitVersionOf('git version 1.9.5'), [1, 9, 5]);
   assert.equal(sync.gitVersionOf('nope'), null);
-});
-
-test('an old git is reported before an update', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
-  const f = await setupFiles(t);
-  const head = git(['rev-parse', 'HEAD'], f.clone);
-  pushCommit(f.work, 'other.md', 'x\n', 'team other');
-  const old = await sync.syncManaged({ ...f.args, run: withGitVersion(f.args.run, 'git version 2.37.1') });
-  assert.equal(old.kind, 'error');
-  assert.match(old.message, /git 2\.38 or later/);
-  assert.match(old.message, /2\.37\.1/);
-  assert.equal(git(['rev-parse', 'HEAD'], f.clone), head);
-  const ok = await sync.syncManaged({ ...f.args, run: withGitVersion(f.args.run, 'git version 2.38.0') });
-  assert.equal(ok.kind, 'updated');
 });
 
 test('recentlySynced', () => {
@@ -738,7 +442,7 @@ test('an interrupted url switch is completed by the next sync', async (t) => {
   if (!gitAvailable()) {
     return t.skip('git is not available');
   }
-  const f = setup(t);
+  const f = await setup(t);
   const clone = f.args.managedRepo;
   assert.equal((await sync.syncManaged(f.args)).kind, 'cloned');
   const other = makeOrigin(f.root, 'other');
@@ -792,348 +496,6 @@ test('revFileArgs serves only HEAD or a commit of the repository', (t) => {
   assert.equal(sync.revFileArgs(req({ path: '' }), M), null);
   assert.equal(sync.revFileArgs(req({ path: 5 }), M), null);
   assert.equal(sync.revFileArgs(null, M), null);
-});
-
-test('a missing branch at the first clone is reported', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
-  const f = setup(t);
-  const r = await sync.syncManaged({ ...f.args, branch: 'nope' });
-  assert.equal(r.kind, 'error');
-  assert.equal(r.reason, 'branchNotFound');
-  assert.ok(!fs.existsSync(f.args.managedRepo));
-  const parent = path.dirname(f.args.managedRepo);
-  assert.deepEqual(fs.readdirSync(parent).filter((n) => n.startsWith('repo.tmp-')), []);
-});
-
-test('a branch deleted on the server is reported and changes nothing', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
-  const f = setup(t);
-  const clone = f.args.managedRepo;
-  pushDev(f);
-  assert.equal((await sync.syncManaged({ ...f.args, branch: 'dev' })).kind, 'cloned');
-  const before = git(['rev-parse', 'HEAD'], clone);
-  git(['push', 'origin', ':dev'], f.work);
-  const r = await sync.syncManaged({ ...f.args, branch: 'dev' });
-  assert.equal(r.kind, 'error');
-  assert.equal(r.reason, 'branchNotFound');
-  assert.ok(r.message.startsWith('branch dev not found on'), r.message);
-  assert.equal(git(['rev-parse', '--abbrev-ref', 'HEAD'], clone), 'dev');
-  assert.equal(git(['rev-parse', 'HEAD'], clone), before);
-});
-
-test('an unreachable server is offline and changes nothing', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
-  const dead = 'http://127.0.0.1:1/team.git';
-  const f = setup(t);
-  let r = await sync.syncManaged({ ...f.args, repoUrl: dead });
-  assert.equal(r.kind, 'offline');
-  assert.equal(r.reason, 'unreachable');
-  assert.ok(!fs.existsSync(f.args.managedRepo));
-  const parent = path.dirname(f.args.managedRepo);
-  assert.deepEqual(fs.readdirSync(parent).filter((n) => n.startsWith('repo.tmp-')), []);
-
-  assert.equal((await sync.syncManaged(f.args)).kind, 'cloned');
-  const clone = f.args.managedRepo;
-  const before = git(['rev-parse', 'HEAD'], clone);
-  git(['remote', 'set-url', 'origin', dead], clone);
-  r = await sync.syncManaged({ ...f.args, repoUrl: dead, branch: 'main' });
-  assert.equal(r.kind, 'offline');
-  assert.equal(git(['rev-parse', 'HEAD'], clone), before);
-  assert.equal(JSON.parse(fs.readFileSync(f.args.stateFile, 'utf8')).kind, 'offline');
-});
-
-test('checkRemote', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
-  const f = setup(t);
-  const base = { run: f.args.run, cwd: f.root };
-  assert.deepEqual(await sync.checkRemote({ ...base, repoUrl: f.origin }), {
-    kind: 'reachable',
-    defaultBranch: 'main',
-    empty: false,
-  });
-  assert.equal((await sync.checkRemote({ ...base, repoUrl: f.origin, branch: 'main' })).kind, 'reachable');
-  let r = await sync.checkRemote({ ...base, repoUrl: f.origin, branch: 'nope' });
-  assert.equal(r.reason, 'branchNotFound');
-  assert.equal(r.defaultBranch, 'main');
-  r = await sync.checkRemote({ ...base, repoUrl: fwd(path.join(f.root, 'missing.git')) });
-  assert.equal(r.reason, 'notFound');
-  r = await sync.checkRemote({ ...base, repoUrl: 'http://127.0.0.1:1/team.git' });
-  assert.equal(r.kind, 'offline');
-  const empty = path.join(f.root, 'empty.git');
-  fs.mkdirSync(empty);
-  git(['init', '--bare', '-b', 'main'], empty);
-  assert.deepEqual(await sync.checkRemote({ ...base, repoUrl: fwd(empty) }), {
-    kind: 'reachable',
-    defaultBranch: '',
-    empty: true,
-  });
-});
-
-test('listRemoteBranches lists the branches, the default one and no tag', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
-  const f = setup(t);
-  git(['push', 'origin', 'main:refs/heads/stable'], f.work);
-  git(['tag', 'v1'], f.work);
-  git(['push', 'origin', 'v1'], f.work);
-  const base = { run: f.args.run, cwd: f.root };
-  assert.deepEqual(await sync.listRemoteBranches({ ...base, repoUrl: f.origin }), {
-    kind: 'reachable',
-    defaultBranch: 'main',
-    branches: ['main', 'stable'],
-  });
-  const empty = path.join(f.root, 'empty.git');
-  fs.mkdirSync(empty);
-  git(['init', '--bare', '-b', 'main'], empty);
-  assert.deepEqual(await sync.listRemoteBranches({ ...base, repoUrl: fwd(empty) }), {
-    kind: 'reachable',
-    defaultBranch: '',
-    branches: [],
-  });
-  const missing = await sync.listRemoteBranches({ ...base, repoUrl: fwd(path.join(f.root, 'missing.git')) });
-  assert.equal(missing.kind, 'error');
-  assert.equal(missing.reason, 'notFound');
-});
-
-test('a sync records the default branch of the server, whichever branch is followed', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
-  const f = setup(t);
-  pushDev(f);
-  const args = { ...f.args, branch: 'dev' };
-  const cloned = await sync.syncManaged(args);
-  assert.equal(cloned.kind, 'cloned');
-  assert.equal(cloned.defaultBranch, 'main');
-  assert.equal(git(['rev-parse', '--abbrev-ref', 'HEAD'], f.args.managedRepo), 'dev');
-  const again = await sync.syncManaged(args);
-  assert.equal(again.kind, 'upToDate');
-  assert.equal(again.defaultBranch, 'main');
-  assert.equal(JSON.parse(fs.readFileSync(f.args.stateFile, 'utf8')).defaultBranch, 'main');
-  const switched = await sync.syncManaged({ ...args, branch: '' });
-  assert.equal(switched.kind, 'switched');
-  assert.equal(switched.defaultBranch, 'main');
-});
-
-test('writeState keeps the default branch across results that have none', (t) => {
-  const root = tmpDir();
-  t.after(() => rmDir(root));
-  const stateFile = path.join(root, 'state.json');
-  const read = () => JSON.parse(fs.readFileSync(stateFile, 'utf8'));
-  sync.writeState(stateFile, { kind: 'upToDate', head: 'a', defaultBranch: 'main' });
-  const offline = sync.writeState(stateFile, { kind: 'offline', message: 'x' });
-  assert.equal(offline.defaultBranch, 'main');
-  assert.equal(offline.kind, 'offline');
-  assert.equal(typeof offline.at, 'string');
-  assert.equal(read().defaultBranch, 'main');
-  assert.equal(read().kind, 'offline');
-  assert.equal(sync.writeState(stateFile, { kind: 'error', message: 'y', defaultBranch: '' }).defaultBranch, 'main');
-  assert.equal(sync.writeState(stateFile, { kind: 'upToDate', head: 'b', defaultBranch: 'trunk' }).defaultBranch, 'trunk');
-  assert.equal(read().defaultBranch, 'trunk');
-  // a broken previous file: written without a default branch, no throw
-  fs.writeFileSync(stateFile, '{');
-  const fresh = sync.writeState(stateFile, { kind: 'offline' });
-  assert.equal(fresh.defaultBranch, undefined);
-  assert.equal(Object.hasOwn(read(), 'defaultBranch'), false);
-});
-
-test('an offline sync returns the default branch recorded by the earlier one', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
-  const f = setup(t);
-  assert.equal((await sync.syncManaged(f.args)).defaultBranch, 'main');
-  const r = await sync.syncManaged({ ...f.args, repoUrl: 'http://127.0.0.1:1/team.git' });
-  assert.equal(r.kind, 'offline');
-  assert.equal(r.defaultBranch, 'main');
-  assert.equal(JSON.parse(fs.readFileSync(f.args.stateFile, 'utf8')).defaultBranch, 'main');
-});
-
-// The clone follows `wip` and has pushed a commit to it; the server then squash-merged `wip` into `main` and deleted
-// it, and the clone pruned its remote-tracking branch: the pushed commit is in no remote branch.
-async function wipMergedAndDeleted(t) {
-  const f = setup(t);
-  git(['push', 'origin', 'main:refs/heads/wip'], f.work);
-  const args = { ...f.args, branch: 'wip' };
-  assert.equal((await sync.syncManaged(args)).kind, 'cloned');
-  const clone = f.args.managedRepo;
-  writeFile(clone, 'p/wip.txt', 'wip');
-  git(['add', '-A'], clone);
-  git([...IDENTITY, 'commit', '-m', 'C'], clone);
-  git(['push', 'origin', 'HEAD:refs/heads/wip'], clone);
-  const pushed = git(['rev-parse', 'HEAD'], clone);
-  assert.equal((await sync.syncManaged(args)).kind, 'upToDate'); // saves the upstream tip
-  git(['fetch', 'origin'], f.work);
-  git(['merge', '--squash', 'origin/wip'], f.work);
-  commitAll(f.work, 'squash of wip');
-  git(['push', 'origin', 'main'], f.work);
-  git(['branch', '-D', 'wip'], f.origin);
-  git(['fetch', '--prune', 'origin'], clone);
-  assert.equal(git(['for-each-ref', 'refs/remotes/origin/wip'], clone), '');
-  return { f, args, clone, pushed };
-}
-
-test('pushed commits of a deleted branch do not block the switch to the default branch', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
-  const { f, args, clone, pushed } = await wipMergedAndDeleted(t);
-  const missing = await sync.syncManaged(args);
-  assert.equal(missing.kind, 'error');
-  assert.equal(missing.reason, 'branchNotFound');
-  assert.equal(missing.defaultBranch, 'main');
-  assert.deepEqual(missing.message.includes('Switch to the default branch'), true);
-  const lines = [];
-  const r = await sync.syncManaged({ ...f.args, branch: '', log: (line) => lines.push(line) });
-  assert.equal(r.kind, 'switched');
-  assert.equal(r.branch, 'main');
-  assert.equal(git(['rev-parse', '--abbrev-ref', 'HEAD'], clone), 'main');
-  assert.equal(git(['rev-parse', 'refs/team-plugins/old/wip'], clone), pushed);
-  assert.ok(lines.some((l) => l.includes('deleted local branch wip')), lines.join('\n'));
-});
-
-test('local commits after the pushed tip still block the switch, and the message names the machine', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
-  const { f, clone } = await wipMergedAndDeleted(t);
-  writeFile(clone, 'p/later.txt', 'later');
-  git(['add', '-A'], clone);
-  git([...IDENTITY, 'commit', '-m', 'D'], clone);
-  const later = git(['rev-parse', 'HEAD'], clone);
-  const r = await sync.syncManaged({ ...f.args, branch: '' });
-  assert.equal(r.kind, 'error');
-  assert.equal(r.reason, 'localChanges');
-  assert.match(r.message, /^the managed clone on this machine follows /);
-  assert.match(r.message, /\(wip\) and has local changes, so it can't switch to main: /);
-  assert.equal(git(['rev-parse', '--abbrev-ref', 'HEAD'], clone), 'wip');
-  assert.equal(git(['rev-parse', 'HEAD'], clone), later);
-  const named = await sync.syncManaged({ ...f.args, branch: '', machine: 'gnosis' });
-  assert.match(named.message, /^the managed clone on gnosis follows /);
-});
-
-test('blockingChanges counts uncommitted files and unpushed commits, and a failing git throws', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
-  const f = setup(t);
-  assert.equal((await sync.syncManaged(f.args)).kind, 'cloned');
-  const { run, managedRepo } = f.args;
-  assert.deepEqual(await sync.blockingChanges({ run, repo: managedRepo }), { files: 0, unpushed: 0 });
-  fs.appendFileSync(path.join(managedRepo, 'p', 'skills', 's', 'SKILL.md'), 'edit');
-  writeFile(managedRepo, 'p/new.txt', 'new');
-  assert.deepEqual(await sync.blockingChanges({ run, repo: managedRepo }), { files: 2, unpushed: 0 });
-  git(['add', '-A'], managedRepo);
-  git([...IDENTITY, 'commit', '-m', 'local'], managedRepo);
-  assert.deepEqual(await sync.blockingChanges({ run, repo: managedRepo }), { files: 0, unpushed: 1 });
-  const failing = (args) =>
-    Promise.resolve(args.includes('status') ? { code: 128, stdout: '', stderr: 'fatal: boom' } : { code: 0, stdout: '0', stderr: '' });
-  await assert.rejects(sync.blockingChanges({ run: failing, repo: 'x' }), /git status --porcelain -uall failed: fatal: boom/);
-});
-
-test('blockingChanges counts each untracked file of a new folder, as Local changes does', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
-  const f = setup(t);
-  assert.equal((await sync.syncManaged(f.args)).kind, 'cloned');
-  writeFile(f.args.managedRepo, 'new-skill/SKILL.md', 'a');
-  writeFile(f.args.managedRepo, 'new-skill/notes.md', 'b');
-  assert.deepEqual(await sync.blockingChanges({ run: f.args.run, repo: f.args.managedRepo }), { files: 2, unpushed: 0 });
-});
-
-test('a missing branch before the first clone creates no clone and still records the default branch', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
-  const f = setup(t);
-  const r = await sync.syncManaged({ ...f.args, branch: 'nope' });
-  assert.equal(r.kind, 'error');
-  assert.equal(r.reason, 'branchNotFound');
-  assert.equal(r.defaultBranch, 'main');
-  assert.deepEqual(r.actions, ['switchToDefault', 'repositories']);
-  assert.equal(fs.existsSync(f.args.managedRepo), false);
-  assert.equal(JSON.parse(fs.readFileSync(f.args.stateFile, 'utf8')).defaultBranch, 'main');
-});
-
-test('a followed default branch gone during the sync offers no Switch to default branch', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
-  const f = setup(t);
-  assert.equal((await sync.syncManaged(f.args)).kind, 'cloned');
-  // the server's HEAD then names no branch: the check passes, the fetch prunes origin/main
-  git(['push', 'origin', 'main:refs/heads/other'], f.work);
-  git(['update-ref', '-d', 'refs/heads/main'], f.origin);
-  const r = await sync.syncManaged(f.args);
-  assert.equal(r.kind, 'error');
-  assert.equal(r.reason, 'branchNotFound');
-  assert.deepEqual(r.actions, ['repositories']);
-});
-
-test('a switch keeps the tip of the local branch it leaves', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
-  const f = setup(t);
-  pushDev(f);
-  const clone = f.args.managedRepo;
-  assert.equal((await sync.syncManaged({ ...f.args, branch: 'dev' })).kind, 'cloned');
-  const tip = git(['rev-parse', 'dev'], clone);
-  assert.equal((await sync.syncManaged({ ...f.args, branch: '' })).kind, 'switched');
-  assert.equal(refsOf(clone, 'refs/heads/'), 'main');
-  assert.equal(git(['rev-parse', 'refs/team-plugins/old/dev'], clone), tip);
-});
-
-test('the kept tips of dev and dev/x live side by side', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
-  const f = setup(t);
-  pushDev(f);
-  const clone = f.args.managedRepo;
-  assert.equal((await sync.syncManaged({ ...f.args, branch: 'dev' })).kind, 'cloned');
-  assert.equal((await sync.syncManaged({ ...f.args, branch: '' })).kind, 'switched');
-  // the server can't hold dev and dev/x at once either: dev goes, then dev/x comes
-  git(['push', 'origin', ':dev'], f.work);
-  git(['push', 'origin', 'main:refs/heads/dev/x'], f.work);
-  assert.equal((await sync.syncManaged({ ...f.args, branch: 'dev/x' })).kind, 'switched');
-  assert.equal((await sync.syncManaged({ ...f.args, branch: '' })).kind, 'switched');
-  assert.equal(refsOf(clone, 'refs/team-plugins/old/'), 'team-plugins/old/dev\nteam-plugins/old/dev%2Fx\nteam-plugins/old/main');
-});
-
-test('changedPaths lists what a push carries, once each and sorted', async (t) => {
-  if (!gitAvailable()) {
-    return t.skip('git is not available');
-  }
-  const f = await setupFiles(t);
-  writeFile(f.clone, 'a.md', 'local\n');
-  writeFile(f.clone, 'new/dir/x.md', 'x\n');
-  git(['mv', 'b.md', 'moved.md'], f.clone);
-  assert.deepEqual(await sync.changedPaths({ run: f.args.run, repo: f.clone }), ['a.md', 'b.md', 'moved.md', 'new/dir/x.md']);
-  git(['add', '-A'], f.clone);
-  git([...IDENTITY, 'commit', '-m', 'local'], f.clone);
-  writeFile(f.clone, 'a.md', 'again\n');
-  writeFile(f.clone, 'untracked.md', 'u\n');
-  // the committed rename lists both paths (--no-renames): the push carries the deletion of the old one too
-  assert.deepEqual(await sync.changedPaths({ run: f.args.run, repo: f.clone }), [
-    'a.md',
-    'b.md',
-    'moved.md',
-    'new/dir/x.md',
-    'untracked.md',
-  ]);
-  git(['branch', '--unset-upstream'], f.clone);
-  assert.deepEqual(await sync.changedPaths({ run: f.args.run, repo: f.clone }), ['a.md', 'untracked.md']);
 });
 
 test('changedPaths throws when git status fails', async () => {
@@ -1389,7 +751,7 @@ test('the message about local changes holds no credentials of the origin URL', a
   if (!gitAvailable()) {
     return t.skip('git is not available');
   }
-  const f = setup(t);
+  const f = await setup(t);
   assert.equal((await sync.syncManaged(f.args)).kind, 'cloned');
   const clone = f.args.managedRepo;
   git(['remote', 'set-url', 'origin', SECRET_URL], clone);
@@ -1788,7 +1150,7 @@ test('post-rebase git diff -z preserves leading spaces and reports non-zero exit
   if (!gitAvailable()) {
     return t.skip('git is not available');
   }
-  const f = setup(t);
+  const f = await setup(t);
   assert.equal((await sync.syncManaged(f.args)).kind, 'cloned');
   // Local change on an unrelated file + remote commit so syncManaged takes the rebase path
   writeFile(f.args.managedRepo, 'local-only.txt', 'local\n');

@@ -4,6 +4,14 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
+const { removeOldTempDirs } = require('../test/helpers');
+
+// leftovers of interrupted runs; an hour old at least, so a suite running at the same time keeps its folders
+const removed = removeOldTempDirs();
+if (removed > 0) {
+  console.log(`Removed ${removed} leftover test folder${removed === 1 ? '' : 's'}`);
+}
+
 const dir = path.resolve(__dirname, '..', 'test');
 const files = fs
   .readdirSync(dir)

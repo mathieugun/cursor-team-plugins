@@ -48,7 +48,19 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
 ## Tests
 
 - **Unit tests** (`scripts/test.js`, `test/*.test.js`): one file per module, `node:test`, only local bare git
-  repositories, no network. CI runs them on Ubuntu and Windows with Node 24 on branch pushes and `v*` release tags.
+  repositories, no network. Repeated git fixtures are built once per test file and copied (`copyFixture` in
+  `test/helpers.js`): a template folder made by a build function the first time a key is asked for, then for each test
+  an `fs.cpSync` copy in its own temporary folder, with the template's folder name replaced in every file outside the
+  folders named `objects` (remote URLs, reflogs), so no git call is made. Not supported in a fixture, since a copy would
+  still point into the template: a working-tree folder named `objects` that holds a path, `objects/info/alternates`
+  (`git clone --shared` or `--reference`), and symbolic links (copied with their target unchanged). The templates are removed when the test process
+  exits. An interrupted run (Ctrl+C, a killed process) leaves its `team-plugins-*` folders behind: `scripts/test.js`
+  first removes those in the temporary folder that are more than an hour old (`removeOldTempDirs`), so a suite running
+  at the same time keeps its own. A copy's index holds stale stat data: porcelain commands refresh it, `git diff-files`/`diff-index` need
+  `git update-index --refresh` first. `contribute` and `sync` are split into several files (`contribute-branch`,
+  `contribute-merge`, `sync-files`, `sync-server`, with `contribute-helpers.js` and `sync-helpers.js`) so `node --test`
+  runs them in parallel: git process starts are about ten times slower on Windows, and the slowest file sets the
+  suite's wall time. CI runs them on Ubuntu and Windows with Node 24 on branch pushes and `v*` release tags.
 - **`test/remote.test.js`** stands in for a real server, with real git: a fake ssh script (`test/fake-ssh.js`, set
   through `core.sshCommand`; it prints the real ssh messages for an unknown or changed host key and a refused login, or
   stays silent) and a node `http` server that runs `git http-backend` behind basic auth (`test/remote-helpers.js`). It
