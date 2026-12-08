@@ -6298,6 +6298,22 @@ function testHook(context, uriHandler) {
     },
     handleUri: (raw) => uriHandler.handleUri(vscode.Uri.parse(raw)),
     idle: (opts) => testIdle(opts),
+    // ends this instance so the live runner can start the next scenario in the same extension host (request 52)
+    shutdown: async () => {
+      await testIdle();
+      await deactivate();
+      const errors = [];
+      for (const d of context.subscriptions.splice(0).reverse()) {
+        try {
+          d.dispose();
+        } catch (err) {
+          errors.push(err);
+        }
+      }
+      if (errors.length) {
+        throw errors[0];
+      }
+    },
     tree: () => testTree(),
     outside: () => {
       const snapshot = (nodes) => nodes.map((node) => {

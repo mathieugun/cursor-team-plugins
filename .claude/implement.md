@@ -330,6 +330,14 @@ under the temp folder, nothing installed) may be run without asking.
   (`url.<bare>.insteadOf`) reach the extension's git, so a hosting URL clones from a local bare; such a row's
   contextValue gets a `.pullRequest` suffix.
 
+- Shared live launches (Cursor 3.33.34, 2026-12-08/09, request 52 probe scenarios through `scripts/live-test.js`):
+  with `--extensionTestsPath`, `restartExtensionHost`, `reloadWindow` and `vscode.openFolder` all make Cursor quit
+  0.1 s later, so scenarios chain only by restarting the extension in place (`hook.shutdown()`, `require.cache` under
+  the repository dropped, `activate` with a substitute context: 12-23 ms, whole switch 0.4-0.6 s). A registered
+  plugin folder (with MCP servers) stayed `EPERM` for 30 s after `removePlugin`: one storage folder per scenario.
+  `ws/.vscode/settings.json` rewritten or deleted from outside shows in `inspect().workspaceValue` after 0.2-0.4 s
+  (polled every 200 ms, two runs); a Global `update()` resolves in about 30 ms.
+
 ## Implementer lessons
 <!-- One line per project-specific mistake seen in review. -->
 

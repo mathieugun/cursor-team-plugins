@@ -91,45 +91,66 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   refused by a hook or by a read-only server. git is isolated from the user's configuration through environment
   variables (`GIT_CONFIG_NOSYSTEM`, `GIT_CONFIG_GLOBAL`, `HOME`), so Git Credential Manager and `known_hosts` are never
   used. The server runs in the test process: a synchronous git against it would deadlock, use only `makeGit`.
-- **`scripts/live-test.js`** runs scenarios in an isolated Cursor instance (own profile and extensions folder, nothing
+- **`scripts/live-test.js`** runs scenarios in isolated Cursor instances (own profile and extensions folder, nothing
   installed, the user's profile untouched). A scenario is `test/live/<name>.live.js`, exporting `{ timeoutSec?,
-  setup(ctx), run(t) }`: `setup` runs in the script's process (it builds repositories with `ctx.makeTestRepo` and
-  returns the `settings` written to the profile, optional `workspaceSettings`, `folders` (`[{ name, settings }]`: a
+  launch?, setup(ctx), run(t) }`: `setup` runs in the script's process (it builds repositories with `ctx.makeTestRepo`
+  and returns the `settings` written to the profile, optional `workspaceSettings`, `folders` (`[{ name, settings }]`: a
   multi-root workspace, opened as `ws/team.code-workspace` with `workspaceFileSettings` as its settings; a scenario
-  never removes the first folder, which restarts the extension host), `env` (also git settings for the launch, e.g.
-  `url.<bare>.insteadOf` so that a hosting URL stays local: `merge-default`) and `data`) and `run` runs in
-  Cursor's extension host, where `test/live/runner.js` gives it `t` (`vscode`, `assert`, `hook`, `data`, `step`,
-  `waitFor`, `idle`, `find`, `git`, `messages`, `noSpinner`, and the readers of Cursor's own logs: `pluginsLog`,
-  `mcpLogs`). The window closes when the runner finishes, and Cursor exits with code 0 even when it fails, so the
-  runner writes `result.json` of the launch.
+  never removes the first folder, which restarts the extension host; it requires `launch: 'own'`), `env` (also git
+  settings for the launch, e.g. `url.<bare>.insteadOf` so that a hosting URL stays local: `merge-default`) and `data`)
+  and `run` runs in Cursor's extension host, where `test/live/runner.js` gives it `t` (`vscode`, `assert`, `hook`,
+  `data`, `step`, `waitFor`, `idle`, `find`, `git`, `messages`, `noSpinner`, and the readers of Cursor's own logs:
+  `pluginsLog`, `mcpLogs`). `launch: 'own'` keeps the scenario alone in its Cursor launch (`project-overrides-multiroot`:
+  a launch can't switch its workspace), `launch: 'first'` lets it run only as the first scenario of a launch
+  (`startup`: it checks a real start, and `t.mcpLogs()` of a later scenario would hide logs that already exist); any
+  other value is a usage error. The window closes when the runner finishes, and Cursor exits with code 0 even when it
+  fails, so the runner writes `result.json` of each scenario run.
+  - **Shared launches**: each worker keeps its Cursor (a launch) and runs scenarios one after another. After a passing
+    scenario the runner shuts the extension instance down (`hook.shutdown()`), asks the launcher through `w<M>/ch`
+    (`ask-<n>.json`, answered by `answer-<n>.json`, both polled every 100 ms) for the next scenario that can join, and
+    restarts the extension in place: the environment restored and set (on Windows a variable is the same in any case),
+    the user settings set (the 12 `teamPlugins.*` keys, `git.path` and the keys of both scenarios' `settings`: any
+    other is cleared), the workspace settings waited for (the `resource` keys and both scenarios' `workspaceSettings`), the editors closed, the modules reloaded and `activate` called with a substitute
+    context. A storage folder per scenario (`ud/User/globalStorage/<publisher>.<name>-<NN>`), because a registered
+    plugin folder stays locked until Cursor exits. A failed or timed-out scenario ends its launch (the kill timer covers
+    the scenario running now) and the queue goes on in a new one. The first scenario of each launch is a real start. A
+    later scenario's `env` reaches only the extension host (`process.env`), not Cursor's main process or the MCP
+    servers it starts: a scenario that needs that declares `launch: 'first'`. From the second scenario of a launch on,
+    `t.pluginsLog()` and `t.mcpLogs()` return only what its own instance logged.
   - Root: `%TEMP%\tp-live` (short: under a long path git hits MAX_PATH), with `gitconfig` and `durations.json` (the
     seconds of each scenario's last passing launch) and one folder `s<N>` per run slot. A slot's `lock` holds the pid
     of the run using it, so two invocations at the same time use `s1` and `s2` and never share folders; the lock of a
-    run that is gone is taken over. In a slot, `w<M>/` is one worker's `ud` and `ext` (profile), `repos` and `ws` (the
-    workspace folder), wiped before each launch, and `out/` (wiped at the start of the run) holds `<NN>-<name>/` per
-    launch (`NN` its position in the requested list, so a scenario given twice has two folders) with `result.json`,
-    `cursor.log`, `data.json` and, on failure, `logs/` (Cursor's newest session), and `summary.json` of the run. The
-    paths are fixed, never random, because of the next point.
+    run that is gone is taken over. In a slot, `w<M>/` is one worker's `ud` and `ext` (profile), `repos/<NN>` (one
+    fixture folder per scenario run), `ws` (the workspace folder, emptied before each later scenario of a launch) and
+    `ch` (the ask/answer files), all wiped before each launch, and `out/` (wiped at the start of the run) holds
+    `<NN>-<name>/` per scenario run (`NN` its position in the requested list, so a scenario given twice has two
+    folders) with `result.json`, `data.json` and, on failure, `logs/` (Cursor's newest session), `cursor.log` (the
+    launch's output) in the folder of the launch's first scenario, and `summary.json` of the run. The paths are
+    fixed, never random, because of the next point.
   - Outside the temp folder it writes only `~/.cursor/projects/<slug of each worker's ws>` (Cursor makes it for any
     workspace path; leave it): the fixed paths bound it to one folder per slot and worker.
   - Usage: `scripts/live-test.js [scenario ...] [--jobs <n>] [--timeout <seconds>] [--visible]`; Cursor is `CURSOR_EXE`,
     else the runtime that runs the script, else the default Windows install. `--jobs` (default `DEFAULT_JOBS` in the
-    script) runs that many launches at once, each in its own worker folders and Cursor instance, longest first by
-    `durations.json` (else the scenario's `timeoutSec`, else 90 s); `--jobs 1` keeps the requested order, for
-    diagnosis. `--timeout` overrides the `timeoutSec` of every scenario. On Windows each worker launches Cursor on its
+    script) runs that many workers at once, each with its own folders and Cursor instance, longest first by
+    `durations.json` (else the scenario's `timeoutSec`, else 90 s); `--jobs 1` keeps the requested order except that
+    `launch: 'first'` scenarios go first (with any `--jobs`), for diagnosis. `--timeout` overrides the `timeoutSec` of
+    every scenario. On Windows each worker launches Cursor on its
     own hidden Win32 desktop (`tp-live-<slot>-<worker>`) through `scripts/win_desktop_run.py` (stdlib Python, Job Object
     with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` for clean process-tree teardown), so Cursor windows don't appear or steal
     focus; `--visible` runs on the user's desktop for diagnosing a scenario by eye (no-op on non-Windows). The launcher
-    kills Cursor at the timeout and tells the runner a deadline `min(10 s, 25%)` earlier (`TEAM_PLUGINS_LIVE_DEADLINE`),
-    so the runner can save its result first. Ctrl+C on the launcher leaves the Cursor windows open and the slot's lock
+    kills Cursor at the timeout of the scenario running now and tells the runner a deadline `min(10 s, 25%)` earlier
+    (`TEAM_PLUGINS_LIVE_DEADLINE`, and `deadline` in the answer of a later scenario), so the runner can save its result
+    first. Ctrl+C on the launcher leaves the Cursor windows open and the slot's lock
     behind (the next run takes it over once the pid is gone).
-  - Results and timings: every launch gets an id (`TEAM_PLUGINS_LIVE_LAUNCH`) that the runner writes into its
-    `result.json`. A missing or unparsable result, one that isn't a runner result, one with another launch's id (a
-    leftover of an earlier launch can't pass) or a Cursor that can't start each fail that launch. The `PASS` line
-    splits the time into setup (wipes, fixtures), start (Cursor to the first step), steps and shutdown; at the end
-    `Slowest steps:` lists the five longest steps of all launches (`idle`, `wait` and `git` are the time spent in
-    `t.idle`, `t.waitFor` and `t.git`; a `git` inside a `waitFor` counts in both) and the last line the wall time and
-    workers; `out/summary.json` has the same per launch.
+  - Results and timings: every scenario run gets a token (`TEAM_PLUGINS_LIVE_RUN`, or `run` in the answer of a later
+    scenario) that the runner writes into its `result.json` as `run`. A missing or unparsable result, one that isn't a
+    runner result, one with another run's token (a leftover of an earlier run can't pass), a passing one with a
+    `shutdownError` (the instance could not be shut down) or a Cursor that can't start each fail that run. The `PASS`
+    line splits the time into setup (wipes, fixtures), start (Cursor to the first step; `restart` instead from the
+    second scenario of a launch on), steps and shutdown; at the end `Slowest steps:` lists the five longest steps of
+    all runs (`idle`, `wait` and `git` are the time spent in `t.idle`, `t.waitFor` and `t.git`; a `git` inside a
+    `waitFor` counts in both) and the last line the wall time, workers and launches; `out/summary.json` has the same
+    per run, with its `launch` (`<slot>-w<M>-<k>`) and `position` in the launch.
   - Git environment: `gitconfig` is the test-owned global git config for the fixtures built by `setup` and for
     Cursor (`GIT_CONFIG_GLOBAL`). `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>`, `GIT_CONFIG_VALUE_<n>` and
     `GIT_CONFIG_PARAMETERS` of the caller are removed (Cursor drops empty values and then fails with `missing config
@@ -140,19 +161,26 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
     after) and `t.git` keeps using `git` (a native `git.exe` would test another Git than the one users run).
     Full suite, same machine (16 logical cores, Windows, Cursor 3.33.23, 2026-12-07), 19/19 in every run: 264.9 s
     with `--jobs 1`; 137.8, 136.9 and 138.6 s with `--jobs 2`; 101.8 and 102.0 s with `--jobs 3` on the visible desktop,
-    and 94.0 s with `--jobs 3` on hidden desktops, hence `DEFAULT_JOBS = 3`. Three windows at once add about 0.8 s to
-    each launch's start (5.1 s to 5.9 s for `startup`). On another machine (or a CI runner) measure again and pass
-    `--jobs`.
+    and 94.0 s with `--jobs 3` on hidden desktops. Three windows at once add about 0.8 s to each launch's start (5.1 s
+    to 5.9 s for `startup`). With shared launches (Cursor 3.33.34, 2026-12-09, 21 scenarios, 21/21 in every run): 84.0,
+    84.9 and 84.8 s with `--jobs 3` (4 launches); 71.1 and 70.1 s with `--jobs 4`; 62.7 s with `--jobs 5` (6 launches),
+    hence `DEFAULT_JOBS = 5`. One launch per scenario on the same day, before the change: 118.0, 119.2 and 119.7 s
+    with `--jobs 3`, 100.0 s with `--jobs 4`. A restart between two scenarios takes 0.1-0.6 s instead of a 5-8 s
+    boot. On another machine (or a CI runner) measure again and pass `--jobs`.
   - Two runs that take over the same dead slot lock in the same instant can both end up in that slot (one removes
     the stale lock just after the other created its own): only right after a crashed run, within milliseconds.
   - To add a scenario: create `test/live/<name>.live.js` (it must not `require('vscode')`; `run` gets it as `t.vscode`).
+    It must leave nothing that influences the next scenario of the same launch: restore what it changes in
+    `process.env` and `hook.respond`, close its servers and keep no module-level state; a scenario that fails only
+    after another one is fixed (the scenario or the reset in `test/live/runner.js`), not isolated with `launch`.
     Answer dialogs with `t.hook.respond(fn)` and read what was shown with `t.messages(kind)`: use **Sync now**
     (`teamPlugins.syncNow`) to get an error message reliably (a sync that isn't user-initiated shows it once, and the
     check after a settings change only when the window has focus).
   - The hook (`activate`'s return value in Test mode only): `calls`, `reveals` (tree node ids revealed by `revealRepo`),
     `clearCalls`, `respond` (the scripted answers of
     the recorder that replaces `ui`, including `writeClipboard`), `handleUri` (delivers a URI string to the registered
-    URI handler), `idle` (nothing in flight for 300 ms), `tree` (labels, descriptions, tooltips,
+    URI handler), `idle` (nothing in flight for 300 ms), `shutdown` (ends the instance for the next scenario of the
+    launch: idle, `deactivate`, the subscriptions disposed in reverse), `tree` (labels, descriptions, tooltips,
     icons, checkbox states), `open` (runs a node's file-opening command), `check` (ticks or unticks a node like a
     click), `registrations`, `diagnostics` (the
     problems published to the Problems panel, by path), `decoration`, `badge` (the

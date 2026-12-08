@@ -138,3 +138,16 @@ plus one boot) sets a floor of about 40 s.
 - docs/development.md (live tests section, timings), docs/code-shape.md (the restart facts: restarts end a
   `--extensionTestsPath` run; a registered plugin folder stays locked until Cursor exits) and the facts of
   `.claude/implement.md` are updated.
+
+## Decisions (2026-12-09)
+
+- **Shared queue**, not fixed batches: after each passing scenario the runner asks the launcher for the next scenario
+  that can join (ask/answer files in the worker folder). The handshake is needed either way (each setup writes into the
+  launch's one workspace folder, so it runs after the previous scenario ended); the queue keeps today's packing.
+- **No option for one launch per scenario.** Running a scenario by name already gives it a fresh Cursor. The
+  one-launch-per-scenario timings for the default-jobs choice are measured on `main` before the change.
+- **Scenarios must not leave state that influences the next ones.** A scenario that fails only after another one in
+  the same launch is fixed (the scenario or the reset), never isolated with `launch: 'first'` or `'own'` to hide it.
+- Scenario declarations: `launch: 'own'` (alone in its launch: a scenario whose setup returns `folders`) and
+  `launch: 'first'` (only as the first scenario of a launch: `startup`, which checks a real start).
+- A failed shutdown of the extension instance after a passing scenario fails that scenario and ends the launch.
