@@ -129,15 +129,17 @@ test('metadata.pluginRoot', (t) => {
     JSON.stringify({ metadata: { pluginRoot: 'plugins' }, plugins: [{ name: 'a', source: 'a' }] }),
   );
   makePlugin(root, 'plugins/a', { name: 'a' });
-  const { plugins, warnings } = readCatalog(root);
+  const { plugins, warnings, missing } = readCatalog(root);
   assert.deepEqual(warnings, []);
   assert.equal(plugins[0].dir, path.join(root, 'plugins', 'a'));
+  assert.equal(missing, undefined);
 });
 
 test('missing repoDir', () => {
-  const { plugins, warnings } = readCatalog(path.join(require('os').tmpdir(), 'team-plugins-does-not-exist-xyz'));
+  const { plugins, warnings, missing } = readCatalog(path.join(require('os').tmpdir(), 'team-plugins-does-not-exist-xyz'));
   assert.equal(plugins.length, 0);
   assert.ok(warnings[0].includes('repository folder not found'));
+  assert.equal(missing, true);
 });
 
 test('frontmatterDescription', () => {

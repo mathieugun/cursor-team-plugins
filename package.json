@@ -532,7 +532,7 @@
         },
         {
           "command": "teamPlugins.showChanges",
-          "when": "view == teamPlugins.plugins && viewItem =~ /^child(\\.project(Enabled|Disabled))?$/",
+          "when": "view == teamPlugins.plugins && viewItem =~ /^(child(\\.project(Enabled|Disabled))?|skillFile(\\.(new|updated))?)$/",
           "group": "0_updates@1"
         },
         {

@@ -715,7 +715,15 @@ interface to maintain for a one-off command).
   HEAD` runs at every apply. "Own" changes are those whose author email equals `git var GIT_AUTHOR_IDENT`'s: it honours
   the `GIT_AUTHOR_*` environment, unlike `git config user.email`; with no identity (exit 128) nothing is own.
 - `computeMarks` compares fingerprints with the record. Baseline (no record, or a clone or a branch switch, flagged
-  `updatesBaseline` by `syncRepo`): everything is recorded, nothing marked. Otherwise an item whose fingerprint
+  `updatesBaseline` by `syncRepo`): everything is recorded, nothing marked. The repositories sync in parallel and each
+  sync ends with an apply, so one apply can keep a repository's catalog from before its sync and reach
+  `refreshUpdates` after that sync ended. `doApply` records each repository's `syncs` (syncs ended in this window)
+  when it reads its catalog outside a sync, and `refreshUpdates` skips a repository whose count has moved since (or
+  that was syncing during the read); the apply that follows the sync computes its marks and shows its notification.
+  A stale catalog made a first clone's baseline from no item (every item `new`, request 51 hand check), a branch
+  switch's from the old branch's items, and a pull's marks without the items it added or removed. `updateRepo` also
+  skips a catalog of a missing folder (`readCatalog`'s `missing`, a clone another window is making) and clears its
+  marks. Otherwise an item whose fingerprint
   differs is `updated`, one without a record is `new`, and a change whose last commit is the user's own is recorded
   instead of marked. A missing working item is `removed` when HEAD confirms the absence of its recorded file,
   skill document or named MCP entry. This checks both standard MCP filenames and preserves the record when evidence
@@ -723,22 +731,36 @@ interface to maintain for a one-off command).
   If the content changed, the record's optional `seenPath` and `seenName` carry the location and name at the last-seen
   commit. The latest path and name are retained for checking removals. For a moved skill, the diff pairs files by
   their relative path inside each version's skill folder.
+- A non-root skill keeps a per-file seen state. `updateRepo` runs `fileChanges` for each `updated` skill: the seen
+  tree (listed with `git ls-tree -r -z <oid>`, cached per tree id for one pass in `summary.trees`) against HEAD's
+  files (`skillFiles`, from `git.tree`). The entry's optional `files` holds overrides `{ oid, mode, tree }` written
+  by `seeFiles` when the user sees some of the changed files (`oid` and `mode` are `null` for a deleted file); the
+  entry folds back into a plain one once every file matches HEAD, in `seeFiles` or in the update pass. When the seen
+  tree cannot be read there are no file marks and the skill is one unit. A skill whose tree is back to the recorded
+  one still goes through `fileChanges` while its entry holds overrides (`computeMarks` marks it `updated`), so a
+  revert of a file seen one by one is marked and stale overrides fold away. Marked file and folder rows carry a
+  `team-plugins:/<item key>?<encoded rel>` resourceUri (the badge); file rows carry the contextValues `skillFile`,
+  `skillFile.new` and `skillFile.updated`, folder rows none. A `new` skill and a root skill are not split.
 - The sync's notification is not shown by `notifyAfterSync` any more: it only stores `s.updateNotice` (`from`, `to`,
   the commit count, the kept files). `refreshUpdates` shows it once the marks of the apply that follows are computed,
   naming the marked items whose last commit is in `from..to`, the enabled ones first (`noticeEntries`, `noticeText`).
   Commits that touch no item keep the old text, without a button; commits that are all the user's own show nothing.
   Only the window that synced shows it; the marks show in every window.
 - **What changed** (`whatChangedCommand`) and **Show changes** (`showChangesCommand`) open diffs through
-  `team-plugins-git:` documents. The content provider serves `git show <rev>:<path>` for `HEAD` or a full commit hash
-  (`revFileArgs`; an empty rev is an absent side) of any managed or local repository, and, when the request has a
+  `team-plugins-git:` documents. The content provider serves `git show <rev>:<path>` for `HEAD` or a full object id
+  (a commit, or a tree; `revFileArgs`; an empty rev is an absent side) of any managed or local repository, and, when the request has a
   `server`, only that server's entry (`serverText`). A skill with several files opens `vscode.changes(title, [[label,
   left, right], ...])`: the handler wants both sides of every entry, so an absent side is a `team-plugins-git:` URI
-  with an empty rev (Cursor 3.32, VS Code 1.147). `vscode.diff` is used for a single file.
+  with an empty rev (Cursor 3.32, VS Code 1.147). `vscode.diff` is used for a single file. A skill diff lists only
+  the files that differ (`changedFiles`; the seen side is read with tree ids as revisions): one file opens
+  `vscode.diff` titled `<skill>/<file>` (just the skill for SKILL.md), none shows "No file of ... differs". **Show
+  changes** on an unmarked file row shows the last commit that touched that file.
   Acknowledgments use the entries and commit shown. Under the seen lock, they merge into the latest record when
   HEAD and the corresponding seen entries still match the snapshot.
 - Marks are file decorations too (`itemDecoration`): the badge holds at most two characters (`FileDecoration.validate`
-  throws on more), so a project item with a mark reads `PN` or `PM`. The number on the view's icon is
-  `TreeView.badge`, set after every `refreshUpdates`.
+  throws on more), so a project item with a mark reads `PN` or `PM`. A decoration has no tooltip: Cursor appends it to
+  the row's own tooltip after ` • `, which already carries the project and mark lines (the mark line showed twice,
+  request 51 hand check). The number on the view's icon is `TreeView.badge`, set after every `refreshUpdates`.
 
 ### Checks
 
