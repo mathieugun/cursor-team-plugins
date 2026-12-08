@@ -5,6 +5,9 @@
 const path = require('path');
 
 module.exports = {
+  // checks a real start, and t.mcpLogs() of a later scenario in a launch would hide logs that already exist
+  launch: 'first',
+
   setup(ctx) {
     const url = ctx.makeTestRepo(path.join(ctx.repos, 'team.git'));
     return {

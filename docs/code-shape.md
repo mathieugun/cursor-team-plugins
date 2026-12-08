@@ -240,6 +240,10 @@
   is a recorder that never blocks, and `activate` returns the test hook. Outside Test mode it returns nothing.
 - The isolated instance exits 0 even when the runner fails, so the result is a file. Settings written during a run
   persist in the profile, so the script rewrites them.
+- With `--extensionTestsPath`, restarting the extension host or reloading the window ends the run (Cursor quits when
+  the extension host exits), so the live runner chains scenarios by restarting the extension in place
+  (`hook.shutdown()`, the modules reloaded, `activate` with a substitute context). A registered plugin folder stays
+  locked until Cursor exits, hence a storage folder per scenario (request 52 probes, Cursor 3.33.34).
 - In `remote.test.js` the HTTP server runs in the test process, so a synchronous git against it deadlocks.
 - Walkthrough steps tick only from a change after Cursor registered the walkthrough (it puts an already-matching
   `onContext` in `sessionEvents` and never progresses it): `teamPlugins.gitReady` is set only by Check git, never at

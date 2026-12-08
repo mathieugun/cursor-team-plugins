@@ -4,6 +4,7 @@
 // as 'pass' and reports what it was opened with.
 
 module.exports = {
+  launch: 'own',
   setup() {
     return {
       folders: [{ name: 'a', settings: { 'x.y': 1 } }, { name: 'b' }],

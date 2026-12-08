@@ -9,6 +9,8 @@ const path = require('path');
 
 module.exports = {
   timeoutSec: 120,
+  // its setup returns folders: a launch can't switch its workspace, so it needs its own
+  launch: 'own',
 
   setup(ctx) {
     const bare = ctx.makeTestRepo(path.join(ctx.repos, 'team.git'));
