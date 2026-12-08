@@ -473,6 +473,109 @@ test('a skill and a plugin list their files as nested folder and file rows', () 
   assert.ok(!p1.children.some((r) => r.kind === 'folder'));
 });
 
+// A plugin F with one skill whose files are listed; `updates` as buildTree takes it (null: no update summary).
+function skillWithFiles(names, updates) {
+  const pluginDir = path.join(path.sep, 'repo', 'F');
+  const skillDir = path.join(pluginDir, 'skills', 's');
+  const skill = {
+    ...child('F/skills/s', 'skill'),
+    file: path.join(skillDir, 'SKILL.md'),
+    files: names.map((name) => ({ name, file: path.join(skillDir, ...name.split('/')) })),
+  };
+  const cat = {
+    plugins: [{ name: 'F', displayName: 'F', version: '', description: '', dir: pluginDir, children: [skill] }],
+    warnings: [],
+  };
+  const [f] = buildTree(cat, effective(cat, { enabled: ['F'], excluded: [] }, []), [], { updates });
+  return { skillRow: f.children[0], skillDir };
+}
+
+test('the files of an updated skill carry their own marks, and the skill row lists them', () => {
+  const id = 'F/skills/s';
+  const names = ['forms.md', 'checklist.md', 'references/api.md', 'references/b.md', 'new/one.md', 'new/deep/two.md'];
+  const files = new Map([
+    ['checklist.md', 'updated'],
+    ['new/deep/two.md', 'new'],
+    ['new/one.md', 'new'],
+    ['old.md', 'deleted'],
+    ['references/api.md', 'new'],
+  ]);
+  const now = new Date();
+  const { skillRow, skillDir } = skillWithFiles(names, { marks: new Map([[id, 'updated']]), last: new Map(), now, files: new Map([[id, files]]) });
+  assert.equal(skillRow.description, 'skill · updated');
+  assert.ok(
+    skillRow.tooltip.includes('Updated since you last looked: checklist.md, new/deep/two.md, new/one.md, old.md (deleted), references/api.md'),
+  );
+  const byLabel = (rows, label) => rows.find((r) => r.label === label);
+  const checklist = byLabel(skillRow.children, 'checklist.md');
+  assert.equal(checklist.mark, 'updated');
+  assert.equal(checklist.description, 'updated');
+  assert.equal(checklist.contextValue, 'skillFile.updated');
+  assert.equal(checklist.item, id);
+  assert.equal(checklist.rel, 'checklist.md');
+  assert.equal(checklist.tooltip, `${path.join(skillDir, 'checklist.md')}\nUpdated since you last looked`);
+  const forms = byLabel(skillRow.children, 'forms.md');
+  assert.equal(forms.mark, null);
+  assert.equal(forms.contextValue, 'skillFile');
+  assert.equal(forms.description, undefined);
+  assert.equal(forms.tooltip, path.join(skillDir, 'forms.md'));
+  const references = byLabel(skillRow.children, 'references');
+  assert.equal(references.mark, 'updated');
+  assert.equal(references.description, 'updated');
+  assert.equal(references.rel, 'references');
+  assert.equal(references.item, id);
+  assert.equal(byLabel(references.children, 'api.md').mark, 'new');
+  assert.equal(byLabel(references.children, 'api.md').contextValue, 'skillFile.new');
+  assert.equal(byLabel(references.children, 'b.md').mark, null);
+  const added = byLabel(skillRow.children, 'new');
+  assert.equal(added.mark, 'new');
+  assert.equal(byLabel(added.children, 'deep').mark, 'new');
+  assert.equal(byLabel(added.children, 'deep').rel, 'new/deep');
+  // the list replaces the plain line; folder rows have no context value
+  assert.equal(skillRow.tooltip.split('\n').includes('Updated since you last looked'), false);
+  for (const folder of [references, added, byLabel(added.children, 'deep')]) {
+    assert.equal(folder.contextValue, undefined);
+  }
+});
+
+test('a new skill keeps unmarked file rows and its plain line, and an unmarked folder stays plain', () => {
+  const id = 'F/skills/s';
+  const { skillRow, skillDir } = skillWithFiles(['references/api.md', 'forms.md'], {
+    marks: new Map([[id, 'new']]),
+    last: new Map(),
+    now: new Date(),
+    files: new Map(),
+  });
+  assert.equal(skillRow.description, 'skill · new');
+  assert.ok(skillRow.tooltip.split('\n').includes('New since you last looked'));
+  const [references, forms] = skillRow.children;
+  assert.equal(forms.mark, null);
+  assert.equal(forms.contextValue, 'skillFile');
+  assert.equal(references.mark, null);
+  assert.equal(references.description, undefined);
+  assert.equal(references.tooltip, path.join(skillDir, 'references'));
+  assert.equal(references.contextValue, undefined);
+});
+
+test('the skill tooltip names five changed files and counts the rest', () => {
+  const id = 'F/skills/s';
+  const files = new Map(['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((n) => [`${n}.md`, 'updated']));
+  const { skillRow } = skillWithFiles([], { marks: new Map([[id, 'updated']]), last: new Map(), now: new Date(), files: new Map([[id, files]]) });
+  assert.ok(skillRow.tooltip.includes('Updated since you last looked: a.md, b.md, c.md, d.md, e.md and 2 more'));
+});
+
+test('an updated skill without file marks, or without an update summary, keeps plain file rows', () => {
+  const id = 'F/skills/s';
+  const { skillRow } = skillWithFiles(['forms.md'], { marks: new Map([[id, 'updated']]), last: new Map(), now: new Date(), files: new Map() });
+  assert.equal(skillRow.children[0].contextValue, 'skillFile');
+  assert.equal(skillRow.children[0].mark, null);
+  assert.ok(skillRow.tooltip.split('\n').includes('Updated since you last looked'));
+  const plain = skillWithFiles(['forms.md'], null).skillRow.children[0];
+  assert.equal(plain.contextValue, undefined);
+  assert.equal(plain.mark, undefined);
+  assert.equal(plain.item, undefined);
+});
+
 test('buildTree with the update summary', () => {
   const now = new Date(2026, 10, 26, 12, 0, 0);
   const commit = (author, hoursAgo) => ({ author, date: new Date(now.getTime() - hoursAgo * 3600 * 1000).toISOString() });
@@ -595,83 +698,67 @@ test('itemDecoration', () => {
   assert.equal(itemDecoration(null, null), null);
   assert.deepEqual(itemDecoration('all', null), {
     badge: 'P',
-    tooltip: 'Enabled in this project',
     color: 'teamPlugins.projectItemForeground',
   });
-  assert.deepEqual(itemDecoration('some', null), { badge: 'P', tooltip: 'Partly enabled in this project', color: null });
+  assert.deepEqual(itemDecoration('some', null), { badge: 'P', color: null });
   assert.deepEqual(itemDecoration('disabled', null), {
     badge: 'P-',
-    tooltip: 'Disabled in this project',
     color: 'teamPlugins.projectDisabledItemForeground',
   });
   assert.deepEqual(itemDecoration('someDisabled', null), {
     badge: 'P-',
-    tooltip: 'Partly disabled in this project',
     color: null,
   });
   assert.deepEqual(itemDecoration('mixed', null), {
     badge: 'P',
-    tooltip: 'Overridden in this project',
     color: null,
   });
   assert.deepEqual(itemDecoration(null, 'new'), {
     badge: 'N',
-    tooltip: 'New since you last looked',
     color: 'teamPlugins.newItemForeground',
   });
   assert.deepEqual(itemDecoration(null, 'updated'), {
     badge: 'M',
-    tooltip: 'Updated since you last looked',
     color: 'teamPlugins.updatedItemForeground',
   });
   assert.deepEqual(itemDecoration('all', 'new'), {
     badge: 'PN',
-    tooltip: 'Enabled in this project · New since you last looked',
     color: 'teamPlugins.newItemForeground',
   });
   assert.deepEqual(itemDecoration('all', 'updated'), {
     badge: 'PM',
-    tooltip: 'Enabled in this project · Updated since you last looked',
     color: 'teamPlugins.updatedItemForeground',
   });
   assert.deepEqual(itemDecoration('some', 'new'), {
     badge: 'PN',
-    tooltip: 'Partly enabled in this project · New since you last looked',
     color: 'teamPlugins.newItemForeground',
   });
   assert.deepEqual(itemDecoration('some', 'updated'), {
     badge: 'PM',
-    tooltip: 'Partly enabled in this project · Updated since you last looked',
     color: 'teamPlugins.updatedItemForeground',
   });
   assert.deepEqual(itemDecoration('disabled', 'new'), {
     badge: '-N',
-    tooltip: 'Disabled in this project · New since you last looked',
     color: 'teamPlugins.newItemForeground',
   });
   assert.deepEqual(itemDecoration('disabled', 'updated'), {
     badge: '-M',
-    tooltip: 'Disabled in this project · Updated since you last looked',
     color: 'teamPlugins.updatedItemForeground',
   });
   assert.deepEqual(itemDecoration('someDisabled', 'new'), {
     badge: '-N',
-    tooltip: 'Partly disabled in this project · New since you last looked',
     color: 'teamPlugins.newItemForeground',
   });
   assert.deepEqual(itemDecoration('someDisabled', 'updated'), {
     badge: '-M',
-    tooltip: 'Partly disabled in this project · Updated since you last looked',
     color: 'teamPlugins.updatedItemForeground',
   });
   assert.deepEqual(itemDecoration('mixed', 'new'), {
     badge: 'PN',
-    tooltip: 'Overridden in this project · New since you last looked',
     color: 'teamPlugins.newItemForeground',
   });
   assert.deepEqual(itemDecoration('mixed', 'updated'), {
     badge: 'PM',
-    tooltip: 'Overridden in this project · Updated since you last looked',
     color: 'teamPlugins.updatedItemForeground',
   });
   // FileDecoration accepts a badge of at most two characters

@@ -2,6 +2,8 @@
 
 // The update summary: a teammate's commit marks the items it changed and added, the notification names them, What
 // changed opens their diffs (an item counts as seen once its diff is open), Show changes shows an item's last change.
+// The files inside a skill have their own marks, seen state and Show changes, and a skill diff lists only the files
+// that changed.
 
 const fs = require('fs');
 const path = require('path');
@@ -77,6 +79,8 @@ module.exports = {
     const tooltip = codeReview.tooltip;
     assert.ok(tooltip.includes('Last changed by Alice, just now'), tooltip);
     assert.ok(tooltip.includes('Updated since you last looked'), tooltip);
+    assert.ok(tooltip.includes('Updated since you last looked: SKILL.md, checklist.md'), tooltip);
+    assert.equal(t.find('file:team-test:review/skills/code-review:checklist.md').description, 'new');
     assert.equal(hook.decoration('team-test:review/skills/code-review').badge, 'M');
     assert.equal(hook.decoration('team-test:docs/skills/new-skill').badge, 'N');
     assert.equal(hook.badge().value, 2);
@@ -104,6 +108,80 @@ module.exports = {
     t.step('Show changes on a seen item shows its last change');
     await vscode.commands.executeCommand('teamPlugins.showChanges', { kind: 'skill', key: 'team-test:review/skills/code-review' });
     await t.waitFor(() => tabStarting('code-review: last change (Alice, '), 'the last change tab');
+
+    t.step('a teammate changes only checklist.md and adds a reference');
+    const ITEM = 'team-test:review/skills/code-review';
+    const SEEN = path.join(hook.storage, 'seen', `${key}.json`);
+    const seenEntry = () => JSON.parse(fs.readFileSync(SEEN, 'utf8')).items['review/skills/code-review'];
+    const skillWork = path.join(work, 'review', 'skills', 'code-review');
+    const changeChecklist = async (subject, extra) => {
+      fs.appendFileSync(path.join(skillWork, 'checklist.md'), '- more\n');
+      if (extra) {
+        extra();
+      }
+      await must(t.git(['add', '-A'], work), 'add');
+      await must(t.git([...ALICE, 'commit', '-m', subject], work), 'commit');
+      await must(t.git(['push', 'origin', 'HEAD'], work), 'push');
+      await vscode.commands.executeCommand('teamPlugins.syncNow');
+      await t.waitFor(() => t.find(CODE_REVIEW)?.description === 'skill · updated', 'code-review to be updated');
+      await t.idle();
+    };
+    await changeChecklist('Update the checklist', () => {
+      fs.mkdirSync(path.join(skillWork, 'references'), { recursive: true });
+      fs.writeFileSync(path.join(skillWork, 'references', 'api.md'), 'api\n');
+    });
+    assert.ok(t.find(CODE_REVIEW).tooltip.includes('Updated since you last looked: checklist.md, references/api.md'), t.find(CODE_REVIEW).tooltip);
+    assert.equal(t.find(`file:${ITEM}:checklist.md`).description, 'updated');
+    assert.equal(t.find(`file:${ITEM}:checklist.md`).contextValue, 'skillFile.updated');
+    assert.equal(t.find(`folder:${ITEM}:references`).description, 'new');
+    assert.equal(t.find(`file:${ITEM}:references%2Fapi.md`).contextValue, 'skillFile.new');
+    assert.equal(hook.decoration(ITEM, 'checklist.md').badge, 'M');
+    assert.equal(hook.decoration(ITEM, 'references').badge, 'N');
+    assert.equal(hook.badge().value, 1);
+    assert.deepEqual(hook.updates(key).files['review/skills/code-review'], { 'checklist.md': 'updated', 'references/api.md': 'new' });
+
+    t.step('Show changes on a file row opens that file alone');
+    await vscode.commands.executeCommand('teamPlugins.showChanges', { kind: 'file', item: ITEM, rel: 'checklist.md' });
+    await t.waitFor(() => tabStarting('code-review/checklist.md (Alice, '), 'the checklist diff tab');
+    await t.waitFor(() => t.find(`file:${ITEM}:checklist.md`)?.contextValue === 'skillFile', 'the checklist row to count as seen');
+    assert.equal(t.find(CODE_REVIEW).description, 'skill · updated');
+    assert.equal(hook.badge().value, 1);
+    assert.ok(seenEntry().files['checklist.md'], JSON.stringify(seenEntry()));
+
+    t.step('opening the skill row sees only SKILL.md: the unseen file stays marked');
+    await vscode.commands.executeCommand('teamPlugins.openItem', {
+      kind: 'skill',
+      key: ITEM,
+      file: path.join(clone, 'review', 'skills', 'code-review', 'SKILL.md'),
+    });
+    await t.idle();
+    assert.equal(t.find(CODE_REVIEW).description, 'skill · updated');
+    assert.equal(t.find(`file:${ITEM}:references%2Fapi.md`).contextValue, 'skillFile.new');
+    assert.equal(hook.badge().value, 1);
+
+    t.step('opening the last changed file clears the skill');
+    await vscode.commands.executeCommand('teamPlugins.openItem', {
+      kind: 'file',
+      file: path.join(clone, 'review', 'skills', 'code-review', 'references', 'api.md'),
+      item: ITEM,
+      rel: 'references/api.md',
+    });
+    await t.waitFor(() => t.find(CODE_REVIEW)?.description === 'skill', 'code-review to count as seen');
+    assert.equal(hook.badge(), null);
+    assert.equal(seenEntry().files, undefined);
+
+    t.step('a skill diff with one changed file names that file');
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+    await changeChecklist('Update the checklist again');
+    await vscode.commands.executeCommand('teamPlugins.showChanges', { kind: 'skill', key: ITEM });
+    await t.waitFor(() => tabStarting('code-review/checklist.md (Alice, '), 'the single-file diff tab');
+    assert.ok(!tabStarting('code-review (Alice, '), 'a multi-file diff for one changed file');
+    await t.waitFor(() => t.find(CODE_REVIEW)?.description === 'skill', 'code-review to count as seen');
+    assert.equal(hook.badge(), null);
+
+    t.step('Show changes on an unmarked file row shows its last change');
+    await vscode.commands.executeCommand('teamPlugins.showChanges', { kind: 'file', item: ITEM, rel: 'checklist.md' });
+    await t.waitFor(() => tabStarting('code-review/checklist.md: last change (Alice, '), 'the file last change tab');
 
     t.step('delete the seen skill through a partial copy');
     await hook.check('item:team-test:review/skills/security-check', false);

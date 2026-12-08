@@ -21,7 +21,7 @@ only the current version, with no history). Internals, platform notes, detailed 
 - `extension.js`: the only file that requires `vscode` (activation, tree view, status bar, commands, timers,
   watchers). Not covered by the tests: check its syntax with the command below.
 - `lib/`: pure logic, never requires `vscode`, tested with node: `frontmatter` (`splitFrontmatter`, `stripComment`,
-  `frontmatterFieldFromLines`, `frontmatterField`, `frontmatterDescription`), `catalog` (read one repository: `name`, `plugins`,
+  `frontmatterFieldFromLines`, `frontmatterField`, `frontmatterDescription`), `catalog` (read one repository: `name`, `plugins`, `missing` (no folder yet),
   `renamed` (the `renamed` record of `marketplace.json`), `listPluginNames`, `readPlugin` (single plugin reader with `includeDeclared` and
   `budget`), `mcpServerNames`, `filterMcpJson`, `frontmatterField`, `inside`;
   `problems` on the catalog, its plugins and its items (see `checks`); declared `skills`/`rules` are read as Cursor does;
@@ -42,7 +42,7 @@ only the current version, with no history). Internals, platform notes, detailed 
   `updateItems`, `serverEntry`, `serverText`, `fingerprints`, `removalPaths`, `lastChanges`, `baselineRecord`,
   `computeMarks`, `entryOf`, `markSeen`, `mergeSeen`, `readSeen`, `writeSeen`, `updateSeen`, `mcpFilesOf`, `readHead`,
   `noticeEntries`, `noticeText`, `noticeMessage`, `ago`, `shortDate`, `lastLine`, `readGitData`, `rangeHashes`,
-  `treeFiles`: the update summary), `contribute` (`commitAndPush`, `branchNameError`, `createBranch`, `mergeDefault`, `defaultBranchName`, `commitAll`, `IDENTITY_MESSAGE`), `pullRequest` (`parseRemote`,
+  `treeEntries`, `skillFiles`, `changedFiles`, `fileChanges`, `seeFiles`: the update summary), `contribute` (`commitAndPush`, `branchNameError`, `createBranch`, `mergeDefault`, `defaultBranchName`, `commitAll`, `IDENTITY_MESSAGE`), `pullRequest` (`parseRemote`,
   `pullRequestPage`: the hosting service's new pull request page of a pushed branch), `cursorApi`,
   `registrar`, `remoteErrors` (`classify`, `remoteHost`, `describeRemote`, `remoteResult`, `projectBranchResult`, `TRANSPORT`, `withoutCredentials`, `redactUrls`,
   `redactingUi`: classified git failures with a message and the actions to offer, and the credentials of URLs removed

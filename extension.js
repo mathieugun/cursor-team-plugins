@@ -113,7 +113,8 @@ let api = null;
 let catalog = { plugins: [], warnings: [] }; // the merged catalog of the repositories that are loaded
 let descs = []; // assignNames(listRepos(...)) of the last apply: every configured repository
 let catalogs = new Map(); // repo key -> readCatalog result (kept for repositories that are syncing)
-// repo key -> { lastResult, lastCheck, syncing, changes, errorShown, updates, updateNotice, updatesBaseline }. lastResult
+// repo key -> { lastResult, lastCheck, syncing, syncs, changes, errorShown, updates, updateNotice, updatesBaseline }. syncs:
+// the number of this window's syncs of it that ended (an apply's catalog read before the last one is stale). lastResult
 // is the last sync (this window's or, from the state file, another window's); changes: { files, ahead } of a managed
 // clone, null for a local one; updates: the update summary (refreshUpdates), null when there is none; updateNotice:
 // what a sync just fetched, waiting for the marks to be named; updatesBaseline: record everything as seen at the next
@@ -170,6 +171,7 @@ function stateOf(key) {
       lastResult: null,
       lastCheck: null,
       syncing: false,
+      syncs: 0,
       changes: null,
       errorShown: false,
       updates: null,
@@ -537,6 +539,7 @@ async function syncRepo(d, run, { userInitiated, check }) {
     }
   } finally {
     s.syncing = false;
+    s.syncs++;
   }
   s.lastCheck = new Date();
   if (checkFailed) {
@@ -763,11 +766,16 @@ async function doApply() {
   // last catalog read stays in use until its sync ends
   const list = rawRepos();
   const keys = new Set(list.map((d) => d.key));
+  const readAt = new Map(); // repo key -> its `syncs` when its catalog was read outside a sync (refreshUpdates)
   for (const d of list) {
-    if (d.duplicateOf || (stateOf(d.key).syncing && catalogs.has(d.key))) {
+    const s = stateOf(d.key);
+    if (d.duplicateOf || (s.syncing && catalogs.has(d.key))) {
       continue;
     }
     catalogs.set(d.key, readCatalog(d.dir));
+    if (!s.syncing) {
+      readAt.set(d.key, s.syncs);
+    }
   }
   for (const key of [...catalogs.keys()]) {
     if (!keys.has(key)) {
@@ -864,7 +872,7 @@ async function doApply() {
     startWatchers(); // the drafts folder was created (by this window or another one) after the watchers started
   }
   await refreshChanges();
-  await refreshUpdates();
+  await refreshUpdates(readAt);
   outsideProvider.updateMatches(eff);
   updateStatus();
 }
@@ -1061,13 +1069,18 @@ function logOnce(key, message) {
 }
 
 // The marks of every followed repository (after refreshChanges, in every apply), the notification of a sync, and the
-// number on the view's icon.
-async function refreshUpdates() {
+// number on the view's icon. readAt: doApply's map of the catalogs it read outside a sync (repo key -> `syncs` then).
+async function refreshUpdates(readAt) {
   const run = makeGit(gitPath());
   for (const d of descs) {
     const s = stateOf(d.key);
     if (!tracksUpdates(d) || s.syncing) {
       continue; // git is busy in that clone: the view keeps what it showed
+    }
+    if (readAt.get(d.key) !== s.syncs) {
+      // its catalog was kept from before a sync that has ended since (a clone, a branch switch, a pull): marks and a
+      // baseline would mix the old items with the new HEAD. The apply that follows that sync reads it again.
+      continue;
     }
     try {
       await updateRepo(d, s, run);
@@ -1092,7 +1105,10 @@ async function refreshUpdates() {
 // Reads git at HEAD (once per HEAD), compares it with what the user has seen and stores the result in s.updates.
 async function updateRepo(d, s, run) {
   const cat = catalogs.get(d.key);
-  if (!cat) {
+  // no folder (yet, or any more): no marks. A first clone made by another window can end after this catalog was read,
+  // and a baseline made from an empty catalog would make every item `new`.
+  if (!cat || cat.missing) {
+    s.updates = null;
     return;
   }
   const items = updates.updateItems(cat.plugins, d.dir);
@@ -1137,6 +1153,40 @@ async function updateRepo(d, s, run) {
       renamed: git.renamed,
       plugins: cat.plugins,
     });
+    // The files of each updated skill that differ from what the user saw (a skill with a root SKILL.md is one unit)
+    const trees = new Map(); // tree id -> treeEntries, for this pass
+    const files = new Map(); // local id -> fileChanges
+    for (const item of items) {
+      if (item.kind !== 'skill' || item.root || result.marks.get(item.id) !== 'updated') {
+        continue;
+      }
+      const entry = result.record.items[item.id];
+      if (typeof entry.oid !== 'string' || entry.oid === '') {
+        continue; // not a tree id: treeEntries would refuse it anyway
+      }
+      let seen = trees.get(entry.oid) ?? s.updates?.trees?.get(entry.oid);
+      if (!seen) {
+        seen = await updates.treeEntries({ run, repoDir: d.dir, treeish: entry.oid });
+      }
+      if (!seen) {
+        continue; // git cannot list it: no file marks, the skill stays one unit
+      }
+      trees.set(entry.oid, seen);
+      const changes = updates.fileChanges({
+        seen,
+        seenTree: entry.oid,
+        head: updates.skillFiles(git.tree, git.modes, item.path),
+        files: entry.files,
+      });
+      if (changes.size === 0) {
+        // every file was already seen one by one: the entry folds back into a plain one
+        result.marks.delete(item.id);
+        result.record.items[item.id] = updates.entryOf(item, fps.get(item.id), git.head);
+        result.changed = true;
+        continue;
+      }
+      files.set(item.id, changes);
+    }
     summary = {
       git,
       items,
@@ -1145,6 +1195,8 @@ async function updateRepo(d, s, run) {
       marks: result.marks,
       removed: result.removed,
       record: result.record,
+      files,
+      trees,
       counts: updateCounts(result.marks, result.removed),
     };
     return result.changed ? result.record : undefined;
@@ -1213,11 +1265,42 @@ function updateBadge() {
 
 // Acknowledge the entries from the displayed summary. Other windows refresh through the seen/ watcher.
 async function markItemsSeen(d, u, entries) {
-  const changes = entries.map((item) => ({
-    id: item.id,
-    previous: u.record.items[item.id],
-    entry: item.verb === 'removed' ? null : updates.entryOf(item, u.fps.get(item.id), u.git.head),
-  }));
+  await writeSeenChanges(
+    d,
+    u,
+    entries.map((item) => ({
+      id: item.id,
+      previous: u.record.items[item.id],
+      entry: item.verb === 'removed' ? null : updates.entryOf(item, u.fps.get(item.id), u.git.head),
+    })),
+  );
+}
+
+// Acknowledge the files rels of an updated skill (u.files: the changed ones); the skill stays marked while any file of
+// it is unseen.
+async function markFilesSeen(d, u, item, rels) {
+  const changes = u.files?.get(item.id);
+  if (!changes || !rels.some((rel) => changes.has(rel))) {
+    return;
+  }
+  await writeSeenChanges(d, u, [
+    {
+      id: item.id,
+      previous: u.record.items[item.id],
+      entry: updates.seeFiles({
+        entry: u.record.items[item.id],
+        item,
+        rels,
+        changes,
+        headTree: u.fps.get(item.id),
+        head: u.git.head,
+      }),
+    },
+  ]);
+}
+
+// Writes seen-record changes ({ id, previous, entry }) if HEAD is still the one the summary was built on.
+async function writeSeenChanges(d, u, changes) {
   const run = makeGit(gitPath());
   try {
     await updates.updateSeen(seenFile(d), async (latest) => {
@@ -1251,33 +1334,58 @@ function commitTitle(name, commit) {
   return commit ? `${name} (${commit.author}, ${updates.ago(commit.date, new Date())})` : `${name} (changes since you last looked)`;
 }
 
-// Opens the diff of an item between two revisions of its repository: one file as a diff, a skill with several files
-// as a multi-file diff. item: { kind, name, path }; a revision of '' is an absent side.
-async function openItemDiff(d, item, { leftRev, rightRev, leftItem = item, title }) {
+// Opens the diff of an item between two revisions of its repository: a skill lists only the files that differ (one file
+// as a diff, several as a multi-file diff). item: { kind, name, path }; a revision of '' is an absent side; title: a
+// function of the shown name. pairs (a skill): the files to show, { rel, left, right } with a side { rev, path } or
+// null when the file is absent there; computed from the two revisions when not given.
+async function openItemDiff(d, item, { leftRev, rightRev, leftItem = item, title, pairs }) {
   const side = (rev, location, file = location.path) =>
     gitUri(d.dir, rev, file, location.kind === 'mcp' ? location.name : undefined);
   if (item.kind !== 'skill' || item.root || leftItem.root) {
-    await vscode.commands.executeCommand('vscode.diff', side(leftRev, leftItem), side(rightRev, item), title);
+    await vscode.commands.executeCommand('vscode.diff', side(leftRev, leftItem), side(rightRev, item), title(item.name));
     return;
   }
-  const run = makeGit(gitPath());
-  const skillFiles = async (rev, dir) =>
-    (await updates.treeFiles({ run, repoDir: d.dir, rev, dir })).map((file) => file.slice(dir.length + 1));
-  const [before, after] = await Promise.all([skillFiles(leftRev, leftItem.path), skillFiles(rightRev, item.path)]);
-  const left = (file) => side(leftRev, leftItem, `${leftItem.path}/${file}`);
-  const right = (file) => side(rightRev, item, `${item.path}/${file}`);
-  const files = [...new Set([...before, ...after])].sort();
-  if (files.length <= 1) {
-    const file = files[0] || 'SKILL.md';
-    await vscode.commands.executeCommand('vscode.diff', left(file), right(file), title);
+  if (!pairs) {
+    const run = makeGit(gitPath());
+    const listed = async (rev, dir) =>
+      (await updates.treeEntries({ run, repoDir: d.dir, treeish: rev ? `${rev}:${dir}` : '' })) || new Map();
+    const [before, after] = await Promise.all([listed(leftRev, leftItem.path), listed(rightRev, item.path)]);
+    pairs = updates.changedFiles(before, after).map((rel) => ({
+      rel,
+      left: before.has(rel) ? { rev: leftRev, path: `${leftItem.path}/${rel}` } : null,
+      right: after.has(rel) ? { rev: rightRev, path: `${item.path}/${rel}` } : null,
+    }));
+  }
+  // an absent side is a document with an empty rev (vscode.changes needs both sides)
+  const uri = (p, which) => (p[which] ? gitUri(d.dir, p[which].rev, p[which].path) : gitUri(d.dir, '', (p.right || p.left).path));
+  if (pairs.length === 0) {
+    ui.showInformationMessage(`No file of ${item.name} differs between these versions.`);
     return;
   }
-  // vscode.changes takes [label, left, right] and needs both sides: an absent one is a document with an empty rev
+  if (pairs.length === 1) {
+    const p = pairs[0];
+    await vscode.commands.executeCommand(
+      'vscode.diff',
+      uri(p, 'left'),
+      uri(p, 'right'),
+      title(p.rel === 'SKILL.md' ? item.name : `${item.name}/${p.rel}`),
+    );
+    return;
+  }
   await vscode.commands.executeCommand(
     'vscode.changes',
-    title,
-    files.map((f) => [after.includes(f) ? right(f) : left(f), left(f), right(f)]),
+    title(item.name),
+    pairs.map((p) => [uri(p, p.right ? 'right' : 'left'), uri(p, 'left'), uri(p, 'right')]),
   );
+}
+
+// The pairs of the files of an updated skill that the user has not seen (changes: fileChanges), for openItemDiff.
+function pairsOfChanges(u, item, changes) {
+  return [...changes].map(([rel, c]) => ({
+    rel,
+    left: c.mark === 'new' ? null : { rev: c.seenTree, path: rel },
+    right: c.mark === 'deleted' ? null : { rev: u.git.head, path: `${item.path}/${rel}` },
+  }));
 }
 
 // The diff of a marked or removed item since the user last saw it; the item counts as seen once it is open.
@@ -1285,11 +1393,13 @@ async function openSeenDiff(d, u, entry) {
   const seen = entry.verb === 'new' ? undefined : u.record.items[entry.id];
   const leftItem =
     seen && updates.withRoot({ kind: seen.kind, path: seen.seenPath ?? seen.path, name: seen.seenName ?? seen.name }, seen);
+  const changes = entry.verb === 'updated' ? u.files?.get(entry.id) : undefined;
   await openItemDiff(d, entry, {
     leftRev: seen?.commit || '',
     rightRev: entry.verb === 'removed' ? '' : u.git.head,
     leftItem,
-    title: commitTitle(entry.name, u.last.get(entry.id)),
+    title: (label) => commitTitle(label, u.last.get(entry.id)),
+    pairs: changes && pairsOfChanges(u, entry, changes),
   });
   await markItemsSeen(d, u, [entry]);
 }
@@ -1367,8 +1477,62 @@ async function whatChangedCommand(arg) {
   }
 }
 
+// A file row of a non-root skill ({ kind: 'file', item: merged key, rel }): { d, u, item, rel }, or null.
+function skillFileOf(node) {
+  if (!node || node.kind !== 'file' || typeof node.item !== 'string' || typeof node.rel !== 'string' || node.rel === '') {
+    return null;
+  }
+  const found = updateItemOf({ key: node.item });
+  return found && found.item.kind === 'skill' && !found.item.root ? { ...found, rel: node.rel } : null;
+}
+
+// The newest commit that touched a file of a skill.
+function fileCommit(u, item, rel) {
+  return updates.lastChanges(new Map([['f', `${item.path}/${rel}`]]), u.git.commits).get('f');
+}
+
+// Show changes on a file row of a skill: its diff since the user last saw it, or (not marked) its last change.
+async function showFileChanges(node) {
+  const found = skillFileOf(node);
+  if (!found) {
+    return;
+  }
+  const { d, u, item, rel } = found;
+  const label = `${item.name}/${rel}`;
+  const commit = fileCommit(u, item, rel);
+  const c = u.files?.get(item.id)?.get(rel);
+  if (c) {
+    await openItemDiff(d, item, {
+      pairs: pairsOfChanges(u, item, new Map([[rel, c]])),
+      title: (l) => commitTitle(l, commit),
+    });
+    await markFilesSeen(d, u, item, [rel]);
+    return;
+  }
+  if (!commit) {
+    ui.showInformationMessage(`No commit of ${labelOf(d)} has changed ${label} yet.`);
+    return;
+  }
+  const parent = await makeGit(gitPath())(['rev-parse', `${commit.hash}^`], d.dir);
+  const full = `${item.path}/${rel}`;
+  await openItemDiff(d, item, {
+    pairs: [
+      {
+        rel,
+        left: parent.code === 0 ? { rev: parent.stdout, path: full } : null,
+        right: { rev: u.git.head, path: full },
+      },
+    ],
+    title: (l) => `${l}: last change (${commit.author}, ${updates.ago(commit.date, new Date())})`,
+  });
+}
+
 // Show changes on an item: its diff since the user last saw it, or (not marked) its last change.
 async function showChangesCommand(node) {
+  if (node && node.kind === 'file') {
+    await showFileChanges(node);
+    return;
+  }
   const found = updateItemOf(node);
   if (!found) {
     return;
@@ -1391,7 +1555,7 @@ async function showChangesCommand(node) {
   await openItemDiff(d, item, {
     leftRev: parent.code === 0 ? parent.stdout : '',
     rightRev: u.git.head,
-    title: `${item.name}: last change (${commit.author}, ${updates.ago(commit.date, new Date())})`,
+    title: (label) => `${label}: last change (${commit.author}, ${updates.ago(commit.date, new Date())})`,
   });
 }
 
@@ -1784,14 +1948,31 @@ function itemUri(key) {
   return vscode.Uri.from({ scheme: ITEM_SCHEME, path: `/${key}` });
 }
 
-// Records the project state and the mark of the plugin and item nodes; tells the decoration service only when it
-// changed.
+// The URI of a marked file or folder row of a skill (item: the skill's merged key, rel: its path in the skill); the
+// query keeps it apart from any item key.
+function fileUri(key, rel) {
+  return vscode.Uri.from({ scheme: ITEM_SCHEME, path: `/${key}`, query: encodeURIComponent(rel) });
+}
+
+// Records the project state and the mark of the plugin and item nodes (and of the marked file rows below an item);
+// tells the decoration service only when it changed.
 function updateProjectStates(nodes) {
   const next = new Map();
+  const files = (rows) => {
+    for (const c of rows) {
+      if (c.mark && c.item) {
+        next.set(fileUri(c.item, c.rel).toString(), { project: null, mark: c.mark });
+      }
+      files(c.children || []);
+    }
+  };
   for (const n of nodes.filter((x) => x.kind === 'plugin')) {
     for (const m of [n, ...n.children]) {
       if (m.project || m.mark) {
         next.set(itemUri(m.key).toString(), { project: m.project || null, mark: m.mark || null });
+      }
+      if (m !== n) {
+        files(m.children || []);
       }
     }
   }
@@ -1813,9 +1994,10 @@ const projectDecorations = {
     if (!decoration) {
       return undefined;
     }
+    // no tooltip: Cursor appends it to the row's own tooltip, which already has the project and mark lines
     return new vscode.FileDecoration(
       decoration.badge,
-      decoration.tooltip,
+      undefined,
       decoration.color ? new vscode.ThemeColor(decoration.color) : undefined,
     );
   },
@@ -2049,6 +2231,9 @@ class PluginTree {
         const upd = summary && {
           marks: new Map([...summary.marks].map(([id, mark]) => [prefix + id, mark])),
           last: new Map([...summary.last].map(([id, commit]) => [prefix + id, commit])),
+          files: new Map(
+            [...(summary.files || [])].map(([id, ch]) => [prefix + id, new Map([...ch].map(([rel, c]) => [rel, c.mark]))]),
+          ),
           now: new Date(),
         };
         plugins = buildTree({ plugins: catalog.plugins.filter((p) => p.repoKey === d.key) }, eff, project, {
@@ -2126,6 +2311,8 @@ class PluginTree {
       item.command = { command: 'teamPlugins.openChange', title: 'Open changes', arguments: [node] };
     } else if (node.kind === 'conflict') {
       item.command = { command: 'teamPlugins.openConflict', title: 'Compare', arguments: [node] };
+    } else if ((node.kind === 'file' || node.kind === 'folder') && node.mark && node.item) {
+      item.resourceUri = fileUri(node.item, node.rel); // the icon stays the explicit one above; the URI carries the badge
     } else if (node.checked !== undefined) {
       item.resourceUri = itemUri(node.key);
       const checkState = node.checked ? vscode.TreeItemCheckboxState.Checked : vscode.TreeItemCheckboxState.Unchecked;
@@ -5240,10 +5427,18 @@ function registerCommands(context) {
   reg('teamPlugins.openItem', async (node) => {
     if (node && node.file) {
       const found = updateItemOf(node);
+      const fileOf = skillFileOf(node);
       // like the Explorer's single click: a preview that leaves the focus in the view, so F2 still renames the row
       const editor = await vscode.window.showTextDocument(vscode.Uri.file(node.file), { preview: true, preserveFocus: true });
-      if (found && found.u.marks.has(found.item.id)) {
-        await markItemsSeen(found.d, found.u, [found.item]); // opening an item counts as seeing it
+      if (fileOf) {
+        await markFilesSeen(fileOf.d, fileOf.u, fileOf.item, [fileOf.rel]); // a file marks only itself
+      } else if (found && found.u.marks.has(found.item.id)) {
+        // opening an item counts as seeing it; an updated skill with file marks only has its SKILL.md seen
+        if (found.u.files?.get(found.item.id)) {
+          await markFilesSeen(found.d, found.u, found.item, ['SKILL.md']);
+        } else {
+          await markItemsSeen(found.d, found.u, [found.item]);
+        }
       }
       return editor;
     }
@@ -6153,15 +6348,24 @@ function testHook(context, uriHandler) {
       }
       return out;
     },
-    decoration: (key) => {
-      const d = projectDecorations.provideFileDecoration(itemUri(key));
+    decoration: (key, rel) => {
+      const d = projectDecorations.provideFileDecoration(rel === undefined ? itemUri(key) : fileUri(key, rel));
       return d ? { badge: d.badge, tooltip: d.tooltip, color: d.color && d.color.id } : null;
     },
     badge: () => (treeView.badge ? { value: treeView.badge.value, tooltip: treeView.badge.tooltip } : null),
     viewDescription: () => (treeView && treeView.description) || '',
     updates: (key) => {
       const s = stateOf(key).updates;
-      return s ? { counts: s.counts, marks: Object.fromEntries(s.marks), removed: s.removed.map((r) => r.id) } : null;
+      return s
+        ? {
+            counts: s.counts,
+            marks: Object.fromEntries(s.marks),
+            removed: s.removed.map((r) => r.id),
+            files: Object.fromEntries(
+              [...(s.files || [])].map(([id, ch]) => [id, Object.fromEntries([...ch].map(([rel, c]) => [rel, c.mark]))]),
+            ),
+          }
+        : null;
     },
     states: () =>
       [...repoStates].map(([key, s]) => ({

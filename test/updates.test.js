@@ -289,6 +289,61 @@ test('computeMarks: a rename moves the record', () => {
   const stillAtHead = updates.computeMarks({ ...base, fps: new Map([['review/skills/new', '2']]) });
   assert.deepEqual(stillAtHead.record, record);
   assert.deepEqual(stillAtHead.removed, []);
+
+  // the per-file sightings of the skill travel with the rename when its content changed
+  const files = { 'checklist.md': { oid: 'a'.repeat(40), mode: '100644', tree: 'b'.repeat(40) } };
+  const withFiles = { version: 1, items: { 'review/skills/old': rec('1', { path: 'review/skills/old', name: 'old', files }) } };
+  const carried = updates.computeMarks({ ...base, record: withFiles, fps: new Map([['review/skills/new', '2']]), git: { tree: new Map([['review/skills/new/SKILL.md', 'doc']]) } });
+  assert.deepEqual(carried.record.items['review/skills/new'], {
+    oid: '1',
+    commit: 'old',
+    path: 'review/skills/new',
+    kind: 'skill',
+    name: 'new',
+    seenPath: 'review/skills/old',
+    seenName: 'old',
+    files,
+  });
+  // a rename back to the recorded tree keeps them too: the file pass decides whether they still match
+  const sameWithFiles = updates.computeMarks({ ...base, record: withFiles, fps: new Map([['review/skills/new', '1']]), git: { tree: new Map([['review/skills/new/SKILL.md', 'doc']]) } });
+  assert.deepEqual(sameWithFiles.record.items['review/skills/new'].files, files);
+  assert.deepEqual([...sameWithFiles.marks], [['review/skills/new', 'updated']]);
+});
+
+test('computeMarks: a skill back at its recorded tree is checked again while it holds files seen one by one', () => {
+  const files = { 'checklist.md': { oid: 'a'.repeat(40), mode: '100644', tree: 'b'.repeat(40) } };
+  const marks = (entry, self = '', last = new Map()) =>
+    updates.computeMarks({
+      items: [item('p/skills/a')],
+      fps: new Map([['p/skills/a', '1']]),
+      record: { version: 1, items: { 'p/skills/a': entry } },
+      last,
+      self,
+      head: 'H',
+      renamed: {},
+    });
+  const reverted = marks(rec('1', { files }));
+  assert.deepEqual([...reverted.marks], [['p/skills/a', 'updated']]);
+  assert.equal(reverted.changed, false);
+  assert.equal(marks(rec('1')).marks.size, 0);
+  assert.equal(marks(rec('1', { files: { 'checklist.md': { oid: 'x', mode: '100644', tree: 'y' } } })).marks.size, 0);
+  // only a non-root skill is split in files: overrides on a rule or a root skill are ignored
+  const other = (it) =>
+    updates.computeMarks({
+      items: [it],
+      fps: new Map([[it.id, '1']]),
+      record: { version: 1, items: { [it.id]: rec('1', { kind: it.kind, files }) } },
+      last: new Map(),
+      self: '',
+      head: 'H',
+      renamed: {},
+    });
+  assert.equal(other(item('p/rules/r.mdc', 'rule')).marks.size, 0);
+  assert.equal(other({ ...item('p/SKILL.md'), root: true }).marks.size, 0);
+  // the user's own last change records the whole skill, as for any change
+  const own = marks(rec('1', { files }), 'me@x.org', new Map([['p/skills/a', commitBy('c1', 'me@x.org')]]));
+  assert.equal(own.marks.size, 0);
+  assert.equal('files' in own.record.items['p/skills/a'], false);
 });
 
 test('computeMarks: an item that is not committed is left alone', () => {
@@ -589,7 +644,7 @@ function makeRepo(t) {
   return { root, repo };
 }
 
-test('readGitData, rangeHashes and treeFiles on a repository', async (t) => {
+test('readGitData, rangeHashes and treeEntries on a repository', async (t) => {
   const { root, repo } = makeRepo(t);
   const run = makeGit();
   const items = [
@@ -620,19 +675,134 @@ test('readGitData, rangeHashes and treeFiles on a repository', async (t) => {
   assert.deepEqual([...range], [head]);
   assert.equal((await updates.rangeHashes({ run, repoDir: repo, from: 'nope', to: head })).size, 0);
 
-  assert.deepEqual(await updates.treeFiles({ run, repoDir: repo, rev: 'HEAD', dir: 'review/skills/code-review' }), [
-    'review/skills/code-review/SKILL.md',
-    'review/skills/code-review/checklist.md',
-  ]);
-  assert.deepEqual(await updates.treeFiles({ run, repoDir: repo, rev: first, dir: 'review/skills/code-review' }), [
-    'review/skills/code-review/SKILL.md',
-  ]);
-  assert.deepEqual(await updates.treeFiles({ run, repoDir: repo, rev: '', dir: 'review/skills/code-review' }), []);
-  assert.deepEqual(await updates.treeFiles({ run, repoDir: repo, rev: 'nope', dir: 'review' }), []);
+  const dir = 'review/skills/code-review';
+  const atHead = await updates.treeEntries({ run, repoDir: repo, treeish: `HEAD:${dir}` });
+  assert.deepEqual([...atHead.keys()], ['SKILL.md', 'checklist.md']);
+  assert.deepEqual(atHead.get('checklist.md'), { oid: git(['rev-parse', `HEAD:${dir}/checklist.md`], repo), mode: '100644' });
+  assert.deepEqual(await updates.treeEntries({ run, repoDir: repo, treeish: fps.get(dir) }), atHead);
+  assert.deepEqual(
+    [...(await updates.treeEntries({ run, repoDir: repo, treeish: `${first}:${dir}` })).keys()],
+    ['SKILL.md'],
+  );
+  assert.equal((await updates.treeEntries({ run, repoDir: repo, treeish: '' })).size, 0);
+  assert.equal(await updates.treeEntries({ run, repoDir: repo, treeish: 'nope' }), null);
+  // never an option for git, never a short or symbolic name
+  for (const treeish of ['--full-tree', '-l', `--name-only:${dir}`, 'main', 'g'.repeat(40), undefined]) {
+    assert.equal(await updates.treeEntries({ run, repoDir: repo, treeish }), null, String(treeish));
+  }
+  assert.deepEqual(updates.skillFiles(data.tree, data.modes, dir), atHead);
 
   const notRepo = path.join(root, 'plain');
   fs.mkdirSync(notRepo);
   assert.equal(await updates.readGitData({ run, repoDir: notRepo, items }), null);
+});
+
+test('skillFiles lists the files below one folder, relative to it', () => {
+  const tree = new Map([['s', 'T'], ['s/SKILL.md', 'A'], ['s/sub', 'U'], ['s/sub/x.md', 'X'], ['s2/y.md', 'Y']]);
+  const modes = new Map([['s', '040000'], ['s/SKILL.md', '100644'], ['s/sub', '040000'], ['s/sub/x.md', '100755'], ['s2/y.md', '100644']]);
+  const files = updates.skillFiles(tree, modes, 's');
+  assert.deepEqual([...files.keys()], ['SKILL.md', 'sub/x.md']);
+  assert.deepEqual(files.get('SKILL.md'), { oid: 'A', mode: '100644' });
+  assert.deepEqual(files.get('sub/x.md'), { oid: 'X', mode: '100755' });
+});
+
+test('changedFiles lists the paths whose presence, object or mode differ', () => {
+  const f = (oid, mode = '100644') => ({ oid, mode });
+  const left = new Map([['a', f('A')], ['b', f('B')], ['c', f('C')], ['gone', f('G')]]);
+  const right = new Map([['a', f('A')], ['b', f('B2')], ['c', f('C', '100755')], ['d', f('D')]]);
+  assert.deepEqual(updates.changedFiles(left, right), ['b', 'c', 'd', 'gone']);
+  assert.deepEqual(updates.changedFiles(left, left), []);
+});
+
+const F = (oid, mode = '100644') => ({ oid, mode });
+const H = (c) => c.repeat(40);
+
+test('fileChanges compares the seen tree, the overrides and HEAD', () => {
+  const seen = new Map([['SKILL.md', F(H('a'))], ['checklist.md', F(H('b'))], ['old.md', F(H('c'))]]);
+  const head = new Map([['SKILL.md', F(H('a'))], ['checklist.md', F(H('d'))], ['new.md', F(H('e'))]]);
+  const T = H('1');
+  const T2 = H('2');
+  const base = { seen, seenTree: T, head };
+  const plain = updates.fileChanges(base);
+  assert.deepEqual([...plain], [
+    ['checklist.md', { mark: 'updated', seenTree: T, oid: H('d'), mode: '100644' }],
+    ['new.md', { mark: 'new', seenTree: '', oid: H('e'), mode: '100644' }],
+    ['old.md', { mark: 'deleted', seenTree: T, oid: null, mode: null }],
+  ]);
+  // seen one by one: an updated file, a deleted file, an added file
+  const seenOne = updates.fileChanges({
+    ...base,
+    files: {
+      'checklist.md': { oid: H('d'), mode: '100644', tree: T2 },
+      'old.md': { oid: null, mode: null, tree: T2 },
+      'new.md': { oid: H('e'), mode: '100644', tree: T2 },
+    },
+  });
+  assert.equal(seenOne.size, 0);
+  // seen one by one, then changed again: the override is the seen side
+  const again = updates.fileChanges({
+    ...base,
+    head: new Map([...head, ['checklist.md', F(H('f'))]]),
+    files: { 'checklist.md': { oid: H('d'), mode: '100644', tree: T2 } },
+  });
+  assert.deepEqual(again.get('checklist.md'), { mark: 'updated', seenTree: T2, oid: H('f'), mode: '100644' });
+  // invalid overrides are ignored
+  for (const files of [
+    { 'checklist.md': { oid: H('d'), mode: '100644', tree: 'x' } },
+    { 'checklist.md': { oid: null, mode: '100644', tree: T2 } },
+    { 'checklist.md': { oid: H('d'), mode: null, tree: T2 } },
+    { 'checklist.md': 'junk' },
+    { 'checklist.md': { oid: H('d'), mode: 100644, tree: T2 } },
+    { 'checklist.md': { oid: [H('d')], mode: '100644', tree: [T2] } },
+    'junk',
+    null,
+  ]) {
+    assert.deepEqual([...updates.fileChanges({ ...base, files })], [...plain]);
+  }
+  // only the mode differs
+  const mode = updates.fileChanges({ seen: new Map([['x', F(H('a'))]]), seenTree: T, head: new Map([['x', F(H('a'), '100755')]]) });
+  assert.deepEqual([...mode], [['x', { mark: 'updated', seenTree: T, oid: H('a'), mode: '100755' }]]);
+  // a file added, seen one by one, then removed: known only from its override
+  const gone = updates.fileChanges({ ...base, files: { 'later.md': { oid: H('e'), mode: '100644', tree: T2 } } });
+  assert.deepEqual(gone.get('later.md'), { mark: 'deleted', seenTree: T2, oid: null, mode: null });
+  // a file seen deleted one by one, then added back: new
+  const back = updates.fileChanges({
+    ...base,
+    head: new Map([...head, ['old.md', F(H('c'))]]),
+    files: { 'old.md': { oid: null, mode: null, tree: T2 } },
+  });
+  assert.deepEqual(back.get('old.md'), { mark: 'new', seenTree: '', oid: H('c'), mode: '100644' });
+});
+
+test('seeFiles records the files seen and folds back into a plain entry', () => {
+  const skill = { id: 'p/skills/s', kind: 'skill', name: 's', path: 'p/skills/s' };
+  const T = H('1');
+  const HT = H('9');
+  const entry = updates.entryOf(skill, T, 'C1');
+  const seen = new Map([['checklist.md', F(H('b'))], ['old.md', F(H('c'))]]);
+  const head = new Map([['checklist.md', F(H('d'))], ['new.md', F(H('e'))]]);
+  const changes = updates.fileChanges({ seen, seenTree: T, head });
+  const args = { entry, item: skill, changes, headTree: HT, head: 'C2' };
+
+  const one = updates.seeFiles({ ...args, rels: ['checklist.md'] });
+  assert.deepEqual(one, { ...entry, files: { 'checklist.md': { oid: H('d'), mode: '100644', tree: HT } } });
+  assert.equal(one.oid, T);
+  assert.equal(one.commit, 'C1');
+  assert.deepEqual(updates.seeFiles({ ...args, rels: ['old.md'] }).files['old.md'], { oid: null, mode: null, tree: HT });
+  assert.deepEqual(updates.seeFiles({ ...args, rels: [...changes.keys()] }), updates.entryOf(skill, HT, 'C2'));
+  assert.equal('files' in updates.seeFiles({ ...args, rels: [...changes.keys()] }), false);
+
+  const earlier = {
+    ...entry,
+    files: {
+      'kept.md': { oid: H('a'), mode: '100644', tree: T },
+      'bad.md': { oid: H('a'), mode: null, tree: T },
+    },
+  };
+  const merged = updates.seeFiles({ ...args, entry: earlier, rels: ['new.md'] });
+  assert.deepEqual(Object.keys(merged.files).sort(), ['kept.md', 'new.md']);
+  assert.deepEqual(merged.files['kept.md'], earlier.files['kept.md']);
+  assert.equal(updates.seeFiles({ ...args, rels: ['nope'] }).files.nope, undefined);
 });
 
 test('readGitData pins HEAD and provides committed removal and rename evidence', async (t) => {

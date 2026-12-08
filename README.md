@@ -222,8 +222,10 @@ Repositories sync at startup, every `teamPlugins.updateIntervalMinutes` (60 by d
 After an update, a notification summarizes who changed what ("Alice updated code-review"), and the view marks new or
 updated items (`N` / `M`, theme colours `teamPlugins.newItemForeground` and `teamPlugins.updatedItemForeground`). Use
 **What changed** (on the notification or repository) or **Show changes** (on an item) to view diffs against the version
-you last saw; opening a diff or file marks it seen, or use **Mark all as seen**. When offline, cloned plugins keep
-working and sync retries automatically.
+you last saw; opening a diff or file marks it seen, or use **Mark all as seen**. The files inside a skill are marked
+too and have their own **Show changes**: a file's diff shows only that file, and a skill stays marked until each of its
+changed files is seen (its tooltip lists them); its own **Show changes** opens only the files that changed. When
+offline, cloned plugins keep working and sync retries automatically.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/mathieugun/cursor-team-plugins/main/docs/media/what-changed.png" alt="What changed diff view showing a teammate's update to a shared skill" width="1387">

@@ -253,8 +253,17 @@
   are recorded without a mark.
 - A committed rename with changed content adds `seenPath` and `seenName` to the record. What changed uses them for
   the last-seen side of its diff, and the current path and name are used to check for removal.
+- The per-file seen state of a skill lives inside the skill's entry (`files`), so the record stays version 1 and older
+  builds keep reading it. The seen side of a file diff is `<tree id>:<rel>`, which does not depend on where the skill
+  was at the time.
 - `vscode.changes` takes `[label, left, right]` and both sides are required (an absent side is a
-  `team-plugins-git:` URI with an empty rev); a `FileDecoration` badge is at most 2 characters (`PN`, `PM`).
+  `team-plugins-git:` URI with an empty rev); a `FileDecoration` badge is at most 2 characters (`PN`, `PM`). A
+  decoration's tooltip is appended to a tree row's own tooltip on its last line (`... • ...`, hand check of request 51,
+  Cursor 3.33): decorations carry none, the rows' tooltips say it.
+- The update pass skips a repository whose catalog this apply read during a sync, or before a sync that has ended
+  since (`syncs`, compared in `refreshUpdates`), and a catalog of a missing folder (`missing`): a sync can end in the
+  middle of an apply started by another repository's sync, and marks or a baseline from the old catalog against the
+  new HEAD made every item of a first clone `new` (seen in the request 51 hand check).
 - Cursor drops a skill, rule, command or agent whose frontmatter gray-matter can't parse, silently (no log line), and
   keeps one with no frontmatter or no description (an agent with an empty body is dropped too). Our own YAML checker
   (`lintFrontmatter`) is calibrated against gray-matter 4.0.3 / js-yaml 3 (tabs are not flagged, `yes` is a string) and

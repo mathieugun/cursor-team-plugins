@@ -24,6 +24,14 @@ as child file rows under the skill since 39-skill-files.md), update tracking alr
 - Add unit and live-test coverage (test/updates.test.js, test/treeModel.test.js, test/live/updates.live.js) for a
   commit that updates only a sibling file next to `SKILL.md` without modifying `SKILL.md`.
 
+## Decisions (design review, 2026-12-08)
+
+- Each file of a skill is its own unit, like an item: SKILL.md is the skill row, the other files their file rows. Each
+  has its own mark, its own `Show changes` and its own seen state (opening or diffing a file marks only that file seen).
+- The skill row stays `updated` while any of its files is unseen, with the same mark and badge as today; its tooltip
+  names the changed files. Its `Show changes` opens only the unseen files, never padded with an unchanged SKILL.md.
+- A `new` skill stays one unit (its file rows carry no mark).
+
 ## Out of scope
 
 - Root skills (`SKILL.md` at the plugin root, whose sibling files are not listed in the tree).
