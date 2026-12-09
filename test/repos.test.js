@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const path = require('path');
 const { readCatalog } = require('../lib/catalog');
 const {
+  repoUrlError,
   normalizeUrl,
   baseName,
   repoName,
@@ -42,6 +43,32 @@ const listOne = (url, opts = {}) =>
     platform: 'linux',
     ...opts,
   })[0];
+
+test('repoUrlError refuses an empty text, a leading - and a local path that is not absolute', () => {
+  const relative = 'Give the absolute path of a local repository.';
+  assert.equal(repoUrlError('  '), 'Enter a Git URL');
+  assert.equal(repoUrlError('-uhttps://h/x.git'), "A Git URL can't start with -");
+  for (const p of ['~/repos/team', '~', 'repos/team', './team', '../team', 'team.git']) {
+    assert.equal(repoUrlError(p, 'linux'), relative, p);
+    assert.equal(repoUrlError(p, 'win32'), relative, p);
+  }
+  assert.equal(repoUrlError('C:\\repos\\team', 'linux'), relative);
+  for (const ok of [
+    'https://h/o/x.git',
+    'https://tok@h/o/x.git',
+    'git@h:o/x.git',
+    'h.example:o/x.git',
+    'ssh://git@h/o/x.git',
+    'file:///srv/x.git',
+    'ext::ssh host x',
+    ' /srv/repos/team.git ',
+  ]) {
+    assert.equal(repoUrlError(ok, 'linux'), '', ok);
+  }
+  for (const ok of ['C:\\repos\\team', 'D:/repos/team.git', '\\\\server\\share\\team.git', 'https://h/o/x.git']) {
+    assert.equal(repoUrlError(ok, 'win32'), '', ok);
+  }
+});
 
 test('normalizeUrl', () => {
   assert.equal(normalizeUrl('https://github.com/org/plugins.git'), 'github.com/org/plugins');
