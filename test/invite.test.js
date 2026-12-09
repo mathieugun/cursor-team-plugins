@@ -84,6 +84,7 @@ test('buildInviteLink strips HTTP/HTTPS credentials and SSH passwords but keeps 
     ok: true,
     url: 'https://github.com/org/team.git',
     branch: '',
+    preset: '',
   });
 
   const sshPassLink = buildInviteLink({ url: 'ssh://git:secret@git.example.com/org/team.git' });
@@ -91,6 +92,7 @@ test('buildInviteLink strips HTTP/HTTPS credentials and SSH passwords but keeps 
     ok: true,
     url: 'ssh://git@git.example.com/org/team.git',
     branch: '',
+    preset: '',
   });
 
   const scpLink = buildInviteLink({ url: 'git@github.com:org/team.git' });
@@ -98,6 +100,7 @@ test('buildInviteLink strips HTTP/HTTPS credentials and SSH passwords but keeps 
     ok: true,
     url: 'git@github.com:org/team.git',
     branch: '',
+    preset: '',
   });
 });
 
@@ -131,18 +134,18 @@ test('round-trip buildInviteLink -> Cursor single decode -> parseInviteUri prese
   for (const c of cases) {
     const link = buildInviteLink(c);
     const parsed = parseInviteUri(simulateCursorUri(link));
-    assert.deepEqual(parsed, { ok: true, url: c.url, branch: c.branch });
+    assert.deepEqual(parsed, { ok: true, url: c.url, branch: c.branch, preset: '' });
   }
 });
 
 test('parseInviteUri accepts hand-written single-encoded and unencoded queries and preserves +', () => {
   assert.deepEqual(
     parseInviteUri({ path: '/add', query: 'url=https://github.com/org/team.git&branch=main+next' }),
-    { ok: true, url: 'https://github.com/org/team.git', branch: 'main+next' },
+    { ok: true, url: 'https://github.com/org/team.git', branch: 'main+next', preset: '' },
   );
   assert.deepEqual(
     parseInviteUri({ path: '/add', query: 'url=https%3A%2F%2Fgithub.com%2Forg%2Fteam.git&branch=feat%2Fa%2Bb' }),
-    { ok: true, url: 'https://github.com/org/team.git', branch: 'feat/a+b' },
+    { ok: true, url: 'https://github.com/org/team.git', branch: 'feat/a+b', preset: '' },
   );
 });
 
@@ -178,15 +181,38 @@ test('parseInviteUri rejects invalid, local, share, file:, transport, and bad br
 test('parseInviteUri strips credentials from incoming url', () => {
   assert.deepEqual(
     parseInviteUri({ path: '/add', query: 'url=https://user:pass@github.com/org/team.git&branch=main' }),
-    { ok: true, url: 'https://github.com/org/team.git', branch: 'main' },
+    { ok: true, url: 'https://github.com/org/team.git', branch: 'main', preset: '' },
   );
 });
 
 test('parseInviteUri handles malformed percent sequences without throwing', () => {
   assert.deepEqual(
     parseInviteUri({ path: '/add', query: 'url=https://example.com/%ZZ/repo.git&branch=%E0%A4%A' }),
-    { ok: true, url: 'https://example.com/%ZZ/repo.git', branch: '%E0%A4%A' },
+    { ok: true, url: 'https://example.com/%ZZ/repo.git', branch: '%E0%A4%A', preset: '' },
   );
+});
+
+test('buildInviteLink adds a double-encoded preset after the branch', () => {
+  const url = 'https://github.com/org/team.git';
+  assert.ok(buildInviteLink({ url, preset: 'writer' }).endsWith('&preset=writer'));
+  const both = buildInviteLink({ url, branch: 'main', preset: ' writer ' });
+  assert.ok(both.endsWith('&branch=main&preset=writer'));
+  assert.ok(!buildInviteLink({ url, preset: '' }).includes('preset='));
+  assert.throws(() => buildInviteLink({ url, preset: 'Bad_Name' }), /Invalid preset name/);
+});
+
+test('a preset round-trips through Cursor single decode and parseInviteUri', () => {
+  const url = 'https://github.com/org/team.git';
+  const link = buildInviteLink({ url, branch: 'main', preset: 'writer' });
+  assert.deepEqual(parseInviteUri(simulateCursorUri(link)), { ok: true, url, branch: 'main', preset: 'writer' });
+  assert.equal(parseInviteUri(simulateCursorUri(buildInviteLink({ url }))).preset, '');
+});
+
+test('parseInviteUri rejects an invalid preset name', () => {
+  assert.deepEqual(parseInviteUri({ path: '/add', query: 'url=https://example.com/r.git&preset=Bad_Name' }), {
+    ok: false,
+    error: 'Invalid preset name.',
+  });
 });
 
 test('inviteTarget handles managed, local, drafts, missing origin, and non-network URLs', () => {

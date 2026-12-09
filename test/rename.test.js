@@ -898,3 +898,62 @@ test('renameItem keeps the mode of an MCP file', (t) => {
   assert.equal(renameItem(itemOf(root, 'mcp', 'b'), 'z', { repoDir: root, record: false }).id, 'review/mcp/z');
   assert.equal(fs.statSync(file).mode & 0o777, 0o640);
 });
+
+function withPresets(root) {
+  writeFile(
+    root,
+    MARKET,
+    JSON.stringify({
+      name: 'team',
+      plugins: [
+        { name: 'review', source: './review' },
+        { name: 'docs', source: './docs' },
+      ],
+      teamPresets: { p: { description: 'D', enable: ['review', 'review/skills/code-review', 'docs'] } },
+    }),
+  );
+  makePlugin(root, 'review', { skills: ['code-review', 'other'] });
+  makePlugin(root, 'docs', { skills: ['x'] });
+}
+
+test('renamePlugin makes the presets follow the new name', (t) => {
+  const root = fixture(t);
+  withPresets(root);
+  const result = renamePlugin({ dir: path.join(root, 'review'), pluginName: 'review' }, 'critique', { repoDir: root, record: true });
+  assert.equal(result.id, 'critique');
+  const market = readJson(root, MARKET);
+  assert.deepEqual(market.renamed, { review: 'critique' });
+  assert.deepEqual(market.teamPresets, {
+    p: { description: 'D', enable: ['critique', 'critique/skills/code-review', 'docs'] },
+  });
+  assert.deepEqual(readCatalog(root).presets, [{ name: 'p', description: 'D', enable: ['critique', 'critique/skills/code-review', 'docs'] }]);
+});
+
+test('renamePlugin follows presets without a record too', (t) => {
+  const root = fixture(t);
+  withPresets(root);
+  renamePlugin({ dir: path.join(root, 'review'), pluginName: 'review' }, 'critique', { repoDir: root, record: false });
+  const market = readJson(root, MARKET);
+  assert.equal(market.renamed, undefined);
+  assert.deepEqual(market.teamPresets.p.enable, ['critique', 'critique/skills/code-review', 'docs']);
+});
+
+test('renameItem makes only the presets entry of that item follow', (t) => {
+  const root = fixture(t);
+  withPresets(root);
+  const result = renameItem(itemOf(root, 'skill', 'code-review'), 'review-code', { repoDir: root, record: true });
+  assert.equal(result.id, 'review/skills/review-code');
+  const market = readJson(root, MARKET);
+  assert.deepEqual(market.renamed, { 'review/skills/code-review': 'review/skills/review-code' });
+  assert.deepEqual(market.teamPresets.p.enable, ['review', 'review/skills/review-code', 'docs']);
+});
+
+test('a rename adds no teamPresets to a marketplace without presets', (t) => {
+  const root = fixture(t);
+  listed(root);
+  makePlugin(root, 'review', { skills: ['old'] });
+  renameItem(itemOf(root, 'skill', 'old'), 'new', { repoDir: root, record: true });
+  assert.ok(!('teamPresets' in readJson(root, MARKET)));
+  renamePlugin({ dir: path.join(root, 'review'), pluginName: 'review' }, 'audit', { repoDir: root, record: true });
+  assert.ok(!('teamPresets' in readJson(root, MARKET)));
+});
