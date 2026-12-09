@@ -12,6 +12,7 @@ const outside = require('./lib/outside');
 const newRepo = require('./lib/newRepo');
 const rename = require('./lib/rename');
 const invite = require('./lib/invite');
+const presetLib = require('./lib/presets'); // not `presets`: the commands name their list of presets that
 const selection = require('./lib/selection');
 const contextCost = require('./lib/context'); // not `context`: activate and others take a parameter of that name
 const {
@@ -100,6 +101,11 @@ const testLog = []; // Test mode: the lines of the log, without their timestamp
 const testCalls = []; // Test mode: the dialogs shown, as recorded by the test `ui`
 const testReveals = []; // Test mode: tree node ids revealed by revealRepo
 const pendingRevealRepos = new Set(); // normalized URLs confirmed via invite link, to reveal after first sync
+// normalized URL or folder -> { preset, synced, link? } for a repository added (or an invite link opened) from this
+// window: preset to pre-select ('' for none), synced once a sync of it has ended here, link ({ branch }) for a link to a
+// repository already followed that came before the first apply (it then says why no picker opens); the picker opens
+// once its catalog can be read (openPendingPresets)
+const pendingPresets = new Map();
 let testResponder = () => undefined;
 let testChangedPaths = null;
 
@@ -475,6 +481,10 @@ async function doRefresh(doSync, userInitiated, check, keys) {
       } catch (err) {
         log(`error: sync of ${labelOf(d)}: ${err && err.stack ? err.stack : err}`);
       }
+      const pending = d.normalized ? pendingPresets.get(d.normalized) : undefined;
+      if (pending) {
+        pending.synced = true; // the apply below may open its preset picker
+      }
       chain = chain.then(() => doApply()).catch((err) => log(`error: ${err && err.stack ? err.stack : err}`));
       await chain;
       if (d.normalized && pendingRevealRepos.has(d.normalized)) {
@@ -793,6 +803,7 @@ async function doApply() {
   descs = descs.map((d) => (formerNames[d.key] && formerNames[d.key].length > 0 ? { ...d, formerNames: formerNames[d.key] } : d));
   const active = descs.filter(isActive);
   catalog = mergeCatalogs(active.map((d) => ({ desc: d, catalog: catalogs.get(d.key) })));
+  openPendingPresets();
   for (const d of descs) {
     if (!d.duplicateOf && d.otherClones && d.otherClones.length > 0) {
       const key = `otherClones:${d.key}|${d.dir}|${d.otherClones.join('|')}`;
@@ -2755,15 +2766,17 @@ function globalList(config, key) {
   return Array.isArray(inspected && inspected.globalValue) ? [...inspected.globalValue] : [];
 }
 
+// true when the entry was added, false when it was already in the settings.
 async function addRepositoryEntry({ url, branch }) {
   const config = cfg();
   const normalized = normalizeUrl(url);
   if (parseRepositories(config.get('repositories')).some((e) => normalizeUrl(e.url) === normalized)) {
     ui.showInformationMessage(`Team plugins: ${url} is already in teamPlugins.repositories.`);
-    return;
+    return false;
   }
   const next = [...globalList(config, 'repositories'), branch ? { url, branch } : { url }];
   await config.update('repositories', next, vscode.ConfigurationTarget.Global);
+  return true;
 }
 
 function localOrigin(d) {
@@ -2832,14 +2845,32 @@ async function copyInviteLinkCommand(arg, context) {
     ui.showWarningMessage(msg);
     return;
   }
+  let preset = '';
+  const declared = (catalogs.get(d.key) || {}).presets || [];
+  if (declared.length > 0) {
+    const choice = await ui.showQuickPick(
+      [
+        { label: 'No preset', description: 'your teammate still sees every preset' },
+        ...declared.map((p) => ({ label: p.name, description: p.description, preset: p.name })),
+      ],
+      { placeHolder: `Preset the invite link to ${labelOf(d)} pre-selects` },
+    );
+    if (!choice) {
+      return;
+    }
+    preset = choice.preset || '';
+  }
   const link = invite.buildInviteLink({
     scheme: vscode.env.uriScheme || 'cursor',
     extensionId: context.extension.id,
     url: target.url,
     branch: target.branch,
+    preset,
   });
   await ui.writeClipboard(link);
-  ui.showInformationMessage(`Team plugins: copied invite link for ${labelOf(d)} to the clipboard.`);
+  ui.showInformationMessage(
+    `Team plugins: copied invite link for ${labelOf(d)}${preset ? ` (preset ${preset})` : ''} to the clipboard.`,
+  );
 }
 
 async function handleInviteUri(uri) {
@@ -2854,6 +2885,19 @@ async function handleInviteUri(uri) {
   const existing = invite.findConfiguredRepo(listConfigured(), normalized, { readOrigin: localOrigin });
   if (existing) {
     await revealRepo(existing.key);
+    if (parsed.preset) {
+      const followed = descs.find((x) => x.key === existing.key);
+      const read = catalogs.get(existing.key);
+      if (!followed || !read) {
+        // Cursor started the extension for this link: the first apply hasn't read the repository yet
+        pendingPresets.set(existing.normalized, { preset: parsed.preset, synced: true, link: { branch } });
+        return;
+      }
+      if (read.presets && read.presets.length > 0) {
+        await offerPresets(followed, { preselect: parsed.preset });
+        return;
+      }
+    }
     ui.showInformationMessage(invite.alreadyConfiguredMessage(existing, { label: labelOf(existing), branch }));
     return;
   }
@@ -2861,8 +2905,11 @@ async function handleInviteUri(uri) {
   if (branch) {
     detailLines.push(`Branch: ${branch}`);
   }
+  if (parsed.preset) {
+    detailLines.push(`Preset: ${parsed.preset}`);
+  }
   detailLines.push(
-    'Team plugins will clone this repository with your git credentials. Its plugins stay unticked until you enable them in the Team Plugins view.',
+    'Team plugins will clone this repository with your git credentials. Its plugins stay unticked until you pick a preset or enable them in the Team Plugins view.',
   );
   const choice = await ui.showInformationMessage(
     'Add team plugin repository?',
@@ -2873,10 +2920,16 @@ async function handleInviteUri(uri) {
     return;
   }
   pendingRevealRepos.add(normalized);
+  pendingPresets.set(normalized, { preset: parsed.preset, synced: false });
   try {
-    await addRepositoryEntry({ url, branch });
+    if (!(await addRepositoryEntry({ url, branch }))) {
+      // added meanwhile (another window): nothing to reveal or offer
+      pendingRevealRepos.delete(normalized);
+      pendingPresets.delete(normalized);
+    }
   } catch (err) {
     pendingRevealRepos.delete(normalized);
+    pendingPresets.delete(normalized);
     throw err;
   }
   await vscode.commands.executeCommand(VIEW_COMMAND);
@@ -2894,11 +2947,17 @@ async function addLocalRepositoryCommand() {
     ui.showInformationMessage(`Team plugins: ${folder} is already in teamPlugins.localRepositories.`);
     return;
   }
-  await config.update(
-    'localRepositories',
-    [...globalList(config, 'localRepositories'), folder],
-    vscode.ConfigurationTarget.Global,
-  );
+  pendingPresets.set(normalized, { preset: '', synced: false });
+  try {
+    await config.update(
+      'localRepositories',
+      [...globalList(config, 'localRepositories'), folder],
+      vscode.ConfigurationTarget.Global,
+    );
+  } catch (err) {
+    pendingPresets.delete(normalized);
+    throw err;
+  }
 }
 
 async function removeRepositoryCommand(arg) {
@@ -3585,6 +3644,320 @@ async function enableNew(id, { warn = true } = {}) {
   return true;
 }
 
+// ---- presets: apply, save and remove --------------------------------------------------------------------------------
+
+// Starts the picker of the repositories added from this window whose catalog can be read now (called by doApply). A
+// managed clone waits for its first sync in this window: a clone left on disk from earlier may hold old presets.
+function openPendingPresets() {
+  for (const d of descs) {
+    const pending = d.normalized ? pendingPresets.get(d.normalized) : undefined;
+    if (!pending || d.duplicateOf || stateOf(d.key).syncing || (d.kind === 'managed' && !pending.synced)) {
+      continue;
+    }
+    const read = catalogs.get(d.key);
+    if (!read || read.missing) {
+      continue; // a clone that failed stays pending until a later apply reads it in this window
+    }
+    pendingPresets.delete(d.normalized);
+    const { preset: preselect, link } = pending;
+    if (read.presets.length === 0) {
+      if (link) {
+        // what handleInviteUri says when the extension was already running
+        ui.showInformationMessage(invite.alreadyConfiguredMessage(d, { label: labelOf(d), branch: link.branch }));
+      }
+      continue;
+    }
+    // not awaited, and not inside the queue: the picker waits for the user, and every apply and sync would wait too.
+    // offerPresets refuses a repository hidden by another of the same name (with a message for a link only).
+    setTimeout(
+      () =>
+        offerPresets(d, { preselect, quiet: !link }).catch((err) =>
+          log(`cannot offer the presets of ${labelOf(d)}: ${err.message}`),
+        ),
+      0,
+    );
+  }
+}
+
+// Offers the presets of a repository in one multi-select pick and enables what the picked ones name (only adds: a
+// preset ticks its ids like the view does). preselect: the preset an invite link names; quiet: no message when the
+// repository declares none. Never call it inside enqueue: it waits for the user.
+async function offerPresets(d, { preselect = '', quiet = false } = {}) {
+  const label = labelOf(d);
+  if (!isActive(d)) {
+    // its ids would be prefixed with the name of the repository that hides it, and tick that one's plugins
+    if (!quiet) {
+      ui.showInformationMessage(
+        `Team plugins: ${label} is not loaded (listed twice or replaced by a repository of the same name), so its presets can't be applied.`,
+      );
+    }
+    return;
+  }
+  const list = (catalogs.get(d.key) || {}).presets || [];
+  if (list.length === 0) {
+    if (!quiet) {
+      ui.showInformationMessage(`Team plugins: ${label} declares no presets.`);
+    }
+    return;
+  }
+  const prefixed = (preset) => preset.enable.map((id) => `${d.name}:${id}`);
+  const user = userSelection();
+  const items = list.map((preset) => {
+    const ids = prefixed(preset);
+    const owners = catalog.plugins.filter((p) => ids.some((id) => p.name === id || p.children.some((c) => c.id === id)));
+    return {
+      label: preset.name,
+      description: preset.description,
+      detail: presetLib.rowDetail(
+        owners.map((p) => p.pluginName),
+        presetLib.presetChanges(catalog, user, ids),
+      ),
+      picked: preset.name === preselect,
+      preset,
+    };
+  });
+  const unknown = preselect !== '' && !list.some((p) => p.name === preselect);
+  const esc = '(Esc: pick plugins in the view yourself)';
+  const placeHolder = unknown
+    ? `${label} has no preset named ${preselect}. Presets to enable ${esc}`
+    : `Presets of ${label} to enable ${esc}`;
+  const picked = await ui.showQuickPick(items, { canPickMany: true, placeHolder, ignoreFocusOut: true });
+  if (!picked || picked.length === 0) {
+    return;
+  }
+  const names = picked.map((i) => i.preset.name);
+  const ids = [...new Set(picked.flatMap((i) => prefixed(i.preset)))];
+  // the catalog the user confirms: an apply while the dialog is open must not enable what the dialog didn't name
+  const confirmed = catalog;
+  let before = userSelection();
+  let changes = presetLib.presetChanges(confirmed, before, ids);
+  if (changes.items.length === 0 && changes.plugins.length === 0) {
+    ui.showInformationMessage(`Team plugins: everything in ${names.join(', ')} is already enabled.`);
+    return;
+  }
+  const confirm = presetLib.confirmText(names, label, changes);
+  if (confirm) {
+    const choice = await ui.showWarningMessage(confirm.message, { modal: true, detail: confirm.detail }, 'Enable');
+    if (choice !== 'Enable') {
+      return;
+    }
+    // the selection may have changed while the dialog was open (another window): build on the current one
+    before = userSelection();
+    changes = presetLib.presetChanges(confirmed, before, ids);
+  }
+  const config = cfg();
+  for (const key of ['enabled', 'excluded']) {
+    if (JSON.stringify(changes.user[key]) !== JSON.stringify(before[key])) {
+      await config.update(key, changes.user[key], vscode.ConfigurationTarget.Global);
+    }
+  }
+  log(`applied preset(s) ${names.join(', ')} of ${label}`);
+  const eff = selection.effective(confirmed, changes.user, projectOverrides());
+  const blocked = ids.filter((id) => selection.isDisabledByProject(confirmed, eff, id));
+  if (blocked.length > 0) {
+    warnProjectDisabled(blocked);
+  } else {
+    ui.showInformationMessage(`Team plugins: enabled ${names.join(', ')} from ${label}.`);
+  }
+}
+
+async function applyPresetCommand(arg) {
+  const d = await pickRepo(arg, {
+    filter: (x) => x.kind !== 'drafts' && isActive(x),
+    placeHolder: 'Repository to apply a preset of',
+  });
+  if (!d) {
+    return;
+  }
+  await offerPresets(descs.find((x) => x.key === d.key) || d); // offerPresets refuses a repository that is not loaded
+}
+
+// The text of a repository's marketplace.json: { text } (null when the file is not there) or { error }.
+function readMarketplaceText(file) {
+  try {
+    return { text: fs.readFileSync(file, 'utf8') };
+  } catch (err) {
+    return err.code === 'ENOENT' ? { text: null } : { error: err.message };
+  }
+}
+
+// Changes marketplace.json of the repository d under its lock: edit(text, obj) -> { text } (what to write) or { error };
+// the file is read again here, as the user may have changed it while the questions were open. Returns { error } or {}
+// (written), null when another window holds the lock.
+async function editMarketplace(d, file, edit) {
+  await flushPartials();
+  return enqueue(() =>
+    withRepoLock(d, () => {
+      try {
+        const bad = authoring.destinationError(d.dir, file);
+        if (bad) {
+          return { error: bad };
+        }
+        const read = readMarketplaceText(file);
+        if (read.error) {
+          return { error: read.error };
+        }
+        const m = presetLib.editableMarketplace(read.text);
+        if (m.error) {
+          return { error: m.error };
+        }
+        const out = edit(read.text, m.obj);
+        if (out.error) {
+          return { error: out.error };
+        }
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        authoring.publishFile(file, out.text);
+        return {};
+      } catch (err) {
+        return { error: authoring.publishError(err, d.dir) }; // names a temporary file left behind
+      }
+    }),
+  );
+}
+
+// The repository a preset is saved in or removed from, with what its marketplace.json holds now: { d, file, obj } or
+// undefined (the user was told or cancelled).
+async function pickPresetRepo(arg, placeHolder) {
+  const given = await pickRepo(arg, {
+    filter: (x) => authoringTargets().some((t) => t.key === x.key),
+    placeHolder,
+  });
+  if (!given) {
+    return undefined;
+  }
+  const d = authoringTargets().find((t) => t.key === given.key);
+  if (!d) {
+    ui.showInformationMessage(`Team plugins: ${labelOf(given)} is not available yet (not cloned, listed twice or replaced).`);
+    return undefined;
+  }
+  const file = path.join(d.dir, '.cursor-plugin', 'marketplace.json');
+  const read = readMarketplaceText(file);
+  const m = read.error ? { error: read.error } : presetLib.editableMarketplace(read.text);
+  if (m.error) {
+    ui.showErrorMessage(`Team plugins: ${m.error}`);
+    return undefined;
+  }
+  return { d, file, obj: m.obj };
+}
+
+async function savePresetCommand(arg) {
+  const found = await pickPresetRepo(arg, 'Repository to save a preset in');
+  if (!found) {
+    return;
+  }
+  const { d, file, obj } = found;
+  const label = labelOf(d);
+  const ids = presetLib.presetOfSelection(catalog, userSelection(), d.key);
+  if (ids.length === 0) {
+    ui.showInformationMessage(`Team plugins: nothing of ${label} is ticked. Tick its plugins or items, then save them as a preset.`);
+    return;
+  }
+  const existing = Object.keys(obj.teamPresets || {});
+  const describe = (n) => {
+    const v = obj.teamPresets[n];
+    return v && typeof v.description === 'string' ? v.description : '';
+  };
+  let name;
+  if (existing.length > 0) {
+    const choice = await ui.showQuickPick(
+      [
+        ...existing.map((n) => ({ label: `Replace ${n}`, description: describe(n), name: n })),
+        { label: 'New preset…' },
+      ],
+      { placeHolder: `Save your selection of ${label} (${ids.length} plugin(s) or item(s)) as` },
+    );
+    if (!choice) {
+      return;
+    }
+    name = choice.name;
+  }
+  if (name === undefined) {
+    const typed = await ui.showInputBox({
+      prompt: `Name of the new preset in ${label}`,
+      ignoreFocusOut: true,
+      validateInput: (v) => authoring.nameError(v.trim()) || null,
+    });
+    if (typed === undefined) {
+      return;
+    }
+    name = typed.trim();
+    if (existing.includes(name)) {
+      const replace = await ui.showWarningMessage(`Replace the preset ${name} of ${label}?`, { modal: true }, 'Replace');
+      if (replace !== 'Replace') {
+        return;
+      }
+    }
+  }
+  const description = await ui.showInputBox({
+    prompt: `Description of the preset ${name} (optional)`,
+    value: existing.includes(name) ? describe(name) : '',
+    ignoreFocusOut: true,
+  });
+  if (description === undefined) {
+    return;
+  }
+  const value = description.trim() ? { description: description.trim(), enable: ids } : { enable: ids };
+  const result = await editMarketplace(d, file, (text) => ({ text: presetLib.savePreset(text, name, value) }));
+  if (!result) {
+    return;
+  }
+  if (result.error) {
+    ui.showErrorMessage(`Team plugins: ${result.error}`);
+    return;
+  }
+  await apply();
+  log(`saved preset ${name} in ${label}`);
+  offerPublish(d, `Saved the preset ${name}`);
+}
+
+async function removePresetCommand(arg) {
+  const found = await pickPresetRepo(arg, 'Repository to remove a preset from');
+  if (!found) {
+    return;
+  }
+  const { d, file, obj } = found;
+  const label = labelOf(d);
+  const existing = Object.keys(obj.teamPresets || {});
+  if (existing.length === 0) {
+    ui.showInformationMessage(`Team plugins: ${label} declares no presets.`);
+    return;
+  }
+  const choice = await ui.showQuickPick(
+    existing.map((n) => {
+      const v = obj.teamPresets[n];
+      return { label: n, description: v && typeof v.description === 'string' ? v.description : '' };
+    }),
+    { placeHolder: 'Preset to remove' },
+  );
+  if (!choice) {
+    return;
+  }
+  const name = choice.label;
+  const sure = await ui.showWarningMessage(
+    `Remove the preset ${name} from ${label}?`,
+    { modal: true, detail: 'People who already applied it keep what it enabled.' },
+    'Remove',
+  );
+  if (sure !== 'Remove') {
+    return;
+  }
+  const result = await editMarketplace(d, file, (text, current) =>
+    Object.keys(current.teamPresets || {}).includes(name)
+      ? { text: presetLib.removePreset(text, name) }
+      : { error: `${name} is no longer in marketplace.json.` },
+  );
+  if (!result) {
+    return;
+  }
+  if (result.error) {
+    ui.showErrorMessage(`Team plugins: ${result.error}`);
+    return;
+  }
+  await apply();
+  log(`removed preset ${name} from ${label}`);
+  offerPublish(d, `Removed the preset ${name}`);
+}
+
 // Asks where and how to name a new plugin and creates it: { repo, pluginName, dir } (repo: the label, 'drafts' for the
 // drafts), or null when cancelled, busy or failed.
 async function createPluginFlow(arg) {
@@ -4002,20 +4375,24 @@ async function renameCommand(node) {
   await renameUserIds(from, to);
   await apply();
   log(`renamed ${label} ${from} to ${to}`);
-  if (repo.kind === 'managed') {
+  offerPublish(repo, `Renamed ${fullName} to ${newFullName}`);
+}
+
+// After a change written in a team repository's files (what: `Renamed X to Y`, `Saved the preset N`): says where it is
+// and, for a managed clone, offers Commit and push (fire and forget).
+function offerPublish(d, what) {
+  if (d.kind === 'managed') {
     ui
       .showInformationMessage(
-        `Renamed ${fullName} to ${newFullName} in ${labelOf(repo)}: it is in the repository's Local changes. Commit and push to share it.`,
+        `${what} in ${labelOf(d)}: it is in the repository's Local changes. Commit and push to share it.`,
         'Commit and push',
       )
       .then((c) =>
-        c === 'Commit and push' ? vscode.commands.executeCommand('teamPlugins.commitAndPush', { repo: repo.key }) : undefined,
+        c === 'Commit and push' ? vscode.commands.executeCommand('teamPlugins.commitAndPush', { repo: d.key }) : undefined,
       )
       .then(undefined, (err) => log(`cannot offer commit and push: ${err.message}`));
-  } else if (repo.kind === 'local') {
-    ui.showInformationMessage(
-      `Renamed ${fullName} to ${newFullName} in your clone ${repo.dir}: commit and push it with your own git tools.`,
-    );
+  } else if (d.kind === 'local') {
+    ui.showInformationMessage(`${what} in your clone ${d.dir}: commit and push it with your own git tools.`);
   }
 }
 
@@ -5435,11 +5812,24 @@ function registerCommands(context) {
       validateInput: (v) => (v.trim() ? null : 'Enter a Git URL'),
     });
     if (value !== undefined && value.trim()) {
-      await addRepositoryEntry({ url: value.trim() });
+      const url = value.trim();
+      const normalized = normalizeUrl(url);
+      pendingPresets.set(normalized, { preset: '', synced: false });
+      try {
+        if (!(await addRepositoryEntry({ url }))) {
+          pendingPresets.delete(normalized);
+        }
+      } catch (err) {
+        pendingPresets.delete(normalized);
+        throw err;
+      }
     }
   });
   reg('teamPlugins.addLocalRepository', addLocalRepositoryCommand);
   reg('teamPlugins.copyInviteLink', (arg) => copyInviteLinkCommand(arg, context));
+  reg('teamPlugins.applyPreset', applyPresetCommand);
+  reg('teamPlugins.savePreset', savePresetCommand);
+  reg('teamPlugins.removePreset', removePresetCommand);
   reg('teamPlugins.removeRepository', removeRepositoryCommand);
   reg('teamPlugins.switchBranch', switchBranchCommand);
   reg('teamPlugins.useGlobalBranch', useGlobalBranchCommand);
@@ -6209,7 +6599,12 @@ function makeTestUi() {
       const items = [...(await args[0])];
       const options = args[1];
       return {
-        record: { placeHolder: options && options.placeHolder, items: items.map(pickLabel) },
+        record: {
+          placeHolder: options && options.placeHolder,
+          items: items.map(pickLabel),
+          picked: items.filter((i) => i && i.picked).map(pickLabel),
+          canPickMany: !!(options && options.canPickMany),
+        },
         args: [items, ...args.slice(1)],
         answer: (answer) => {
           const pick = (a) => (typeof a === 'string' ? items.find((i) => pickLabel(i) === a) || a : a);

@@ -202,6 +202,11 @@ without asking.
 - A hand check of a push needs a pre-receive hook in a local bare fixture (refuse `main`, print a URL on `remote:` lines);
   a hook's stderr reaches a local `git push --progress` as `remote:` lines, padded with trailing spaces (request 13,
   2026-11-26).
+- A hand check of anything with invite links (Copy invite link, opening a link for a followed repository) needs the
+  fixture configured by a network URL: `inviteTarget` refuses a local path ("Invite links only support network Git
+  URLs"). Serve the bare fixture with `startOpenGitServer` (`test/live/open-git-server.js`) from a node script left
+  running in a terminal tab, and configure `http://127.0.0.1:<port>/<name>.git` (hand check of request 55,
+  2026-12-09: the plan configured the local path and Test 2 stopped).
 
 - Walkthroughs (Cursor 3.32.4, 2026-11-26, request 14; isolated probe runs, storage `memento/gettingStartedService`
   read from `state.vscdb` + `-wal` of a run without `--extensionTestsPath`, plus the bundle read):

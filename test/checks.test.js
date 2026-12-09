@@ -7,6 +7,7 @@ const path = require('path');
 const checks = require('../lib/checks');
 const { readCatalog } = require('../lib/catalog');
 const { tmpDir, rmDir, writeFile, makePlugin } = require('./helpers');
+const { FIXTURE } = require('../scripts/make-test-repo');
 
 const {
   splitFrontmatter,
@@ -375,4 +376,19 @@ test('parseItemFrontmatter and checkItemText with pre-parsed frontmatter match d
     description: 'Good',
   };
   assert.deepEqual(checkItemText('skill', '---\n: broken yaml\n---\n', 'SKILL.md', goodParsed), []);
+});
+
+test('pushProblems includes the warnings about the presets of marketplace.json', (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  fs.cpSync(FIXTURE, root, { recursive: true });
+  const marketplace = path.join(root, '.cursor-plugin', 'marketplace.json');
+  const market = JSON.parse(fs.readFileSync(marketplace, 'utf8'));
+  market.teamPresets = { x: { enable: ['api'] } };
+  fs.writeFileSync(marketplace, JSON.stringify(market, null, 2));
+  const found = pushProblems({ catalog: readCatalog(root), repoDir: root, changed: [], readFile: () => null });
+  assert.deepEqual(
+    found.map((p) => [p.severity, p.line, p.message]),
+    [['warning', 0, 'marketplace.json: preset "x": no plugin or item "api" in this repository']],
+  );
 });

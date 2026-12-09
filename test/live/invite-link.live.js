@@ -2,100 +2,20 @@
 
 // Copy invite link and URI handler over local HTTP git-http-backend:
 // already configured (reveal + no Open view button), modal cancel, modal confirm (unticked + reveal), invalid & local-path links.
+// With presets: the link carries one (the modal names it, the picker after the clone has it ticked), the same link for a
+// repository already followed opens the picker instead of the "already configured" message, an unknown preset says so.
 
-const http = require('http');
 const path = require('path');
-const { execFileSync, spawn } = require('child_process');
+const { execFileSync } = require('child_process');
 const { buildInviteLink } = require('../../lib/invite');
-
-function startOpenGitServer(root) {
-  const server = http.createServer((req, res) => {
-    const parsed = new URL(req.url, 'http://127.0.0.1');
-    const env = {
-      ...process.env,
-      GIT_PROJECT_ROOT: root,
-      GIT_HTTP_EXPORT_ALL: '1',
-      PATH_INFO: decodeURIComponent(parsed.pathname),
-      QUERY_STRING: parsed.search.replace(/^\?/, ''),
-      REQUEST_METHOD: req.method,
-      CONTENT_TYPE: req.headers['content-type'] || '',
-      REMOTE_ADDR: '127.0.0.1',
-    };
-    if (req.headers['content-encoding']) {
-      env.HTTP_CONTENT_ENCODING = req.headers['content-encoding'];
-    }
-    if (req.headers['git-protocol']) {
-      env.GIT_PROTOCOL = req.headers['git-protocol'];
-    }
-    const cgi = spawn('git', ['http-backend'], { env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
-    cgi.on('error', () => {
-      if (!res.headersSent) {
-        res.writeHead(500);
-      }
-      res.end();
-    });
-    cgi.stderr.resume();
-    cgi.stdin.on('error', () => {});
-    req.pipe(cgi.stdin);
-
-    let head = Buffer.alloc(0);
-    let headDone = false;
-    cgi.stdout.on('data', (chunk) => {
-      if (headDone) {
-        res.write(chunk);
-        return;
-      }
-      head = Buffer.concat([head, chunk]);
-      const end = head.indexOf('\r\n\r\n');
-      if (end < 0) {
-        return;
-      }
-      headDone = true;
-      let status = 200;
-      const headers = {};
-      for (const line of head.slice(0, end).toString('utf8').split(/\r?\n/)) {
-        const i = line.indexOf(':');
-        if (i < 0) {
-          continue;
-        }
-        const key = line.slice(0, i).trim();
-        const val = line.slice(i + 1).trim();
-        if (key.toLowerCase() === 'status') {
-          status = Number.parseInt(val, 10) || 200;
-        } else {
-          headers[key] = val;
-        }
-      }
-      res.writeHead(status, headers);
-      const rest = head.slice(end + 4);
-      if (rest.length) {
-        res.write(rest);
-      }
-    });
-    cgi.stdout.on('end', () => {
-      if (!res.headersSent) {
-        res.writeHead(500);
-      }
-      res.end();
-    });
-  });
-  return new Promise((resolve, reject) => {
-    server.on('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address();
-      resolve({
-        url: (name) => `http://127.0.0.1:${port}/${name}`,
-        close: () => new Promise((r) => server.close(r)),
-      });
-    });
-  });
-}
+const { SAMPLE_PRESETS } = require('../../scripts/make-test-repo');
+const { startOpenGitServer } = require('./open-git-server');
 
 module.exports = {
   setup(ctx) {
     const bare = ctx.makeTestRepo(path.join(ctx.repos, 'team.git'));
     execFileSync('git', ['--git-dir', bare, 'branch', 'stable', 'main']);
-    ctx.makeTestRepo(path.join(ctx.repos, 'team-two.git'), { name: 'team-two' });
+    ctx.makeTestRepo(path.join(ctx.repos, 'team-two.git'), { name: 'team-two', presets: SAMPLE_PRESETS });
     return {
       settings: {},
       data: { reposRoot: ctx.repos },
@@ -168,7 +88,7 @@ module.exports = {
       await t.idle();
 
       t.step('open invite link for team-two and cancel modal');
-      const linkTwo = buildInviteLink({ url: repoTwoUrl });
+      const linkTwo = buildInviteLink({ url: repoTwoUrl, preset: 'writer' });
       hook.clearCalls();
       hook.respond(() => undefined);
       await hook.handleUri(linkTwo);
@@ -200,6 +120,45 @@ module.exports = {
       assert.equal(regs['team-two:docs'], undefined, JSON.stringify(regs));
       assert.equal(hook.reveals().length, 1, JSON.stringify(hook.reveals()));
       assert.ok(hook.reveals()[0].startsWith('repo:'), JSON.stringify(hook.reveals()));
+      const modal = t.messages('showInformationMessage').find((m) => m.message === 'Add team plugin repository?');
+      assert.ok(modal && modal.detail.includes('Preset: writer'), JSON.stringify(modal));
+      assert.ok(modal.detail.includes('until you pick a preset or enable them'), JSON.stringify(modal));
+      const firstPick = await t.waitFor(
+        () => t.messages('showQuickPick').find((c) => c.canPickMany),
+        'the preset picker after the clone',
+      );
+      assert.deepEqual(firstPick.items, ['reviewer', 'writer']);
+      assert.deepEqual(firstPick.picked, ['writer']);
+      assert.ok(firstPick.placeHolder.startsWith('Presets of team-two to enable'), firstPick.placeHolder);
+      await t.idle();
+      assert.equal(t.find('plugin:team-two:review').checked, false, 'a cancelled picker leaves team-two:review unticked');
+      assert.equal(t.find('plugin:team-two:docs').checked, false, 'a cancelled picker leaves team-two:docs unticked');
+
+      t.step('the same link for a repository already followed opens the picker with its preset ticked');
+      hook.clearCalls();
+      hook.respond((r) => (r.kind === 'showQuickPick' && r.canPickMany ? ['writer'] : undefined));
+      await hook.handleUri(linkTwo);
+      await t.idle();
+      const again = t.messages('showQuickPick').filter((c) => c.canPickMany);
+      assert.equal(again.length, 1, JSON.stringify(t.messages()));
+      assert.deepEqual(again[0].picked, ['writer']);
+      assert.ok(
+        !t.messages('showInformationMessage').some((m) => m.message.includes('already configured')),
+        JSON.stringify(t.messages('showInformationMessage')),
+      );
+      const enabledNow = vscode.workspace.getConfiguration('teamPlugins').get('enabled');
+      assert.ok(enabledNow.includes('team-two:docs'), JSON.stringify(enabledNow));
+      assert.ok(enabledNow.includes('team-two:review/skills/code-review'), JSON.stringify(enabledNow));
+
+      t.step('a link naming an unknown preset says so in the picker');
+      hook.clearCalls();
+      hook.respond(() => undefined);
+      await hook.handleUri(buildInviteLink({ url: repoTwoUrl, preset: 'nope' }));
+      await t.idle();
+      const unknown = t.messages('showQuickPick').filter((c) => c.canPickMany);
+      assert.equal(unknown.length, 1, JSON.stringify(t.messages()));
+      assert.ok(unknown[0].placeHolder.startsWith('team-two has no preset named nope.'), unknown[0].placeHolder);
+      assert.deepEqual(unknown[0].picked, []);
 
       t.step('open invalid and local-path invite links');
       hook.respond(null);

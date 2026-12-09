@@ -215,7 +215,14 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
     the real recycle bin (the isolated instance shares the user's home).
   - Scenario `invite-link`: **Copy invite link** copies a `cursor://` link (`writeClipboard`), opening it while already
     configured reports it without duplicating settings, opening a new repository's link can be cancelled or confirmed
-    (cloning with plugins unticked), and invalid links warn without changing settings.
+    (cloning with plugins unticked), and invalid links warn without changing settings. The link also carries `preset`
+    (the modal names it, the picker after the clone has it ticked); the same link for a repository already followed
+    opens the picker instead of the "already configured" message, and an unknown preset says so in the picker.
+  - Scenario `presets`: **Apply preset...** (the multi-select picker and its rows, the confirmation that names MCP
+    servers, ticking fully, "already enabled"), **Save my selection as preset...** (new, then replace in place) and
+    **Remove preset...** with the **Local changes** row and the **Commit and push** message, **Copy invite link**'s
+    preset pick, and the picker after **Add repository** and **Add local repository**. The team repository is served
+    by `test/live/open-git-server.js` (an invite link needs a network URL; `invite-link` uses it too).
 - **By hand** (`test/manual-remote-checks.md`): what needs a real server or the real ssh and credential manager, and
   the look of the view (icons, colours). `python scripts/live_check.py` helps there: `install` (package and install
   in the Cursor you use, or with `--host` on a Remote-SSH host), `status --since install` (installed files against
@@ -553,6 +560,37 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   through its `marketplace.json`'s `name` is detected by `rememberNames` against `<storage>/repo-names.json`
   (`{ "<key>": { name, former } }`, written by `doApply`; deliberately not under `state/`, whose watcher would apply
   again on every write): its old names are `desc.formerNames`.
+- Presets (`lib/presets.js`, `offerPresets` and the three commands in `extension.js`): a top-level `"teamPresets": {
+  "<name>": { "description", "enable": ["<id>", ...] } }` in the repository's `marketplace.json` (ids without the
+  repository name, plugins and items; Cursor's reader ignores the key like `renamed`). `readCatalog` returns `presets`
+  (`parsePresets`: valid presets in the file's order, unknown ids dropped) and adds a warning, and a `problems` entry of
+  severity `warning` at line 0 of `marketplace.json`, for each thing it skipped (so the view, the diagnostics and
+  `pushProblems` show them); `discoverCandidates` hands it the raw value. `lib/catalog.js` requires `presets` inside
+  `readCatalog`, not at the top: presets requires `authoring`, which destructures `catalog` at load time. Applying
+  (`presetChanges`) ticks each id not ticked yet with `selection.toggle(id, true)`, like `enableNew`: a plugin becomes
+  fully ticked, an excluded item is ticked again, nothing is unticked and no other exclusion changes; it also returns
+  the items and plugins that become active, for the row text (`rowDetail`) and the confirmation (`confirmText`, only
+  when an MCP server or hooks come in). Nothing remembers which preset was applied. The picker is a multi-select
+  `showQuickPick`; Esc or OK with nothing ticked means none. After **Add repository**, **Add local repository** and an
+  invite link, `pendingPresets` (normalized URL or folder -> `{ preset, synced }`, preset `''` for none) holds the
+  repository until a `doApply` reads its catalog outside a sync; a managed clone also waits until `doRefresh` has
+  synced it in this window (`synced`), as a clone left on disk from an earlier add may hold old presets.
+  `openPendingPresets` then starts `offerPresets` from a `setTimeout`, outside the queue: the picker waits for the user,
+  and every apply and sync would wait behind it. A clone that failed stays pending until a later apply reads it in this
+  window; a window reload before that loses it (**Apply preset...** remains). An invite link with `preset` for a
+  repository already followed opens the picker at once, or, when Cursor started the extension for the link and no
+  catalog is read yet, leaves it pending (`link`), so that the first apply opens the picker or says what the running
+  extension would have said (already configured, or not loaded). `offerPresets` refuses a repository that is not loaded (`isActive`: listed
+  twice, or hidden by another of the same name, whose plugins its prefixed ids would tick). After the MCP and hooks
+  confirmation it reads the selection again and builds on it, with the catalog the dialog was built from. The invite link's `preset` parameter is encoded twice like `url`
+  and validated with the plugin name rule; **Copy invite link** asks for one when the repository declares presets.
+  **Save my selection as preset...** saves `presetOfSelection` (the global selection of that repository, a plugin
+  that is fully ticked as its name, else its ticked items) with `savePreset` and **Remove preset...** with
+  `removePreset`, which edit the file with `lib/jsonc.js` (`setMember` replaces a preset where it stands and keeps the
+  comments, `addMember` adds one, removing the last one removes `teamPresets`; with two members of one name `setMember`
+  replaces the last, the one `JSON.parse` keeps) under the repository lock after `flushPartials`; a missing file is
+  created, one with conflict markers or invalid JSON is refused (`editableMarketplace`). `renamePlugin` and `renameItem`
+  rewrite the ids of the presets in the same write as the `renamed` record (`renamePresetIds`).
 - Share with team (`lib/share.js`, `shareCommand`): copies a project's (or `~/.cursor`'s) rule, skill, command or agent
   into a plugin. `shareKind` is the text test behind the Explorer menu's `when` regexes (`share.test.js` keeps the two in
   step). The Explorer passes `(clicked, selected)` to the command but evaluates the `when` on the clicked item only, so

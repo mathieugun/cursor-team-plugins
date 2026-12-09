@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { tokens, addMember, renameKey, removeMember } = require('../lib/jsonc');
+const { tokens, addMember, setMember, renameKey, removeMember } = require('../lib/jsonc');
 const { parseJsonc } = require('../lib/checks');
 
 const INPUT_4 = '{\n  // team servers\n  "mcpServers": {\n    "a": { "command": "x" }, // main\n  },\n}\n';
@@ -120,4 +120,36 @@ test('removeMember keeps CRLF, compact text and handles duplicates and a missing
   assert.equal(removeMember('{"a":1,"b":2,"a":3}', [], 'a'), '{"b":2}');
   assert.equal(removeMember(TWO, ['mcpServers'], 'zzz'), TWO);
   assert.equal(removeMember('{"x":{"a":1},"a":2}', [], 'a'), '{"x":{"a":1}}');
+});
+
+test('setMember adds a missing member like addMember', () => {
+  const text = '{\n  "a": 1\n}\n';
+  assert.equal(setMember(text, [], 'b', { x: 1 }), addMember(text, [], 'b', { x: 1 }));
+});
+
+test('setMember replaces a nested object in place, indented like the key', () => {
+  const text = '{\n  "presets": {\n    "a": { "enable": ["x"] },\n    "b": { "enable": ["y"] }\n  },\n  "z": 1\n}\n';
+  const out = setMember(text, ['presets'], 'a', { description: 'D', enable: ['x', 'y'] });
+  assert.equal(
+    out,
+    '{\n  "presets": {\n    "a": {\n      "description": "D",\n      "enable": [\n        "x",\n        "y"\n      ]\n    },\n' +
+      '    "b": { "enable": ["y"] }\n  },\n  "z": 1\n}\n',
+  );
+  assert.deepEqual(parseJsonc(out).presets.a, { description: 'D', enable: ['x', 'y'] });
+});
+
+test('setMember keeps the comments around the member', () => {
+  const text = '{\n  // before\n  "a": { "k": 1 } /* after */,\n  "b": 2\n}\n';
+  assert.equal(setMember(text, [], 'a', 5), '{\n  // before\n  "a": 5 /* after */,\n  "b": 2\n}\n');
+});
+
+test('setMember keeps CRLF', () => {
+  const text = '{\r\n  "a": {\r\n    "k": 1\r\n  }\r\n}\r\n';
+  const out = setMember(text, [], 'a', { k: [2] });
+  assert.equal(out, '{\r\n  "a": {\r\n    "k": [\r\n      2\r\n    ]\r\n  }\r\n}\r\n');
+  assert.ok(!/(^|[^\r])\n/.test(out));
+});
+
+test('setMember replaces the last of two members of the same name', () => {
+  assert.equal(setMember('{"a":1,"b":2,"a":3}', [], 'a', 9), '{"a":1,"b":2,"a":9}');
 });

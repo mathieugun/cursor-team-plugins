@@ -14,6 +14,7 @@ const {
   filterMcpJson,
 } = require('../lib/catalog');
 const { tmpDir, rmDir, writeFile, makePlugin } = require('./helpers');
+const { FIXTURE, SAMPLE_PRESETS } = require('../scripts/make-test-repo');
 
 function fixture(t) {
   const root = tmpDir();
@@ -1411,4 +1412,27 @@ test('readPlugin with includeDeclared marks duplicate frontmatter names in defau
   const plugin = readPlugin(dir, { includeDeclared: true });
   const second = plugin.children.find((c) => c.id.endsWith('/rules/rules/sub/b.mdc'));
   assert.ok(second && second.problems && second.problems.some((p) => /Same name as/.test(p.message)));
+});
+
+test('readCatalog reads the presets of marketplace.json and warns about what they get wrong', (t) => {
+  const root = fixture(t);
+  fs.cpSync(FIXTURE, root, { recursive: true });
+  const marketplace = path.join(root, '.cursor-plugin', 'marketplace.json');
+  const market = JSON.parse(fs.readFileSync(marketplace, 'utf8'));
+  market.teamPresets = { ...SAMPLE_PRESETS, x: { enable: ['api'] } };
+  fs.writeFileSync(marketplace, JSON.stringify(market, null, 2));
+  const { presets, warnings, problems } = readCatalog(root);
+  assert.deepEqual(
+    presets.map((p) => p.name),
+    ['reviewer', 'writer', 'x'],
+  );
+  assert.deepEqual(presets[2].enable, []);
+  const message = 'marketplace.json: preset "x": no plugin or item "api" in this repository';
+  assert.deepEqual(warnings, [message]);
+  assert.deepEqual(problems, [{ file: path.join(path.resolve(root), '.cursor-plugin', 'marketplace.json'), line: 0, severity: 'warning', message }]);
+});
+
+test('readCatalog has no presets when the repository declares none, or has no folder', () => {
+  assert.deepEqual(readCatalog(FIXTURE).presets, []);
+  assert.deepEqual(readCatalog(path.join(require('os').tmpdir(), 'team-plugins-does-not-exist-xyz')).presets, []);
 });

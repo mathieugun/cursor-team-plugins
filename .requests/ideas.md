@@ -37,10 +37,6 @@ is request 16.
 
 ## Smaller follow-ups
 
-- **Presets in `marketplace.json`** (taken out of request 29 on 2026-11-28: enabling every plugin of a new repository is
-  enough for now). Named sets of plugins ("backend", "data") that follow a person's role: when a repository is added
-  (by the invite link or otherwise), a quick pick offers them. Project lists (`projectPlugins`) follow the codebase, so
-  the two don't overlap. The invite link would then carry `preset=`.
 - **File patterns per plugin** (taken out of request 29 on 2026-11-28). A plugin declares patterns such as `**/*.py`
   in `marketplace.json`, and a project that matches them and has no `projectPlugins` list suggests the plugin. A weaker
   signal than a project list.

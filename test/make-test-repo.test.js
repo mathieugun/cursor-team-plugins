@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { readCatalog } = require('../lib/catalog');
-const { makeTestRepo, FIXTURE } = require('../scripts/make-test-repo');
+const { makeTestRepo, FIXTURE, SAMPLE_PRESETS } = require('../scripts/make-test-repo');
 const { tmpDir, rmDir, git } = require('./helpers');
 
 // The baseline the live tests rely on: change it together with test/fixtures/team-repo.
@@ -65,4 +65,23 @@ test('makeTestRepo with a name gives the copy another repository name', (t) => {
   const clone = path.join(root, 'clone');
   git(['clone', '-q', bare, clone], root);
   assertBaseline(clone, 'team-two');
+});
+
+test("makeTestRepo with presets writes them as the copy's teamPresets, with or without a name", (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  const bare = makeTestRepo(path.join(root, 'one.git'), { presets: SAMPLE_PRESETS });
+  const clone = path.join(root, 'clone');
+  git(['clone', '-q', bare, clone], root);
+  assertBaseline(clone);
+  assert.deepEqual(readCatalog(clone).presets, [
+    { name: 'reviewer', description: 'Code review helpers', enable: ['review'] },
+    { name: 'writer', description: 'Documentation', enable: ['docs', 'review/skills/code-review'] },
+  ]);
+  const named = makeTestRepo(path.join(root, 'two.git'), { name: 'team-two', presets: SAMPLE_PRESETS });
+  const second = path.join(root, 'clone-two');
+  git(['clone', '-q', named, second], root);
+  assertBaseline(second, 'team-two');
+  assert.equal(readCatalog(second).presets.length, 2);
+  assert.deepEqual(readCatalog(FIXTURE).presets, []);
 });

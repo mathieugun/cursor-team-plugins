@@ -53,7 +53,8 @@ Cursor opens a guided walkthrough after install (reopen anytime via **Team Plugi
    `.cursor` rules, skills, commands, agents and MCP servers.
 3. **Add the repository.** Open **Team Plugins** in the activity bar and click **Add repository** (`+`), or add URLs to
    `teamPlugins.repositories`.
-4. **Pick your plugins.** Tick plugins or individual items; they are available immediately in new chats.
+4. **Pick your plugins.** Tick plugins or individual items, or pick one of the repository's presets (see "Presets"
+   below); they are available immediately in new chats.
 
 If a plugin with the same name is already installed from another marketplace, remove the duplicate so only one provides
 it.
@@ -63,8 +64,44 @@ it.
 Right-click a repository (or run **Team Plugins: Copy invite link**) to share a
 `cursor://mathieugun.cursor-team-plugins/add?...` link. Copied invite links always point to the team's default branch.
 Opening it installs the extension if needed, confirms adding
-the repository with plugins unticked, and opens the **Team Plugins** view so your teammate can pick what they want. If
+the repository with plugins unticked unless you pick a preset, and opens the **Team Plugins** view so your teammate can
+pick what they want. If a repository declares presets, **Copy invite link** asks which one the link pre-selects (or none);
+opening it later for a repository you already follow offers that preset in the same picker. If
 a chat app doesn't link `cursor://` URLs, paste it in a browser address bar or run `cursor --open-url "<link>"`.
+
+### Presets
+
+A team repository can declare presets: named sets of plugins and items that follow a role (`backend`, `data`, `writer`).
+When you add a repository (**Add repository**, **Add local repository** or an invite link) and it declares presets, a
+list opens once the clone is read: tick the presets you want and press `Enter` (or press `Esc` to pick plugins in the
+view yourself). Each row shows the preset's description, the plugins it names, how many items it would add and their
+context cost. Run **Apply preset...** (right-click a repository) to open the same list any time.
+
+- A preset only adds: it ticks its plugins and items fully (an excluded item of the preset comes back) and never
+  unticks anything else. It enables once: nothing follows the preset afterwards, so run **Apply preset...** again to
+  get what the team added to it since.
+- When the presets you picked turn on MCP servers or hooks, which run commands on your machine, a dialog names them
+  and asks before anything is enabled.
+- Champions write presets from the view. Tick what the preset should hold, right-click the repository and run **Save my
+  selection as preset...** (a new preset, or **Replace** an existing one, with an optional description), or **Remove
+  preset...**. The edit shows under **Local changes**; **Commit and push** shares it. A plugin enabled with some items
+  unticked is saved as the list of its ticked items.
+- A preset that names a plugin or item the repository doesn't have is flagged in the view and before a push, and the
+  list skips the unknown name. Renaming a plugin or an item from the view updates the presets that name it.
+
+Presets live in `.cursor-plugin/marketplace.json` under `teamPresets` (ids are relative to the repository, with the same
+names as in the view; Cursor ignores the key):
+
+```json
+{
+  "name": "acme",
+  "plugins": [{ "name": "review", "source": "./review" }, { "name": "docs", "source": "./docs" }],
+  "teamPresets": {
+    "reviewer": { "description": "Code review helpers", "enable": ["review"] },
+    "writer": { "description": "Documentation", "enable": ["docs", "review/skills/code-review"] }
+  }
+}
+```
 
 ## Compared with Cursor's team marketplaces
 

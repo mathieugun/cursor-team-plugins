@@ -349,7 +349,17 @@
   modifying settings or cloning because Cursor delivers `cursor://` links with no prompt at all in a Remote-SSH window
   when the extension is already installed locally. `uriHandler.handleUri` catches its own async errors because Cursor's
   `$handleExternalUri` calls `handleUri` inside a synchronous `try/catch` and does not await the returned Promise.
-  `PluginTree` implements `getParent` so `treeView.reveal` can focus and expand a repository node.
+  `PluginTree` implements `getParent` so `treeView.reveal` can focus and expand a repository node. The `preset`
+  parameter is double-encoded like `url` and validated with the plugin name rule (`authoring.nameError`); a link for a
+  repository already followed opens the preset picker instead of the "already configured" message (the picker is the
+  confirmation, and a modal still asks before MCP servers or hooks are enabled).
+- Presets (request 55): `lib/catalog.js` requires `lib/presets.js` inside `readCatalog`, not at the top, because
+  presets requires `authoring`, which destructures `catalog` when it loads (a cycle at load time). The picker after a
+  repository is added starts from `doApply` in a `setTimeout`, never inside `enqueue`: it waits for the user, and
+  every apply and sync would wait behind it, the apply of the preset's own settings change included. `pickRepo`
+  returns the repository a menu passes without running its `filter`, so `offerPresets` checks `isActive` itself: a
+  repository hidden by another of the same name would otherwise prefix its ids with that name and tick the other
+  repository's plugins.
 - Other plugins in **Outside team plugins** (Cursor 3.32.24, `cursor-agent-host/dist/{3185,4846}.js`, Node 24 runs of
   `72467.Y_` and `72467.wp`): marketplace cache lives at `~/.cursor/plugins/cache/<slug>/<pluginId>/<version>/` with a
   `.cache-complete` marker (no on-disk enabled/disabled list; disabled plugins remain cached and fallback picks the

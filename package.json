@@ -260,6 +260,21 @@
         "category": "Team Plugins"
       },
       {
+        "command": "teamPlugins.applyPreset",
+        "title": "Apply preset…",
+        "category": "Team Plugins"
+      },
+      {
+        "command": "teamPlugins.savePreset",
+        "title": "Save my selection as preset…",
+        "category": "Team Plugins"
+      },
+      {
+        "command": "teamPlugins.removePreset",
+        "title": "Remove preset…",
+        "category": "Team Plugins"
+      },
+      {
         "command": "teamPlugins.removeRepository",
         "title": "Remove repository",
         "category": "Team Plugins"
@@ -564,6 +579,21 @@
           "command": "teamPlugins.copyInviteLink",
           "when": "view == teamPlugins.plugins && viewItem =~ /^repo\\.(managed(\\.projectBranch)?(\\.otherBranch(\\.pullRequest)?)?|local)$/",
           "group": "1_repo@3"
+        },
+        {
+          "command": "teamPlugins.applyPreset",
+          "when": "view == teamPlugins.plugins && viewItem =~ /^repo\\.(managed(\\.projectBranch)?(\\.otherBranch(\\.pullRequest)?)?|local)$/",
+          "group": "1_presets@1"
+        },
+        {
+          "command": "teamPlugins.savePreset",
+          "when": "view == teamPlugins.plugins && viewItem =~ /^repo\\.(managed(\\.projectBranch)?(\\.otherBranch(\\.pullRequest)?)?|local)$/",
+          "group": "1_presets@2"
+        },
+        {
+          "command": "teamPlugins.removePreset",
+          "when": "view == teamPlugins.plugins && viewItem =~ /^repo\\.(managed(\\.projectBranch)?(\\.otherBranch(\\.pullRequest)?)?|local)$/",
+          "group": "1_presets@3"
         },
         {
           "command": "teamPlugins.removeRepository",
