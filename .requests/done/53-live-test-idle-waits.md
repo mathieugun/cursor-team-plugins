@@ -59,6 +59,29 @@ too. The two requests touch different code (the runner and the hook here, the la
 be done in either order. 54-live-test-small-gains.md holds the smaller items (the `t.waitFor` polling interval among
 them).
 
+## Decisions (2026-12-09)
+
+- 1: the hook's `debounce({ applyMs, copyMs })`, called by `test/live/runner.js` after every start (200 ms and 100 ms).
+  The 300 ms quiet window stays: Cursor's watcher took 77-160 ms from a write to the event (probe scenario, idle and
+  beside the full suite with 5 workers). With 100 ms for the copies `updates` failed 5 times in 18 runs: a write made
+  during a `watchTree` restart is lost, and the 500 ms debounce had hidden it. `testIdle` therefore also waits for the
+  pending restarts, after which `updates` passed 12 in 12.
+- The gap itself, a production bug too (approved by the user after the review): a restarted `watchTree` keeps the
+  replaced watcher for 1 s (`RESTART_OVERLAP_MS`) instead of disposing it at once. `updates` passed 18 in 18 with
+  `testIdle` not waiting for the restarts (13 in 18 before the overlap). The wait stays: a pending restart is
+  something in flight, and on a Linux remote the restart is what makes a new folder's subfolders watched.
+- 2: the runner records each idle call (`idleCalls`, `idleCount` in `summary.json`, listed in `Slowest steps:`). After
+  1 an idle call costs 0.3-1.1 s, and no idle meets the rule (a `waitFor` of the asserted state follows and nothing
+  needs the extension settled). Each one left guards a command or an assertion that nothing else happened. `branches`
+  line 80's `waitFor` of the row checks a tooltip the settings already give before the sync ends. So no idle is removed.
+- Review (agy): `branches` appends to a skill in the clone, then commits and pushes. Those write only below `.git`, which
+  the watcher ignores, and with 200 ms the apply started by the append can read the clone between them, which would
+  leave the Local changes node behind. The scenario now writes the same content again after the push, so an apply
+  runs after both.
+- Timings, `--jobs 3`, 21/21 in every run: before 84.4, 83.3, 83.9 s wall (idle 88.5, 88.3, 87.8 s of 177.1, 172.8,
+  176.8 s summed step time); after 70.1, 70.0, 69.8 s wall (idle 51.1, 50.0, 50.6 s of 136.6, 135.6, 135.2 s). With
+  the default `--jobs 5`: 55.8 s (62.7 s before, docs/development.md).
+
 ## Acceptance
 
 - The full suite passes three times with the shorter debounce, timings in the same form as above (per scenario:

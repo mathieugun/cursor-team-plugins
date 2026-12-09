@@ -201,7 +201,10 @@
 - On a Linux remote (Cursor 3.31 server) a recursive `createFileSystemWatcher` outside the workspace watches a new folder
   but not the subfolders it already holds when it appears (`mkdir -p a/b`: files in `b` are never reported; a partial
   copy is built aside and renamed into place, so none of it was watched). `watchTree` restarts the watcher on every new
-  folder (outside `.git`); a restarted watcher covers the whole tree as it is then.
+  folder (outside `.git`); a restarted watcher covers the whole tree as it is then. The replaced watcher keeps
+  watching for `RESTART_OVERLAP_MS` (1 s) after the new one starts, because a new watcher misses a write made in about
+  its first 60 ms (Windows, request 53), and disposing the old one at once lost such writes. An event in the overlap
+  may come twice; the callers' debounces absorb it.
 - Linux git says `repository '<path>' does not exist` for a missing local path (Windows git: `does not appear to be a
   git repository`).
 - Cursor's extension gallery (`marketplace.cursorapi.com`) mirrors Open VSX live: publishing there is how the extension
@@ -244,6 +247,14 @@
   the extension host exits), so the live runner chains scenarios by restarting the extension in place
   (`hook.shutdown()`, the modules reloaded, `activate` with a substitute context). A registered plugin folder stays
   locked until Cursor exits, hence a storage folder per scenario (request 52 probes, Cursor 3.33.34).
+- The live runner shortens the watcher debounces through the hook (`debounce`: 200 ms before an apply, 100 ms before
+  a partial-copy sync; production keeps 1 s and 500 ms), after every start, since a restart reloads the module. The
+  hook's `idle` keeps its 300 ms quiet window. That window covers Cursor's file watcher, which delivers an event 77-160 ms
+  after a write in the clone or in `state/`, both on an idle machine and beside the full suite with 5 workers (probe
+  scenario, Cursor 3.33.34, 2026-12-09, request 53). `idle` also waits for `watchTree`'s pending restarts. Before the
+  overlap of the replaced watcher (above), a write within about 70 ms of a restart was lost, which the 500 ms copy
+  debounce used to hide: with 100 ms `updates` failed 5 times in 18 runs (a deletion in a new partial copy never
+  reached the clone). With the overlap it passed 18 in 18 even with `idle` not waiting for the restarts.
 - In `remote.test.js` the HTTP server runs in the test process, so a synchronous git against it deadlocks.
 - Walkthrough steps tick only from a change after Cursor registered the walkthrough (it puts an already-matching
   `onContext` in `sessionEvents` and never progresses it): `teamPlugins.gitReady` is set only by Check git, never at

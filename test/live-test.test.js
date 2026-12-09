@@ -169,13 +169,28 @@ test('timings: the line, the slowest steps, summary.json and durations.json', as
   );
   for (const step of timings.steps) {
     assert.ok(step.ms >= 0, JSON.stringify(step));
-    assert.equal(step.idleMs, 5);
   }
+  assert.deepEqual(
+    timings.steps.map((s) => [s.idleMs, s.idleCount, s.idleCalls]),
+    [
+      [500, 2, [200, 300]],
+      [400, 1, [400]],
+    ],
+  );
   assert.ok(
     lines.some((l) => /^PASS pass \(\d+\.\d s: setup /.test(l)),
     lines.join('\n'),
   );
   assert.ok(lines.includes('Slowest steps:'), lines.join('\n'));
+  // several idle calls are listed, a single one is not
+  assert.ok(
+    lines.some((l) => / pass: one \(idle 0\.5 = 0\.2 \+ 0\.3, wait 0\.0, git 0\.0\)$/.test(l)),
+    lines.join('\n'),
+  );
+  assert.ok(
+    lines.some((l) => / pass: two \(idle 0\.4, wait 0\.0, git 0\.0\)$/.test(l)),
+    lines.join('\n'),
+  );
   assert.ok(
     lines.some((l) => /^1\/1 scenarios passed in \d+\.\d s \(1 worker, 1 launch\)$/.test(l)),
     lines.join('\n'),
