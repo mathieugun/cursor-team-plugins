@@ -353,6 +353,8 @@ Click **Add repository** again or list repositories in `teamPlugins.repositories
 }
 ```
 
+- A repository on disk is given by its absolute path (not `~/...` or a relative path); **Add repository** refuses
+  anything else.
 - Each repository syncs independently; an offline or failing repository never blocks the others.
 - Repositories are identified by `name`: a local clone wins over a URL entry, and otherwise the first entry wins.
 - **Remove repository** (right-click) unregisters its plugins while leaving the clone and any local changes on disk.

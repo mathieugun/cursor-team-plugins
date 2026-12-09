@@ -20,7 +20,9 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   `GITHUB_TOKEN`, which does not start a branch check run. If `origin/main` has moved and cannot be fast-forwarded,
   the push fails and publishing stops. The workflow attaches the VSIX to a GitHub release and publishes it to Open VSX,
   which Cursor's marketplace mirrors (a new extension appeared there about 7 minutes after Open VSX listed it;
-  new versions of existing extensions show up at once).
+  new versions of existing extensions show up at once). When the Open VSX step fails (outage, expired `OVSX_PAT`),
+  re-run the job: it finds the GitHub release, uploads the VSIX again with `--clobber` (the VSIX is byte-for-byte
+  reproducible: fixed zip dates) and retries Open VSX.
 - Open VSX setup (done once): an open-vsx.org account signed in with GitHub, linked to an Eclipse Foundation account
   with the publisher agreement accepted; the namespace `mathieugun` (equal to `publisher` in `package.json`); an access
   token stored as the repository secret `OVSX_PAT`. Without the secret the workflow only makes the GitHub release.
@@ -795,7 +797,10 @@ interface to maintain for a one-off command).
 - **Before the push.** `initAndCommit` compares `git ls-tree -r -z --name-only HEAD` with the files that were built (a
   `.gitignore` in a copied skill leaves files out of `git add -A`) and refuses to push on a difference. The URL rules:
   no user info in an http(s) URL, no password in any URL (an SSH user name is fine), no `?` or `#`, an absolute path for
-  a local repository; the emptiness is checked again after the confirmation.
+  a local repository; the emptiness is checked again after the confirmation. The last rule and the refusal of a
+  leading `-` are `repoUrlError` (`lib/repos.js`), which every way of adding a repository applies too: the **Add
+  repository** input box and `addRepositoryEntry`, so the missing-repository offer refuses a `~` or relative path a
+  project's file names (git expands neither, and clones from the plugins folder).
 - **Push retry.** After a failed push, **Try again** first asks the server what the branch holds (`remoteBranchState`): at
   our commit it counts as pushed (the failure was after the push), absent it pushes again, anything else stops. A
   repository pushed but not added to the settings is reported with its own **Try again**.

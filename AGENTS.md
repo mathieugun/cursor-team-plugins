@@ -32,7 +32,7 @@ only the current version, with no history). Internals, platform notes, detailed 
   default `commands`/`agents` use full paths and their children carry `instructionChars` for the item tooltip),
   `checks` (`splitFrontmatter`, `lintFrontmatter`, `parseItemFrontmatter`, `itemMeta`, `checkItemText`, `conflictMarkerLine`,
   `parseJsonc`, `checkJsonText`, `skillKey`, `pushProblems`: problems Cursor would drop or misread, shown in the view, as
-  diagnostics and before a push), `repos` (the list of repositories: `normalizeUrl`, `listRepos`
+  diagnostics and before a push), `repos` (the list of repositories: `isLocalPath`, `repoUrlError`, `normalizeUrl`, `listRepos`
   (takes the `drafts` folder), `assignNames`, `mergeCatalogs`, `normalizeIds`, `followRenames`, `rememberNames`,
   `originUrl`, `migratedSettings`, `missingRepos`, `unlocatedRepos`, `projectRepoEntry`,
   `withProjectRepo`, `withoutProjectRepo`, `withProjectBranch`, `projectBranchOf`, `followsDefault`, `withBranch`), `hooks` (plugin hook configuration discovery, `normalizeDeclaredPath`,

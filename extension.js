@@ -48,6 +48,7 @@ const { pluginApi } = require('./lib/cursorApi');
 const { Registrar } = require('./lib/registrar');
 const {
   normalizeUrl,
+  repoUrlError,
   baseName,
   repoName,
   originUrl,
@@ -2772,7 +2773,13 @@ function globalList(config, key) {
 }
 
 // true when the entry was added, false when it was already in the settings.
+// Every way of adding a repository ends here, so they all refuse the same URLs (a project's file may name any).
 async function addRepositoryEntry({ url, branch }) {
+  const invalid = repoUrlError(url);
+  if (invalid) {
+    ui.showErrorMessage(`Team plugins: cannot add ${url}. ${invalid}`);
+    return false;
+  }
   const config = cfg();
   const normalized = normalizeUrl(url);
   if (parseRepositories(config.get('repositories')).some((e) => normalizeUrl(e.url) === normalized)) {
@@ -5906,9 +5913,9 @@ function registerCommands(context) {
     const value = await ui.showInputBox({
       prompt: 'Git URL of a team plugins repository',
       ignoreFocusOut: true,
-      validateInput: (v) => (v.trim() ? null : 'Enter a Git URL'),
+      validateInput: (v) => repoUrlError(v) || null,
     });
-    if (value !== undefined && value.trim()) {
+    if (value !== undefined && !repoUrlError(value)) {
       const url = value.trim();
       const normalized = normalizeUrl(url);
       pendingPresets.set(normalized, { preset: '', synced: false });
