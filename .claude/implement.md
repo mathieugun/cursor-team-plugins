@@ -216,8 +216,8 @@ without asking.
   `onContext` key already true at registration never completes it in that session; `onCommand:` of the extension's
   own command fires only through the workbench (link, palette, `runCommands`), not `executeCommand` from the extension
   host. With `--extensionTestsPath` storage is in memory: progress can't be read in a live scenario.
-- `scripts/package.js` packages `resources/` non-recursively: a new resource goes directly in `resources/`
-  (request 14, read in `vsixEntries`).
+- `scripts/package.js` packages `resources/` recursively since request 56 (dot folders included; a dot folder in a
+  VSIX survives `cursor --install-extension`, probe 2026-12-09).
 
 - Cursor's logs: locally one `window*/exthost` per window in the newest `%APPDATA%\Cursor\logs\<session>` that has
   one (a `cursor --install-extension` run makes a newer folder without it), a new
@@ -353,6 +353,11 @@ without asking.
   `ws/.vscode/settings.json` rewritten or deleted from outside shows in `inspect().workspaceValue` after 0.2-0.4 s
   (polled every 200 ms, two runs); a Global `update()` resolves in about 30 ms.
 
+- A scenario chained after another in the same launch gets `activate` with the runner's substitute context
+  (`test/live/runner.js`): only `extension`, `extensionMode`, `globalStorageUri`, `logUri` and `subscriptions`. Read
+  the extension's folder as `context.extension.extensionPath`, never `context.extensionPath` (undefined there: request
+  56's `sample` scenario passed alone and failed at position 2 of a launch, `node scripts/live-test.js sample x5 --jobs 3`,
+  2026-12-09). Run a new scenario several times with `--jobs` so that some runs are chained.
 - Disabling Cursor's built-in extensions in the live launches is not worth it (request 54 probe, Cursor 3.33.34,
   2026-12-09, a scratch worktree whose `scripts/live-test.js` added `--disable-extension <id>` per id; boot = spawn to
   the runner's `run()` from `summary.json` and `result.json`, 3 alternating `startup --jobs 1` runs per list, full

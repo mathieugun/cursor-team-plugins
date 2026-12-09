@@ -1,0 +1,7 @@
+{
+  "name": "sample",
+  "plugins": [
+    { "name": "review", "source": "./review", "description": "Code review with the team's checklist (sample)" },
+    { "name": "writing", "source": "./writing", "description": "Commit messages in the team's style (sample)" }
+  ]
+}

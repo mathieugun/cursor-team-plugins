@@ -32,8 +32,6 @@ is request 16.
   adds the repository and selection to `.vscode/settings.json`. Commit the setup so teammates discover it when they
   open the project. Builds on **Add to this project**. Not recommending the extension in `.vscode/extensions.json`:
   pushing people to install something puts them off rather than convincing them.
-- **Try it with a sample project.** Add a walkthrough option with a small bundled catalog and one sample task. Enable
-  a shared review skill and see it used in a new chat without setting up a remote or getting repository access.
 
 ## Smaller follow-ups
 

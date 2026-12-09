@@ -255,6 +255,16 @@
         "category": "Team Plugins"
       },
       {
+        "command": "teamPlugins.trySample",
+        "title": "Try the sample catalog",
+        "category": "Team Plugins"
+      },
+      {
+        "command": "teamPlugins.openSampleProject",
+        "title": "Open the sample project",
+        "category": "Team Plugins"
+      },
+      {
         "command": "teamPlugins.copyInviteLink",
         "title": "Copy invite link",
         "category": "Team Plugins"
@@ -750,7 +760,7 @@
       {
         "view": "teamPlugins.plugins",
         "when": "teamPlugins.state == unconfigured",
-        "contents": "No team plugin repository is configured.\n[Add repository](command:teamPlugins.addRepository)\nPlugin authors can use their own clone instead:\n[Add a local clone](command:teamPlugins.addLocalRepository)\nNo team repository yet? [Create one from your rules and skills](command:teamPlugins.createTeamRepository)\nNew here? [Get started](command:teamPlugins.getStarted)"
+        "contents": "No team plugin repository is configured.\n[Add repository](command:teamPlugins.addRepository)\nPlugin authors can use their own clone instead:\n[Add a local clone](command:teamPlugins.addLocalRepository)\nNo team repository yet? [Create one from your rules and skills](command:teamPlugins.createTeamRepository)\nJust looking? [Try the sample catalog](command:teamPlugins.trySample)\nNew here? [Get started](command:teamPlugins.getStarted)"
       }
     ],
     "walkthroughs": [
@@ -776,7 +786,7 @@
           {
             "id": "addRepository",
             "title": "Add a team repository",
-            "description": "Paste the Git URL of your team's plugin repository: it is cloned in the background and checked for updates every hour. You can follow several.\n[Add repository](command:teamPlugins.addRepository)\nPlugin authors can follow their own clone instead: [Add a local clone](command:teamPlugins.addLocalRepository).",
+            "description": "Paste the Git URL of your team's plugin repository: it is cloned in the background and checked for updates every hour. You can follow several.\n[Add repository](command:teamPlugins.addRepository)\nPlugin authors can follow their own clone instead: [Add a local clone](command:teamPlugins.addLocalRepository).\nNo access to one yet? [Try the sample catalog](command:teamPlugins.trySample): a small catalog bundled with the extension, nothing to clone.",
             "media": { "markdown": "resources/walkthrough-repository.md" },
             "completionEvents": ["onSettingChanged:teamPlugins.repositories", "onSettingChanged:teamPlugins.localRepositories"]
           },
@@ -786,6 +796,13 @@
             "description": "Tick the plugins you want in the Team Plugins view: the agent uses them in every project, in new chats. Expand a plugin to pick single skills, rules, commands, agents or MCP servers.\n[Open the Team Plugins view](command:workbench.view.extension.teamPlugins)",
             "media": { "markdown": "resources/walkthrough-plugins.md" },
             "completionEvents": ["onSettingChanged:teamPlugins.enabled"]
+          },
+          {
+            "id": "tryChat",
+            "title": "Try it in a new chat",
+            "description": "Plugins reach the agent in new chats: open one with Ctrl+L (Cmd+L on macOS) and ask for something a plugin you ticked covers.\nWith the sample catalog, open its project and ask the chat to review cart.js:\n[Open the sample project](command:teamPlugins.openSampleProject)",
+            "media": { "markdown": "resources/walkthrough-chat.md" },
+            "completionEvents": ["onCommand:teamPlugins.openSampleProject"]
           }
         ]
       }

@@ -57,6 +57,8 @@ function filesOf(dir) {
   for (const e of fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
     if (e.isFile()) {
       out.push(`${dir}/${e.name}`);
+    } else if (e.isDirectory()) {
+      out.push(...filesOf(`${dir}/${e.name}`));
     }
   }
   return out;

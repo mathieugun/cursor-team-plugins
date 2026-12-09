@@ -56,6 +56,12 @@ Cursor opens a guided walkthrough after install (reopen anytime via **Team Plugi
 4. **Pick your plugins.** Tick plugins or individual items, or pick one of the repository's presets (see "Presets"
    below); they are available immediately in new chats.
 
+No team repository to follow yet? Run **Team Plugins: Try the sample catalog**: it adds a small catalog bundled with the
+extension (plugins `review` and `writing`, nothing to clone) and offers a sample project. Tick `review`, open the
+sample project (**Team Plugins: Open the sample project**), open a new chat there and ask `Review cart.js`: the answer
+starts with a line that shows the shared skill was used. Remove the sample with **Remove repository**. An edited sample
+keeps your edits.
+
 If a plugin with the same name is already installed from another marketplace, remove the duplicate so only one provides
 it.
 
