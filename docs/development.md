@@ -100,7 +100,8 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   settings for the launch, e.g. `url.<bare>.insteadOf` so that a hosting URL stays local: `merge-default`) and `data`)
   and `run` runs in Cursor's extension host, where `test/live/runner.js` gives it `t` (`vscode`, `assert`, `hook`,
   `data`, `step`, `waitFor`, `idle`, `find`, `git`, `messages`, `noSpinner`, and the readers of Cursor's own logs:
-  `pluginsLog`, `mcpLogs`). `launch: 'own'` keeps the scenario alone in its Cursor launch (`project-overrides-multiroot`:
+  `pluginsLog`, `mcpLogs`). `waitFor` polls its predicate every 50 ms, and waits 200 ms after a poll that ran `t.git`
+  (a git process per poll). `launch: 'own'` keeps the scenario alone in its Cursor launch (`project-overrides-multiroot`:
   a launch can't switch its workspace), `launch: 'first'` lets it run only as the first scenario of a launch
   (`startup`: it checks a real start, and `t.mcpLogs()` of a later scenario would hide logs that already exist); any
   other value is a usage error. The window closes when the runner finishes, and Cursor exits with code 0 even when it
@@ -146,8 +147,11 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
     scenario) that the runner writes into its `result.json` as `run`. A missing or unparsable result, one that isn't a
     runner result, one with another run's token (a leftover of an earlier run can't pass), a passing one with a
     `shutdownError` (the instance could not be shut down) or a Cursor that can't start each fail that run. The `PASS`
-    line splits the time into setup (wipes, fixtures), start (Cursor to the first step; `restart` instead from the
-    second scenario of a launch on), steps and shutdown; at the end `Slowest steps:` lists the five longest steps of
+    line splits the time into setup (wipes, fixtures), start (the spawn to the scenario's `run`: Cursor, the extension's
+    activation and the scenario's loading; `restart` instead from the second scenario of a launch on, from the answer
+    to `run`), steps and shutdown. What a scenario does before its first `t.step` is a step of its own,
+    `(before the first step)`, in the timings only (a failure line names the scenario's own last step). At the end
+    `Slowest steps:` lists the five longest steps of
     all runs (`idle`, `wait` and `git` are the time spent in `t.idle`, `t.waitFor` and `t.git`; a `git` inside a
     `waitFor` counts in both; a step with several idle calls lists them: `idle 1.6 = 0.7 + 0.9`) and the last line
     the wall time, workers and launches; `out/summary.json` has the same per run (each step's `idleCount` and
@@ -162,7 +166,13 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
     and 100 ms (partial copies) through the hook's `debounce`, and `idle` also waits for a pending watcher restart
     (docs/code-shape.md says why): an idle call now takes 0.3-1.1 s. Full suite with `--jobs 3` (Cursor 3.33.34,
     2026-12-09, 21/21 in every run): 84.4, 83.3 and 83.9 s before (88 s of the 175 s of summed step time in
-    `t.idle()`), 70.1, 70.0 and 69.8 s after (51 of 136 s); 55.8 s with `--jobs 5` (62.7 s before). The scenarios keep their idle waits: each one left guards
+    `t.idle()`), 70.1, 70.0 and 69.8 s after (51 of 136 s); 55.8 s with `--jobs 5` (62.7 s before).
+    Request 54 (same machine and Cursor, 2026-12-09, `--jobs 3`, 21/21 in every run, medians of 8 runs before and 3
+    after): polling `t.waitFor` every 50 ms took the summed wait time from 46.0 to 40.2 s and the wall time from 68.7
+    to 68.2 s (68.2, 67.7, 69.4); with the work before the first step counted as a step, `hooks-and-scripts`' restart
+    went from 1.3 to 0.1 s and `create-repo`'s from 0.6 to 0.15 s. Turning off Cursor's built-in extensions the
+    scenarios don't use (`--disable-extension`) saved 0.13 s per launch at most and broke `walkthrough` (`vscode.git`
+    registers `git.path`), so it isn't done (numbers in `.claude/implement.md`). The scenarios keep their idle waits: each one left guards
     a command or an assertion that nothing else happened, and `t.git` keeps using `git` (a native `git.exe` would test
     another Git than the one users run).
     Full suite, same machine (16 logical cores, Windows, Cursor 3.33.23, 2026-12-07), 19/19 in every run: 264.9 s

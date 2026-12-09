@@ -23,6 +23,11 @@ const WORKSPACE_SETTINGS_WAIT_MS = 10000;
 // the watcher debounces in the scenarios (production: 1000 and 500 ms). Cursor's watcher delivers an event 77-160 ms
 // after the write (request 53 probe), well inside the 300 ms quiet window of the hook's `idle`.
 const DEBOUNCE = { applyMs: 200, copyMs: 100 };
+// t.waitFor polls every 50 ms, and waits 200 ms after a poll whose predicate ran t.git (it spawns git)
+const POLL_MS = 50;
+const GIT_POLL_MS = 200;
+// the timing step that holds what a scenario does before its first t.step, so that start (or restart) ends at run()
+const BEFORE_FIRST_STEP = '(before the first step)';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -205,6 +210,9 @@ async function runScenario(job, state, started) {
       }
     }
   };
+  const timingStep = (text) => ({ text, at: Date.now(), idleMs: 0, idleCalls: [], waitMs: 0, gitMs: 0, gitCount: 0 });
+  // t.git calls so far, so that t.waitFor sees whether a poll ran git
+  let gitCalls = 0;
   const save = () => {
     try {
       fs.writeFileSync(job.result, JSON.stringify(result, null, 2));
@@ -230,6 +238,7 @@ async function runScenario(job, state, started) {
         const end = Date.now() + timeoutMs;
         let lastError = null;
         for (;;) {
+          const gitBefore = gitCalls;
           try {
             const value = await fn();
             if (value) {
@@ -241,7 +250,7 @@ async function runScenario(job, state, started) {
           if (Date.now() >= end) {
             throw new Error(`timed out waiting for ${what}${lastError ? ` (last error: ${lastError.message})` : ''}`);
           }
-          await sleep(200);
+          await sleep(gitCalls === gitBefore ? POLL_MS : GIT_POLL_MS);
         }
       });
 
@@ -252,7 +261,7 @@ async function runScenario(job, state, started) {
       data,
       step(text) {
         result.steps.push(text);
-        result.timings.steps.push({ text, at: Date.now(), idleMs: 0, idleCalls: [], waitMs: 0, gitMs: 0, gitCount: 0 });
+        result.timings.steps.push(timingStep(text));
         save();
       },
       waitFor,
@@ -292,8 +301,9 @@ async function runScenario(job, state, started) {
           return [];
         }
       },
-      git: (args, cwd) =>
-        timed(
+      git: (args, cwd) => {
+        gitCalls += 1;
+        return timed(
           'gitMs',
           () =>
             new Promise((resolve) => {
@@ -304,7 +314,8 @@ async function runScenario(job, state, started) {
           (step) => {
             step.gitCount += 1;
           },
-        ),
+        );
+      },
       messages: (kind) => hook.calls().filter((c) => !kind || c.kind === kind),
       noSpinner: () => assert.ok(!hook.status().text.includes('~spin'), `status bar still spinning: ${hook.status().text}`),
     };
@@ -318,6 +329,8 @@ async function runScenario(job, state, started) {
         limitMs,
       );
     });
+    // in the timings only: a failure line names the scenario's own last step
+    result.timings.steps.push(timingStep(BEFORE_FIRST_STEP));
     try {
       await Promise.race([scenario.run(t), expired]);
     } finally {

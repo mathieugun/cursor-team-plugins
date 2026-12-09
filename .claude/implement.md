@@ -348,6 +348,18 @@ without asking.
   `ws/.vscode/settings.json` rewritten or deleted from outside shows in `inspect().workspaceValue` after 0.2-0.4 s
   (polled every 200 ms, two runs); a Global `update()` resolves in about 30 ms.
 
+- Disabling Cursor's built-in extensions in the live launches is not worth it (request 54 probe, Cursor 3.33.34,
+  2026-12-09, a scratch worktree whose `scripts/live-test.js` added `--disable-extension <id>` per id; boot = spawn to
+  the runner's `run()` from `summary.json` and `result.json`, 3 alternating `startup --jobs 1` runs per list, full
+  suites with `--jobs 3`). The arguments take effect (`exthost.log`: 12 extensions activated instead of 24, no
+  dependency errors). Disabling 14 (`cursor-retrieval`, `cursor-always-local`, `cursor-shadow-workspace`,
+  `cursor-browser-automation`, `cursor-computer-use`, TypeScript, Emmet, `debug-auto-launch`, `markdown-math`,
+  `extension-editing`, `github`, `github-authentication`, `git`, `git-base`): boot 4866 -> 4731 ms (-0.13 s), and
+  `walkthrough` fails every time (`git.path is not a registered configuration`: `vscode.git` contributes `git.path`).
+  Keeping `vscode.git` and `vscode.git-base` (`git` and `github` depend on it): 21/21 in 3 of 3 full suites but boot
+  4854 ms (-0.01 s), wall time 67.2 s against 68.7 s (medians of 3 and 8 runs). Under the 0.5 s per launch bar:
+  dropped, don't probe again unless Cursor's boot changes a lot.
+
 ## Implementer lessons
 <!-- One line per project-specific mistake seen in review. -->
 
