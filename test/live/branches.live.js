@@ -153,6 +153,10 @@ module.exports = {
     fs.appendFileSync(skill, '\nPushed to the new branch.\n');
     await t.git([...IDENTITY, 'commit', '-q', '-am', 'live commit'], clone);
     await t.git(['push', 'origin', 'live/carry'], clone);
+    // commit and push write only below .git, which the watcher ignores: an apply started by the append above can read
+    // the clone between the two and leave the Local changes node behind. The same content written again (a file event)
+    // makes an apply run after both.
+    fs.writeFileSync(skill, fs.readFileSync(skill));
     const pushed = (await t.git(['rev-parse', 'HEAD'], clone)).stdout;
     await t.git(['--git-dir', bare, 'branch', '-D', 'live/carry']);
     await t.waitFor(() => !t.find(`changes:${key}`), 'the Local changes node to go');

@@ -73,6 +73,7 @@ const WALKTHROUGH_ID = 'gettingStarted';
 const BUSY_TEXT = 'Another Cursor window is syncing the team plugins: try again in a moment.';
 const COPY_RETRY_MS = 2000;
 const COPY_RETRY_MAX = 30;
+const RESTART_OVERLAP_MS = 1000; // how long a restarted watchTree keeps its replaced watcher
 const LOCKED_CODES = ['EBUSY', 'EPERM', 'EACCES'];
 const OFFLINE_RETRY_MS = 5 * 60 * 1000;
 const OLD_EXTENSION_ID = 'mg.cursor-team-plugins'; // the publisher was `mg` up to 0.4.0
@@ -130,6 +131,11 @@ let offlineTimer = null;
 let watchers = [];
 let draftsWatched = false; // whether the last startWatchers call watched the drafts folder
 let debounceTimer = null;
+// how long the watchers wait for more file events before an apply or a partial-copy sync; the live runner shortens
+// both through the test hook (`debounce`)
+let applyDebounceMs = 1000;
+let copyDebounceMs = 500;
+let treeRestarts = 0; // watchTree restarts waiting for their timer
 let queue = Promise.resolve();
 let storage = '';
 let lastGitCheck = null; // the result of the last Check git (Test mode reads it)
@@ -1820,7 +1826,7 @@ function startCopyWatcher() {
     copyDebounce = setTimeout(() => {
       copyDebounce = null;
       enqueue(syncPartials);
-    }, 500);
+    }, copyDebounceMs);
   };
   copyWatcher = watchTree(filteredRoot, onFile);
 }
@@ -2570,7 +2576,7 @@ function debouncedApply() {
   debounceTimer = setTimeout(() => {
     debounceTimer = null;
     apply();
-  }, 1000);
+  }, applyDebounceMs);
 }
 
 // .git changes (fetch, the editor's own git status) don't change plugin files
@@ -2651,18 +2657,29 @@ function isDirectory(fsPath) {
 
 // Watches every file below dir; returns { dispose }. On a Linux remote the recursive watcher watches a new folder but
 // not the subfolders it already holds when it appears (a partial copy built aside and renamed into place, `mkdir -p`):
-// a new folder restarts the watcher, which then watches the whole tree as it is.
+// a new folder restarts the watcher, which then watches the whole tree as it is. A new watcher misses the events of its
+// first moments (on Windows a write within about 60 ms of its start, request 53), so the replaced one keeps watching
+// for RESTART_OVERLAP_MS: an event in the overlap may come twice, which the debounces of the callers absorb. The
+// pending restarts are counted in `treeRestarts`, which the hook's `idle` waits for.
 function watchTree(dir, onFile) {
   let watcher = null;
   let restartTimer = null;
+  const retiring = new Set(); // { watcher, timer } of the replaced watchers still in their overlap
   const start = () => {
     watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(dir), '**/*'));
     watcher.onDidCreate((uri) => {
       if (!restartTimer && !isGitPath(uri.fsPath) && isDirectory(uri.fsPath)) {
+        treeRestarts += 1;
         restartTimer = setTimeout(() => {
           restartTimer = null;
+          treeRestarts -= 1;
           if (watcher) {
-            watcher.dispose();
+            const old = { watcher, timer: null };
+            old.timer = setTimeout(() => {
+              retiring.delete(old);
+              old.watcher.dispose();
+            }, RESTART_OVERLAP_MS);
+            retiring.add(old);
             start();
           }
         }, 300);
@@ -2675,8 +2692,16 @@ function watchTree(dir, onFile) {
   start();
   return {
     dispose() {
-      clearTimeout(restartTimer);
-      restartTimer = null;
+      if (restartTimer) {
+        clearTimeout(restartTimer);
+        restartTimer = null;
+        treeRestarts -= 1;
+      }
+      for (const old of retiring) {
+        clearTimeout(old.timer);
+        old.watcher.dispose();
+      }
+      retiring.clear();
       if (watcher) {
         watcher.dispose();
         watcher = null;
@@ -6211,7 +6236,8 @@ function makeTestUi() {
 }
 
 // Resolves when nothing of the extension is in flight for 300 ms: the serialised queue, the checkbox chain, the
-// debounce timers and the syncs. The timed ones (offline retry, update timer, keep-alive) are ignored.
+// debounce timers, the watcher restarts and the syncs. The timed ones (offline retry, update timer, keep-alive) are
+// ignored. The 300 ms also cover Cursor's watcher, which delivers an event 77-160 ms after the write (request 53).
 async function testIdle({ timeoutMs = 30000 } = {}) {
   let quietSince = null;
   let limit;
@@ -6227,6 +6253,7 @@ async function testIdle({ timeoutMs = 30000 } = {}) {
         knownSources === null ||
         debounceTimer ||
         copyDebounce ||
+        treeRestarts > 0 ||
         copyRetry.pending() ||
         [...repoStates.values()].some((s) => s.syncing) ||
         q !== queue ||
@@ -6298,6 +6325,11 @@ function testHook(context, uriHandler) {
     },
     handleUri: (raw) => uriHandler.handleUri(vscode.Uri.parse(raw)),
     idle: (opts) => testIdle(opts),
+    // shorter watcher debounces for the live scenarios (request 53); a timer already running keeps its delay
+    debounce: ({ applyMs, copyMs }) => {
+      applyDebounceMs = applyMs;
+      copyDebounceMs = copyMs;
+    },
     // ends this instance so the live runner can start the next scenario in the same extension host (request 52)
     shutdown: async () => {
       await testIdle();

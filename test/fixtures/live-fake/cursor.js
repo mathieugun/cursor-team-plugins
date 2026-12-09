@@ -45,13 +45,21 @@ async function main() {
     const two = Date.now();
     await sleep(30);
     const ended = Date.now();
-    const step = (text, at) => ({ text, at, idleMs: 5, waitMs: 0, gitMs: 0, gitCount: 0 });
+    const step = (text, at, idleCalls) => ({
+      text,
+      at,
+      idleMs: idleCalls.reduce((a, b) => a + b, 0),
+      idleCalls,
+      waitMs: 0,
+      gitMs: 0,
+      gitCount: 0,
+    });
     return {
       ok: true,
       run: current.run,
       error: null,
       steps: ['one', 'two'],
-      timings: { started, activated, ended, steps: [step('one', one), step('two', two)] },
+      timings: { started, activated, ended, steps: [step('one', one, [200, 300]), step('two', two, [400])] },
       data,
       opened: process.argv[process.argv.length - 1],
       pid: process.pid,

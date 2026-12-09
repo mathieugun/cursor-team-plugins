@@ -20,6 +20,9 @@ const ANSWER_WAIT_MS = 120000;
 // settings the extension reads besides its own (reset between scenarios like the contributed ones)
 const READ_SETTINGS = ['git.path'];
 const WORKSPACE_SETTINGS_WAIT_MS = 10000;
+// the watcher debounces in the scenarios (production: 1000 and 500 ms). Cursor's watcher delivers an event 77-160 ms
+// after the write (request 53 probe), well inside the 300 ms quiet window of the hook's `idle`.
+const DEBOUNCE = { applyMs: 200, copyMs: 100 };
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -186,17 +189,18 @@ async function runScenario(job, state, started) {
     calls: [],
     log: [],
   };
-  // Adds the time `fn` takes to the `key` of the step running now.
-  const timed = async (key, fn, count = false) => {
+  // Adds the time `fn` takes to the `key` of the step running now, then calls `record(step, ms)` if given.
+  const timed = async (key, fn, record = null) => {
     const entry = result.timings.steps[result.timings.steps.length - 1];
     const from = Date.now();
     try {
       return await fn();
     } finally {
       if (entry) {
-        entry[key] += Date.now() - from;
-        if (count) {
-          entry.gitCount += 1;
+        const ms = Date.now() - from;
+        entry[key] += ms;
+        if (record) {
+          record(entry, ms);
         }
       }
     }
@@ -215,6 +219,8 @@ async function runScenario(job, state, started) {
     if (!hook) {
       throw new Error('no test hook: the extension did not start in Test mode');
     }
+    // after every start: a restart reloads the module, back to the production delays
+    hook.debounce(DEBOUNCE);
     state.firstHook = state.firstHook || hook;
     const scenario = require(job.scenario);
     const data = JSON.parse(fs.readFileSync(job.data, 'utf8'));
@@ -246,11 +252,12 @@ async function runScenario(job, state, started) {
       data,
       step(text) {
         result.steps.push(text);
-        result.timings.steps.push({ text, at: Date.now(), idleMs: 0, waitMs: 0, gitMs: 0, gitCount: 0 });
+        result.timings.steps.push({ text, at: Date.now(), idleMs: 0, idleCalls: [], waitMs: 0, gitMs: 0, gitCount: 0 });
         save();
       },
       waitFor,
-      idle: () => timed('idleMs', () => hook.idle()),
+      // each call's time too, for the report's `Slowest steps:`
+      idle: () => timed('idleMs', () => hook.idle(), (step, ms) => step.idleCalls.push(ms)),
       find(id) {
         const walk = (nodes) => {
           for (const n of nodes) {
@@ -294,7 +301,9 @@ async function runScenario(job, state, started) {
                 resolve({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, stdout: String(stdout).trim(), stderr: String(stderr) });
               });
             }),
-          true,
+          (step) => {
+            step.gitCount += 1;
+          },
         ),
       messages: (kind) => hook.calls().filter((c) => !kind || c.kind === kind),
       noSpinner: () => assert.ok(!hook.status().text.includes('~spin'), `status bar still spinning: ${hook.status().text}`),

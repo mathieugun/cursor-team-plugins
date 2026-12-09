@@ -149,16 +149,22 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
     line splits the time into setup (wipes, fixtures), start (Cursor to the first step; `restart` instead from the
     second scenario of a launch on), steps and shutdown; at the end `Slowest steps:` lists the five longest steps of
     all runs (`idle`, `wait` and `git` are the time spent in `t.idle`, `t.waitFor` and `t.git`; a `git` inside a
-    `waitFor` counts in both) and the last line the wall time, workers and launches; `out/summary.json` has the same
-    per run, with its `launch` (`<slot>-w<M>-<k>`) and `position` in the launch.
+    `waitFor` counts in both; a step with several idle calls lists them: `idle 1.6 = 0.7 + 0.9`) and the last line
+    the wall time, workers and launches; `out/summary.json` has the same per run (each step's `idleCount` and
+    `idleCalls` in ms too), with its `launch` (`<slot>-w<M>-<k>`) and `position` in the launch.
   - Git environment: `gitconfig` is the test-owned global git config for the fixtures built by `setup` and for
     Cursor (`GIT_CONFIG_GLOBAL`). `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>`, `GIT_CONFIG_VALUE_<n>` and
     `GIT_CONFIG_PARAMETERS` of the caller are removed (Cursor drops empty values and then fails with `missing config
     value`); the system config stays. A scenario's `env` wins over the launcher's.
-  - Profile (2026-12-07, Cursor 3.33.23, `branches` and `updates`): `t.idle()` takes 1.4-1.8 s per call (the watcher's
+  - Profile (2026-12-07, Cursor 3.33.23, `branches` and `updates`): `t.idle()` took 1.4-1.8 s per call (the watcher's
     1 s debounce, the apply, then 300 ms quiet in the hook's `idle`), 17 of the 31 s of `branches` and 12.5 of the 21 s
-    of `updates`; `t.git` is at most 0.5 s per step. The scenarios keep their idle waits (they are what the tests check
-    after) and `t.git` keeps using `git` (a native `git.exe` would test another Git than the one users run).
+    of `updates`; `t.git` is at most 0.5 s per step. Since request 53 the runner sets the debounces to 200 ms (apply)
+    and 100 ms (partial copies) through the hook's `debounce`, and `idle` also waits for a pending watcher restart
+    (docs/code-shape.md says why): an idle call now takes 0.3-1.1 s. Full suite with `--jobs 3` (Cursor 3.33.34,
+    2026-12-09, 21/21 in every run): 84.4, 83.3 and 83.9 s before (88 s of the 175 s of summed step time in
+    `t.idle()`), 70.1, 70.0 and 69.8 s after (51 of 136 s); 55.8 s with `--jobs 5` (62.7 s before). The scenarios keep their idle waits: each one left guards
+    a command or an assertion that nothing else happened, and `t.git` keeps using `git` (a native `git.exe` would test
+    another Git than the one users run).
     Full suite, same machine (16 logical cores, Windows, Cursor 3.33.23, 2026-12-07), 19/19 in every run: 264.9 s
     with `--jobs 1`; 137.8, 136.9 and 138.6 s with `--jobs 2`; 101.8 and 102.0 s with `--jobs 3` on the visible desktop,
     and 94.0 s with `--jobs 3` on hidden desktops. Three windows at once add about 0.8 s to each launch's start (5.1 s
@@ -179,7 +185,8 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   - The hook (`activate`'s return value in Test mode only): `calls`, `reveals` (tree node ids revealed by `revealRepo`),
     `clearCalls`, `respond` (the scripted answers of
     the recorder that replaces `ui`, including `writeClipboard`), `handleUri` (delivers a URI string to the registered
-    URI handler), `idle` (nothing in flight for 300 ms), `shutdown` (ends the instance for the next scenario of the
+    URI handler), `idle` (nothing in flight for 300 ms), `debounce` (`{ applyMs, copyMs }`: the watcher debounces,
+    set by the runner after each start), `shutdown` (ends the instance for the next scenario of the
     launch: idle, `deactivate`, the subscriptions disposed in reverse), `tree` (labels, descriptions, tooltips,
     icons, checkbox states), `open` (runs a node's file-opening command), `check` (ticks or unticks a node like a
     click), `registrations`, `diagnostics` (the

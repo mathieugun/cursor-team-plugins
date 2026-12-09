@@ -151,9 +151,15 @@ under the temp folder, nothing installed) may be run without asking.
   foreground: Cursor activates its own window (probe: `GetForegroundWindow`/`EnumWindows` sampled every 0.2 s during
   a `startup` launch, Cursor 3.33.23, 2026-12-07, request 48). Untested: a separate desktop (`CreateDesktop`), or a
   process chain not started by the foreground app.
-- In live scenarios `t.idle()` costs 1.4-1.8 s per call (the 1 s watcher debounce, the apply, 300 ms quiet), most of
-  a long scenario's step time; `t.git` polling is negligible (step profile of `branches`/`updates`, Cursor 3.33.23,
-  2026-12-07, request 48; now printed by every run as `Slowest steps:`). Removing an idle risks racing a pending apply.
+- In live scenarios `t.idle()` costs 0.3-1.1 s per call (the 200 ms Test-mode debounce, the apply, 300 ms quiet;
+  1.4-1.8 s with the production 1 s debounce before request 53), still the largest part of the step time; `t.git`
+  polling is negligible (Cursor 3.33.34, 2026-12-09, per-call times in `Slowest steps:` and `summary.json`). Removing
+  an idle risks racing a pending apply or sync: the ones left guard a command or a "nothing else happened" assertion.
+  Shortening a debounce can expose a race the longer wait hid: run the touched scenarios about 10 times
+  (`node scripts/live-test.js <name> <name> ... --jobs 3`), not once (request 53: `updates` failed 5 in 18).
+- Cursor's file watcher (outside the workspace) delivers an event 77-160 ms after the write, in steps of about 60 ms,
+  idle or beside 5 workers; 1 of 15 appends to the same file got no event of its own (probe scenario with its own
+  `createFileSystemWatcher`, Cursor 3.33.34, 2026-12-09, request 53). Not measured: Linux remote, macOS.
 - `extension.js` splits some calls over two lines (`vscode.window` then `.showErrorMessage(` on the next line: 11 of the
   81 dialog calls, request 10 review, 2026-11-25): count or check call sites with a multiline search
   (`vscode\.window\s*\.\s*show`), never a single-line grep.

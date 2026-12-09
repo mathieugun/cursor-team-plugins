@@ -312,6 +312,11 @@ function writeGitConfig(base) {
 }
 
 const seconds1 = (ms) => (ms === null || ms === undefined ? '-' : (ms / 1000).toFixed(1));
+// A step's idle time with its calls when there were several: `2.0 = 0.4 + 1.2 + 0.4`.
+const idleText = (step) =>
+  step.idleCalls && step.idleCalls.length > 1
+    ? `${seconds1(step.idleMs)} = ${step.idleCalls.map(seconds1).join(' + ')}`
+    : seconds1(step.idleMs);
 const since = (from, to) => (Number.isFinite(from) && Number.isFinite(to) ? to - from : null);
 
 // The timings of one scenario run from the result's own record and the launcher's clock. `setupStart` is when its setup
@@ -328,6 +333,8 @@ function runTimings(result, { setupStart, startAt, endAt, position }) {
       text: step.text,
       ms: since(step.at, end),
       idleMs: step.idleMs,
+      idleCount: Array.isArray(step.idleCalls) ? step.idleCalls.length : 0,
+      idleCalls: Array.isArray(step.idleCalls) ? step.idleCalls : [],
       waitMs: step.waitMs,
       gitMs: step.gitMs,
       gitCount: step.gitCount,
@@ -868,7 +875,7 @@ async function runAll({
     if (steps.length) {
       log('Slowest steps:');
       for (const s of steps.slice(0, 5)) {
-        log(`  ${seconds1(s.ms)} s  ${s.name}: ${s.text} (idle ${seconds1(s.idleMs)}, wait ${seconds1(s.waitMs)}, git ${seconds1(s.gitMs)})`);
+        log(`  ${seconds1(s.ms)} s  ${s.name}: ${s.text} (idle ${idleText(s)}, wait ${seconds1(s.waitMs)}, git ${seconds1(s.gitMs)})`);
       }
     }
     log(
