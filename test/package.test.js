@@ -40,6 +40,12 @@ test('buildVsix', (t) => {
     'extension/resources/walkthrough-create.md',
     'extension/resources/walkthrough-repository.md',
     'extension/resources/walkthrough-plugins.md',
+    'extension/resources/walkthrough-chat.md',
+    'extension/resources/sample/catalog/.cursor-plugin/marketplace.json',
+    'extension/resources/sample/catalog/review/skills/code-review/SKILL.md',
+    'extension/resources/sample/catalog/writing/skills/commit-message/SKILL.md',
+    'extension/resources/sample/project/README.md',
+    'extension/resources/sample/project/cart.js',
   ]) {
     assert.ok(names.includes(n), n);
   }

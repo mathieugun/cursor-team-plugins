@@ -14,6 +14,7 @@ const rename = require('./lib/rename');
 const invite = require('./lib/invite');
 const presetLib = require('./lib/presets'); // not `presets`: the commands name their list of presets that
 const selection = require('./lib/selection');
+const sample = require('./lib/sample');
 const contextCost = require('./lib/context'); // not `context`: activate and others take a parameter of that name
 const {
   buildTree,
@@ -93,6 +94,9 @@ const realUi = {
   // encodeURI(uri.toString(true)), which breaks an encoded &, + or # of a branch name.
   openExternal: (url) => vscode.env.openExternal(url),
   writeClipboard: (text) => vscode.env.clipboard.writeText(text),
+  // under --extensionTestsPath vscode.openFolder makes Cursor quit: Test mode records the call instead
+  openFolder: (fsPath) =>
+    vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(fsPath), { forceNewWindow: true }),
 };
 // redactingUi: a notification never shows the credentials of a URL
 let ui = redactingUi(realUi);
@@ -144,6 +148,7 @@ let copyDebounceMs = 500;
 let treeRestarts = 0; // watchTree restarts waiting for their timer
 let queue = Promise.resolve();
 let storage = '';
+let extensionRoot = ''; // the extension's folder: where resources/sample is
 let lastGitCheck = null; // the result of the last Check git (Test mode reads it)
 let partialCopies = new Map(); // plugin name -> { plugin, ids, hooksDisabled, holder, copyRoot, conflicts }
 let copyConflicts = []; // the conflicts of all partial copies, as given to buildConflictsNode
@@ -2957,6 +2962,98 @@ async function addLocalRepositoryCommand() {
   } catch (err) {
     pendingPresets.delete(normalized);
     throw err;
+  }
+}
+
+// Copies the bundled sample files that storage lacks (see lib/sample.js): { catalogFiles } (the number of catalog
+// files written), or null, with an error message, on a failure.
+function copySampleFiles(paths, { catalog }) {
+  try {
+    const catalogFiles = catalog ? sample.copyMissing(paths.catalogSource, paths.catalogDir).length : 0;
+    const count = catalogFiles + sample.copyMissing(paths.projectSource, paths.projectDir).length;
+    if (count > 0) {
+      log(`sample: copied ${count} files`);
+    }
+    return { catalogFiles };
+  } catch (err) {
+    log(`cannot copy the sample: ${err.message}`);
+    ui.showErrorMessage(`Team plugins: cannot copy the sample: ${err.message}`);
+    return null;
+  }
+}
+
+// Team Plugins: Try the sample catalog: copies the bundled catalog and project into storage, follows the catalog as a
+// local repository and offers the project.
+async function trySampleCommand() {
+  const paths = sample.samplePaths(storage, extensionRoot);
+  const copied = copySampleFiles(paths, { catalog: true });
+  if (!copied) {
+    return;
+  }
+  const config = cfg();
+  const normalized = normalizeUrl(paths.catalogDir);
+  const listed = parseLocalRepositories(config.get('localRepositories')).some((p) => normalizeUrl(p) === normalized);
+  if (!listed) {
+    pendingRevealRepos.add(normalized);
+    try {
+      await config.update(
+        'localRepositories',
+        [...globalList(config, 'localRepositories'), paths.catalogDir],
+        vscode.ConfigurationTarget.Global,
+      );
+    } catch (err) {
+      pendingRevealRepos.delete(normalized);
+      throw err;
+    }
+  } else {
+    if (copied.catalogFiles > 0) {
+      // restored files (or the whole folder, deleted by hand): a watcher created on a missing folder never fires, and
+      // the row must show them before it is revealed
+      startWatchers();
+      await apply();
+    }
+    const d = descs.find((x) => x.normalized === normalized && !x.duplicateOf);
+    if (d) {
+      await revealRepo(d.key);
+    } else {
+      await vscode.commands.executeCommand(VIEW_COMMAND);
+    }
+  }
+  const choice = await ui.showInformationMessage(
+    `Team plugins: ${listed ? 'the sample catalog is already added.' : 'sample catalog added.'} Tick review in the Team Plugins view, then open the sample project and ask a new chat to review cart.js.`,
+    'Open sample project',
+  );
+  if (choice === 'Open sample project') {
+    await openSampleProjectCommand();
+  }
+}
+
+// Team Plugins: Open the sample project: in a new window, where activation opens its README.
+async function openSampleProjectCommand() {
+  const paths = sample.samplePaths(storage, extensionRoot);
+  if (!copySampleFiles(paths, { catalog: false })) {
+    return;
+  }
+  await ui.openFolder(paths.projectDir);
+}
+
+// In the sample project's window, opens its README once (not when a tab already shows it). A text tab, not
+// markdown.showPreview: a preview opened at startup in a window that closes before it loads comes back as a broken tab
+// ("An unexpected error occurred while restoring the Markdown preview.", hand check of request 56).
+async function showSampleReadme() {
+  try {
+    const folders = vscode.workspace.workspaceFolders;
+    const labels = vscode.window.tabGroups.all.flatMap((g) => g.tabs).map((tab) => tab.label);
+    const readme = sample.readmeToShow(
+      folders && folders.length > 0 ? folders[0].uri.fsPath : '',
+      sample.samplePaths(storage, extensionRoot).projectDir,
+      labels,
+    );
+    if (readme) {
+      await vscode.window.showTextDocument(vscode.Uri.file(readme), { preview: true });
+    }
+  } catch (err) {
+    log(`cannot open the sample README: ${err && err.message ? err.message : String(err)}`);
   }
 }
 
@@ -5826,6 +5923,8 @@ function registerCommands(context) {
     }
   });
   reg('teamPlugins.addLocalRepository', addLocalRepositoryCommand);
+  reg('teamPlugins.trySample', trySampleCommand);
+  reg('teamPlugins.openSampleProject', openSampleProjectCommand);
   reg('teamPlugins.copyInviteLink', (arg) => copyInviteLinkCommand(arg, context));
   reg('teamPlugins.applyPreset', applyPresetCommand);
   reg('teamPlugins.savePreset', savePresetCommand);
@@ -6627,6 +6726,7 @@ function makeTestUi() {
     }),
     openExternal: make('openExternal', (args) => ({ record: { url: args[0] } })),
     writeClipboard: make('writeClipboard', (args) => ({ record: { text: args[0] } })),
+    openFolder: make('openFolder', (args) => ({ record: { path: args[0] } })),
   };
 }
 
@@ -6835,6 +6935,7 @@ function activate(context) {
     ui = redactingUi(makeTestUi());
   }
   storage = context.globalStorageUri.fsPath;
+  extensionRoot = context.extension.extensionPath; // the live runner's substitute context has only `extension`
   fs.mkdirSync(storage, { recursive: true });
 
   output = vscode.window.createOutputChannel('Team Plugins');
@@ -6980,6 +7081,7 @@ function activate(context) {
       KEEP_ALIVE_MS,
     );
   }
+  showSampleReadme();
   if (testMode) {
     return testHook(context, uriHandler);
   }

@@ -208,6 +208,9 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
     Welcome tab), then **Check git** with the machine's git and with a `git.path` that doesn't exist. Step completion
     can't be tested live: with `--extensionTestsPath` Cursor keeps its storage in memory, so a scenario can't read
     the walkthrough's progress.
+  - Scenario `sample`: **Try the sample catalog** follows the bundled catalog as a local repository (copied into
+    storage, row revealed, message and button), ticking `review` registers it, trying again keeps an edited file and
+    restores a deleted one, **Open the sample project** reaches `ui.openFolder`, **Remove repository** unregisters it.
   - Scenario `create-repo`: **Create team repository** over the open folder and a second project (a variant rule that is
     compared then merged by hand, an identical skill, an MCP server with a token), pushed to an empty bare repository
     created with `-b trunk`, then **Replace the originals**; a second run is cancelled at the list. The preview tab
@@ -671,13 +674,15 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
 
 ### Walkthrough
 
-- `contributes.walkthroughs` has one walkthrough, `gettingStarted` (`WALKTHROUGH_ID`), with four steps and their
+- `contributes.walkthroughs` has one walkthrough, `gettingStarted` (`WALKTHROUGH_ID`), with five steps and their
   `completionEvents`: `checkGit` (`onContext:teamPlugins.gitReady`), `createRepository`
   (`onSettingChanged:teamPlugins.repositories`, as the creation ends by adding the repository), `addRepository`
-  (`onSettingChanged:teamPlugins.repositories` and `...localRepositories`) and `pickPlugins`
-  (`onSettingChanged:teamPlugins.enabled`). No `onCommand:` event: it would tick Check git even when git is missing, and
-  Add repository when the input is cancelled; and it fires only for a command that goes through the workbench (palette,
-  menu, command link), not for `executeCommand` from the extension host.
+  (`onSettingChanged:teamPlugins.repositories` and `...localRepositories`), `pickPlugins`
+  (`onSettingChanged:teamPlugins.enabled`) and `tryChat` (`onCommand:teamPlugins.openSampleProject`). No `onCommand:`
+  event for the first four: it would tick Check git even when git is missing, and Add repository when the input is
+  cancelled; and it fires only for a command that goes through the workbench (palette, menu, command link), not for
+  `executeCommand` from the extension host. `tryChat` uses it because its only action is the command link, which goes
+  through the workbench, and there is nothing to cancel.
 - `teamPlugins.gitReady` is set only by **Check git** (`checkGitCommand`: true for a git 2.38 or later that runs), never
   at activation or on a settings change. A context key that already matches when Cursor registers the walkthrough
   never completes the step in that session: its `onContext` registration puts the event in `sessionEvents` and
@@ -688,14 +693,45 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   '<extensionId>#gettingStarted', step: '<extensionId>#gettingStarted#checkGit' }, false`: the string form of the
   category opens the generic Welcome page (a string with `#<stepId>` logs `Could not find category with ID`). Called
   in the first seconds after startup, before the walkthrough is registered, it opens the Welcome page too.
-- The media pages are flat files in `resources/` (`walkthrough-git.md`, `-create.md`, `-repository.md`, `-plugins.md`), because
-  `scripts/package.js` packages `resources/` non-recursively. Their links are `https:` only (`package.test.js`).
+- The media pages are files in `resources/` (`walkthrough-git.md`, `-create.md`, `-repository.md`, `-plugins.md`,
+  `-chat.md`); `scripts/package.js` packages `resources/` recursively (the sample under `resources/sample/`). Their
+  links are `https:` only (`package.test.js`).
 - Cursor opens a walkthrough by itself only when the extension was installed in this session (not with a
   `skipWalkthrough` install context), the walkthrough id is seen for the first time, the window had the last focus and
   `workbench.welcomePage.walkthroughs.openOnInstall` is on. `updateAll` installs without `skipWalkthrough`, so an update
   probably counts as an install (read in the bundle, not probed). With `--extensionDevelopmentPath` nothing opens.
 - Remote-SSH is not probed for the walkthrough: Check git runs on the remote machine, like every git command, and its
   message names that machine.
+
+### Sample catalog
+
+- The sample lives in `resources/sample/catalog` (marketplace `sample`: plugins `review` with skill `code-review`,
+  `writing` with skill `commit-message`) and `resources/sample/project` (`README.md` and `cart.js` with three planted
+  bugs). **Try the sample catalog** and **Open the sample project** copy them with `lib/sample.js` `copyMissing` into
+  `<globalStorage>/.cursor/plugins/sample-catalog` and `<globalStorage>/sample-project`: only missing files, never
+  overwriting (checked with `lstat`, so a link is never written through, and copied with `COPYFILE_EXCL`, so a file
+  another window creates meanwhile stays).
+- Storage, not the install folder: a registered plugin locks its parent folder on Windows, and an extension update
+  replaces the install folder. The catalog sits under `.cursor/plugins`, beside the clones, because Cursor lists a
+  `SKILL.md` as a skill only below such a folder (a whole plugin is registered from the catalog itself).
+  Nothing there removes an unknown folder (`removeLeftovers` only takes a clone's `*.tmp-*` siblings).
+- When **Try** runs again for a catalog already in the settings and restores files (or the whole folder, deleted by
+  hand), it restarts the watchers (one made on a missing folder never fires) and awaits an apply before revealing. The catalog is an ordinary `teamPlugins.localRepositories` entry with no git
+  (`syncRepo` reads a local repository's head, which fails without git and gives no update marks), revealed after its
+  first sync through `pendingRevealRepos`. The command ticks nothing: the user ticks `review`.
+- The project's README opens by itself, as a text tab: at activation `showSampleReadme` asks `readmeToShow` whether
+  the first workspace folder is the sample project and no tab is already named `README.md` or `Preview README.md`.
+  Not `markdown.showPreview`: a preview opened at startup in a window that closed before the preview loaded was
+  restored by the next window as a broken tab ("An unexpected error occurred while restoring the Markdown preview.";
+  the Markdown extension's `deserializeWebviewPanel` read `resource` of an undefined state; hand check, Cursor 3.33,
+  2026-12-09). Text tabs restore reliably.
+- **Open the sample project** goes through `ui.openFolder`, not `vscode.openFolder` directly: under
+  `--extensionTestsPath` that command makes the isolated Cursor quit, so Test mode records the call (`openFolder`
+  record with the `path`). Scenario `sample` covers the whole flow.
+- Not handled: an edited sample is never refreshed by a newer extension version (only missing files are copied back);
+  when the storage sits inside a git work tree (a home folder under git), `git rev-parse HEAD` in the sample catalog
+  answers with that repository's head and the update marks may look odd; the sample files stay in storage after
+  **Remove repository**, as for any local clone. Whether Cursor's agent picks the skill is checked by hand only.
 
 ### Create team repository
 
