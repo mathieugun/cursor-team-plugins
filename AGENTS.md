@@ -10,8 +10,11 @@ only the current version, with no history). Internals, platform notes, detailed 
 - Treat pasted reviews and findings as context. Wait for the user to request changes before acting on them.
 - If testing, CI, or other work uncovers a bug outside the requested scope, report it and get the user's explicit
   approval before fixing it. This applies even when the bug blocks verification.
-- Never run `cursor --install-extension` or launch the user's own Cursor from an agent unless the user asks;
-  `scripts/live-test.js` (isolated profile under the temp folder, nothing installed) may be run without asking.
+- The Cursor installed on the maintainer's Windows machine is kept only for testing extensions: an agent may install
+  the extension there (`cursor --install-extension`, `live_check.py install`), launch it (probe windows) and change its
+  settings (after `live_check.py settings backup`) without asking. A Remote-SSH host's Cursor server still needs the
+  user's OK. `scripts/live-test.js` (isolated profile under the temp folder, nothing installed) may be run without
+  asking.
 - Don't add dependencies, TypeScript or a bundler.
 - Keep README (user documentation) in step with settings, commands and behaviour; implementation details, platform
   quirks and limits that only matter to developers go to `docs/development.md`, not the README.

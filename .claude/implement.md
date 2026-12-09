@@ -14,8 +14,8 @@ Read by the user-level `/implement` skill. Requests and plans follow the skill's
   and starts their MCP servers (a sign-in screen shows, blocking nothing); the window closes when the runner's `run()`
   settles (7 s for a clone and two plugins). The exit code is 0 even when `run()` rejects: read a result file the
   runner writes. `<root>` must be short (`%TEMP%\tp1`): under the scratchpad git hits MAX_PATH in the managed clone.
-  Its `Cursor Plugins.log` may be under `exthost/anysphere.cursor-agent-exec`: search `<root>/ud/logs`. Still needs
-  the user's OK (it opens a window).
+  Its `Cursor Plugins.log` may be under `exthost/anysphere.cursor-agent-exec`: search `<root>/ud/logs`. No OK needed
+  (the installed Cursor is a test-only install, see Don't).
 - What Cursor did: `%APPDATA%\Cursor\logs\<latest session>\window<N>\exthost\anysphere.cursor-agent-host\Cursor Plugins.log`
   (`Registered extension plugin: <name> from <path>`, `Unregistered extension plugin: <path>`,
   `Plugins reload completed: N plugins loaded (M extension, ...)`).
@@ -36,9 +36,10 @@ under 24,000 bytes), `package.json` version and `contributes` (settings, command
 
 ## Live test
 Run `scripts/live-test.js` first (pre-approved: isolated profile, nothing installed). A request that changes behaviour
-adds or updates a scenario in `test/live/`; the install in the user's Cursor is asked only for what the scenarios can't
+adds or updates a scenario in `test/live/`; the install in the user's Cursor is only for what the scenarios can't
 show (the look, Remote-SSH).
-The install needs the user's OK (it changes the Cursor they use). The team repository is the fixture: build it with
+The local install needs no OK (a test-only Cursor, see Don't); the install on a Remote-SSH host does. The team
+repository is the fixture: build it with
 `scripts/make-test-repo.js <scratchpad>/team-plugins.git` (plugins `review` and `docs`) and add the path it prints to
 `teamPlugins.repositories` (a second one built with `--name team-two`). Test names stay generic: no company or team
 names in fixtures, settings or test data.
@@ -72,9 +73,11 @@ Tools (`python scripts/live_check.py`, from the repo root; `--host <ssh host>` f
   `backup` refuses to overwrite an earlier backup (it may hold the real settings).
 
 ## Don't
-Never install the extension or launch the user's own Cursor without the user asking (probe windows for checking
-assumptions are fine when the user asked for the assumptions to be tested). `scripts/live-test.js` (isolated profile
-under the temp folder, nothing installed) may be run without asking.
+The Cursor installed on this Windows machine is a near-stock install the user keeps only for testing extensions
+(2026-12-09): installing the extension there, launching it (probe windows) and changing its settings (back them up
+first with `live_check.py settings backup`, restore at the end) need no OK. A Remote-SSH host's Cursor server (install,
+probe window) still does. `scripts/live-test.js` (isolated profile under the temp folder, nothing installed) may be run
+without asking.
 
 ## Facts for plans
 - Cursor names an extension plugin after its folder, not `plugin.json`'s `name` (a probe whose folder and name are
@@ -122,7 +125,7 @@ under the temp folder, nothing installed) may be run without asking.
   `%USERPROFILE%\.cursor\extensions\mathieugun.cursor-team-plugins-<version>\extension.js` after installing (`--force`).
 
 - MCP servers of a registered plugin can be observed without a probe extension: add a local repository to
-  `teamPlugins.localRepositories` of the user's Cursor (with their OK; back up and restore `settings.json`), give the
+  `teamPlugins.localRepositories` of the user's Cursor (back up and restore `settings.json`), give the
   plugin stdio servers that are tiny node scripts run by `Cursor.exe` with `ELECTRON_RUN_AS_NODE=1` (answer
   `initialize` and `tools/list` with one tool named after an argument), then read
   `~/.cursor/projects/<workspace>/mcps/plugin-<plugin>-<server>/tools/` and the agent host's
@@ -130,7 +133,8 @@ under the temp folder, nothing installed) may be run without asking.
   `mcp.json` takes effect within a few seconds for added or removed servers (a removed or unregistered server's
   process is killed a fixed 30 s after it leaves the lease: poll `Win32_Process` for `server.js` to time it); a server that keeps its name keeps its old
   config (new `args` are used only after a window reload), so test server changes by name, not by argument (probe,
-  Cursor 3.31, 2026-11-25). Opening a probe window from an agent was refused by the auto-mode classifier: ask the user.
+  Cursor 3.31, 2026-11-25). Opening a probe window from an agent was refused by the auto-mode classifier (before the
+  2026-12-09 rule in Don't): if it is refused again, ask the user to allow it.
 
 - Git calls `ssh -G` first when `core.sshCommand` is set without a variant; `-c ssh.variant=ssh` (or
   `GIT_SSH_VARIANT=ssh`) skips it (probe, Cursor 3.31, 2026-11-25).
@@ -167,7 +171,7 @@ under the temp folder, nothing installed) may be run without asking.
 - On the maintainer's machine git has no global `user.name`/`user.email` (only this repository's `.git/config`): a
   live **Commit and push** of a managed clone stops at "git doesn't know your name and email" (live test 0.8.0,
   2026-11-25, `git config --global user.name` exit 1). To test a commit live, set an identity in the managed clone's
-  own `.git/config` first (with the user's OK), never the global one.
+  own `.git/config` first, never the global one.
 
 - Cursor's release build refuses debugger switches: `Cursor.exe ... --remote-debugging-port=0` prints
   `--remote-debugging-port is not supported in this build. Debugger switches work only in development builds.` and
