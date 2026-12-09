@@ -56,3 +56,20 @@ first step puts that wait into `start`: `hooks-and-scripts` waits 2.2 s for its 
 - 2 is either kept, with the probe's numbers in docs/development.md and the list of disabled extensions with its
   reasons, or dropped with the numbers recorded in `.claude/implement.md` (facts) so that it isn't probed again.
 - docs/development.md (live tests: `t.waitFor`, the start phase) is updated.
+
+## Decisions (2026-12-09)
+
+- 1: the runner decides the interval itself: 50 ms, or 200 ms after a poll whose predicate ran `t.git` (it counts
+  `t.git` calls before and after the predicate). No scenario changes, and a future git predicate gets 200 ms too.
+- 3: the runner opens the timing step `(before the first step)` just before the scenario's `run`, in the timings only
+  (`result.steps`, and so a failure's `last step:`, stay the scenario's own). `start` and `restart` end at `run`.
+  `scripts/live-test.js` is unchanged: it already ends the start at the first timing step.
+- No version bump (tests and docs only, as for requests 52 and 53).
+- 2: dropped. The probe's list of 14 built-ins saved 0.13 s of boot per launch and broke `walkthrough` (`vscode.git`
+  registers `git.path`); keeping `vscode.git` and `vscode.git-base`, 0.01 s. Numbers in `.claude/implement.md` (facts).
+
+## Result (2026-12-09)
+
+Full suite with `--jobs 3`, 21/21 in each run: 68.2, 67.7 and 69.4 s, against a median of 68.7 s over 8 runs of `main`
+after requests 52 and 53 (the request's 120.7 s dates from before them). Summed `t.waitFor` time 46.0 -> 40.2 s.
+`hooks-and-scripts` restart 1.3 -> 0.1 s and `create-repo` 0.6 -> 0.15 s, their time now in `(before the first step)`.
