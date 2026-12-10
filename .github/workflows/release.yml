@@ -1,18 +1,14 @@
-# Runs on a `v*` tag push. Verifies the tag is on main and publishes the checked VSIX.
+# Called by Checks after the release commit passes on Windows and Ubuntu.
 name: Release
 
 on:
-  push:
-    tags: ['v*']
+  workflow_call:
+    secrets:
+      OVSX_PAT:
+        required: false
 
 jobs:
-  checks:
-    permissions:
-      contents: read
-    uses: ./.github/workflows/checks.yml
-
   release:
-    needs: checks
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -28,21 +24,24 @@ jobs:
           # Keep the ZIP compressor fixed so a retry can match the uploaded VSIX byte for byte.
           node-version: '24.22.1'
 
-      - name: Check the tag matches package.json
+      - name: Check the release commit matches package.json
+        id: version
         run: |
-          version="v$(node -p "require('./package.json').version")"
-          if [ "$version" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match package.json ($version)"
+          tag="v$(node -p "require('./package.json').version")"
+          if [ "$(git log -1 --format=%s)" != "Release: $tag" ]; then
+            echo "::error::Expected the release commit subject to be 'Release: $tag'"
             exit 1
           fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
       - name: Package
         id: package
         run: echo "vsix=$(node scripts/package.js)" >> "$GITHUB_OUTPUT"
 
-      - name: Verify main and prepare the GitHub release
+      - name: Verify the tag and prepare the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
           VSIX: ${{ steps.package.outputs.vsix }}
         run: python3 scripts/release.py
 

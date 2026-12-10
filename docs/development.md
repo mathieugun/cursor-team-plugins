@@ -14,17 +14,17 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   a Linux host at once, on the working tree, and fails if either run fails; the lint runs in the pre-commit hook. The
   branch is not pushed: CI on `main` only confirms. When CI fails where both runs passed, find out why the
   environments differ before changing anything on `main`.
-- Release from `main` after the merge and local checks. Bump `version` in `package.json`, commit, create the tag
-  (`git tag v<version>`), and push both refs in one operation (`git push --atomic origin refs/heads/main refs/tags/v<version>`).
-  This uses the maintainer's Git credentials for commits that update `.github/workflows/`. The `GITHUB_TOKEN` used
-  in Actions can publish the release with `contents: write`. Updating workflow files requires a separate permission
-  unavailable to that token. The branch push also starts the normal branch checks.
-- `.github/workflows/release.yml` waits for the tag's shared checks, validates the tag, and builds the VSIX with
-  Node 24.22.1. The release step pins Node so retries use the same ZIP compressor. `scripts/release.py` fetches
-  `origin/main` and verifies that the tagged commit is reachable, including when `main` has advanced. If only the
-  tag was pushed, run `git push origin refs/heads/main` from the maintainer checkout and rerun the existing release.
-  Divergent history and Git errors stop the job. The helper creates the GitHub release if needed and uploads the VSIX
-  if missing. It publishes an existing draft once the asset is available. If an asset with that filename already
+- Release from `main` after the merge and local checks. Bump `version` in `package.json`, commit with subject
+  `Release: v<version>`, and create the tag (`git tag v<version>`). Push both refs in one operation
+  (`git push --atomic origin refs/heads/main refs/tags/v<version>`). This uses the maintainer's Git credentials
+  for commits that update `.github/workflows/`. The `main` push starts one workflow run. After both check jobs
+  pass, it calls `.github/workflows/release.yml` in that run. A tag push alone starts no workflow.
+- The release job matches the commit subject to the version in `package.json` and builds the VSIX with Node 24.22.1
+  so retries use the same ZIP compressor. `scripts/release.py` checks that the tested commit is on `origin/main`,
+  including when `main` has advanced, and that the remote version tag points to that exact commit. If the branch
+  push omitted the tag, push the tag and rerun the failed release job. The helper uses `GITHUB_TOKEN` to create the
+  GitHub release if needed and uploads the VSIX if missing. It publishes an existing draft once the asset is
+  available. If an asset with that filename already
   exists, the helper checks its upload state, size and SHA-256 digest, downloading the asset when GitHub gives no
   digest. An incomplete or different asset stops the job for inspection. The workflow then publishes to Open VSX,
   which Cursor's marketplace mirrors (a new extension appeared there about 7 minutes after Open VSX listed it;
@@ -51,10 +51,10 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   branch that has no `.githooks` folder.
 - Claude Code runs the pre-commit hook too when an agent or a subagent is about to finish (`.claude/settings.json`,
   `.claude/hooks/lint.py`): a failure is handed back to the agent, once per stop, so it can't loop.
-- `.github/workflows/checks.yml` runs the same lint command on Ubuntu on every branch push and release tag. CI
+- `.github/workflows/checks.yml` runs the same lint command on Ubuntu on every branch push, including releases. CI
   verifies the Linux binary's SHA-256 before running it. Lint still runs after a test failure unless the job is
-  cancelled. The last step, `Python checks`, runs `scripts/live_check_test.py` and `scripts/check_vsix_test.py` on both
-  systems.
+  cancelled. The last step, `Python checks`, runs `scripts/live_check_test.py`, `scripts/check_vsix_test.py` and
+  `scripts/release_test.py` on both systems.
 
 ## Tests
 
@@ -77,7 +77,7 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   saturated, so the summed test time grows with the concurrency, and the same job varies by about ±30% between
   runners. Starting the native `git.exe` instead of the `Git\cmd` or `Git\bin` launcher saves about 8 ms per call
   there (19 against 27.5 ms), too little to see in the suite: CI keeps the launcher, as users have it. CI runs them
-  on Ubuntu and Windows with Node 24 on branch pushes and `v*` release tags.
+  on Ubuntu and Windows with Node 24 on branch pushes, including releases.
   `scripts/test.js` is the only entry point (full and focused runs, CI and `live_check.py test`). It requires git (it
   exits 1 with a message otherwise, so no test skips for a missing git) and runs the files with a test-owned global git
   config and without any inherited `GIT_*` variable. The config holds only `core.excludesFile` and

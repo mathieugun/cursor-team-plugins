@@ -1,4 +1,4 @@
-"""Check that main contains the tagged commit and prepare its GitHub release."""
+"""Verify the checked commit and its remote tag before preparing a GitHub release."""
 
 import hashlib
 import json
@@ -17,7 +17,7 @@ class ReleaseError(Exception):
     pass
 
 
-def require_tag_on_main(run):
+def require_commit_on_main(run):
     run(['git', 'fetch', '--no-tags', 'origin', 'refs/heads/main'], check=True)
 
     def is_ancestor(ancestor, descendant):
@@ -28,12 +28,20 @@ def require_tag_on_main(run):
         return True
 
     if is_ancestor('HEAD', 'FETCH_HEAD'):
-        print('The tagged commit is on origin/main.')
+        print('The checked commit is on origin/main.')
     elif is_ancestor('FETCH_HEAD', 'HEAD'):
-        raise ReleaseError('origin/main is behind the tagged commit. Push main from your authenticated checkout, '
+        raise ReleaseError('origin/main is behind the checked commit. Push main from your authenticated checkout, '
                            'then rerun this release.')
     else:
-        raise ReleaseError('The tagged commit and origin/main have diverged. Check the branch and tag before retrying.')
+        raise ReleaseError('The checked commit and origin/main have diverged. Check the branch and tag before retrying.')
+
+
+def require_tag_at_head(run, tag):
+    run(['git', 'fetch', '--no-tags', 'origin', f'refs/tags/{tag}'], check=True)
+    result = run(['git', 'rev-parse', 'HEAD', 'FETCH_HEAD^{commit}'], check=True, stdout=subprocess.PIPE)
+    head, tagged = result.stdout.splitlines()
+    if head != tagged:
+        raise ReleaseError(f'Tag {tag} on origin points to a different commit than the one checked by CI.')
 
 
 def find_record(run, endpoint, field, value):
@@ -88,7 +96,8 @@ def verify_asset(run, tag, vsix, asset):
 
 
 def publish_tag(tag, vsix, run=subprocess.run):
-    require_tag_on_main(run)
+    require_commit_on_main(run)
+    require_tag_at_head(run, tag)
     release = find_record(run, RELEASES, 'tag_name', tag)
     if release is None:
         run(['gh', 'release', 'create', tag, str(vsix), '--verify-tag', '--title', tag, '--generate-notes'], check=True)
@@ -109,6 +118,6 @@ def publish_tag(tag, vsix, run=subprocess.run):
 
 if __name__ == '__main__':
     try:
-        publish_tag(os.environ['GITHUB_REF_NAME'], Path(os.environ['VSIX']))
+        publish_tag(os.environ['RELEASE_TAG'], Path(os.environ['VSIX']))
     except (KeyError, OSError, ReleaseError, subprocess.CalledProcessError) as error:
         sys.exit(f'Release failed: {error}')
