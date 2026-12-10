@@ -31,10 +31,15 @@ class ReleaseTest(unittest.TestCase):
         self.git('config', 'user.name', 'Release Test')
         self.git('config', 'user.email', 'release@example.test')
         self.git('remote', 'add', 'origin', str(self.remote))
-        self.git('commit', '-qm', 'base', '--allow-empty')
+        workflow = self.work / '.github' / 'workflows' / 'checks.yml'
+        workflow.parent.mkdir(parents=True)
+        workflow.write_text('name: Old checks\n', encoding='utf-8')
+        self.git('add', '--', '.github/workflows/checks.yml')
+        self.git('commit', '-qm', 'base')
         self.base = self.git('rev-parse', 'HEAD')
         self.git('push', '-q', 'origin', 'main')
-        self.git('commit', '-qm', 'tagged', '--allow-empty')
+        workflow.write_text('name: Checks\n', encoding='utf-8')
+        self.git('commit', '-qam', 'tagged')
         self.git('tag', TAG)
         self.tagged = self.git('rev-parse', 'HEAD')
         self.vsix = root / 'extension.vsix'
@@ -54,6 +59,7 @@ class ReleaseTest(unittest.TestCase):
     def run_command(self, args, *, check=False, stdout=None):
         self.calls.append(args)
         if args[0] == 'git':
+            self.assertIn(args[1], ('fetch', 'merge-base'), 'The release job can only read remote Git refs')
             return subprocess.run(args, cwd=self.work, env=self.env, check=check, stdout=subprocess.PIPE,
                                   stderr=subprocess.PIPE)
         self.assertEqual(args[0], 'gh')
@@ -78,7 +84,9 @@ class ReleaseTest(unittest.TestCase):
             result.check_returncode()
         return result
 
-    def run_release(self):
+    def run_release(self, *, push_main_and_tag=True):
+        if push_main_and_tag:
+            self.git('push', '-q', '--atomic', 'origin', 'refs/heads/main', f'refs/tags/{TAG}')
         self.git('checkout', '-q', '--detach', TAG)
         publish_tag(TAG, self.vsix, self.run_command)
 
@@ -93,7 +101,18 @@ class ReleaseTest(unittest.TestCase):
     def github_actions(self):
         return [args[1:3] for args in self.calls if args[0] == 'gh' and '--paginate' not in args]
 
-    def test_first_release_fast_forwards_main_and_creates_verified_tag_release(self):
+    def test_first_release_with_workflow_changes_publishes_after_maintainer_push(self):
+        self.run_release()
+        self.assertEqual(self.remote_head(), self.tagged)
+        self.assertEqual(self.github_actions(), [['release', 'create']])
+
+    def test_tag_only_push_requires_main_then_same_tag_can_publish(self):
+        self.git('push', '-q', 'origin', f'refs/tags/{TAG}')
+        with self.assertRaisesRegex(ReleaseError, 'Push main from your authenticated checkout'):
+            self.run_release(push_main_and_tag=False)
+        self.assertEqual(self.remote_head(), self.base)
+        self.assertTrue(all(args[0] == 'git' for args in self.calls))
+
         self.run_release()
         self.assertEqual(self.remote_head(), self.tagged)
         self.assertEqual(self.github_actions(), [['release', 'create']])
@@ -101,12 +120,10 @@ class ReleaseTest(unittest.TestCase):
     def test_older_tag_keeps_main_and_reuses_uploaded_asset(self):
         self.git('commit', '-qm', 'ahead', '--allow-empty')
         later = self.git('rev-parse', 'HEAD')
-        self.git('push', '-q', 'origin', 'main')
         self.existing_release()
         self.existing_asset()
         self.run_release()
         self.assertEqual(self.remote_head(), later)
-        self.assertFalse(any(args[:2] == ['git', 'push'] for args in self.calls))
         self.assertEqual(self.github_actions(), [])
 
     def test_existing_release_uploads_missing_asset_and_preserves_others(self):
@@ -121,7 +138,7 @@ class ReleaseTest(unittest.TestCase):
         divergent = self.git('rev-parse', 'HEAD')
         self.git('push', '-q', 'origin', 'HEAD:refs/heads/main')
         with self.assertRaisesRegex(ReleaseError, 'diverged'):
-            self.run_release()
+            self.run_release(push_main_and_tag=False)
         self.assertEqual(self.remote_head(), divergent)
         self.assertTrue(all(args[0] == 'git' for args in self.calls))
 

@@ -1,4 +1,4 @@
-# Runs on a `v*` tag push. Checks the tagged commit, fast-forwards main, and publishes the VSIX.
+# Runs on a `v*` tag push. Verifies the tag is on main and publishes the checked VSIX.
 name: Release
 
 on:
@@ -40,8 +40,7 @@ jobs:
         id: package
         run: echo "vsix=$(node scripts/package.js)" >> "$GITHUB_OUTPUT"
 
-      # The checkout authenticates with GITHUB_TOKEN, so this push does not start a second check run.
-      - name: Update main and prepare the GitHub release
+      - name: Verify main and prepare the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           VSIX: ${{ steps.package.outputs.vsix }}

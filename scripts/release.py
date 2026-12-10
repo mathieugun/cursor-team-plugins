@@ -1,4 +1,4 @@
-"""Update main and prepare the GitHub release for the tag checked out by CI."""
+"""Check that main contains the tagged commit and prepare its GitHub release."""
 
 import hashlib
 import json
@@ -17,7 +17,7 @@ class ReleaseError(Exception):
     pass
 
 
-def update_main(run):
+def require_tag_on_main(run):
     run(['git', 'fetch', '--no-tags', 'origin', 'refs/heads/main'], check=True)
 
     def is_ancestor(ancestor, descendant):
@@ -28,9 +28,10 @@ def update_main(run):
         return True
 
     if is_ancestor('HEAD', 'FETCH_HEAD'):
-        print('The tagged commit is already on origin/main.')
+        print('The tagged commit is on origin/main.')
     elif is_ancestor('FETCH_HEAD', 'HEAD'):
-        run(['git', 'push', 'origin', 'HEAD:refs/heads/main'], check=True)
+        raise ReleaseError('origin/main is behind the tagged commit. Push main from your authenticated checkout, '
+                           'then rerun this release.')
     else:
         raise ReleaseError('The tagged commit and origin/main have diverged. Check the branch and tag before retrying.')
 
@@ -87,7 +88,7 @@ def verify_asset(run, tag, vsix, asset):
 
 
 def publish_tag(tag, vsix, run=subprocess.run):
-    update_main(run)
+    require_tag_on_main(run)
     release = find_record(run, RELEASES, 'tag_name', tag)
     if release is None:
         run(['gh', 'release', 'create', tag, str(vsix), '--verify-tag', '--title', tag, '--generate-notes'], check=True)
