@@ -53,6 +53,11 @@
   can't tell which side changed when both did): `.team-plugins-sync.json` v2 holds each file's sha1 at the last sync (`""` =
   unknown, after a lost or old-format record) and the files in conflict. A file changed on both sides is a conflict and
   neither side is touched until the user picks one (`resolveConflict`).
+- The editing README sits in the holder beside the registered plugin folder. That placement keeps it outside Cursor's
+  registration and the two-way file scan. `syncCopy` builds its one-way file list from the MCP and hook projection
+  branches, so it only suggests editing files that still have a source. It rewrites the note only when its text
+  changes or the file is missing. A write failure reports the final holder path, including during initial staging.
+  The v2 `source` and `note` fields point to the source folder and the note independently of the file hashes used for sync.
 - `listFiles` reports folders it can't list (`unreadable`, any error, `rel ''` for the start folder): `syncCopy` and
   `markCopySynced` never decide anything below one (an incomplete listing read as 'deleted' would delete the other side).
 - On Windows `fs.renameSync` over a file another process has open fails with EPERM: `writeManifest` retries, and a lost

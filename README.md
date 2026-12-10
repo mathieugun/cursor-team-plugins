@@ -223,6 +223,8 @@ remote host in a Remote-SSH window) until you push them:
   any server that prints a PR URL). **Switch branch…** takes you back to the team's default branch.
 - **Discard local changes** resets local edits after confirmation.
 
+A README beside each partial copy tells the agent where edits sync and which generated files to edit at the source.
+
 Before pushing, the extension checks changed plugins for issues Cursor silently drops (invalid YAML frontmatter,
 missing descriptions, invalid JSON, conflict markers) and reports them in the view, Problems panel and push dialog.
 

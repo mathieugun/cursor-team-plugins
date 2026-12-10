@@ -990,14 +990,14 @@ function logSkipped(plugin, skipped) {
   }
 }
 
-// The spelling differences a partial-copy sync did not carry (a file or folder named in another case on each side),
-// once per file and reason.
+// Nonfatal partial-copy issues (such as spelling differences or a failed holder note), once per location and reason.
 function logNotes(plugin, notes) {
   for (const n of notes || []) {
     const key = `note:${plugin.name}/${n.rel}:${n.reason}`;
     if (!loggedWarnings.has(key)) {
       loggedWarnings.add(key);
-      log(`${plugin.name}/${n.rel}: ${n.reason}`);
+      const where = n.rel ? `${plugin.name}/${n.rel}` : plugin.name;
+      log(`${where}: ${n.reason}`);
     }
   }
 }

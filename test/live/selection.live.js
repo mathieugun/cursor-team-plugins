@@ -39,9 +39,18 @@ module.exports = {
     t.step('check the copy');
     assert.ok(fs.existsSync(path.join(copy, 'skills', 'code-review', 'SKILL.md')));
     assert.ok(!fs.existsSync(path.join(copy, 'skills', 'security-check')));
+    const holder = path.dirname(copy);
+    const record = JSON.parse(fs.readFileSync(path.join(holder, '.team-plugins-sync.json'), 'utf8'));
+    assert.equal(record.source, whole);
+    assert.equal(record.note, 'README.md');
+    const note = fs.readFileSync(path.join(holder, record.note), 'utf8');
+    assert.ok(note.includes('plugin `review` from team repository `team-test`'));
+    assert.ok(note.includes(whole));
 
     t.step('check the tree and the settings');
     await t.idle();
+    assert.ok(!fs.existsSync(path.join(copy, record.note)));
+    assert.ok(!fs.existsSync(path.join(whole, record.note)));
     const review = t.find('plugin:team-test:review');
     assert.equal(review.checked, false);
     assert.equal(review.icon, 'pie-chart');
