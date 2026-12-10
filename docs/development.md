@@ -319,6 +319,10 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   named by the plugin and the selection, and Cursor names an extension plugin after its folder, so the copy keeps the
   same name) that holds only the selected items. The name hashed is `<repository>:<plugin>`, so the copies
   of 0.4 are built again under new holders once, at the upgrade.
+- Each holder has a `README.md` beside the registered plugin folder. The note names the repository and the absolute
+  source folder, explains two-way edits and lists the generated MCP and hook files to edit at the source. It is created
+  with the copy and refreshed when its text changes. The v2 `.team-plugins-sync.json` record keeps the optional
+  `source` path and `note` filename.
 - Syncs run in parallel, one per repository; an apply (catalog, partial copies, registrations) follows each one as soon
   as it ends, and applies never overlap. While a repository is syncing, applies keep using the catalog read before its
   sync (its folder is changing under git), and its local changes are not read.
