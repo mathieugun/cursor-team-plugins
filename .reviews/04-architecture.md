@@ -21,6 +21,7 @@ Reviewed version `0.9.3` at `800ae35` by static inspection of `extension.js`, `l
 1. **Move repository subtree assembly into `lib/treeModel.js` (`extension.js:1733-1791`, `lib/treeModel.js`).**
    *(Folded from `02-review.md`.)* `PluginTree.getChildren` currently mixes VS Code state lookup with pure tree assembly: conflict/change groups, repository-prefixed update marks and commit maps (`${d.name}:`), empty-draft filtering, plugin rows, the `sync-error:${d.key}` fallback row, and `buildRepoNode` / `buildMissingNodes`.
    - When to do it: next time the view or tree model changes. Moving this assembly into `lib/treeModel.js` shrinks `extension.js` and makes row order, prefixed marks, and error fallback rows unit-testable with plain objects.
+   - Tracked in `58-repository-tree-assembly.md`.
 
 2. **Isolate the ordinary-file 3-way decision in `lib/materialize.js` (`lib/materialize.js:428-825`).**
    *(Folded from `02-review.md`.)* `syncCopy` (~400 lines) interleaves scanning, case-spelling alignment, hook suppression, MCP filtering, and 3-way content reconciliation.
