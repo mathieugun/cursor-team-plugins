@@ -17,12 +17,11 @@ const selection = require('./lib/selection');
 const sample = require('./lib/sample');
 const contextCost = require('./lib/context'); // not `context`: activate and others take a parameter of that name
 const {
-  buildTree,
-  buildChangesNode,
+  isActive,
+  isEmptyDrafts: isEmptyDraftsRepo,
+  buildRepositoryTree,
   buildConflictsNode,
   repoStatus,
-  buildRepoNode,
-  buildMissingNodes,
   itemDecoration,
   KIND_LABELS,
 } = require('./lib/treeModel');
@@ -326,22 +325,13 @@ function listConfigured() {
   return assignNames(list, catalogNames(list));
 }
 
-// A repository whose plugins are loaded (not listed twice, not replaced by another of the same name).
-function isActive(d) {
-  return !d.duplicateOf && !d.hiddenBy;
-}
-
 function isManaged(d) {
   return d.kind === 'managed' && !d.duplicateOf;
 }
 
 // The drafts folder with no plugin and no conflict in it: the view and the status tooltip leave it out.
 function isEmptyDrafts(d) {
-  return (
-    d.kind === 'drafts' &&
-    !catalog.plugins.some((p) => p.repoKey === d.key) &&
-    !copyConflicts.some((c) => c.repo === d.key)
-  );
+  return isEmptyDraftsRepo(d, catalog, copyConflicts);
 }
 
 // What the view and the messages call a repository (a repository listed twice has no name of its own).
@@ -2235,58 +2225,26 @@ class PluginTree {
     }
     const project = projectOverrides();
     const eff = selection.effective(catalog, userSelection(), project);
-    const pluginNodes = [];
-    const repoNodes = descs.filter((d) => !isEmptyDrafts(d)).map((d) => {
-      const s = stateOf(d.key);
-      defaultBranchOf(d);
-      const children = [
-        buildConflictsNode(
-          copyConflicts.filter((c) => c.repo === d.key),
-          d.key,
-        ),
-        buildChangesNode(s.changes, d.key, remoteMachine()),
-      ].filter((n) => n);
-      let plugins = [];
-      const summary = isActive(d) && d.kind !== 'drafts' ? s.updates : null;
-      if (isActive(d)) {
-        // the summary has the repository's own ids; the merged catalog prefixes them with its name
-        const prefix = `${d.name}:`;
-        const upd = summary && {
-          marks: new Map([...summary.marks].map(([id, mark]) => [prefix + id, mark])),
-          last: new Map([...summary.last].map(([id, commit]) => [prefix + id, commit])),
-          files: new Map(
-            [...(summary.files || [])].map(([id, ch]) => [prefix + id, new Map([...ch].map(([rel, c]) => [rel, c.mark]))]),
-          ),
-          now: new Date(),
-        };
-        plugins = buildTree({ plugins: catalog.plugins.filter((p) => p.repoKey === d.key) }, eff, project, {
-          draft: d.kind === 'drafts',
-          updates: upd,
-        });
-        pluginNodes.push(...plugins);
-        children.push(...plugins);
+    const states = new Map();
+    for (const d of descs) {
+      if (!isEmptyDrafts(d)) {
+        defaultBranchOf(d);
+        states.set(d.key, stateOf(d.key));
       }
-      if (plugins.length === 0 && s.lastResult && ['error', 'offline'].includes(s.lastResult.kind)) {
-        children.push({
-          id: `sync-error:${d.key}`,
-          kind: 'error',
-          label: `Sync failed: ${s.lastResult.message}`,
-          description: '',
-          tooltip: s.lastResult.message,
-          contextValue: 'error',
-          children: [],
-        });
-      }
-      return buildRepoNode(
-        { ...d, name: labelOf(d) },
-        s,
-        children,
-        summary ? summary.counts : undefined,
-        isActive(d) ? (catalogs.get(d.key) || {}).problems : undefined,
-      );
+    }
+    const { roots, pluginNodes } = buildRepositoryTree({
+      descs,
+      catalog,
+      catalogs,
+      states,
+      eff,
+      project,
+      conflicts: copyConflicts,
+      missing,
+      unlocated,
+      machine: remoteMachine(),
     });
     updateProjectStates(pluginNodes);
-    const roots = [...buildMissingNodes(missing, unlocated), ...repoNodes];
     this._parents.clear();
     this._nodes.clear();
     this._index(roots, undefined);
