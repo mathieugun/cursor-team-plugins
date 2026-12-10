@@ -28,7 +28,7 @@ test('copyMissing copies every file, dot folders included', (t) => {
   const root = scratch(t);
   const source = makeSource(root);
   const target = path.join(root, 'target');
-  assert.deepEqual(copyMissing(source, target), ['.hidden/b.json', 'a.txt', 'sub/c.md']);
+  assert.deepEqual(copyMissing(source, target, root), ['.hidden/b.json', 'a.txt', 'sub/c.md']);
   for (const rel of ['a.txt', '.hidden/b.json', 'sub/c.md']) {
     assert.ok(fs.readFileSync(path.join(target, rel)).equals(fs.readFileSync(path.join(source, rel))), rel);
   }
@@ -38,14 +38,14 @@ test('copyMissing never overwrites and leaves extra files', (t) => {
   const root = scratch(t);
   const source = makeSource(root);
   const target = path.join(root, 'target');
-  copyMissing(source, target);
+  copyMissing(source, target, root);
   fs.writeFileSync(path.join(target, 'a.txt'), 'edited');
   fs.rmSync(path.join(target, 'sub', 'c.md'));
   fs.writeFileSync(path.join(target, 'mine.txt'), 'mine');
-  assert.deepEqual(copyMissing(source, target), ['sub/c.md']);
+  assert.deepEqual(copyMissing(source, target, root), ['sub/c.md']);
   assert.equal(fs.readFileSync(path.join(target, 'a.txt'), 'utf8'), 'edited');
   assert.equal(fs.readFileSync(path.join(target, 'mine.txt'), 'utf8'), 'mine');
-  assert.deepEqual(copyMissing(source, target), []);
+  assert.deepEqual(copyMissing(source, target, root), []);
 });
 
 test('copyMissing never writes through a dangling link', (t) => {
@@ -63,7 +63,7 @@ test('copyMissing never writes through a dangling link', (t) => {
     t.skip('file symlinks need privileges');
     return;
   }
-  assert.deepEqual(copyMissing(source, target), ['.hidden/b.json', 'sub/c.md']);
+  assert.deepEqual(copyMissing(source, target, root), ['.hidden/b.json', 'sub/c.md']);
   assert.equal(fs.existsSync(outside), false);
 });
 
@@ -71,10 +71,42 @@ test('copyMissing with a missing source throws and writes nothing', (t) => {
   const root = scratch(t);
   const target = path.join(root, 'target');
   assert.throws(
-    () => copyMissing(path.join(root, 'nope'), target),
+    () => copyMissing(path.join(root, 'nope'), target, root),
     (err) => err.code === 'ENOENT',
   );
   assert.equal(fs.existsSync(target), false);
+});
+
+test('copyMissing recreates deleted storage when the source exists', (t) => {
+  const root = scratch(t);
+  const source = makeSource(root);
+  const storage = path.join(root, 'storage');
+  const target = path.join(storage, 'catalog', 'sample');
+  assert.deepEqual(copyMissing(source, target, storage), ['.hidden/b.json', 'a.txt', 'sub/c.md']);
+});
+
+for (const position of ['root', 'parent', 'nested']) {
+  test(`copyMissing refuses a directory link at the destination ${position}`, (t) => {
+    const root = scratch(t);
+    const source = makeSource(root);
+    const storage = path.join(root, 'storage');
+    const outside = path.join(root, 'outside');
+    const target = path.join(storage, 'catalog', 'sample');
+    const link = { root: target, parent: path.dirname(target), nested: path.join(target, 'sub') }[position];
+    fs.mkdirSync(outside);
+    fs.mkdirSync(path.dirname(link), { recursive: true });
+    fs.symlinkSync(outside, link, process.platform === 'win32' ? 'junction' : 'dir');
+    assert.throws(() => copyMissing(source, target, storage), /sample destination is a linked directory/);
+    assert.deepEqual(fs.readdirSync(outside), []);
+  });
+}
+
+test('copyMissing refuses a non-directory in the destination path', (t) => {
+  const root = scratch(t);
+  const source = makeSource(root);
+  const blocker = writeFile(root, 'catalog', 'keep');
+  assert.throws(() => copyMissing(source, path.join(blocker, 'sample'), root), /sample destination is not a directory/);
+  assert.equal(fs.readFileSync(blocker, 'utf8'), 'keep');
 });
 
 test('readmeToShow: only in the project folder, when no tab shows the README', (t) => {

@@ -613,6 +613,25 @@ test('urlError and destination', (t) => {
   assert.equal(n.destination('git@h:o/x.git'), 'git@h:o/x.git');
 });
 
+test('create team repository preserves SCP destinations and resolves complete local paths', () => {
+  for (const platform of ['linux', 'win32']) {
+    for (const url of ['git.example.com:/srv/team.git', 'git@h:/srv/team.git', '[::1]:/team.git',
+      'git@[::1]:team.git', 'ssh::ssh://git@[::1]:22/team.git', 'file:///srv/team.git']) {
+      assert.equal(n.urlError(url, platform), '', url);
+      assert.equal(n.destination(` ${url} `, platform), url);
+    }
+  }
+  assert.equal(n.destination('/srv/team/../repo/', 'linux'), '/srv/repo');
+  assert.equal(n.urlError('h:/srv/team.git', 'linux'), '');
+  assert.equal(n.destination('h:/srv/team.git', 'linux'), 'h:/srv/team.git');
+  assert.equal(n.destination('h:/srv/team.git', 'win32'), 'h:\\srv\\team.git');
+  assert.equal(n.destination('//server/share/repo', 'win32'), '\\\\server\\share\\repo');
+  for (const local of ['C:repo', '\\repos\\team.git', '\\\\server']) {
+    assert.equal(n.urlError(local, 'win32'), 'Give the absolute path of a local repository.');
+    assert.equal(n.destination(local, 'win32'), local);
+  }
+});
+
 const OPTS = ['-c', 'user.name=test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false'];
 function makeRun() {
   const run = makeGit('git');

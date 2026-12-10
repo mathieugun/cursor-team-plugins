@@ -7,7 +7,9 @@ Reviewed version `0.9.3` at `800ae35` by static inspection of `extension.js`, `l
 - **P1 items 1–3** (stale-lock takeover race, unlocked initial partial-copy build, credentials in Git URLs): fixed in `32-lock-copy-and-url-safety.md`.
 - **P2 items 5–7 and P3 items 8–15** (localized `git` output, `frontmatterField` divergence, wizard non-reentrancy, and the quick P3 fixes): fixed in `34-review-bug-fixes.md`.
 
-## Still open
+## IPv6 follow-up
+
+Fixed in `57-review-follow-up-fixes.md` #1, with regression tests for recognition of older global and project clone keys.
 
 1. **IPv6 URL normalization (`lib/repos.js:39-55`).** *(P2, originally #4.)*
    `normalizeUrl` matches hosts with `[^/:?#]+` / `[^/:]+`, which stops at the first `:` inside bracketed IPv6 addresses (`ssh://[::1]:22/r.git`). Fix alongside URL parsing cleanup (`04-architecture.md` #4) while keeping existing clone-key compatibility (`legacyNormalizeUrl`) in mind.

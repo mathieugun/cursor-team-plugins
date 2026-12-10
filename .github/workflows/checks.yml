@@ -38,4 +38,7 @@ jobs:
       # both systems: the Windows device-name cases run only on Windows
       - name: Python checks
         if: ${{ !cancelled() }}
-        run: ${{ matrix.os == 'windows-latest' && 'python' || 'python3' }} scripts/live_check_test.py && ${{ matrix.os == 'windows-latest' && 'python' || 'python3' }} scripts/check_vsix_test.py
+        run: |
+          ${{ matrix.os == 'windows-latest' && 'python' || 'python3' }} scripts/live_check_test.py &&
+          ${{ matrix.os == 'windows-latest' && 'python' || 'python3' }} scripts/check_vsix_test.py &&
+          ${{ matrix.os == 'windows-latest' && 'python' || 'python3' }} scripts/release_test.py

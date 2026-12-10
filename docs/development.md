@@ -16,13 +16,17 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   environments differ before changing anything on `main`.
 - Release from `main`: bump `version` in `package.json`, commit, create the tag (`git tag v<version>`), and push
   only the tag (`git push origin refs/tags/v<version>`). `.github/workflows/release.yml` runs the shared tests and
-  lint once, validates the tag, and builds the VSIX. It then fast-forwards `origin/main` to the tagged commit with
-  `GITHUB_TOKEN`, which does not start a branch check run. If `origin/main` has moved and cannot be fast-forwarded,
-  the push fails and publishing stops. The workflow attaches the VSIX to a GitHub release and publishes it to Open VSX,
+  lint once, validates the tag, and builds the VSIX with Node 24.22.1. The release step pins Node so retries use the
+  same ZIP compressor. `scripts/release.py` fetches `origin/main`, keeps it if it already
+  contains the tag, or fast-forwards it with `GITHUB_TOKEN` if it is behind. That push starts no branch check run.
+  Divergent history and Git errors stop the job. The helper creates the GitHub release if needed and uploads the VSIX
+  if missing. It publishes an existing draft once the asset is available. If an asset with that filename already
+  exists, the helper checks its upload state, size and SHA-256 digest, downloading the asset when GitHub gives no
+  digest. An incomplete or different asset stops the job for inspection. The workflow then publishes to Open VSX,
   which Cursor's marketplace mirrors (a new extension appeared there about 7 minutes after Open VSX listed it;
   new versions of existing extensions show up at once). When the Open VSX step fails (outage, expired `OVSX_PAT`),
-  re-run the job: it finds the GitHub release, uploads the VSIX again with `--clobber` (the VSIX is byte-for-byte
-  reproducible: fixed zip dates) and retries Open VSX.
+  re-run the job. The existing GitHub asset stays in place and the fresh build goes to Open VSX after verification.
+  `python scripts/release_test.py` exercises these decisions on a local bare Git remote with stubbed GitHub commands.
 - Open VSX setup (done once): an open-vsx.org account signed in with GitHub, linked to an Eclipse Foundation account
   with the publisher agreement accepted; the namespace `mathieugun` (equal to `publisher` in `package.json`); an access
   token stored as the repository secret `OVSX_PAT`. Without the secret the workflow only makes the GitHub release.
@@ -252,13 +256,17 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   such a folder. The clone of 0.4 (`.cursor/plugins/repo`, key `repo`) is reused by the entry whose normalised URL
   equals the `origin` URL in its `.git/config` (git writes a Windows path there with doubled backslashes); when a URL's
   normalised key changed from 0.9.3, an existing clone under `repos/` at the previous-release key (with a matching
-  normalised `origin`) is preferred over the canonical key, else any existing clone under `repos/` with a matching
-  normalised `origin` is reused rather than re-cloned, and any extra sibling clones on disk are warned in the repository
-  view and logged once per set.
+  normalised `origin`) is preferred over the canonical key. If neither exists, a matching normalised `origin` reuses
+  the existing global clone folder and its lock and state files, including clones created with older IPv6 keys. Extra
+  sibling clones on disk are warned in the repository view and logged once per set. A project branch pin uses its
+  canonical branch-suffixed key when present. For bracketed IPv6 hosts and POSIX single-letter hosts, a matching
+  origin with the same branch suffix also qualifies when the canonical pinned clone is absent.
 - URLs are compared after normalisation (`lib/repos.js` `normalizeUrl`): credentials (`withoutCredentials`),
   `<transport>::` prefixes, scheme, user, port and a final `.git` are dropped and the host is lower-cased, so
-  `https://h/org/a.git` and `git@h:org/a` are one repository; a local path becomes `file:<resolved path>` (lower-cased
-  on Windows). Two entries with the same normalised URL are one repository (the later one is `listed twice`, key
+  `https://h/org/a.git` and `git@h:org/a` are one repository. Bracketed IPv6 hosts keep their brackets, so
+  `ssh://[::1]:22/r.git` and `[::1]:/r.git` both become `[::1]/r`. On POSIX `h:/srv/team.git` and
+  `git@h:/srv/team.git` both become `h/srv/team`. A local path becomes `file:<resolved path>`
+  (lower-cased on Windows). Two entries with the same normalised URL are one repository (the later one is `listed twice`, key
   `dup-<index>`, never cloned).
 - The state file also records `defaultBranch`, the server's default branch (`writeState` keeps the last known one across
   results that have none: offline, errors). Every sync starts with `checkRemote` (one `git ls-remote --symref`, also
@@ -710,9 +718,11 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
 - The sample lives in `resources/sample/catalog` (marketplace `sample`: plugins `review` with skill `code-review`,
   `writing` with skill `commit-message`) and `resources/sample/project` (`README.md` and `cart.js` with three planted
   bugs). **Try the sample catalog** and **Open the sample project** copy them with `lib/sample.js` `copyMissing` into
-  `<globalStorage>/.cursor/plugins/sample-catalog` and `<globalStorage>/sample-project`: only missing files, never
-  overwriting (checked with `lstat`, so a link is never written through, and copied with `COPYFILE_EXCL`, so a file
-  another window creates meanwhile stays).
+  `<globalStorage>/.cursor/plugins/sample-catalog` and `<globalStorage>/sample-project`. The copier checks each
+  directory below global storage with `lstat`, including directories another window creates, and refuses links,
+  junctions and non-directory entries on the path. On failure the command reports the path before adding a catalog
+  or opening the project. It restores only missing files. `lstat` preserves even a dangling file link and
+  `COPYFILE_EXCL` preserves files created meanwhile. The directory checks and writes are separate filesystem operations.
 - Storage, not the install folder: a registered plugin locks its parent folder on Windows, and an extension update
   replaces the install folder. The catalog sits under `.cursor/plugins`, beside the clones, because Cursor lists a
   `SKILL.md` as a skill only below such a folder (a whole plugin is registered from the catalog itself).

@@ -70,6 +70,25 @@ test('repoUrlError refuses an empty text, a leading - and a local path that is n
   }
 });
 
+test('repoUrlError accepts SCP destinations and requires a complete Windows local root', () => {
+  const scp = [
+    'git.example.com:/srv/team.git', 'git@git.example.com:/srv/team.git', 'git@h:/srv/team.git',
+    '[::1]:/srv/team.git', 'git@[::1]:/srv/team.git', '[::1]:team.git',
+  ];
+  for (const platform of ['linux', 'win32']) {
+    for (const url of scp) {
+      assert.equal(repoUrlError(url, platform), '', url);
+    }
+  }
+  for (const local of ['D:team.git', '\\repos\\team.git', '/repos/team.git', '\\\\server', '//server/', 'h:relative']) {
+    assert.equal(repoUrlError(local, 'win32'), 'Give the absolute path of a local repository.', local);
+  }
+  for (const local of ['h:/srv/team.git', 'C:\\', 'C://repos/team.git', '\\\\server\\share', '//server/share']) {
+    assert.equal(repoUrlError(local, 'win32'), '', local);
+  }
+  assert.equal(repoUrlError('h:/srv/team.git', 'linux'), '');
+});
+
 test('normalizeUrl', () => {
   assert.equal(normalizeUrl('https://github.com/org/plugins.git'), 'github.com/org/plugins');
   assert.equal(normalizeUrl('git@github.com:org/plugins.git'), 'github.com/org/plugins');
@@ -80,6 +99,42 @@ test('normalizeUrl', () => {
   assert.equal(normalizeUrl('file:///C:/Repos/x', 'win32'), 'file:c:/repos/x');
   assert.equal(normalizeUrl('/srv/git/team.git', 'linux'), 'file:/srv/git/team.git');
   assert.equal(normalizeUrl('  weird  '), 'weird');
+});
+
+test('one-letter SCP hosts share the SSH identity on POSIX and use drive paths on Windows', () => {
+  const bare = 'H:/srv/team.git';
+  const ssh = 'git@h:/srv/team.git';
+  assert.equal(normalizeUrl(bare, 'linux'), 'h/srv/team');
+  assert.equal(normalizeUrl(bare, 'darwin'), normalizeUrl(ssh, 'darwin'));
+  assert.equal(normalizeUrl(bare, 'win32'), 'file:h:/srv/team.git');
+  assert.equal(normalizeUrl('file:///H:/srv/team.git', 'win32'), 'file:h:/srv/team.git');
+  assert.equal(normalizeUrl('file:///H:/srv/team.git', 'linux'), `file:${path.posix.resolve(bare)}`);
+
+  const [first, second, third] = listRepos({
+    repositories: [bare, ssh, 'ssh://h/srv/team.git'].map((url) => ({ url })),
+    pluginsRoot: '/p',
+    storage: '/s',
+    platform: 'linux',
+  });
+  assert.equal(second.duplicateOf, first.key);
+  assert.equal(third.duplicateOf, first.key);
+});
+
+test('normalizeUrl and listRepos agree for equivalent bracketed IPv6 URLs', () => {
+  const equivalent = [
+    'ssh://[::1]:22/r.git', 'ssh://[::1]/r.git', '[::1]:/r.git', 'git@[::1]:r.git',
+    'ssh://git:pw@[::1]:22//r.GIT/', 'ext::ssh:/git@[::1]:22/r.git', 'https::https://u:pw@[::1]/r.git',
+  ];
+  const key = listOne(equivalent[0]).key;
+  for (const url of equivalent) {
+    assert.equal(normalizeUrl(url), '[::1]/r', url);
+    assert.equal(listOne(url).key, key, url);
+  }
+  assert.equal(normalizeUrl('user@[FD00::A]:/Org/R.git'), '[fd00::a]/Org/R');
+  assert.equal(normalizeUrl('ssh://[FD00::A]:2200/Org/R.git'), '[fd00::a]/Org/R');
+  for (const url of ['ssh://[::2]:22/r.git', 'git@[::1]:/R.git', '[::1]:/org/r.git']) {
+    assert.notEqual(listOne(url).key, key, url);
+  }
 });
 
 test('baseName', () => {
@@ -663,6 +718,82 @@ test('existing clones: a credential URL and its cleaned form keep the old key', 
     assert.equal(d.key, 'r-deadbeef');
     assert.ok(d.dir.endsWith('repos\\r-deadbeef'), d.dir);
   }
+});
+
+test('existing IPv6 clones stay in their old folder with its lock and state files', () => {
+  const old = [
+    { key: 'r-c843db67', origin: 'ssh://[::1]:22/r.git' },
+    { key: 'r-9e00cdf9', origin: 'ssh://[::1]/r.git' },
+    { key: 'r-f53231df', origin: '[::1]:/r.git' },
+  ];
+  for (const clone of old) {
+    const d = listOne('git@[::1]:/r.git', {
+      existingClones: [clone, { key: 'r-00000000', origin: '[::2]:/r.git' }],
+    });
+    assert.equal(d.key, clone.key);
+    assert.equal(d.dir, `/p/repos/${clone.key}`);
+    assert.equal(d.lockFile, `/s/locks/${clone.key}.lock`);
+    assert.equal(d.stateFile, `/s/state/${clone.key}.json`);
+    assert.equal(d.otherClones, undefined);
+  }
+});
+
+test('existing POSIX one-letter SSH clones keep their global and pinned keys', () => {
+  const url = 'ssh://h/srv/team.git';
+  const projectRepositories = [{ url: 'h:/srv/team.git', branch: 'stable' }];
+  const suffix = listOne(url, { projectRepositories }).key.split('+')[1];
+  const otherBranch = listOne(url, {
+    projectRepositories: [{ url, branch: 'other' }],
+  }).key.split('+')[1];
+  const oldKey = 'team-5be764c3';
+  const oldPinnedKey = `${oldKey}+${suffix}`;
+
+  for (const origin of ['h:/srv/team.git', url]) {
+    const existingClones = [
+      { key: oldKey, origin },
+      { key: oldPinnedKey, origin },
+      { key: `team-00000000+${suffix}`, origin: 'ssh://k/srv/team.git' },
+      { key: `team-11111111+${otherBranch}`, origin },
+    ];
+    const global = listOne(url, { existingClones });
+    assert.equal(global.key, oldKey);
+    assert.equal(global.dir, `/p/repos/${oldKey}`);
+    const pinned = listOne(url, { projectRepositories, existingClones });
+    assert.equal(pinned.key, oldPinnedKey);
+    assert.equal(pinned.dir, `/p/repos/${oldPinnedKey}`);
+    assert.equal(pinned.lockFile, `/s/locks/${oldPinnedKey}.lock`);
+    assert.equal(pinned.stateFile, `/s/state/${oldPinnedKey}.json`);
+  }
+});
+
+test('IPv6 project pins reuse an old folder only for the same origin and branch', () => {
+  const url = 'git@[::1]:/r.git';
+  const projectRepositories = [{ url: 'ssh://[::1]/r.git', branch: 'stable' }];
+  const canonical = listOne(url, { projectRepositories }).key;
+  const suffix = canonical.slice(canonical.indexOf('+'));
+  const wrongSuffix = listOne(url, { projectRepositories: [{ url, branch: 'other' }] }).key.split('+')[1];
+  const oldKey = `r-c843db67${suffix}`;
+  const pinnedClone = { key: oldKey, origin: 'ssh://[::1]:22/r.git' };
+  const existingClones = [
+    pinnedClone,
+    { key: `r-00000000${suffix}`, origin: '[::2]:/r.git' },
+    { key: `r-11111111+${wrongSuffix}`, origin: '[::1]:/r.git' },
+    { key: 'r-9e00cdf9', origin: 'ssh://[::1]/r.git' },
+  ];
+  const pinned = listOne(url, { projectRepositories, existingClones });
+  assert.equal(pinned.key, oldKey);
+  assert.equal(pinned.dir, `/p/repos/${oldKey}`);
+  assert.equal(pinned.lockFile, `/s/locks/${oldKey}.lock`);
+  assert.equal(pinned.stateFile, `/s/state/${oldKey}.json`);
+  assert.equal(pinned.branch, 'stable');
+  assert.equal(pinned.globalDir, '/p/repos/r-9e00cdf9');
+  const unpinned = listOne(url, { existingClones });
+  assert.equal(unpinned.key, 'r-9e00cdf9');
+  assert.equal(unpinned.otherClones, undefined);
+  assert.equal(listOne(url, { projectRepositories, existingClones: existingClones.slice(1) }).key, canonical);
+  assert.equal(listOne(url, {
+    projectRepositories, existingClones: [...existingClones, { key: canonical, origin: url }],
+  }).key, canonical);
 });
 
 test('existing clones: a transport-prefixed URL keeps the old key', () => {

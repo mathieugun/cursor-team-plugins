@@ -51,3 +51,19 @@ release step, `--clobber` deletes the working VSIX before trying to upload its r
 - Verify release decisions with local Git history and stubbed release commands. Cover a first release, a rerun with
   `main` ahead and the asset present, an existing release with a missing asset, and divergent history. No tag push
   or hosted publish is needed to verify the fix.
+
+## Design decisions (2026-12-10)
+
+- Reuse old IPv6 clone keys for the global repository and for an existing clone of the same project branch. Leave
+  the working tree and the existing sync safeguards in place.
+- Give POSIX single-letter SCP hosts the same identity as their SSH URL forms. Reuse earlier global and pinned
+  clone keys by origin. Windows drive paths retain their existing identity.
+- If a same-named GitHub asset fails verification, stop with the asset still in place. Upload only when the
+  filename is missing. Pin the Node version used to build the release archive for reproducible retries.
+- Keep version `1.0.14` on the request branch. The version is bumped in the release commit.
+
+## Verification (2026-12-10)
+
+- The Node suite passed after the review fixes on Windows (844 passed, 3 skipped) and Linux (828 passed, 19 skipped).
+- All 23 isolated Cursor scenarios and all 36 Python tests passed. Release tests used local Git and stubbed GitHub
+  commands. Extension syntax, Biome lint, and whitespace checks passed.

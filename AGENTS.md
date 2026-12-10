@@ -67,7 +67,8 @@ only the current version, with no history). Internals, platform notes, detailed 
   `checkEmptyRemote`, `initAndCommit`, `pushNew`, `remoteBranchState`, `repositoryEntry`, `originalsOf`, `removeServers`,
   `urlError`: creating a team repository from existing items), `invite` (`isNetworkGitUrl`, `buildInviteLink`,
   `parseInviteUri`, `inviteTarget`, `findConfiguredRepo`, `alreadyConfiguredMessage`: `cursor://` invite links), `sample` (`samplePaths`, `copyMissing`,
-  `readmeToShow`: the bundled sample catalog and project copied into storage). `git` also has `cleanProgress`.
+  `readmeToShow`: copies the bundled sample catalog and project, checking destination directories). `git` also has
+  `cleanProgress`.
 - `resources/`: the icon, the walkthrough pages and `resources/sample/` (`catalog/`, `project/`: the bundled sample,
   packaged recursively).
 - `scripts/`: `test.js` (test runner: requires git, test-owned global git config and `XDG_CONFIG_HOME`, no inherited
@@ -80,8 +81,10 @@ only the current version, with no history). Internals, platform notes, detailed 
   a merge; stdlib Python, not packaged), `live_check_test.py` (stdlib `unittest` of `live_check.py`'s archive check,
   `working_tree_archive` and a stalled test run (fake local and ssh commands), run by CI on Ubuntu and Windows: `python scripts/live_check_test.py`), `check_vsix.py` (stdlib Python, independent check of a
   VSIX: CRCs, XML, manifest assets, content types; not packaged) and `check_vsix_test.py` (its `unittest`, run by CI on
-  Ubuntu and Windows), `make_icon.py` (regenerates `resources/icon.png`: three stacked package boxes on a blue rounded square, drawn from no source image: `uv run --with pillow python scripts/make_icon.py`; not packaged). Nothing under `lib/` or `scripts/`
-  may require `vscode`.
+  Ubuntu and Windows), `release.py` (updates `main` and prepares the tag's GitHub release; not packaged),
+  `release_test.py` (Git fixtures and GitHub stubs, run by CI on Ubuntu and Windows; not packaged), and `make_icon.py`
+  (regenerates `resources/icon.png`: three stacked package boxes on a blue rounded square, drawn from no source image:
+  `uv run --with pillow python scripts/make_icon.py`; not packaged). Nothing under `lib/` or `scripts/` may require `vscode`.
 - `test/`: one test file per module (`*.test.js`, `node:test`; `contribute` and `sync` are split in three each, their
   shared code in `contribute-helpers.js` and `sync-helpers.js`), `helpers.js` for fixtures (`copyFixture`: a git
   fixture built once per file and copied for each test), `test-runner.test.js` (tests of `scripts/test.js`). Tests use only local bare
@@ -95,7 +98,7 @@ only the current version, with no history). Internals, platform notes, detailed 
   `outside.live.js` checks the lazy view, opening, refresh, team marks and Share. `presets.live.js` checks presets
   (apply, save, remove, the invite link's preset and the picker after adding a repository); `open-git-server.js` serves
   a repository over http for it and for `invite-link.live.js`. `sample.live.js` checks the sample catalog and project
-  (copy into storage, local repository, `ui.openFolder`).
+  (linked-directory refusal, copies into storage, local repository, `ui.openFolder`).
   `manual-remote-checks.md` is the short hand checklist for what these can't cover (the real ssh and
   credential manager, a protected branch on a real server).
 - `biome.json`: read-only JavaScript correctness checks for `extension.js`, `lib/`, `scripts/` and `test/`.
@@ -105,8 +108,8 @@ only the current version, with no history). Internals, platform notes, detailed 
 - `.github/workflows/checks.yml`: runs tests on Ubuntu and Windows, lint on Ubuntu, and the Python checks on both, on
   all branch pushes and when called by the release workflow.
 - `.github/workflows/release.yml`: on a `v*` tag, requires the shared checks to pass, checks the tag against
-  `package.json`, builds the VSIX, fast-forwards `main` with `GITHUB_TOKEN`, makes a GitHub release and publishes to
-  Open VSX when the `OVSX_PAT` secret is set (`curl` to `https://open-vsx.org/api/-/publish?token=`).
+  `package.json`, builds the VSIX, and uses `release.py` to update `main` with `GITHUB_TOKEN` if needed and make the
+  GitHub release asset available. It publishes to Open VSX when `OVSX_PAT` is set.
 - `.requests/`: requests being worked on (`NN-<name>.md`) with their plans (`NN-<name>.plan.md`), finished ones in
   `done/`, ideas not picked yet in `ideas.md` (the `/implement` skill's layout; not packaged).
 - `.reviews/`: code and architecture reviews with findings still open (`NN-<name>.md`, numbered apart from requests),
@@ -130,6 +133,7 @@ node scripts/make-test-repo.js <target.git> [--name <marketplace name>] [--prese
 node scripts/live-test.js [scenario ...] [--jobs <n>] [--timeout <seconds>] [--visible]
 python scripts/live_check_test.py
 python scripts/check_vsix_test.py
+python scripts/release_test.py
 ```
 
 `live-test.js` runs the scenarios of `test/live/` in an isolated Cursor instance.
