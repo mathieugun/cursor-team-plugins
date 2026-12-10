@@ -3,7 +3,6 @@ name: Checks
 on:
   push:
     branches: ['**']
-  workflow_call:
 
 permissions:
   contents: read
@@ -42,3 +41,13 @@ jobs:
           ${{ matrix.os == 'windows-latest' && 'python' || 'python3' }} scripts/live_check_test.py &&
           ${{ matrix.os == 'windows-latest' && 'python' || 'python3' }} scripts/check_vsix_test.py &&
           ${{ matrix.os == 'windows-latest' && 'python' || 'python3' }} scripts/release_test.py
+
+  release:
+    needs: checks
+    if: >-
+      github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release: v')
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release.yml
+    secrets:
+      OVSX_PAT: ${{ secrets.OVSX_PAT }}

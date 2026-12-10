@@ -105,11 +105,11 @@ only the current version, with no history). Internals, platform notes, detailed 
 - `.githooks/pre-commit`: Python, the same Biome lint as CI before each commit (LF line endings: `.gitattributes`).
 - `.claude/settings.json` and `.claude/hooks/lint.py`: Claude Code `Stop` and `SubagentStop` hooks that run the
   pre-commit hook, so an agent fixes the lint before it finishes (not `PostToolUse`: half-written code would be flagged).
-- `.github/workflows/checks.yml`: runs tests on Ubuntu and Windows, lint on Ubuntu, and the Python checks on both, on
-  all branch pushes and when called by the release workflow.
-- `.github/workflows/release.yml`: on a `v*` tag, requires the shared checks to pass, checks the tag against
-  `package.json`, builds the VSIX, and uses `release.py` to verify the tagged commit is on `origin/main` and make
-  the GitHub release asset available. It publishes to Open VSX when `OVSX_PAT` is set.
+- `.github/workflows/checks.yml`: on branch pushes, runs tests on Ubuntu and Windows, lint on Ubuntu and the Python
+  checks on both. For a `Release: v<version>` commit pushed to `main`, it calls the release job after checks pass.
+- `.github/workflows/release.yml`: checks the release commit subject against `package.json`, builds the VSIX, and
+  uses `release.py` to verify the checked commit is on `origin/main` and matches the remote tag before publishing
+  the GitHub release asset. It publishes to Open VSX when `OVSX_PAT` is set.
 - `.requests/`: requests being worked on (`NN-<name>.md`) with their plans (`NN-<name>.plan.md`), finished ones in
   `done/`, ideas not picked yet in `ideas.md` (the `/implement` skill's layout; not packaged).
 - `.reviews/`: code and architecture reviews with findings still open (`NN-<name>.md`, numbered apart from requests),
@@ -155,9 +155,9 @@ the pre-commit hook. The branch is not pushed: CI on `main` only confirms. When 
 out why the environments differ before changing anything on `main`.
 Get the user's explicit approval before any push, including a release push. Delete the branch after the push succeeds.
 
-Release from `main` after the merge. Bump `version`, commit, create `git tag v<version>`, and push both refs in
-one operation with `git push --atomic origin refs/heads/main refs/tags/v<version>`. The maintainer's Git credentials
-push workflow changes. GitHub Actions verifies `main` contains the tag before publishing.
+Release from `main` after the merge. Bump `version`, commit with subject `Release: v<version>`, create
+`git tag v<version>`, and push both refs with `git push --atomic origin refs/heads/main refs/tags/v<version>`.
+The maintainer's Git credentials push workflow changes. The `main` push starts one run for checks and publishing.
 
 On a Linux machine with a Cursor server (a Remote-SSH host), the suite runs with the server's node:
 `~/.cursor-server/bin/linux-x64/<commit>/node scripts/test.js` (`live_check.py test` sends the working tree with LF

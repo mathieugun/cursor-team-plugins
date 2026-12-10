@@ -59,7 +59,7 @@ class ReleaseTest(unittest.TestCase):
     def run_command(self, args, *, check=False, stdout=None):
         self.calls.append(args)
         if args[0] == 'git':
-            self.assertIn(args[1], ('fetch', 'merge-base'), 'The release job can only read remote Git refs')
+            self.assertIn(args[1], ('fetch', 'merge-base', 'rev-parse'), 'The release job can only read remote Git refs')
             return subprocess.run(args, cwd=self.work, env=self.env, check=check, stdout=subprocess.PIPE,
                                   stderr=subprocess.PIPE)
         self.assertEqual(args[0], 'gh')
@@ -87,7 +87,7 @@ class ReleaseTest(unittest.TestCase):
     def run_release(self, *, push_main_and_tag=True):
         if push_main_and_tag:
             self.git('push', '-q', '--atomic', 'origin', 'refs/heads/main', f'refs/tags/{TAG}')
-        self.git('checkout', '-q', '--detach', TAG)
+        self.git('checkout', '-q', '--detach', self.tagged)
         publish_tag(TAG, self.vsix, self.run_command)
 
     def existing_release(self, draft=False):
@@ -106,15 +106,33 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.remote_head(), self.tagged)
         self.assertEqual(self.github_actions(), [['release', 'create']])
 
-    def test_tag_only_push_requires_main_then_same_tag_can_publish(self):
+    def test_release_requires_checked_commit_on_main(self):
         self.git('push', '-q', 'origin', f'refs/tags/{TAG}')
         with self.assertRaisesRegex(ReleaseError, 'Push main from your authenticated checkout'):
             self.run_release(push_main_and_tag=False)
         self.assertEqual(self.remote_head(), self.base)
         self.assertTrue(all(args[0] == 'git' for args in self.calls))
 
+    def test_missing_remote_tag_stops_until_tag_is_pushed(self):
+        self.git('push', '-q', 'origin', 'main')
+        with self.assertRaises(subprocess.CalledProcessError) as error:
+            self.run_release(push_main_and_tag=False)
+        self.assertEqual(error.exception.cmd, ['git', 'fetch', '--no-tags', 'origin', f'refs/tags/{TAG}'])
+        self.assertTrue(all(args[0] == 'git' for args in self.calls))
+
+        self.git('push', '-q', 'origin', f'refs/tags/{TAG}')
+        self.run_release(push_main_and_tag=False)
+        self.assertEqual(self.github_actions(), [['release', 'create']])
+
+    def test_tag_at_another_commit_stops_before_touching_github(self):
+        self.git('tag', '-f', TAG, self.base)
+        with self.assertRaisesRegex(ReleaseError, 'points to a different commit'):
+            self.run_release()
+        self.assertTrue(all(args[0] == 'git' for args in self.calls))
+
+    def test_annotated_tag_at_checked_commit_can_publish(self):
+        self.git('tag', '-af', '-m', 'Release', TAG)
         self.run_release()
-        self.assertEqual(self.remote_head(), self.tagged)
         self.assertEqual(self.github_actions(), [['release', 'create']])
 
     def test_older_tag_keeps_main_and_reuses_uploaded_asset(self):
