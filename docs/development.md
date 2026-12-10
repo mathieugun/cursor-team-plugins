@@ -14,11 +14,15 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   a Linux host at once, on the working tree, and fails if either run fails; the lint runs in the pre-commit hook. The
   branch is not pushed: CI on `main` only confirms. When CI fails where both runs passed, find out why the
   environments differ before changing anything on `main`.
-- Release from `main`: bump `version` in `package.json`, commit, create the tag (`git tag v<version>`), and push
-  only the tag (`git push origin refs/tags/v<version>`). `.github/workflows/release.yml` runs the shared tests and
-  lint once, validates the tag, and builds the VSIX with Node 24.22.1. The release step pins Node so retries use the
-  same ZIP compressor. `scripts/release.py` fetches `origin/main`, keeps it if it already
-  contains the tag, or fast-forwards it with `GITHUB_TOKEN` if it is behind. That push starts no branch check run.
+- Release from `main` after the merge and local checks. Bump `version` in `package.json`, commit, create the tag
+  (`git tag v<version>`), and push both refs in one operation (`git push --atomic origin refs/heads/main refs/tags/v<version>`).
+  This uses the maintainer's Git credentials for commits that update `.github/workflows/`. The `GITHUB_TOKEN` used
+  in Actions can publish the release with `contents: write`. Updating workflow files requires a separate permission
+  unavailable to that token. The branch push also starts the normal branch checks.
+- `.github/workflows/release.yml` waits for the tag's shared checks, validates the tag, and builds the VSIX with
+  Node 24.22.1. The release step pins Node so retries use the same ZIP compressor. `scripts/release.py` fetches
+  `origin/main` and verifies that the tagged commit is reachable, including when `main` has advanced. If only the
+  tag was pushed, run `git push origin refs/heads/main` from the maintainer checkout and rerun the existing release.
   Divergent history and Git errors stop the job. The helper creates the GitHub release if needed and uploads the VSIX
   if missing. It publishes an existing draft once the asset is available. If an asset with that filename already
   exists, the helper checks its upload state, size and SHA-256 digest, downloading the asset when GitHub gives no

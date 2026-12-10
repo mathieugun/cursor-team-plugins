@@ -81,7 +81,7 @@ only the current version, with no history). Internals, platform notes, detailed 
   a merge; stdlib Python, not packaged), `live_check_test.py` (stdlib `unittest` of `live_check.py`'s archive check,
   `working_tree_archive` and a stalled test run (fake local and ssh commands), run by CI on Ubuntu and Windows: `python scripts/live_check_test.py`), `check_vsix.py` (stdlib Python, independent check of a
   VSIX: CRCs, XML, manifest assets, content types; not packaged) and `check_vsix_test.py` (its `unittest`, run by CI on
-  Ubuntu and Windows), `release.py` (updates `main` and prepares the tag's GitHub release; not packaged),
+  Ubuntu and Windows), `release.py` (checks the tag is on `main` and prepares its GitHub release; not packaged),
   `release_test.py` (Git fixtures and GitHub stubs, run by CI on Ubuntu and Windows; not packaged), and `make_icon.py`
   (regenerates `resources/icon.png`: three stacked package boxes on a blue rounded square, drawn from no source image:
   `uv run --with pillow python scripts/make_icon.py`; not packaged). Nothing under `lib/` or `scripts/` may require `vscode`.
@@ -108,8 +108,8 @@ only the current version, with no history). Internals, platform notes, detailed 
 - `.github/workflows/checks.yml`: runs tests on Ubuntu and Windows, lint on Ubuntu, and the Python checks on both, on
   all branch pushes and when called by the release workflow.
 - `.github/workflows/release.yml`: on a `v*` tag, requires the shared checks to pass, checks the tag against
-  `package.json`, builds the VSIX, and uses `release.py` to update `main` with `GITHUB_TOKEN` if needed and make the
-  GitHub release asset available. It publishes to Open VSX when `OVSX_PAT` is set.
+  `package.json`, builds the VSIX, and uses `release.py` to verify the tagged commit is on `origin/main` and make
+  the GitHub release asset available. It publishes to Open VSX when `OVSX_PAT` is set.
 - `.requests/`: requests being worked on (`NN-<name>.md`) with their plans (`NN-<name>.plan.md`), finished ones in
   `done/`, ideas not picked yet in `ideas.md` (the `/implement` skill's layout; not packaged).
 - `.reviews/`: code and architecture reviews with findings still open (`NN-<name>.md`, numbered apart from requests),
@@ -155,8 +155,9 @@ the pre-commit hook. The branch is not pushed: CI on `main` only confirms. When 
 out why the environments differ before changing anything on `main`.
 Get the user's explicit approval before any push, including a release push. Delete the branch after the push succeeds.
 
-Release (from `main`, after the merge): bump `version`, commit, `git tag v<version>`, `git push origin refs/tags/v<version>`.
-Push only the tag. After the shared checks pass, the workflow fast-forwards GitHub's `main` without starting a second run.
+Release from `main` after the merge. Bump `version`, commit, create `git tag v<version>`, and push both refs in
+one operation with `git push --atomic origin refs/heads/main refs/tags/v<version>`. The maintainer's Git credentials
+push workflow changes. GitHub Actions verifies `main` contains the tag before publishing.
 
 On a Linux machine with a Cursor server (a Remote-SSH host), the suite runs with the server's node:
 `~/.cursor-server/bin/linux-x64/<commit>/node scripts/test.js` (`live_check.py test` sends the working tree with LF
