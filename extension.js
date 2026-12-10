@@ -2976,8 +2976,8 @@ async function addLocalRepositoryCommand() {
 // files written), or null, with an error message, on a failure.
 function copySampleFiles(paths, { catalog }) {
   try {
-    const catalogFiles = catalog ? sample.copyMissing(paths.catalogSource, paths.catalogDir).length : 0;
-    const count = catalogFiles + sample.copyMissing(paths.projectSource, paths.projectDir).length;
+    const catalogFiles = catalog ? sample.copyMissing(paths.catalogSource, paths.catalogDir, storage).length : 0;
+    const count = catalogFiles + sample.copyMissing(paths.projectSource, paths.projectDir, storage).length;
     if (count > 0) {
       log(`sample: copied ${count} files`);
     }

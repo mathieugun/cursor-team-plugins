@@ -25,6 +25,28 @@ module.exports = {
     const rest =
       ' Tick review in the Team Plugins view, then open the sample project and ask a new chat to review cart.js.';
 
+    t.step('refuse linked sample destinations');
+    const outside = path.join(hook.storage, 'sample-link-target');
+    fs.mkdirSync(outside);
+    fs.mkdirSync(path.dirname(catalogDir), { recursive: true });
+    const before = localRepositories();
+    for (const [command, destination] of [['teamPlugins.trySample', catalogDir], ['teamPlugins.openSampleProject', projectDir]]) {
+      fs.symlinkSync(outside, destination, process.platform === 'win32' ? 'junction' : 'dir');
+      try {
+        hook.clearCalls();
+        await vscode.commands.executeCommand(command);
+        assert.deepEqual(t.messages('showErrorMessage').map((call) => call.message), [
+          `Team plugins: cannot copy the sample: sample destination is a linked directory: ${destination}`,
+        ]);
+        assert.deepEqual(localRepositories(), before);
+        assert.deepEqual(t.messages('openFolder'), []);
+        assert.deepEqual(fs.readdirSync(outside), []);
+      } finally {
+        fs.unlinkSync(destination);
+      }
+    }
+    fs.rmdirSync(outside);
+
     t.step('try the sample');
     hook.clearCalls();
     await vscode.commands.executeCommand('teamPlugins.trySample');

@@ -149,8 +149,17 @@
   path) equals the entry's. When a URL's normalized key changed from 0.9.3, `listRepos` prefers an existing clone under
   `repos/` at the previous-release key (if its normalized `origin` matches) over the canonical key, else falls back to
   any existing clone under `repos/` with a matching normalized `origin`; extra sibling clones for the same repository
-  are surfaced in `otherClones` (repository view warning, status bar warning, and log). Local repositories have a lock
-  too.
+  are surfaced in `otherClones` (repository view warning, status bar warning, and log). Origin matching also finds
+  clones whose older keys split bracketed IPv6 hosts at a colon or treated a POSIX `h:/...` SCP URL as a local path.
+  Local repositories have a lock too.
+- Git accepts a remote absolute path in SCP form, including `git.example.com:/srv/team.git` and `[::1]:/r.git`.
+  `h:/srv/team.git` is also SCP syntax on POSIX. Git for Windows reads it as a drive path. On Windows
+  `path.isAbsolute` also accepts `\repos\team.git`, which depends on the current drive, so the repository validator
+  checks for a drive root or UNC share explicitly.
+- `copyMissing` uses `lstat` on each destination directory below extension storage because following a symlink or
+  junction there would redirect later file operations. `mkdir` checks a raced `EEXIST` entry again, while
+  `COPYFILE_EXCL` protects destination files. Node's portable pathname APIs perform the directory checks and file
+  writes separately, so a concurrent directory replacement can still intervene.
 - Ids are `<repository>:<id>` through the merged catalog (the repository name is the `name` of `marketplace.json`, else
   the last part of the URL; of two repositories with one name the first, locals first, loads). `normalizeIds` reads a
   0.4 id as `<repository>:<id>`: the user's lists are rewritten in `doApply`, a project's lists never by themselves.
@@ -372,7 +381,8 @@
   `rules/` is recursive. Commands collide by leaf filename and subagents by plain name; MCP servers are namespaced per
   plugin. On Remote-SSH `cursor-agent-host` reads all three under remote `os.homedir()`.
 - A per-project branch override in `teamPlugins.projectRepositories` uses an isolated clone key
-  `<canonical>+<sha8(projectBranch)>` (`+` is never emitted by `safeFs`, so `listRepos` skips `key.includes('+')` in
-  `existingClones` and it never hijacks or warns on the global clone) and appends `\0branch:<projectBranch>` to
-  `holderName` in `lib/materialize.js`, so two windows on the global vs. project branch neither ping-pong one checkout
-  nor cross-contaminate through two-way `syncCopy`.
+  `<canonical>+<sha8(projectBranch)>`. `+` is never emitted by `safeFs`, so global clone lookup excludes those keys.
+  For bracketed IPv6 hosts and single-letter hosts on POSIX, `listRepos` also matches the normalized origin and
+  branch suffix to reuse the old folder when the canonical project clone is absent. `holderName` in
+  `lib/materialize.js` appends `\0branch:<projectBranch>`,
+  keeping the global and project checkouts and their two-way `syncCopy` separate.

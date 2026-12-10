@@ -4,7 +4,7 @@ Reviewed `a18edcd..59aa100` on version `1.0.14`. The presets addendum in `07-ful
 This pass covers `56-sample-catalog.md`, repository URL validation, and release retries. The older open reviews
 record their status at `59aa100`.
 
-All three findings are open and tracked in `57-review-follow-up-fixes.md`. Its URL fix also covers `03-bugs.md` #1.
+All three findings were fixed and verified in `57-review-follow-up-fixes.md`. Its URL fix also covers `03-bugs.md` #1.
 
 ## 1. Add repository rejects valid SSH URLs
 

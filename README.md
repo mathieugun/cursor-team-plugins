@@ -60,7 +60,8 @@ No team repository to follow yet? Run **Team Plugins: Try the sample catalog**: 
 extension (plugins `review` and `writing`, nothing to clone) and offers a sample project. Tick `review`, open the
 sample project (**Team Plugins: Open the sample project**), open a new chat there and ask `Review cart.js`: the answer
 starts with a line that shows the shared skill was used. Remove the sample with **Remove repository**. An edited sample
-keeps your edits.
+keeps your edits. If a sample destination uses a linked directory, including a Windows junction, the command reports
+the path and stops before adding the catalog or opening the project.
 
 If a plugin with the same name is already installed from another marketplace, remove the duplicate so only one provides
 it.
@@ -353,8 +354,8 @@ Click **Add repository** again or list repositories in `teamPlugins.repositories
 }
 ```
 
-- A repository on disk is given by its absolute path (not `~/...` or a relative path); **Add repository** refuses
-  anything else.
+- Give a repository on disk by its absolute path. On Windows, include the drive (`C:\repos\team.git`) or the server
+  and share (`\\server\share\team.git`).
 - Each repository syncs independently; an offline or failing repository never blocks the others.
 - Repositories are identified by `name`: a local clone wins over a URL entry, and otherwise the first entry wins.
 - **Remove repository** (right-click) unregisters its plugins while leaving the clone and any local changes on disk.
