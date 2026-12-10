@@ -6,6 +6,7 @@ const path = require('path');
 const { effective } = require('../lib/selection');
 const {
   buildTree,
+  buildRepositoryTree,
   buildChangesNode,
   buildConflictsNode,
   repoStatus,
@@ -995,4 +996,370 @@ test('buildRepoNode context value tells the branch actions apart', () => {
     context({ branch: 'main', projectBranch: 'main', url: GITHUB }, { defaultBranch: 'main' }),
     'repo.managed.projectBranch',
   );
+});
+
+test('buildRepositoryTree empty view returns empty even with missing and unlocated', () => {
+  const res = buildRepositoryTree({
+    descs: [],
+    missing: [{ name: '', url: 'https://h/org/a.git', branch: '', normalized: 'h/org/a' }],
+    unlocated: ['local-repo'],
+  });
+  assert.deepEqual(res, { roots: [], pluginNodes: [] });
+});
+
+test('buildRepositoryTree root and child ordering, pluginNodes, machine tooltip, counts and problems', () => {
+  const desc = { ...MANAGED, key: 'team-1', name: 'team', source: 'https://h/org/team.git' };
+  const skill = {
+    id: 'team:review/skills/code-review',
+    kind: 'skill',
+    name: 'code-review',
+    file: '/repo/review/skills/code-review/SKILL.md',
+    description: '',
+    files: [{ name: 'checklist.md', file: '/repo/review/skills/code-review/checklist.md' }],
+  };
+  const plugin = {
+    repoKey: 'team-1',
+    name: 'team:review',
+    displayName: 'review',
+    version: '1.0.0',
+    description: '',
+    dir: '/repo/review',
+    children: [skill],
+  };
+  const cat = { plugins: [plugin] };
+  const project = { enabled: ['team:review/skills/code-review'], disabled: [] };
+  const eff = effective(cat, { enabled: [], excluded: [] }, project);
+  const states = new Map([
+    [
+      'team-1',
+      {
+        lastResult: { kind: 'upToDate' },
+        changes: { files: [{ status: 'M', path: 'review/skills/code-review/SKILL.md' }], ahead: 0 },
+        updates: {
+          marks: new Map(),
+          last: new Map(),
+          files: new Map(),
+          counts: { new: 2, updated: 1, removed: 0 },
+        },
+      },
+    ],
+  ]);
+  const catalogs = new Map([
+    ['team-1', { problems: [{ severity: 'error', line: 0, file: '/repo/marketplace.json', message: 'Bad manifest' }] }],
+  ]);
+  const conflicts = [
+    { repo: 'team-1', plugin: 'team:review', rel: 'skills/code-review/SKILL.md', copy: '/c/SKILL.md', source: '/s/SKILL.md' },
+  ];
+  const { roots, pluginNodes } = buildRepositoryTree({
+    descs: [desc],
+    catalog: cat,
+    catalogs,
+    states,
+    eff,
+    project,
+    conflicts,
+    missing: [{ name: '', url: 'https://h/org/miss.git', branch: '', normalized: 'h/org/miss' }],
+    unlocated: ['unloc'],
+    machine: 'devbox',
+  });
+
+  assert.deepEqual(
+    roots.map((r) => r.id),
+    ['missing:h/org/miss', 'unlocated:unloc', 'repo:team-1'],
+  );
+  assert.equal(roots[0].label, 'miss');
+  const repoNode = roots[2];
+  assert.deepEqual(
+    repoNode.children.map((c) => c.id),
+    ['conflicts:team-1', 'changes:team-1', 'plugin:team:review'],
+  );
+  assert.ok(repoNode.children[1].tooltip.includes('devbox'), repoNode.children[1].tooltip);
+  assert.equal(pluginNodes.length, 1);
+  assert.equal(pluginNodes[0].id, 'plugin:team:review');
+  assert.equal(pluginNodes[0].children[0].id, 'item:team:review/skills/code-review');
+  assert.equal(pluginNodes[0].children[0].children[0].label, 'checklist.md');
+  assert.equal(pluginNodes[0].project, 'all');
+  assert.ok(repoNode.description.includes('2 new \u00b7 1 updated'), repoNode.description);
+  assert.ok(repoNode.tooltip.includes('Bad manifest'), repoNode.tooltip);
+});
+
+test('buildRepositoryTree drafts handling', () => {
+  const draftsDesc = { key: 'drafts', kind: 'drafts', name: 'Drafts', source: '/storage/drafts' };
+
+  // Empty drafts (no plugins, no conflicts) is omitted, while other repos stay in order
+  const empty = buildRepositoryTree({
+    descs: [draftsDesc],
+    catalog: { plugins: [] },
+  });
+  assert.deepEqual(empty.roots, []);
+  assert.deepEqual(empty.pluginNodes, []);
+
+  const first = { ...MANAGED, key: 'r1', name: 'first', source: 'https://h/org/first.git' };
+  const second = { ...MANAGED, key: 'r2', name: 'second', source: 'https://h/org/second.git' };
+  const mixed = buildRepositoryTree({
+    descs: [first, draftsDesc, second],
+    catalog: { plugins: [] },
+  });
+  assert.deepEqual(
+    mixed.roots.map((r) => r.id),
+    ['repo:r1', 'repo:r2'],
+  );
+
+  // Drafts with a plugin is shown, has .draft contextValues, and ignores state.updates
+  const plugin = {
+    repoKey: 'drafts',
+    name: 'Drafts:p1',
+    displayName: 'p1',
+    version: '',
+    description: '',
+    dir: '/storage/drafts/p1',
+    children: [child('Drafts:p1/skills/s1', 'skill')],
+  };
+  const cat = { plugins: [plugin] };
+  const eff = effective(cat, { enabled: ['Drafts:p1'], excluded: [] }, { enabled: [], disabled: [] });
+  const states = new Map([
+    [
+      'drafts',
+      {
+        updates: {
+          marks: new Map([['p1/skills/s1', 'new']]),
+          last: new Map(),
+          files: new Map(),
+          counts: { new: 1, updated: 0, removed: 0 },
+        },
+      },
+    ],
+  ]);
+  const withPlugin = buildRepositoryTree({
+    descs: [draftsDesc],
+    catalog: cat,
+    states,
+    eff,
+  });
+  assert.equal(withPlugin.roots.length, 1);
+  assert.equal(withPlugin.roots[0].id, 'repo:drafts');
+  assert.ok(!withPlugin.roots[0].description.includes('1 new'), withPlugin.roots[0].description);
+  assert.equal(withPlugin.pluginNodes.length, 1);
+  assert.ok(withPlugin.pluginNodes[0].contextValue.includes('.draft'), withPlugin.pluginNodes[0].contextValue);
+  assert.ok(withPlugin.pluginNodes[0].children[0].contextValue.includes('.draft'));
+  assert.equal(withPlugin.pluginNodes[0].children[0].mark, null);
+
+  // Drafts with no plugins but a conflict stays visible with conflicts:drafts
+  const withConflict = buildRepositoryTree({
+    descs: [draftsDesc],
+    catalog: { plugins: [] },
+    conflicts: [{ repo: 'drafts', plugin: 'Drafts:p1', rel: 'SKILL.md', copy: '/c', source: '/s' }],
+  });
+  assert.equal(withConflict.roots.length, 1);
+  assert.deepEqual(
+    withConflict.roots[0].children.map((c) => c.id),
+    ['conflicts:drafts'],
+  );
+});
+
+test('buildRepositoryTree duplicate and shadowed repositories', () => {
+  const dupDesc = {
+    ...MANAGED,
+    key: 'dup-1',
+    name: '',
+    source: 'https://h/org/dup.git',
+    duplicateOf: 'https://h/org/orig.git',
+  };
+  const hiddenLocal = {
+    ...MANAGED,
+    key: 'hid-local',
+    name: 'team',
+    source: 'https://h/org/team.git',
+    hiddenBy: { reason: 'local', source: '/local/team' },
+  };
+  const hiddenName = {
+    ...MANAGED,
+    key: 'hid-name',
+    name: 'team',
+    source: 'https://h/org/team2.git',
+    hiddenBy: { reason: 'name', source: 'https://h/org/team.git' },
+  };
+  const mkPlugin = (repoKey, name) => ({
+    repoKey,
+    name,
+    displayName: name,
+    version: '',
+    description: '',
+    dir: `/repo/${repoKey}`,
+    children: [],
+  });
+  const cat = {
+    plugins: [mkPlugin('dup-1', 'dup:p1'), mkPlugin('hid-local', 'team:p2'), mkPlugin('hid-name', 'team:p3')],
+  };
+  const states = new Map(
+    ['dup-1', 'hid-local', 'hid-name'].map((k) => [
+      k,
+      {
+        lastResult: { kind: 'upToDate' },
+        updates: { marks: new Map(), last: new Map(), files: new Map(), counts: { new: 3, updated: 0, removed: 0 } },
+      },
+    ]),
+  );
+  const catalogs = new Map(
+    ['dup-1', 'hid-local', 'hid-name'].map((k) => [
+      k,
+      { problems: [{ severity: 'error', line: 0, file: '/repo/marketplace.json', message: 'Hidden problem' }] },
+    ]),
+  );
+  const { roots, pluginNodes } = buildRepositoryTree({
+    descs: [dupDesc, hiddenLocal, hiddenName],
+    catalog: cat,
+    catalogs,
+    states,
+  });
+
+  assert.deepEqual(
+    roots.map((r) => r.id),
+    ['repo:dup-1', 'repo:hid-local', 'repo:hid-name'],
+  );
+  assert.equal(roots[0].label, 'dup');
+  for (const r of roots) {
+    assert.deepEqual(r.children, []);
+    assert.ok(!r.description.includes('3 new'), r.description);
+    assert.ok(!r.tooltip.includes('Hidden problem'), r.tooltip);
+  }
+  assert.deepEqual(pluginNodes, []);
+});
+
+test('buildRepositoryTree sync-error fallback', () => {
+  const desc = { ...MANAGED, key: 'r1', name: 'team' };
+  const run = (lastResult, plugins = []) =>
+    buildRepositoryTree({
+      descs: [desc],
+      catalog: { plugins },
+      states: new Map([['r1', { lastResult }]]),
+    }).roots[0].children;
+
+  assert.deepEqual(run({ kind: 'error', message: 'boom' }), [
+    {
+      id: 'sync-error:r1',
+      kind: 'error',
+      label: 'Sync failed: boom',
+      description: '',
+      tooltip: 'boom',
+      contextValue: 'error',
+      children: [],
+    },
+  ]);
+
+  const offlineChildren = run({ kind: 'offline', message: 'no network' });
+  assert.equal(offlineChildren.length, 1);
+  assert.equal(offlineChildren[0].id, 'sync-error:r1');
+  assert.equal(offlineChildren[0].label, 'Sync failed: no network');
+
+  const plugin = { repoKey: 'r1', name: 'team:p1', displayName: 'p1', version: '', description: '', dir: '/r', children: [] };
+  assert.deepEqual(
+    run({ kind: 'error', message: 'boom' }, [plugin]).map((c) => c.id),
+    ['plugin:team:p1'],
+  );
+  assert.deepEqual(
+    run({ kind: 'offline', message: 'no network' }, [plugin]).map((c) => c.id),
+    ['plugin:team:p1'],
+  );
+
+  assert.deepEqual(run({ kind: 'upToDate' }), []);
+  assert.deepEqual(run({ kind: 'conflict' }), []);
+
+  // Inactive (duplicate or shadowed) repos keep the sync-error fallback when lastResult is error/offline
+  const inactive = { ...MANAGED, key: 'hid-1', name: 'team', hiddenBy: { reason: 'local', source: '/local/team' } };
+  const inactiveChildren = buildRepositoryTree({
+    descs: [inactive],
+    catalog: { plugins: [{ ...plugin, repoKey: 'hid-1' }] },
+    states: new Map([['hid-1', { lastResult: { kind: 'error', message: 'stale error' } }]]),
+  }).roots[0].children;
+  assert.deepEqual(
+    inactiveChildren.map((c) => [c.id, c.label]),
+    [['sync-error:hid-1', 'Sync failed: stale error']],
+  );
+});
+
+test('buildRepositoryTree scopes updates per repository without mutating inputs', () => {
+  const alphaDesc = { ...MANAGED, key: 'alpha-1', name: 'alpha', source: 'https://h/org/alpha.git' };
+  const betaDesc = { ...MANAGED, key: 'beta-1', name: 'beta', source: 'https://h/org/beta.git' };
+  const mkPlugin = (repoKey, repoName) => ({
+    repoKey,
+    name: `${repoName}:review`,
+    displayName: 'review',
+    version: '',
+    description: '',
+    dir: `/repo/${repoName}/review`,
+    children: [
+      {
+        id: `${repoName}:review/skills/code-review`,
+        kind: 'skill',
+        name: 'code-review',
+        file: `/repo/${repoName}/review/skills/code-review/SKILL.md`,
+        description: '',
+        files: [{ name: 'checklist.md', file: `/repo/${repoName}/review/skills/code-review/checklist.md` }],
+      },
+    ],
+  });
+  const cat = { plugins: [mkPlugin('alpha-1', 'alpha'), mkPlugin('beta-1', 'beta')] };
+  const eff = effective(cat, { enabled: ['alpha:review', 'beta:review'], excluded: [] }, { enabled: [], disabled: [] });
+  const now = new Date('2026-12-10T12:00:00Z');
+  const aliceCommit = { author: 'Alice', date: '2026-12-10T11:00:00Z' };
+  const bobCommit = { author: 'Bob', date: '2026-12-10T10:00:00Z' };
+
+  const alphaSummary = {
+    marks: new Map([['review/skills/code-review', 'updated']]),
+    last: new Map([
+      ['review', aliceCommit],
+      ['review/skills/code-review', aliceCommit],
+    ]),
+    files: new Map([['review/skills/code-review', new Map([['checklist.md', { mark: 'updated' }]])]]),
+    counts: { new: 0, updated: 1, removed: 0 },
+  };
+  const betaSummary = {
+    marks: new Map([['review/skills/code-review', 'new']]),
+    last: new Map([
+      ['review', bobCommit],
+      ['review/skills/code-review', bobCommit],
+    ]),
+    files: new Map(),
+    counts: { new: 1, updated: 0, removed: 0 },
+  };
+  const states = new Map([
+    ['alpha-1', { lastResult: { kind: 'upToDate' }, updates: alphaSummary }],
+    ['beta-1', { lastResult: { kind: 'upToDate' }, updates: betaSummary }],
+  ]);
+
+  const { roots } = buildRepositoryTree({
+    descs: [alphaDesc, betaDesc],
+    catalog: cat,
+    states,
+    eff,
+    now,
+  });
+
+  const [alphaRepo, betaRepo] = roots;
+  assert.ok(alphaRepo.description.includes('1 updated'), alphaRepo.description);
+  assert.ok(betaRepo.description.includes('1 new'), betaRepo.description);
+
+  const alphaPlugin = alphaRepo.children[0];
+  const betaPlugin = betaRepo.children[0];
+  assert.ok(alphaPlugin.tooltip.includes('Last changed by Alice, 1 hour ago'), alphaPlugin.tooltip);
+  assert.ok(betaPlugin.tooltip.includes('Last changed by Bob, 2 hours ago'), betaPlugin.tooltip);
+
+  const alphaSkill = alphaPlugin.children[0];
+  const betaSkill = betaPlugin.children[0];
+  assert.equal(alphaSkill.mark, 'updated');
+  assert.ok(alphaSkill.tooltip.includes('Last changed by Alice, 1 hour ago'), alphaSkill.tooltip);
+  assert.equal(alphaSkill.children[0].mark, 'updated');
+
+  assert.equal(betaSkill.mark, 'new');
+  assert.ok(betaSkill.tooltip.includes('Last changed by Bob, 2 hours ago'), betaSkill.tooltip);
+  assert.equal(betaSkill.children[0].mark, null);
+
+  // Input summaries were not mutated
+  assert.deepEqual([...alphaSummary.marks.keys()], ['review/skills/code-review']);
+  assert.deepEqual([...alphaSummary.last.keys()], ['review', 'review/skills/code-review']);
+  assert.deepEqual([...alphaSummary.files.keys()], ['review/skills/code-review']);
+  assert.deepEqual([...betaSummary.marks.keys()], ['review/skills/code-review']);
+  assert.deepEqual([...betaSummary.last.keys()], ['review', 'review/skills/code-review']);
+  assert.deepEqual([...betaSummary.files.keys()], []);
 });
