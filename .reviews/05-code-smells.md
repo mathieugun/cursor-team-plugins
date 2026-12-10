@@ -2,6 +2,14 @@
 
 Reviewed version `0.9.3` at `800ae35` by static inspection of `extension.js`, `lib/`, and `scripts/`, then trimmed after a verification pass to remove false positives and keep non-bug cleanups opportunistic. Related reviews from the same pass: `03-bugs.md`, `04-architecture.md`, `06-tests.md`. Earlier reviews: `01-review.md`, `02-review.md`.
 
+## Status on 2026-12-10 at `59aa100`
+
+- **#2 and #5 remain opportunistic.** The large workflows are still in place. See `04-architecture.md` for the
+  status of the related extractions.
+- **#3 and #4 remain deferred.** `writeManifest` still bounds its retries around the documented Windows rename
+  failure. `waitForNewPlugin`, `waitForRegistration`, and `updateSeen` still poll. The new-code pass found no
+  reason to change those paths on their own.
+
 ## P3 — Opportunistic maintainability notes (do when touching those areas)
 
 2. **Large functions worth incremental extraction when modified.**

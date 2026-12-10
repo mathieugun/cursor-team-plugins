@@ -2,12 +2,15 @@
 
 Reviewed version `0.9.3` at `800ae35` by static inspection of `test/`, `test/live/`, `scripts/test.js`, `scripts/live_check_test.py`, and `.github/workflows/checks.yml`, then updated after a verification pass. Related reviews from the same pass: `03-bugs.md`, `04-architecture.md`, `05-code-smells.md`.
 
-## P1 — Regression tests for top bugs
+## P1 — Regression tests for top bugs (covered)
 
-1. **Add focused regression coverage for the P1 bugs in `32-lock-copy-and-url-safety.md`.**
-   - Concurrent stale-lock takeover in `lib/sync.js:acquireLock` (two callers racing on a stale lock must never enter concurrently or remove a freshly acquired lock).
-   - Deferred initial partial-copy build when the repository lock is busy (must not read from a locked clone during sync, and must still build and register the copy once the lock clears).
-   - Transport-prefixed and `@`-containing credential URLs in `lib/repos.js:normalizeUrl` and `lib/newRepo.js:urlError`, plus compatibility for existing clone keys.
+1. **Regression coverage for `32-lock-copy-and-url-safety.md` is complete.** Verified on 2026-12-10 at `59aa100`.
+   - `test/sync.test.js` checks that stale-lock recovery preserves a freshly acquired lock and that concurrent
+     processes admit at most one holder.
+   - `test/live/selection.live.js` checks that the initial filtered copy waits while the repository is locked and
+     registers after release. It also checks selection changes during the wait. The isolated scenario passed.
+   - `test/repos.test.js` and `test/newRepo.test.js` cover transport prefixes, credentials containing `@`, and
+     existing clone keys for the old layouts. The Windows suite passed.
 
 ## P2 — CI coverage gap on `extension.js`
 
@@ -15,7 +18,15 @@ Reviewed version `0.9.3` at `800ae35` by static inspection of `test/`, `test/liv
    `.github/workflows/checks.yml` runs `node scripts/test.js`, Biome lint (`extension.js lib scripts test`), and `scripts/live_check_test.py` (it does not run `node --check extension.js` or `scripts/live-test.js`). Existing isolated-Cursor live tests in `test/live/` (`selection.live.js`, `rename.live.js`, `create-repo.live.js`, etc.) do cover key flows locally, so a full controller rewrite is not a prerequisite for adding targeted regression tests — but bugs in `doApply`, lock-retry paths, and wizard re-entry currently rely on local live runs rather than CI.
    - Direction: add targeted tests when fixing `extension.js` bugs (starting with `32-lock-copy-and-url-safety.md` #2) and when extracting pure helpers like repository subtree assembly into `lib/treeModel.js` (`04-architecture.md` #1).
 
+   - Status on 2026-12-10. The CI execution gap remains. `49-cursor-smoke-and-integration-coverage.md` records
+     the decision to keep Cursor scenarios local and adds coverage for conflict handling, project overrides,
+     merge cancellation, and pull request links.
+
 ## P3 — Overly exact or duplicative assertions (relax opportunistically, no standalone cleanup project)
+
+Status on 2026-12-10. `47-test-assertions-and-repetition.md` relaxed scaffold and Git-message assertions, removed
+the standalone `clashError` case and a redundant `copyRootOf` case, and shared fixture code. The remaining
+snapshot, assertion, and helper notes below can be revisited alongside related changes.
 
 Do not spend a dedicated pass deleting or rewriting working tests. Relax overly exact prose assertions when the associated output changes, and preserve unique edge cases if regrouping tests:
 

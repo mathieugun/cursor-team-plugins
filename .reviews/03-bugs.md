@@ -12,6 +12,10 @@ Reviewed version `0.9.3` at `800ae35` by static inspection of `extension.js`, `l
 1. **IPv6 URL normalization (`lib/repos.js:39-55`).** *(P2, originally #4.)*
    `normalizeUrl` matches hosts with `[^/:?#]+` / `[^/:]+`, which stops at the first `:` inside bracketed IPv6 addresses (`ssh://[::1]:22/r.git`). Fix alongside URL parsing cleanup (`04-architecture.md` #4) while keeping existing clone-key compatibility (`legacyNormalizeUrl`) in mind.
 
+   Rechecked on 2026-12-10 at `59aa100`. A Node probe gave `ssh/[::1]:22/r` for `ssh://[::1]:22/r.git` and
+   `ssh/[::1]/r` for `ssh://[::1]/r.git`, so the same repository can still receive two keys. The related
+   Add repository validation regression is tracked in `08-sample-and-follow-ups.md` #1.
+
 ## Dropped / skipped standalone work
 
 - `selectedPrefixes` hooks filter (`lib/materialize.js`): hooks already have explicit handling in `syncCopy`, and there is no failing selection case. Revisit only if a failing case appears.

@@ -2,6 +2,20 @@
 
 Reviewed version `0.9.3` at `800ae35` by static inspection of `extension.js`, `lib/`, and `scripts/`, then re-ranked after a verification pass to prioritize focused extractions over broad rewrites. Related reviews from the same pass: `03-bugs.md`, `05-code-smells.md`, `06-tests.md`. Earlier reviews: `01-review.md`, `02-review.md` (kept items folded in below).
 
+## Status on 2026-12-10 at `59aa100`
+
+- **#1 and #2 remain open.** `PluginTree.getChildren` still assembles the repository subtree, and `syncCopy`
+  still handles the ordinary-file reconciliation within its filesystem workflow.
+- **#3 is complete.** Request 34 extracted `lib/frontmatter.js`.
+- **#4 remains open.** The new `repoUrlError` shares validation between Add repository and Create team repository.
+  URL parsing still differs across callers, and IPv6 normalization still fails. See `03-bugs.md` #1 and
+  `08-sample-and-follow-ups.md` #1.
+- **#5 and #6 are partly addressed.** Request 56 made `filesOf` recursive in `scripts/package.js` and tests the
+  nested sample files in the VSIX. Request 34 fixed the `..foo` containment check. Broader decomposition and
+  shared filesystem and locking helpers remain deferred.
+- **#7 and #8 remain opportunistic.** The Git queries still live in `lib/sync.js`. Both push paths use `commitAll`,
+  and workspace and folder settings traversal is still repeated in `extension.js`.
+
 ## P2 — Focused extractions (do when touching these areas or fixing linked bugs)
 
 1. **Move repository subtree assembly into `lib/treeModel.js` (`extension.js:1733-1791`, `lib/treeModel.js`).**
