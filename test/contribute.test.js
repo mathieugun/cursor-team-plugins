@@ -215,3 +215,66 @@ test('branchNameError accepts what git accepts and prints back unchanged', async
   git(['checkout', 'main'], f.clone);
   assert.equal(await check('@{-1}'), '@{-1} is not a valid branch name');
 });
+
+test('P2.2: commitAndPush with beforeCommit stops before staging/committing/pushing and binds approval to tree', async (t) => {
+  const f = await setup(t);
+  const headBefore = git(['rev-parse', 'HEAD'], f.origin);
+  writeFile(f.clone, 'g.md', '<<<<<<< HEAD\na\n=======\nb\n>>>>>>> x\n');
+
+  // beforeCommit rejects: leaves index clean, does not commit or push.
+  const stopped = await commitAndPush({
+    ...f.args,
+    beforeCommit: async ({ tree, changed }) => {
+      assert.ok(tree);
+      assert.ok(changed.includes('g.md'));
+      return {
+        ok: false,
+        problems: [{ file: 'g.md', line: 1, severity: 'error', message: 'conflict marker' }],
+        key: 'g.md|1|error|conflict marker',
+      };
+    },
+  });
+  assert.equal(stopped.kind, 'checksChanged');
+  assert.equal(stopped.key, 'g.md|1|error|conflict marker');
+  assert.ok(stopped.tree);
+  assert.equal(git(['rev-parse', 'HEAD'], f.origin), headBefore);
+  assert.equal(git(['diff', '--cached', '--name-only'], f.clone), '');
+
+  // Approving that exact tree succeeds and pushes.
+  const approvedTree = stopped.tree;
+  const pushed = await commitAndPush({
+    ...f.args,
+    beforeCommit: async ({ tree }) => ({ ok: tree === approvedTree }),
+  });
+  assert.equal(pushed.kind, 'pushed');
+  assert.notEqual(git(['rev-parse', 'HEAD'], f.origin), headBefore);
+});
+
+test('P2.2: commitAndPush detects mid-check file edits (contentChanged) and preserves error messages without problems', async (t) => {
+  const f = await setup(t);
+  const headBefore = git(['rev-parse', 'HEAD'], f.origin);
+  writeFile(f.clone, 'g.md', 'initial\n');
+
+  // File edited during beforeCommit: write-tree mismatches expectedTree -> contentChanged, clean index, nothing pushed.
+  const raced = await commitAndPush({
+    ...f.args,
+    beforeCommit: async () => {
+      writeFile(f.clone, 'g.md', 'mutated during check\n');
+      return { ok: true };
+    },
+  });
+  assert.equal(raced.kind, 'checksChanged');
+  assert.equal(raced.reason, 'contentChanged');
+  assert.equal(git(['rev-parse', 'HEAD'], f.origin), headBefore);
+  assert.equal(git(['diff', '--cached', '--name-only'], f.clone), '');
+
+  // beforeCommit failing with message and no problems array preserves problems === undefined.
+  const failed = await commitAndPush({
+    ...f.args,
+    beforeCommit: async () => ({ ok: false, message: 'validator exploded' }),
+  });
+  assert.equal(failed.kind, 'checksChanged');
+  assert.equal(failed.problems, undefined);
+  assert.equal(failed.message, 'validator exploded');
+  assert.equal(git(['rev-parse', 'HEAD'], f.origin), headBefore);
+});

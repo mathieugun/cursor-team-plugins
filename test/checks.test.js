@@ -18,6 +18,7 @@ const {
   parseJsonc,
   checkJsonText,
   pushProblems,
+  problemsKey,
 } = checks;
 
 const lint = (frontmatter) => lintFrontmatter(splitFrontmatter(`---\n${frontmatter}\n---\nBody text.\n`).frontmatter.lines);
@@ -391,4 +392,17 @@ test('pushProblems includes the warnings about the presets of marketplace.json',
     found.map((p) => [p.severity, p.line, p.message]),
     [['warning', 0, 'marketplace.json: preset "x": no plugin or item "api" in this repository']],
   );
+});
+
+test('problemsKey is deterministic, order-preserving, and distinguishes file, line, severity, and message', () => {
+  const a = [{ file: 'a.md', line: 2, severity: 'error', message: 'bad' }];
+  const b = [{ file: 'a.md', line: 2, severity: 'error', message: 'bad' }];
+  assert.equal(problemsKey(a), problemsKey(b));
+  assert.notEqual(problemsKey(a), problemsKey([{ file: 'b.md', line: 2, severity: 'error', message: 'bad' }]));
+  assert.notEqual(problemsKey(a), problemsKey([{ file: 'a.md', line: 3, severity: 'error', message: 'bad' }]));
+  assert.notEqual(problemsKey(a), problemsKey([{ file: 'a.md', line: 2, severity: 'warning', message: 'bad' }]));
+  assert.notEqual(problemsKey(a), problemsKey([{ file: 'a.md', line: 2, severity: 'error', message: 'other' }]));
+  const p1 = { file: 'a.md', line: 1, severity: 'error', message: 'first' };
+  const p2 = { file: 'b.md', line: 2, severity: 'warning', message: 'second' };
+  assert.notEqual(problemsKey([p1, p2]), problemsKey([p2, p1]));
 });

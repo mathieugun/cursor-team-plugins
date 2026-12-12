@@ -406,3 +406,14 @@
   without `skipRepos`), but never written back to global user settings: `migrateIds` skips `catalog.projectBranchRepos`,
   `renameCommand` skips `renameUserIds` on project-pinned branches, and `selection.preserveBranchAliases` restores raw
   global aliases before persisting selection updates.
+- Partial-copy flushes (`flushPartialEntries` / `flushBlockMessage` in `lib/materialize.js`) track status per repository
+  (`ok`, `conflict`, `busy`, `error`) so a busy lock or read error on one repository blocks only commands targeting that
+  repository without stalling unrelated repositories.
+- Pre-commit validation (`beforeCommit` in `lib/contribute.js`) runs under the repository lock against the exact
+  candidate tree (`worktreeTreeHash` / `HEAD^{tree}`) and verifies `git write-tree` after `git add -A` matches it, so
+  an edit saved while a confirmation dialog is open forces a fresh check instead of committing unvalidated content.
+  The initial approval binds to `problemsKey` (and to `tree` after a recheck); rare index flags (`skip-worktree` or
+  `assume-unchanged`) can differ between `worktreeTreeHash` and the real index.
+- Polling intervals (`lib/polling.js`) clamp enabled delays to `[5, 10080]` minutes (well below Node's 32-bit
+  `2147483647` ms signed timer limit) to prevent `TimeoutOverflowWarning` 1 ms hot loops, and setting `0` cancels both
+  the periodic interval and any pending offline retry timer.

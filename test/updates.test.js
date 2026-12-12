@@ -1206,3 +1206,230 @@ test('readGitData strips a leading UTF-8 BOM from committed marketplace.json', a
   const data = await updates.readGitData({ run, repoDir: repo, items, pluginDirs: ['p'] });
   assert.deepEqual(data.renamed, { 'old/skills/a': 'p/skills/a' });
 });
+
+test('P2.5: resolveMcpChanges attributes each MCP server to the commit that changed it, and omits uncertain servers', async (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  const repo = path.join(root, 'repo');
+  fs.mkdirSync(repo);
+  git(['init', '-q', '-b', 'main'], repo);
+  writeFile(
+    repo,
+    '.cursor-plugin/marketplace.json',
+    JSON.stringify({ name: 'team', plugins: [{ name: 'review', source: 'review' }] }),
+  );
+  writeFile(
+    repo,
+    'review/mcp.json',
+    JSON.stringify({ mcpServers: { lint: { command: 'lint-v1' }, tickets: { command: 'tickets-v1' } } }, null, 2),
+  );
+  git(['add', '-A'], repo);
+  git([...ALICE, 'commit', '-q', '-m', 'Initial'], repo);
+
+  const run = makeGit();
+  const cat0 = require('../lib/catalog').readCatalog(repo);
+  const items0 = updates.updateItems(cat0.plugins, repo);
+  const git0 = await updates.readGitData({ run, repoDir: repo, items: items0, pluginDirs: ['review'] });
+  const fps0 = updates.fingerprints(items0, git0.tree, git0.mcpTexts, git0);
+  const record = updates.baselineRecord(items0, fps0, git0.head);
+
+  // Alice updates `lint`, then Bob (self) updates `tickets` in the same mcp.json.
+  writeFile(
+    repo,
+    'review/mcp.json',
+    JSON.stringify({ mcpServers: { lint: { command: 'lint-v2' }, tickets: { command: 'tickets-v1' } } }, null, 2),
+  );
+  git(['add', '-A'], repo);
+  git([...ALICE, 'commit', '-q', '-m', 'Alice updates lint'], repo);
+  const aliceCommit = git(['rev-parse', 'HEAD'], repo);
+
+  const BOB = ['-c', 'user.name=Bob', '-c', 'user.email=bob@example.com'];
+  writeFile(
+    repo,
+    'review/mcp.json',
+    JSON.stringify({ mcpServers: { lint: { command: 'lint-v2' }, tickets: { command: 'tickets-v2' } } }, null, 2),
+  );
+  git(['add', '-A'], repo);
+  git([...BOB, 'commit', '-q', '-m', 'Bob updates tickets'], repo);
+  const bobCommit = git(['rev-parse', 'HEAD'], repo);
+
+  const cat1 = require('../lib/catalog').readCatalog(repo);
+  const items1 = updates.updateItems(cat1.plugins, repo);
+  const git1 = await updates.readGitData({ run, repoDir: repo, items: items1, pluginDirs: ['review'] });
+  const fps1 = updates.fingerprints(items1, git1.tree, git1.mcpTexts, git1);
+  const mcpLast = await updates.resolveMcpChanges({
+    run,
+    repoDir: repo,
+    mcpItems: items1.filter((i) => i.kind === 'mcp'),
+    commits: git1.commits,
+  });
+  assert.equal(mcpLast.get('review/mcp/lint')?.hash, aliceCommit);
+  assert.equal(mcpLast.get('review/mcp/tickets')?.hash, bobCommit);
+
+  const marks = updates.computeMarks({
+    items: items1,
+    fps: fps1,
+    record,
+    last: mcpLast,
+    self: 'bob@example.com',
+    head: git1.head,
+    git: git1,
+    renamed: git1.renamed,
+    plugins: cat1.plugins,
+  });
+  // `lint` stays marked updated (and its seen record stays at the last version Bob saw); `tickets` is auto-marked seen.
+  assert.equal(marks.marks.get('review/mcp/lint'), 'updated');
+  assert.equal(marks.record.items['review/mcp/lint'].oid, record.items['review/mcp/lint'].oid);
+  assert.equal(marks.marks.has('review/mcp/tickets'), false);
+  assert.equal(marks.record.items['review/mcp/tickets'].oid, fps1.get('review/mcp/tickets'));
+
+  // Truncated commit history (only Bob's commit): `lint` is uncertain and omitted, so computeMarks keeps the mark.
+  const truncated = await updates.resolveMcpChanges({
+    run,
+    repoDir: repo,
+    mcpItems: items1.filter((i) => i.kind === 'mcp'),
+    commits: git1.commits.slice(0, 1),
+  });
+  assert.equal(truncated.has('review/mcp/lint'), false);
+  assert.equal(truncated.get('review/mcp/tickets')?.hash, bobCommit);
+  const truncatedMarks = updates.computeMarks({
+    items: items1,
+    fps: fps1,
+    record,
+    last: truncated,
+    self: 'bob@example.com',
+    head: git1.head,
+    git: git1,
+    renamed: git1.renamed,
+    plugins: cat1.plugins,
+  });
+  assert.equal(truncatedMarks.marks.get('review/mcp/lint'), 'updated');
+  assert.equal(truncatedMarks.marks.has('review/mcp/tickets'), false);
+});
+
+test('P2.5: resolveMcpChanges handles removed servers, .mcp.json pairs, non-root file add, unreadable show, and stopAt', async (t) => {
+  const ALICE = ['-c', 'user.name=Alice', '-c', 'user.email=alice@example.com'];
+  const BOB = ['-c', 'user.name=Bob', '-c', 'user.email=bob@example.com'];
+  const repo = tmpDir(t, 'updates-mcp-edge');
+  git(['init', '-q', '-b', 'main'], repo);
+  writeFile(repo, '.cursor-plugin/marketplace.json', JSON.stringify({ name: 'team', plugins: [{ name: 'review', source: 'review' }] }));
+  writeFile(repo, 'review/README.md', '# review\n');
+  git(['add', '-A'], repo);
+  git([...ALICE, 'commit', '-q', '-m', 'Initial without mcp'], repo);
+  const initCommit = git(['rev-parse', 'HEAD'], repo);
+
+  // Non-root commit adds mcp.json (exercises MISSING_PATH_RE on parent commit) and .mcp.json pair.
+  writeFile(repo, 'review/mcp.json', JSON.stringify({ mcpServers: { lint: { command: 'lint-v1' }, oldSrv: { command: 'old-v1' } } }));
+  writeFile(repo, 'review/.mcp.json', JSON.stringify({ mcpServers: { lint: { command: 'dot-lint-v1' } } }));
+  git(['add', '-A'], repo);
+  git([...ALICE, 'commit', '-q', '-m', 'Alice adds mcp files'], repo);
+  const addCommit = git(['rev-parse', 'HEAD'], repo);
+
+  // Bob removes oldSrv from mcp.json, then Alice updates .mcp.json's lint.
+  writeFile(repo, 'review/mcp.json', JSON.stringify({ mcpServers: { lint: { command: 'lint-v1' } } }));
+  git(['add', '-A'], repo);
+  git([...BOB, 'commit', '-q', '-m', 'Bob removes oldSrv'], repo);
+  const removeCommit = git(['rev-parse', 'HEAD'], repo);
+
+  writeFile(repo, 'review/.mcp.json', JSON.stringify({ mcpServers: { lint: { command: 'dot-lint-v2' } } }));
+  git(['add', '-A'], repo);
+  git([...ALICE, 'commit', '-q', '-m', 'Alice edits .mcp.json lint'], repo);
+  const dotEditCommit = git(['rev-parse', 'HEAD'], repo);
+
+  const run = makeGit('git');
+  const gitData = await updates.readGitData({
+    run,
+    repoDir: repo,
+    mcpFiles: ['review/mcp.json', 'review/.mcp.json'],
+    pluginDirs: ['review'],
+  });
+  const mcpItems = [
+    { id: 'review/mcp/lint', kind: 'mcp', name: 'lint', path: 'review/.mcp.json' },
+    { id: 'review/mcp/oldSrv', kind: 'mcp', name: 'oldSrv', path: 'review/mcp.json' },
+  ];
+  const resolved = await updates.resolveMcpChanges({ run, repoDir: repo, mcpItems, commits: gitData.commits });
+  assert.equal(resolved.get('review/mcp/lint')?.hash, dotEditCommit);
+  assert.equal(resolved.get('review/mcp/oldSrv')?.hash, removeCommit);
+
+  // Non-root add commit attribution (when walking history ending at addCommit).
+  const atAdd = await updates.resolveMcpChanges({
+    run,
+    repoDir: repo,
+    mcpItems: [{ id: 'review/mcp/oldSrv', kind: 'mcp', name: 'oldSrv', path: 'review/mcp.json' }],
+    commits: gitData.commits.slice(2), // addCommit, initCommit
+  });
+  assert.equal(atAdd.get('review/mcp/oldSrv')?.hash, addCommit);
+  assert.notEqual(atAdd.get('review/mcp/oldSrv')?.hash, initCommit);
+
+  // stopAt stops before removeCommit so oldSrv is omitted as uncertain.
+  const stopped = await updates.resolveMcpChanges({
+    run,
+    repoDir: repo,
+    mcpItems: [{ id: 'review/mcp/oldSrv', kind: 'mcp', name: 'oldSrv', path: 'review/mcp.json', stopAt: removeCommit }],
+    commits: gitData.commits,
+  });
+  assert.equal(stopped.has('review/mcp/oldSrv'), false);
+
+  // Unreadable git show (non-missing exit code) omits the server as uncertain.
+  const failingRun = async (args, ...rest) => {
+    if (args[0] === 'show') {
+      return { code: 1, stdout: '', stderr: 'fatal: corrupt object' };
+    }
+    return run(args, ...rest);
+  };
+  const failed = await updates.resolveMcpChanges({ run: failingRun, repoDir: repo, mcpItems, commits: gitData.commits });
+  assert.equal(failed.size, 0);
+});
+
+test('P2.6: mergeSeen merges compatible per-file skill acknowledgements across windows', () => {
+  const item = { id: 'p/skills/s', kind: 'skill', name: 's', path: 'p/skills/s', root: false };
+  const baseTree = 'a'.repeat(40);
+  const headTree = 'b'.repeat(40);
+  const headCommit = 'c'.repeat(40);
+  const baseEntry = updates.entryOf(item, baseTree, '1'.repeat(40));
+  const initialRecord = { version: 1, items: { [item.id]: baseEntry } };
+
+  const seen = new Map([
+    ['SKILL.md', { oid: '1'.repeat(40), mode: '100644' }],
+    ['a.md', { oid: '2'.repeat(40), mode: '100644' }],
+    ['b.md', { oid: '3'.repeat(40), mode: '100644' }],
+    ['c.md', { oid: '4'.repeat(40), mode: '100644' }],
+  ]);
+  const headFiles = new Map([
+    ['SKILL.md', { oid: '1'.repeat(40), mode: '100644' }],
+    ['a.md', { oid: 'a'.repeat(40), mode: '100644' }],
+    ['b.md', { oid: 'b'.repeat(40), mode: '100644' }],
+    ['c.md', { oid: 'c'.repeat(40), mode: '100644' }],
+  ]);
+
+  const makeChange = (rels, previous = baseEntry) => ({
+    id: item.id,
+    previous,
+    seeFiles: { item, rels, seen, headFiles, headTree, head: headCommit },
+  });
+
+  // Order 1: Window 1 sees a.md, Window 2 sees b.md (both started from baseEntry).
+  const r1 = updates.mergeSeen(initialRecord, [makeChange(['a.md'])]);
+  const r2 = updates.mergeSeen(r1, [makeChange(['b.md'])]);
+  assert.ok(r2.items[item.id].files['a.md']);
+  assert.ok(r2.items[item.id].files['b.md']);
+  assert.equal(r2.items[item.id].files['c.md'], undefined);
+
+  // Order 2: Window 2 sees b.md first, then Window 1 sees a.md -> identical result.
+  const r1b = updates.mergeSeen(initialRecord, [makeChange(['b.md'])]);
+  const r2b = updates.mergeSeen(r1b, [makeChange(['a.md'])]);
+  assert.deepEqual(r2b, r2);
+
+  // Acknowledging the last remaining file c.md folds the entry back into a plain entryOf(item, headTree, headCommit).
+  const rDone = updates.mergeSeen(r2, [makeChange(['c.md'])]);
+  assert.deepEqual(rDone.items[item.id], updates.entryOf(item, headTree, headCommit));
+
+  // After completion, a stale seeFiles for a.md does NOT revive the completed entry.
+  const rStale = updates.mergeSeen(rDone, [makeChange(['a.md'])]);
+  assert.equal(rStale, rDone);
+
+  // If the base entry changed (superseded oid/commit), mergeSeen skips the update.
+  const superseded = { version: 1, items: { [item.id]: updates.entryOf(item, 'd'.repeat(40), '2'.repeat(40)) } };
+  const rSkipped = updates.mergeSeen(superseded, [makeChange(['a.md'])]);
+  assert.equal(rSkipped, superseded);
+});

@@ -1103,12 +1103,13 @@ interface to maintain for a one-off command).
 - A frontmatter description written as a quoted string over several lines shows only as written on the first line.
 - After the window that did the timed fetches closes, the next timed update in another window can be up to half an
   interval late.
-- Update summary: two servers of one MCP file changed by different people are both credited to whoever last changed
-  the file. Content behind a symlinked skill folder is not seen (git stores the link, not its target). A rename
-  (recorded in `marketplace.json`) moves the record, but the renamed item usually shows as updated. An item whose last
-  change is older than the last 1000 commits has no "Last changed by" line. A version that a force-push made
-  unreachable (and git pruned) diffs against an empty left side. The notification shows only in the window that
-  synced; the marks show in every window.
+- Update summary: MCP servers in the same `mcp.json` / `.mcp.json` are attributed per server by walking touching
+  commits; when history is truncated (older than the last 1000 commits) or unreadable, the server is treated as
+  uncertain and keeps its update mark rather than auto-marking seen. Content behind a symlinked skill folder is not
+  seen (git stores the link, not its target). A rename (recorded in `marketplace.json`) moves the record, but the
+  renamed item usually shows as updated. An item whose last change is older than the last 1000 commits has no "Last
+  changed by" line. A version that a force-push made unreachable (and git pruned) diffs against an empty left side. The
+  notification shows only in the window that synced; the marks show in every window.
 - A plugin with the same name installed from a marketplace conflicts with the one this extension registers.
 - A company index repository (one entry that lists the team repositories) and per-repository update intervals are not
   done: follow-ups.
