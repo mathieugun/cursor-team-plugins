@@ -210,7 +210,7 @@ test('P1.5: makeGit strips inherited repo-redirecting env vars while keeping aut
   const top = await run(['rev-parse', '--show-toplevel'], inner);
   assert.equal(top.code, 0);
   const norm = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
-  assert.equal(norm(fs.realpathSync(path.resolve(top.stdout))), norm(fs.realpathSync(inner)));
+  assert.equal(norm(fs.realpathSync.native(path.resolve(top.stdout))), norm(fs.realpathSync.native(inner)));
 
   const status = await run(['status', '--porcelain'], inner);
   assert.equal(status.code, 0);
