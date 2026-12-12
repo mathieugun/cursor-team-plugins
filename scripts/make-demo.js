@@ -10,7 +10,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { removeTree } = require('../lib/sync');
+const { removeTree } = require('../lib/fsUtil');
 
 const DEFAULT_DIR = path.join(os.tmpdir(), 'tp-demo');
 

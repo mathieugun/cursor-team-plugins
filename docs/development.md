@@ -341,7 +341,7 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   record entries stay until a complete listing (`listFiles`'s `unreadable`). A conflict is resolved only if it is still
   in the record and both sides still hash to what the dialog showed (`conflictVersions`, taken before the dialog;
   `resolveConflict` checks under the lock and copies or deletes from those versions). Only a missing file
-  (`ENOENT`/`ENOTDIR`) is a deleted side: a side that can't be read stops the choice. When either side looks names up without case (`caseInsensitive`: an entry of
+  (`ENOENT`/`ENOTDIR`) is a deleted side: a side that can't be read stops the choice. When either side looks names up without case (`caseInsensitive` of `lib/fsUtil.js`: an entry of
   the folder looked up with its case swapped is the same file; Windows sets case sensitivity per folder, so the probe
   is a name inside the folder, and only an empty folder is judged through its parent) paths that differ only in case
   are one file everywhere (the file loop, the record, skipped and unreadable folders, excluded prefixes, conflicts),
@@ -615,8 +615,9 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   followed (the exact id, else its plugin part, up to 10 steps, never twice through one id). The user's lists are
   rewritten by `migrateIds` at the next apply; a project's lists are only read through the records. A repository renamed
   through its `marketplace.json`'s `name` is detected by `rememberNames` against `<storage>/repo-names.json`
-  (`{ "<key>": { name, former } }`, written by `doApply`; deliberately not under `state/`, whose watcher would apply
-  again on every write): its old names are `desc.formerNames`.
+  (`{ "<key>": { name, former } }`, written by `doApply` under `repo-names.json.lock` and replaced atomically;
+  deliberately not under `state/`, whose watcher would apply again on every write): its old names are
+  `desc.formerNames`.
 - Presets (`lib/presets.js`, `offerPresets` and the three commands in `extension.js`): a top-level `"teamPresets": {
   "<name>": { "description", "enable": ["<id>", ...] } }` in the repository's `marketplace.json` (ids without the
   repository name, plugins and items; Cursor's reader ignores the key like `renamed`). `readCatalog` returns `presets`
@@ -659,7 +660,7 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   directly there). A renamed skill gets its frontmatter `name:` rewritten when it equalled the old folder name
   (`renameSkillName`). The original is moved to the trash (`useTrash`); in a remote window (`vscode.env.remoteName`
   set) the file system has no trash, so the button reads **Delete the original(s)** and deletes for good after a modal
-  confirmation (`removeOriginals`).
+  confirmation (`removeSharedOriginals`).
 
 ### Outside team plugins
 
@@ -813,7 +814,7 @@ interface to maintain for a one-off command).
   the read-only tabs. A skill merge gets an empty
   placeholder inside `merge/<group>/` for each file only another version has (the right side of its diff), removed at
   Done when still empty, so a file the user fills in is part of the merge.
-- **Fingerprints.** The scan reads each item into a `contentKey` (sha1 of the bytes: text is compared with its BOM and CRLF
+- **Fingerprints.** The scan reads each item into a `contentKey` (`lib/originals.js`; sha1 of the bytes: text is compared with its BOM and CRLF
   normalised, anything that is not valid UTF-8 or holds a NUL byte as raw bytes; a skill adds the relative paths; links
   inside a skill are left out like Share does). An MCP server's fingerprint is the sha1 of its **original** entry (never
   shown or logged); the group key is the canonical JSON of the **redacted** entry, so two entries that differ only in a
@@ -1148,7 +1149,7 @@ interface to maintain for a one-off command).
 - The clone of a repository removed from the list, and an unused `<canonical>+<sha8>` project-branch clone after
   **Use global branch**, are not deleted (they stay in `repos/` in the extension's storage).
 - Two URLs of one repository that differ only in the case of the path are two repositories (two clones).
-- Renaming a repository (its `marketplace.json` `name`) is followed through `repo-names.json` for the people who already
+- Renaming a repository (its `marketplace.json` `name`) is followed through `repo-names.json` (read and written under its lock) for the people who already
   follow it; someone who starts following it after the rename reads a project's old `<old name>:...` ids as unknown (the
   project's items are added again once). No command renames a repository: edit its `marketplace.json`.
 - Rename: references to the old name inside other files (a skill naming another, a rule linking a file) are not

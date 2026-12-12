@@ -11,6 +11,7 @@ const { checkRemote } = require('../lib/sync');
 const { projectItems } = require('../lib/share');
 const { nameError } = require('../lib/authoring');
 const n = require('../lib/newRepo');
+const originals = require('../lib/originals');
 const { tmpDir, rmDir, writeFile, git, commitAll } = require('./helpers');
 
 function fixture(t) {
@@ -106,46 +107,6 @@ test('redactServer reports the other suspected secrets without their values', ()
 test('textSuspects', () => {
   assert.deepEqual(n.textSuspects('a\nkey: AKIAABCDEFGHIJKLMNOP\n'), [2]);
   assert.deepEqual(n.textSuspects('nothing here'), []);
-});
-
-test('contentKey ignores a BOM and CRLF, not content or bytes', (t) => {
-  const root = fixture(t);
-  const rule = (name, text) => ({ kind: 'rule', src: writeFile(root, `${name}.mdc`, text) });
-  assert.equal(n.contentKey(rule('a', 'x\ny\n')), n.contentKey(rule('b', '﻿x\r\ny\r\n')));
-  assert.notEqual(n.contentKey(rule('a', 'x\ny\n')), n.contentKey(rule('c', 'x\ny\nz\n')));
-  const skill = (name, files) => {
-    for (const [rel, data] of Object.entries(files)) {
-      const full = path.join(root, name, rel);
-      fs.mkdirSync(path.dirname(full), { recursive: true });
-      fs.writeFileSync(full, data);
-    }
-    return { kind: 'skill', src: path.join(root, name) };
-  };
-  const base = skill('s1', { 'SKILL.md': skillText('s') });
-  assert.equal(n.contentKey(base), n.contentKey(skill('s2', { 'SKILL.md': skillText('s') })));
-  assert.notEqual(n.contentKey(base), n.contentKey(skill('s3', { 'SKILL.md': skillText('s'), 'notes.md': 'n' })));
-  const png1 = skill('p1', { 'SKILL.md': 's', 'logo.png': Buffer.from([0xff, 0x01]) });
-  const png2 = skill('p2', { 'SKILL.md': 's', 'logo.png': Buffer.from([0xfe, 0x01]) });
-  assert.notEqual(n.contentKey(png1), n.contentKey(png2));
-});
-
-test('contentKey leaves the links of a skill out', (t) => {
-  const root = fixture(t);
-  const plain = path.join(root, 'plain');
-  const linked = path.join(root, 'linked');
-  for (const dir of [plain, linked]) {
-    writeFile(dir, 'SKILL.md', skillText('s'));
-  }
-  fs.mkdirSync(path.join(root, 'outside'));
-  try {
-    fs.symlinkSync(path.join(root, 'outside'), path.join(linked, 'scripts'), 'junction');
-  } catch (err) {
-    return t.skip(`cannot create a link here: ${err.code}`);
-  }
-  assert.equal(n.contentKey({ kind: 'skill', src: linked }), n.contentKey({ kind: 'skill', src: plain }));
-  assert.deepEqual(n.skillLinks(linked), ['scripts']);
-  assert.deepEqual(n.skillFiles(linked).map((f) => f.rel), ['SKILL.md']);
-  return undefined;
 });
 
 test('importName', () => {
@@ -575,7 +536,7 @@ test('stillSame rejects a skill with a link added after preview', (t) => {
   t.mock.method(fs, 'lstatSync', (file, ...args) =>
     file === link ? { isSymbolicLink: () => true } : lstatSync(file, ...args),
   );
-  assert.deepEqual(n.skillLinks(copy.src), ['scripts']);
+  assert.deepEqual(originals.skillLinks(copy.src), ['scripts']);
   assert.equal(n.stillSame(copy), false);
 });
 

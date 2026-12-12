@@ -18,13 +18,13 @@ const {
   gcFiltered,
   isTempBuildName,
   hashCache,
-  caseInsensitive,
   syncCopyLocked,
   createCopyRetry,
   flushPartialEntries,
   flushBlockMessage,
 } = require('../lib/materialize');
-const { removeTree, withLockSync, acquireLock, releaseLock } = require('../lib/sync');
+const { removeTree, caseInsensitive } = require('../lib/fsUtil');
+const { withLockSync, acquireLock, releaseLock } = require('../lib/lock');
 const { spawnSync } = require('child_process');
 const { tmpDir, rmDir, writeFile, makePlugin } = require('./helpers');
 
@@ -1181,18 +1181,6 @@ function renameCase(from, to) {
 
 const names = (dir) => fs.readdirSync(dir).sort();
 const recordKeys = (f) => Object.keys(f.manifest().files);
-
-test('caseInsensitive tells the filesystem of a folder', (t) => {
-  const root = tmpDir();
-  t.after(() => rmDir(root));
-  // the answer the filesystem itself gives: a file written in one case is found in the other
-  writeFile(root, 'probe/marker.txt', 'x');
-  const dir = path.join(root, 'probe');
-  const found = fs.existsSync(path.join(root, 'probe', 'MARKER.TXT'));
-  assert.equal(caseInsensitive(dir), found);
-  // a folder that is not there: the platform's usual answer, never an error
-  assert.equal(typeof caseInsensitive(path.join(root, 'missing')), 'boolean');
-});
 
 test('a case-only rename of a copy file is carried to the repository', (t) => {
   const f = setupCopy(t);

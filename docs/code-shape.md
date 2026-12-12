@@ -68,7 +68,9 @@
 - `syncCopy` decides by content, not mtimes (Cursor's runtime on Windows keeps the source's mtime on copy, and mtimes
   can't tell which side changed when both did): `.team-plugins-sync.json` v2 holds each file's sha1 at the last sync (`""` =
   unknown, after a lost or old-format record) and the files in conflict. A file changed on both sides is a conflict and
-  neither side is touched until the user picks one (`resolveConflict`).
+  neither side is touched until the user picks one (`resolveConflict`). The three-way decisions are the pure
+  functions of `lib/reconcile.js` (`decideFile`, `decideLeftOut`, `decideGenerated`); the filesystem work stays in
+  `syncCopy`.
 - The editing README sits in the holder beside the registered plugin folder. That placement keeps it outside Cursor's
   registration and the two-way file scan. `syncCopy` builds its one-way file list from the MCP and hook projection
   branches, so it only suggests editing files that still have a source. It rewrites the note only when its text
@@ -86,7 +88,7 @@
 - Windows git (`core.ignorecase`) ignores a case-only rename and NTFS resolves any spelling: `syncCopy` compares paths by
   `toLowerCase` when a side is case-insensitive and carries a spelling with a rename through an intermediate name (a
   direct `a` -> `A` rename is unreliable on Windows). Case sensitivity is per folder on Windows (`fsutil file
-  setCaseSensitiveInfo`): `caseInsensitive` probes a name inside the folder (swapping the folder's own name tests its
+  setCaseSensitiveInfo`): `caseInsensitive` (`lib/fsUtil.js`) probes a name inside the folder (swapping the folder's own name tests its
   parent), and the record's `foldCase` keeps Discard and conflict resolution comparing as the sync did.
 - Windows refuses to delete or rename the parent of a registered plugin folder (EPERM, in every window that
   registered it); the registered folder itself can be deleted, but while a window has it registered it is only "delete
@@ -121,9 +123,10 @@
   a rebase would need a forced push and leave the other clones diverged, while a merge fast-forwards them (git 2.47).
 - A branch name is valid only when `git check-ref-format --branch <name>` exits 0 **and** prints the name:
   `@{-1}` exits 0 and prints the name of the previously checked-out branch.
-- Every operation that changes a managed clone holds that repository's lock file (`locks/<key>.lock`): `withLock`
-  (sync, commit and push, push to a new branch, discard; the lock's mtime is refreshed every minute, so a 30-minute clone
-  is never taken for a stale lock) and `withLockSync` (partial-copy syncs, conflict resolution; in every mode, local mode included: windows with the
+- Every operation that changes a managed clone holds that repository's lock file (`locks/<key>.lock`): `withCheckoutLock`
+  (sync, commit and push, push to a new branch, discard: `lock.withLock` of `lib/lock.js` plus the removal of a stale
+  `index.lock`; the lock's mtime is refreshed every minute, so a 30-minute clone
+  is never taken for a stale lock) and `lock.withLockSync` (partial-copy syncs, conflict resolution; in every mode, local mode included: windows with the
   same selection share a copy). Within a window they also go through the operation queue (`enqueue`). `doApply` never
   builds an initial partial copy while the repository lock is held: it defers registration and escalates the retry timer
   to run `doApply` once the lock clears (continuing on capped backoff past 60 s so long remote operations never leave a
@@ -142,13 +145,13 @@
   older than 10 minutes and its local owner PID is confirmed exited (`process.kill(pid, 0)` throws `ESRCH`). Stale-lock
   recovery uses immutable generation-chained claims (`<lock>.recover-<fingerprint>-<gen>`), advancing to `<gen + 1>`
   without unlinking an earlier claim only after that claim's owner has exited, and sweeps the chain only after the stale
-  lock is replaced. `withLock`/`withLockSync` verify lock ownership tokens before refreshing or releasing.
+  lock is replaced. `lock.withLock`/`lock.withLockSync` verify lock ownership tokens before refreshing or releasing.
 - The README is the extension's details page, which opens only `http`, `https` and `mailto` links (`command` only for
   built-in extensions): a relative link to a file does nothing, so the README names files in plain text
   (`package.test.js` checks it).
 - Links (symlinks, junctions) in a plugin: `listFiles` follows them only inside the repository; a junction reads as
   `isSymbolicLink()`, never `isDirectory()`.
-- `fs.rmSync` fails with EPERM on git's read-only files with Cursor's runtime on Windows: use `sync.removeTree`.
+- `fs.rmSync` fails with EPERM on git's read-only files with Cursor's runtime on Windows: use `fsUtil.removeTree`.
 - Partial-copy hashes are cached per window (`hashCache`, by full path): the key holds size, mtime, ctime, birthtime and
   ino because a copy keeps the source's mtime and ctime on Windows; a file changed less than 2 s ago is never cached
   (two writes in one clock tick share their timestamps); the module's own writes and deletions drop their entry.
@@ -265,7 +268,8 @@
   3.32.4), but **Rename** unregisters the plugin first like Move does. `"renamed"` in `marketplace.json` is safe in a
   repository also imported as a Cursor marketplace: Cursor's schema ignores unknown keys. An id that exists in the
   catalog is never redirected (`followRenames`). Repository names are remembered in `<storage>/repo-names.json`, outside
-  `state/` (watched: a write there applies in every window).
+  `state/` (watched: a write there applies in every window). The file is read and written under
+  `repo-names.json.lock` and replaced atomically, so two windows applying at once can't lose a name.
 - A plugin folder built from repository data (`metadata.pluginRoot`, a rename) is checked with
   `authoring.pluginDirError` before any write; a plugin whose folder is the repository root or the `pluginRoot` folder
   is never renamed (it would move the clone or every plugin).
@@ -273,7 +277,7 @@
   `resourcePath` is `fsPath` for `file:` (backslashes on Windows), `uri.path` otherwise: `share.shareKind` and the
   menu's regexes must match (`share.test.js` checks it).
 - A Remote-SSH window's file system has no trash (`workspace.fs.delete` with `useTrash` fails: "provider does not
-  support it"): `removeOriginals` deletes for good there, only after a modal confirmation (`vscode.env.remoteName`).
+  support it"): `removeSharedOriginals` and `replaceOriginals` delete for good there, only after a modal confirmation (`vscode.env.remoteName`).
 - Every dialog goes through `ui`. A test runner gets its own `vscode` object, so it can't patch the extension's
   `vscode.window` (probe, Cursor 3.31). In Test mode (`context.extensionMode`, only under `--extensionTestsPath`) `ui`
   is a recorder that never blocks, and `activate` returns the test hook. Outside Test mode it returns nothing.

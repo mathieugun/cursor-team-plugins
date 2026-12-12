@@ -10,6 +10,8 @@ const authoring = require('./lib/authoring');
 const share = require('./lib/share');
 const outside = require('./lib/outside');
 const newRepo = require('./lib/newRepo');
+const originals = require('./lib/originals');
+const projectSettings = require('./lib/projectSettings');
 const rename = require('./lib/rename');
 const invite = require('./lib/invite');
 const presetLib = require('./lib/presets'); // not `presets`: the commands name their list of presets that
@@ -44,6 +46,8 @@ const { makeGit } = require('./lib/git');
 const { redactUrls, redactingUi, projectBranchResult } = require('./lib/remoteErrors');
 const { checkGit, gitCheckMessage, DOWNLOAD_URL } = require('./lib/gitCheck');
 const sync = require('./lib/sync');
+const fsUtil = require('./lib/fsUtil');
+const lock = require('./lib/lock');
 const updates = require('./lib/updates');
 const contribute = require('./lib/contribute');
 const { pullRequestPage } = require('./lib/pullRequest');
@@ -221,8 +225,19 @@ function cfg() {
   return vscode.workspace.getConfiguration(SECTION);
 }
 
-function stringList(value) {
-  return Array.isArray(value) ? value.filter((v) => typeof v === 'string') : [];
+const { stringList } = projectSettings;
+
+// The scopes of the project's settings (each workspace folder, then the workspace), see lib/projectSettings.js: `except`
+// is a folder to leave out, `withWorkspace` false leaves the workspace scope out.
+function settingScopes({ except = null, withWorkspace = true } = {}) {
+  return projectSettings.projectScopes({
+    folders: vscode.workspace.workspaceFolders || [],
+    configOf: (f) => vscode.workspace.getConfiguration(SECTION, f.uri),
+    workspaceConfigOf: cfg,
+    targets: { folder: vscode.ConfigurationTarget.WorkspaceFolder, workspace: vscode.ConfigurationTarget.Workspace },
+    except,
+    withWorkspace,
+  });
 }
 
 function intervalMinutes() {
@@ -366,14 +381,7 @@ function userSelection() {
 
 // The raw string values of a resource-scope project setting from workspace and folder settings.
 function projectSettingValues(key) {
-  const all = [];
-  const top = cfg().inspect(key);
-  all.push(...stringList(top && top.workspaceValue));
-  for (const folder of vscode.workspace.workspaceFolders || []) {
-    const inspected = vscode.workspace.getConfiguration(SECTION, folder.uri).inspect(key);
-    all.push(...stringList(inspected && inspected.workspaceFolderValue));
-  }
-  return all;
+  return projectSettings.projectValues(settingScopes(), key);
 }
 
 // The ids the workspace and folder settings enable or disable (0.4 ids read as <repository>:<id>; never written back by themselves).
@@ -386,14 +394,7 @@ function projectOverrides() {
 
 // The repositories the project says it uses (workspace value and every folder's value of projectRepositories).
 function projectRepositories() {
-  const all = [];
-  const top = cfg().inspect('projectRepositories');
-  all.push(...parseProjectRepositories(top && top.workspaceValue));
-  for (const folder of vscode.workspace.workspaceFolders || []) {
-    const inspected = vscode.workspace.getConfiguration(SECTION, folder.uri).inspect('projectRepositories');
-    all.push(...parseProjectRepositories(inspected && inspected.workspaceFolderValue));
-  }
-  return all;
+  return projectSettings.projectValues(settingScopes(), 'projectRepositories', parseProjectRepositories);
 }
 
 // 0.4 settings: teamPlugins.repoUrl + branch and localRepoPath move to repositories and localRepositories (user level).
@@ -790,9 +791,9 @@ async function doApply() {
       catalogs.delete(key);
     }
   }
-  descs = assignNames(list, catalogNames(list));
-  const formerNames = rememberRepoNames();
-  descs = descs.map((d) => (formerNames[d.key] && formerNames[d.key].length > 0 ? { ...d, formerNames: formerNames[d.key] } : d));
+  const named = assignNames(list, catalogNames(list));
+  const formerNames = await rememberRepoNames(named);
+  descs = named.map((d) => (formerNames[d.key] && formerNames[d.key].length > 0 ? { ...d, formerNames: formerNames[d.key] } : d));
   const active = descs.filter(isActive);
   catalog = mergeCatalogs(active.map((d) => ({ desc: d, catalog: catalogs.get(d.key) })));
   openPendingPresets();
@@ -888,23 +889,40 @@ async function doApply() {
 
 // The last names of the repositories this window follows (<storage>/repo-names.json, outside state/, which is
 // watched), so a repository renamed through its marketplace.json keeps being found under its old name: records the
-// names read now and returns { repository key: [former names] }.
-function rememberRepoNames() {
+// names read now (`named`: the descriptions with their names) and returns { repository key: [former names] }. The file
+// is read, changed and replaced under repo-names.json.lock, so two windows applying at once can't lose a name.
+async function rememberRepoNames(named) {
   const file = path.join(storage, 'repo-names.json');
-  let memory = {};
-  try {
-    memory = JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch {
-    // missing or damaged: starts again
-  }
-  const result = rememberNames(memory, descs, (d) => catalogs.has(d.key) && fs.existsSync(d.dir));
-  if (result.changed) {
+  const readable = (d) => catalogs.has(d.key) && fs.existsSync(d.dir);
+  const compute = () => {
+    let memory = {};
     try {
-      fs.mkdirSync(storage, { recursive: true });
-      fs.writeFileSync(file, JSON.stringify(result.memory, null, 2));
-    } catch (err) {
-      log(`cannot write repo-names.json: ${err.message}`);
+      memory = JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch {
+      // missing or damaged: starts again
     }
+    return rememberNames(memory, named, readable);
+  };
+  let result = null;
+  try {
+    fs.mkdirSync(storage, { recursive: true });
+    const locked = await lock.withLockRetry({ lockFile: `${file}.lock` }, () => {
+      const r = compute();
+      if (r.changed) {
+        fsUtil.writeFileAtomic(file, JSON.stringify(r.memory, null, 2));
+      }
+      return r;
+    });
+    if (locked.kind === 'done') {
+      result = locked.value;
+    } else {
+      log('cannot write repo-names.json: another window holds its lock');
+    }
+  } catch (err) {
+    log(`cannot write repo-names.json: ${err.message}`);
+  }
+  if (!result) {
+    result = compute(); // this refresh still uses the names it can tell
   }
   for (const r of result.renamed) {
     log(`repository ${r.from} is now named ${r.to}: its old ids are read with the new name`);
@@ -1794,7 +1812,7 @@ function syncPartials() {
   const flushed = flushPartialEntries({
     entries: [...partialCopies.values()].filter((e) => !!lockOf(e.plugin.repoKey)),
     lockOf: (e) => lockOf(e.plugin.repoKey),
-    withLockSync: ({ lockFile }, fn) => sync.withLockSync(lockFile, fn),
+    withLockSync: ({ lockFile }, fn) => lock.withLockSync(lockFile, fn),
     lockedCodes: LOCKED_CODES,
     syncOne: (entry) => {
       const res = syncCopy(entry.plugin, entry.ids, entry.holder, entry.hooksDisabled);
@@ -2397,17 +2415,7 @@ async function onCheckboxChange(e) {
 // ---- project commands --------------------------------------------------------------------------------------------
 
 function readProjectScope(config, valueKey) {
-  const rawEnabled = config.inspect('projectEnabled')?.[valueKey];
-  const rawLegacy = config.inspect('projectPlugins')?.[valueKey];
-  const rawDisabled = config.inspect('projectDisabled')?.[valueKey];
-  return {
-    enabled: normalizeIds(catalog, stringList(rawEnabled)),
-    legacy: normalizeIds(catalog, stringList(rawLegacy)),
-    disabled: normalizeIds(catalog, stringList(rawDisabled)),
-    hasEnabled: Array.isArray(rawEnabled),
-    hasLegacy: Array.isArray(rawLegacy),
-    hasDisabled: Array.isArray(rawDisabled),
-  };
+  return projectSettings.readProjectScope(config, valueKey, (ids) => normalizeIds(catalog, ids));
 }
 
 async function writeProjectScope(config, target, valueKey, before, after, repoName, { addRepo }) {
@@ -2459,17 +2467,9 @@ async function clearOtherProjectScopes(chosenFolder, node, hasConflict, transfor
     const next = transform(prev);
     await writeProjectScope(otherConfig, target, valueKey, prev, next, repoName, { addRepo: false });
   };
-  for (const other of vscode.workspace.workspaceFolders || []) {
-    if (other.uri.toString() === chosenFolder.uri.toString()) {
-      continue;
-    }
-    await clearScope(
-      vscode.workspace.getConfiguration(SECTION, other.uri),
-      'workspaceFolderValue',
-      vscode.ConfigurationTarget.WorkspaceFolder,
-    );
+  for (const s of settingScopes({ except: chosenFolder })) {
+    await clearScope(s.config, s.valueKey, s.target);
   }
-  await clearScope(cfg(), 'workspaceValue', vscode.ConfigurationTarget.Workspace);
 }
 
 async function enableInProjectCommand(node, chosenFolder) {
@@ -2537,14 +2537,9 @@ async function updateAllProjectScopes(node, transform) {
     const after = transform(before);
     await writeProjectScope(config, target, valueKey, before, after, repoName, { addRepo: false });
   };
-  for (const folder of vscode.workspace.workspaceFolders || []) {
-    await forLevel(
-      vscode.workspace.getConfiguration(SECTION, folder.uri),
-      'workspaceFolderValue',
-      vscode.ConfigurationTarget.WorkspaceFolder,
-    );
+  for (const s of settingScopes()) {
+    await forLevel(s.config, s.valueKey, s.target);
   }
-  await forLevel(cfg(), 'workspaceValue', vscode.ConfigurationTarget.Workspace);
 }
 
 async function useProjectDefaultCommand(node) {
@@ -3142,7 +3137,7 @@ function warnLocalChanges(d, files, unpushed) {
 async function readBlocking(d, run, dir = d.dir, lockFile = d.lockFile) {
   let blocking;
   try {
-    blocking = await sync.withLock({ lockFile, repo: dir, log }, () => sync.blockingChanges({ run, repo: dir }));
+    blocking = await sync.withCheckoutLock({ lockFile, repo: dir, log }, () => sync.blockingChanges({ run, repo: dir }));
   } catch (err) {
     ui.showErrorMessage(`Team plugins (${labelOf(d)}): ${err.message}`);
     return null;
@@ -3194,21 +3189,8 @@ async function setProjectRepositoryBranch(folder, d, branch) {
     d,
     branch,
   );
-  for (const other of vscode.workspace.workspaceFolders || []) {
-    if (other.uri.toString() === folder.uri.toString()) {
-      continue;
-    }
-    const otherConfig = vscode.workspace.getConfiguration(SECTION, other.uri);
-    await updateScopeProjectBranch(
-      otherConfig,
-      'workspaceFolderValue',
-      vscode.ConfigurationTarget.WorkspaceFolder,
-      d,
-      '',
-    );
-  }
-  if (vscode.workspace.workspaceFile) {
-    await updateScopeProjectBranch(cfg(), 'workspaceValue', vscode.ConfigurationTarget.Workspace, d, '');
+  for (const s of settingScopes({ except: folder, withWorkspace: Boolean(vscode.workspace.workspaceFile) })) {
+    await updateScopeProjectBranch(s.config, s.valueKey, s.target, d, '');
   }
   log(`${labelOf(d)} now pins branch ${branch} in this project (.vscode/settings.json)`);
 }
@@ -3230,18 +3212,8 @@ async function clearProjectBranch(d, { checkDirty = true } = {}) {
       return false;
     }
   }
-  for (const folder of vscode.workspace.workspaceFolders || []) {
-    const folderConfig = vscode.workspace.getConfiguration(SECTION, folder.uri);
-    await updateScopeProjectBranch(
-      folderConfig,
-      'workspaceFolderValue',
-      vscode.ConfigurationTarget.WorkspaceFolder,
-      d,
-      '',
-    );
-  }
-  if (vscode.workspace.workspaceFile) {
-    await updateScopeProjectBranch(cfg(), 'workspaceValue', vscode.ConfigurationTarget.Workspace, d, '');
+  for (const s of settingScopes({ withWorkspace: Boolean(vscode.workspace.workspaceFile) })) {
+    await updateScopeProjectBranch(s.config, s.valueKey, s.target, d, '');
   }
   log(`${labelOf(d)} now uses your global branch in this project (.vscode/settings.json)`);
   return true;
@@ -3741,7 +3713,7 @@ function targetPickItem(d) {
 
 // Runs fn under the repository's lock (call it inside enqueue); null, with a warning, when another window holds it.
 function withRepoLock(d, fn) {
-  const locked = sync.withLockSync(d.lockFile, fn);
+  const locked = lock.withLockSync(d.lockFile, fn);
   if (locked.kind === 'busy') {
     ui.showWarningMessage(BUSY_TEXT);
     return null;
@@ -4417,7 +4389,7 @@ async function moveDraftCommand(node) {
   const result = await enqueue(() =>
     withPluginUnregistered(plugin.name, () =>
       withRepoLock(target, () => {
-        const locked = sync.withLockSync(draftsDesc.lockFile, () =>
+        const locked = lock.withLockSync(draftsDesc.lockFile, () =>
           authoring.movePlugin(plugin.dir, plugin.pluginName, plugin.description, target.dir),
         );
         if (locked.kind === 'busy') {
@@ -4713,9 +4685,9 @@ async function shareCommand(uri, uris) {
   const results = await enqueue(() =>
     withRepoLock(repo, () =>
       items.map((item, i) => {
-        const snapshot = share.snapshotOriginal(item);
+        const snapshot = originals.snapshotOriginal(item);
         if (snapshot) {
-          snapshot.expectedDestKey = share.expectedDestinationKey(item, names[i]);
+          snapshot.expectedDestKey = originals.expectedDestinationKey(item, names[i]);
         }
         return { snapshot, result: share.shareItem(item, plugin.dir, names[i], repo.dir) };
       }),
@@ -4792,7 +4764,7 @@ async function shareCommand(uri, uris) {
   }
   const checkRemovable = (entry) =>
     !hasUnsavedDocument(entry.item.src, entry.item.kind === 'skill') &&
-    share.canRemoveSharedOriginal({
+    originals.canRemoveSharedOriginal({
       item: entry.item,
       snapshot: entry.snapshot,
       destFile: entry.result.file,
@@ -4811,7 +4783,7 @@ async function shareCommand(uri, uris) {
       if (choice === 'Commit and push') {
         await vscode.commands.executeCommand('teamPlugins.commitAndPush', { repo: repo.key });
       } else if (offerRemove && choice === removeLabel) {
-        await removeOriginals(shared, plugin.name, remote, checkRemovable);
+        await removeSharedOriginals(shared, plugin.name, remote, checkRemovable);
         if (fromOutside) {
           outsideProvider.refresh();
         }
@@ -4832,7 +4804,7 @@ function leftOriginalsMessage(left) {
 
 // Removes the originals of shared items: to the trash, or in a remote window (no trash there) deleted for good once the
 // user confirmed it in a modal dialog.
-async function removeOriginals(shared, pluginName, remote, checkRemovable) {
+async function removeSharedOriginals(shared, pluginName, remote, checkRemovable) {
   const candidates = shared.filter(checkRemovable);
   const left = shared.filter((entry) => !candidates.includes(entry)).map((entry) => entry.item.src);
   if (candidates.length === 0) {
@@ -4853,24 +4825,28 @@ async function removeOriginals(shared, pluginName, remote, checkRemovable) {
       return;
     }
   }
-  for (const entry of candidates) {
-    if (!checkRemovable(entry)) {
-      left.push(entry.item.src);
-      continue;
-    }
-    try {
-      await vscode.workspace.fs.delete(entry.item.uri, { recursive: true, useTrash: !remote });
-      log(`${remote ? 'deleted' : 'moved to the trash'}: ${entry.item.src}`);
-    } catch (err) {
-      const how = remote ? 'delete' : 'move';
-      ui.showErrorMessage(
-        `Team plugins: could not ${how} ${entry.item.src}${remote ? '' : ' to the trash'}: ${err.message}`,
-      );
-    }
+  const outcome = await originals.removeOriginals(candidates, {
+    recheck: checkRemovable,
+    remove: (entry) => trashOriginal(entry.item.uri, entry.item.src, remote),
+  });
+  for (const { entry, error } of outcome.failed) {
+    ui.showErrorMessage(removeFailedMessage(entry.item.src, remote, error));
   }
+  left.push(...outcome.left.map((entry) => entry.item.src));
   if (left.length > 0) {
     ui.showInformationMessage(leftOriginalsMessage(left));
   }
+}
+
+// Moves an original to the trash, or deletes it in a remote window (no trash there).
+async function trashOriginal(uri, src, remote) {
+  await vscode.workspace.fs.delete(uri, { recursive: true, useTrash: !remote });
+  log(`${remote ? 'deleted' : 'moved to the trash'}: ${src}`);
+}
+
+function removeFailedMessage(src, remote, err) {
+  const how = remote ? 'delete' : 'move';
+  return `Team plugins: could not ${how} ${src}${remote ? '' : ' to the trash'}: ${err.message}`;
 }
 
 // ---- Create team repository ---------------------------------------------------------------------------------------
@@ -4928,7 +4904,7 @@ function makeStaging() {
         touched = fs.statSync(dir).mtimeMs;
       }
       if (Date.now() - touched > STAGING_STALE_MS) {
-        sync.removeTree(dir);
+        fsUtil.removeTree(dir);
       }
     } catch {
       // not ours to clean up now: the next run tries again
@@ -5144,7 +5120,7 @@ async function prepareSkillMerge(dir, versions, placeholders) {
   const use = 'Use other version';
   for (const version of versions) {
     const kept = new Set();
-    for (const { rel } of newRepo.skillFiles(version.src)) {
+    for (const { rel } of originals.skillFiles(version.src)) {
       const target = newRepo.prepareSkillMergeFile(dir, rel);
       if (target.created) {
         placeholders.add(target.file);
@@ -5163,7 +5139,7 @@ async function prepareSkillMerge(dir, versions, placeholders) {
       } else if (choice === use) {
         const parts = target.conflict.split('/');
         const dest = path.join(dir, ...parts);
-        sync.removeTree(dest);
+        fsUtil.removeTree(dest);
         fs.cpSync(path.join(version.src, ...parts), dest, {
           recursive: true,
           filter: (file) => !fs.lstatSync(file).isSymbolicLink(),
@@ -5190,7 +5166,7 @@ async function mergeByHand(group, g, staging) {
   }
   const label = authoring.KINDS[group.kind].label;
   const dir = path.join(staging, 'merge', String(g));
-  sync.removeTree(dir);
+  fsUtil.removeTree(dir);
   fs.mkdirSync(dir, { recursive: true });
   const base = group.versions[start][0];
   let mergeFile;
@@ -5209,7 +5185,7 @@ async function mergeByHand(group, g, staging) {
   if (group.kind === 'skill') {
     const others = group.versions.filter((_, i) => i !== start).map((v) => v[0]);
     if (!(await prepareSkillMerge(dir, others, placeholders))) {
-      sync.removeTree(dir);
+      fsUtil.removeTree(dir);
       return null;
     }
   }
@@ -5240,10 +5216,10 @@ async function mergeByHand(group, g, staging) {
   // whether the merge still is the starting version (empty placeholders aside)
   const sameAsBase = () => {
     if (group.kind === 'skill') {
-      const mine = newRepo
+      const mine = originals
         .skillFiles(dir)
         .filter((f) => !(placeholders.has(f.full) && fs.statSync(f.full).size === 0));
-      const theirs = newRepo.skillFiles(base.src);
+      const theirs = originals.skillFiles(base.src);
       return (
         mine.length === theirs.length &&
         mine.every((f, i) => f.rel === theirs[i].rel && fs.readFileSync(f.full).equals(fs.readFileSync(theirs[i].full)))
@@ -5265,7 +5241,7 @@ async function mergeByHand(group, g, staging) {
       'Back',
     );
     if (choice !== 'Done') {
-      sync.removeTree(dir);
+      fsUtil.removeTree(dir);
       return null;
     }
     const unsaved = vscode.workspace.textDocuments.find(
@@ -5523,7 +5499,7 @@ async function createTeamRepositoryCommand() {
       await closeScratchTabs(staging.dir);
       readonlyFiles.clear();
       try {
-        sync.removeTree(staging.dir);
+        fsUtil.removeTree(staging.dir);
       } catch (err) {
         log(`cannot remove ${staging.dir}: ${err.message}`);
       }
@@ -5771,18 +5747,18 @@ async function waitForRegistration(name) {
   return true;
 }
 
-// Removes the servers of `originals` (scanned copies of one mcp.json) whose entry still has the fingerprint the scan
+// Removes the servers of `servers` (scanned copies of one mcp.json) whose entry still has the fingerprint the scan
 // read, in the same read that prepares the edit: backs the file up first, then replaces it atomically, keeping its
 // mode. -> { removed: [original], left: [original], reason?, failed? } (failed: a write failed, the file is untouched).
-function removeServersFromFile(file, originals, backupDir, number) {
-  const none = (reason, failed = false) => ({ removed: [], left: originals, reason, failed });
+function removeServersFromFile(file, servers, backupDir, number) {
+  const none = (reason, failed = false) => ({ removed: [], left: servers, reason, failed });
   try {
     if (fs.lstatSync(file).isSymbolicLink()) {
       return none('a link');
     }
     const text = fs.readFileSync(file, 'utf8');
-    const same = originals.filter((o) => newRepo.serverKeyIn(text, o.serverName) === o.copy.originalKey);
-    const left = originals.filter((o) => !same.includes(o));
+    const same = servers.filter((o) => newRepo.serverKeyIn(text, o.serverName) === o.copy.originalKey);
+    const left = servers.filter((o) => !same.includes(o));
     if (same.length === 0) {
       return none('changed since the preview');
     }
@@ -5828,15 +5804,15 @@ function removeServersFromFile(file, originals, backupDir, number) {
 // Replace the originals: after the new plugin is cloned and registered, moves the originals the user ticks to the trash
 // and removes the imported MCP servers from their mcp.json (backed up first).
 async function replaceOriginals({ groups, choices, dropped, plan, url, pluginName, head }) {
-  const originals = newRepo.originalsOf(groups, choices, { dropped });
-  for (const o of originals) {
+  const found = newRepo.originalsOf(groups, choices, { dropped });
+  for (const o of found) {
     if (o.src) {
       o.uri = vscode.Uri.joinPath(o.source.uri, ...o.rel.split('/'));
     }
   }
   const items = [];
   let section = null;
-  for (const original of originals) {
+  for (const original of found) {
     if (original.sourceLabel !== section) {
       section = original.sourceLabel;
       items.push({ kind: vscode.QuickPickItemKind.Separator, label: section });
@@ -5914,18 +5890,18 @@ async function replaceOriginals({ groups, choices, dropped, plan, url, pluginNam
   let removed = 0;
   const variables = new Set();
   const byFile = new Map();
-  for (const original of chosen) {
+  const outcome = await originals.removeOriginals(
+    chosen.filter((o) => o.src),
+    { recheck: movable, remove: (o) => trashOriginal(o.uri, o.src, remote) },
+  );
+  removed += outcome.removed.length;
+  left.push(...outcome.left.map((o) => o.where));
+  for (const { entry, error } of outcome.failed) {
+    notify('showErrorMessage', removeFailedMessage(entry.src, remote, error));
+  }
+  for (const original of chosen.filter((o) => !o.src)) {
     if (!movable(original)) {
       left.push(original.where);
-    } else if (original.src) {
-      try {
-        await vscode.workspace.fs.delete(original.uri, { recursive: true, useTrash: !remote });
-        log(`${remote ? 'deleted' : 'moved to the trash'}: ${original.src}`);
-        removed++;
-      } catch (err) {
-        const how = remote ? 'delete' : 'move';
-        notify('showErrorMessage', `Team plugins: could not ${how} ${original.src}${remote ? '' : ' to the trash'}: ${err.message}`);
-      }
     } else {
       if (!byFile.has(original.file)) {
         byFile.set(original.file, []);
@@ -6306,7 +6282,7 @@ async function resolveConflictCommand(node, keep) {
         log(`conflict of a repository that is no longer configured: ${node.rel}`);
         return;
       }
-      const locked = sync.withLockSync(lockFile, () =>
+      const locked = lock.withLockSync(lockFile, () =>
         resolveConflict(entry.plugin, entry.holder, node.rel, keep, shown),
       );
       if (locked.kind === 'busy') {
