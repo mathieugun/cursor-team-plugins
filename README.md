@@ -221,7 +221,12 @@ remote host in a Remote-SSH window) until you push them:
   branch and keeps the repository on it: every Cursor window, local or Remote-SSH, then follows that branch, so you can
   go on there and push more with **Commit and push**. It offers **Open pull request** (GitHub, GitLab, Azure DevOps, or
   any server that prints a PR URL). **Switch branch…** takes you back to the team's default branch.
-- **Discard local changes** resets local edits after confirmation.
+- **Discard local changes** resets local edits after confirmation. If the branch or its latest fetched commit
+  changes while the confirmation is open, the extension stops. Check the changes again before retrying.
+
+If you change a repository URL while you have local edits, the extension may be unable to verify the new
+push destination. Restore the previous URL to push those edits first. If you no longer need the edits,
+**Discard local changes** still works on the existing checkout.
 
 A README beside each partial copy tells the agent where edits sync and which generated files to edit at the source.
 
@@ -246,6 +251,10 @@ branch first. **Create new branch…** creates one on the server from the branch
 you have any (the same as **Push to a new branch…**). With
 local changes, a switch to an existing branch is refused until you push or discard them. The row shows the branch when
 it isn't the team's default (or `<branch> (project)` when pinned in this project), and its tooltip shows both.
+
+Projects pinned to the same branch share a checkout. When you push to a new branch from a pinned project,
+the extension warns you if changes may remain in the previous checkout. Review those changes before
+pushing from another project that still uses the previous branch.
 
 While a repository follows another branch, right-click it for two more actions. **Merge default branch into this
 branch** brings the team's latest default branch into it and pushes it, after a confirmation that names the branch. It

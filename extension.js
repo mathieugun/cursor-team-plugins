@@ -39,6 +39,7 @@ const {
   flushBlockMessage,
 } = require('./lib/materialize');
 const polling = require('./lib/polling');
+const { syncAndApply } = require('./lib/refresh');
 const { makeGit } = require('./lib/git');
 const { redactUrls, redactingUi, projectBranchResult } = require('./lib/remoteErrors');
 const { checkGit, gitCheckMessage, DOWNLOAD_URL } = require('./lib/gitCheck');
@@ -469,27 +470,26 @@ async function doRefresh(doSync, userInitiated, check, keys) {
     await doApply();
     return;
   }
-  // the repositories sync in parallel; each is applied as soon as its own sync ends (the applies never overlap)
-  let chain = Promise.resolve();
-  await Promise.all(
-    targets.map(async (d) => {
-      try {
-        await syncRepo(d, run, { userInitiated, check: !!(check && check.has(d.key)) });
-      } catch (err) {
-        log(`error: sync of ${labelOf(d)}: ${err && err.stack ? err.stack : err}`);
-      }
+  await syncAndApply(targets, {
+    syncRepo: (d) => syncRepo(d, run, { userInitiated, check: !!(check && check.has(d.key)) }),
+    beforeApply(d) {
       const pending = d.normalized ? pendingPresets.get(d.normalized) : undefined;
       if (pending) {
         pending.synced = true; // the apply below may open its preset picker
       }
-      chain = chain.then(() => doApply()).catch((err) => log(`error: ${err && err.stack ? err.stack : err}`));
-      await chain;
+    },
+    apply: doApply,
+    async afterApply(d) {
       if (d.normalized && pendingRevealRepos.has(d.normalized)) {
         pendingRevealRepos.delete(d.normalized);
         await revealRepo(d.key);
       }
-    }),
-  );
+    },
+    onError(stage, err, d) {
+      const where = d ? `${stage} of ${labelOf(d)}: ` : '';
+      log(`error: ${where}${err && err.stack ? err.stack : err}`);
+    },
+  });
   scheduleOfflineRetry();
 }
 
@@ -3673,16 +3673,15 @@ async function newBranchFlow(
               lockFile: d.lockFile,
               baseHead: result.baseHead,
               pushedTree: result.pushedTree,
+              checkout: result.checkout,
               log,
             }),
           );
-          if (cleanup.kind === 'kept') {
-            log(`kept ${d.projectBranch} checkout after pushing ${name}: ${cleanup.reason}`);
-            ui.showInformationMessage(
-              `Team plugins: edits saved during the push remain in the ${d.projectBranch} checkout.`,
+          if (cleanup.kind !== 'reset') {
+            log(`could not reset ${d.projectBranch} checkout after pushing ${name}: ${cleanup.message || cleanup.reason || cleanup.kind}`);
+            ui.showWarningMessage(
+              `Team plugins: pushed ${name}, but local edits may remain in the shared ${d.projectBranch} checkout. Check its local changes before pushing from that branch.`,
             );
-          } else if (cleanup.kind !== 'reset') {
-            log(`could not reset ${d.projectBranch} checkout after pushing ${name}: ${cleanup.message || cleanup.kind}`);
           }
         }
         created = name;
@@ -6125,6 +6124,16 @@ function registerCommands(context) {
     if (changes.ahead > 0) {
       detail += `\n${changes.ahead} unpushed commit(s)`;
     }
+    const checkout = { run: makeGit(gitPath()), managedRepo: d.dir, lockFile: d.lockFile, log };
+    const prepared = await enqueue(() => sync.prepareDiscard(checkout));
+    if (!prepared.ok) {
+      if (prepared.busy) {
+        ui.showWarningMessage(BUSY_TEXT);
+      } else {
+        ui.showErrorMessage(`Team plugins: ${prepared.message}`);
+      }
+      return;
+    }
     const choice = await ui.showWarningMessage(
       `Discard all local changes in the managed clone of ${labelOf(d)}?`,
       { modal: true, detail },
@@ -6135,10 +6144,8 @@ function registerCommands(context) {
     }
     const result = await enqueue(async () => {
       const discarded = await sync.discardLocalChanges({
-        run: makeGit(gitPath()),
-        managedRepo: d.dir,
-        lockFile: d.lockFile,
-        log,
+        ...checkout,
+        candidate: prepared.candidate,
       });
       if (discarded.ok) {
         resetPartialCopies(d.key);
@@ -6622,6 +6629,7 @@ async function commitAndPushCommand(arg) {
             lockFile: d.lockFile,
             stateFile: d.stateFile,
             repoUrl: d.url,
+            expectedBranch: d.projectBranch || d.branch,
             beforeCommit: makeBeforeCommit(() => checked),
             log,
           }),
@@ -6730,9 +6738,8 @@ async function mergeDefaultCommand(arg) {
     ),
   );
   reportMerge(result, d, def);
-  // a clone the fast-forward left behind (an edit saved during the push): sync it now, which puts the edit back on top
-  // of the merge or reports a conflict
-  await refresh(result.cloneBehind ? { sync: true, keys: new Set([d.key]) } : { sync: false });
+  // Sync around edits saved during the push. If checkout validation found a different revision, leave it for Sync now.
+  await refresh(result.cloneBehind && !result.checkoutChanged ? { sync: true, keys: new Set([d.key]) } : { sync: false });
 }
 
 // Opens the page that proposes the branch d follows as a pull request into the team's default branch.
@@ -6765,9 +6772,11 @@ function reportMerge(result, d, def) {
       const text = result.fastForward
         ? `${b} had nothing of its own: it now points at ${def} (${commits}), pushed. Your other Cursor windows get it at their next sync.`
         : `Merged ${def} into ${b} (${commits}) and pushed ${b}: your other Cursor windows get it at their next sync.`;
-      const behindText = result.cloneBehind
-        ? ' A file saved in the managed clone during the push was in the way: the clone is synced now, which keeps your edit on top.'
-        : '';
+      const behindText = result.checkoutChanged
+        ? ' The managed checkout or its incoming revision changed during the push. Run Sync now to update this checkout.'
+        : result.cloneBehind
+          ? ' A file saved in the managed clone during the push was in the way: the clone is synced now, which keeps your edit on top.'
+          : '';
       const page = pullRequestPage({ url: d.url, branch: b, target: def });
       ui.showInformationMessage(`${text}${behindText}`, ...(page ? ['Open pull request'] : []))
         .then((choice) => {

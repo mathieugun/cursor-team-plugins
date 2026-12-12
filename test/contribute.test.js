@@ -7,7 +7,7 @@ const path = require('path');
 const { makeGit } = require('../lib/git');
 const { defaultBranchName, commitAndPush, branchNameError, createBranch, IDENTITY_MESSAGE } = require('../lib/contribute');
 const { writeFile, git } = require('./helpers');
-const { withLine, OPTS, setup } = require('./contribute-helpers');
+const { fwd, withLine, OPTS, setup } = require('./contribute-helpers');
 
 test('nothing to push on a clean clone', async (t) => {
   const f = await setup(t);
@@ -104,7 +104,7 @@ test('a push and a fetch that fail never leak the credentials of the URL', async
     }
     return f.run(args, cwd, timeoutMs, opts);
   };
-  const common = { ...f.args, repoUrl: secretUrl, log: (line) => logLines.push(line) };
+  const common = { ...f.args, repoUrl: secretUrl, expectedOrigin: fwd(f.origin), log: (line) => logLines.push(line) };
   writeFile(f.clone, 'g.md', 'mine\n');
   const results = [await commitAndPush({ ...common, run: failing(['fetch']) })];
   assert.equal(results[0].step, 'fetch');

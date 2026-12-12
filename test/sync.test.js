@@ -580,13 +580,18 @@ test('removeTree leaves the target of a link alone', (t) => {
 
 // The credentials of a URL never reach the log, a returned message or the state file.
 const SECRET_URL = 'https://user:secret@127.0.0.1:9/team.git';
+const ORIGIN_URLS = `origin\t${SECRET_URL} (fetch)\norigin\t${SECRET_URL} (push)`;
+const MAIN_REFS = [
+  ['*', 'refs/heads/main', '1'.repeat(40), 'origin', 'refs/heads/main', 'refs/remotes/origin/main'],
+  [' ', 'refs/remotes/origin/main', '1'.repeat(40), '', '', ''],
+].map((row) => row.join('\0')).join('\n');
 // the wording of an older git, which repeats the URL with its user info
 const SECRET_STDERR = `fatal: unable to access '${SECRET_URL}/': Could not connect to server`;
 
-// A `run` that answers by the git command; `answers` maps a command name to { code, stdout, stderr } (default: code 0).
+// A `run` that answers by the first matching command or flag in `answers` (default: code 0).
 function fakeRun(answers) {
   return (args) => {
-    const name = args.find((a) => Object.hasOwn(answers, a));
+    const name = Object.keys(answers).find((key) => args.includes(key));
     return Promise.resolve({ code: 0, stdout: '', stderr: '', ...(name ? answers[name] : {}) });
   };
 }
@@ -647,8 +652,12 @@ test('a fetch of an existing clone logs and returns no credentials', async (t) =
     log: (line) => lines.push(line),
   };
   const answers = {
+    '-v': { stdout: ORIGIN_URLS },
     remote: { stdout: SECRET_URL },
     'ls-remote': { stdout: 'ref: refs/heads/main\tHEAD\nabc\tHEAD\nabc\trefs/heads/main' },
+    '--show-toplevel': { stdout: managedRepo },
+    config: { stdout: SECRET_URL },
+    'for-each-ref': { stdout: MAIN_REFS },
     'rev-parse': { stdout: 'main' },
     'rev-list': { stdout: '0\t0' },
   };
@@ -731,7 +740,14 @@ test('discardLocalChanges returns no credentials', async (t) => {
   const root = tmpDir();
   t.after(() => rmDir(root));
   const r = await sync.discardLocalChanges({
-    run: fakeRun({ 'rev-parse': { code: 0, stdout: root }, reset: { code: 128, stderr: SECRET_STDERR } }),
+    run: fakeRun({
+      '--show-toplevel': { stdout: root },
+      'rev-parse': { stdout: '1'.repeat(40) },
+      remote: { stdout: ORIGIN_URLS },
+      config: { stdout: SECRET_URL },
+      'for-each-ref': { stdout: MAIN_REFS },
+      reset: { code: 128, stderr: SECRET_STDERR },
+    }),
     managedRepo: root,
     lockFile: path.join(root, 'sync.lock'),
   });

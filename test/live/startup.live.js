@@ -1,6 +1,6 @@
 'use strict';
 
-// A team repository in the settings is cloned, its selected plugin registered with Cursor, and the user told.
+// Startup clones the configured team repositories, registers their selected plugins, and tells the user.
 
 const path = require('path');
 
@@ -10,16 +10,21 @@ module.exports = {
 
   setup(ctx) {
     const url = ctx.makeTestRepo(path.join(ctx.repos, 'team.git'));
+    const second = ctx.makeTestRepo(path.join(ctx.repos, 'team-two.git'), { name: 'team-two' });
     return {
-      settings: { 'teamPlugins.repositories': [url], 'teamPlugins.enabled': ['team-test:review'] },
+      settings: {
+        'teamPlugins.repositories': [url, second],
+        'teamPlugins.enabled': ['team-test:review', 'team-two:docs'],
+      },
       data: { bare: url },
     };
   },
 
   async run(t) {
     const { hook, assert } = t;
-    t.step('wait for review to be registered');
+    t.step('wait for both teams to be registered');
     const registered = await t.waitFor(() => hook.registrations()['team-test:review'], 'review registered', 60000);
+    await t.waitFor(() => hook.registrations()['team-two:docs'], 'second team docs registered', 60000);
     await t.idle();
     t.step('check the registrations');
     assert.ok(registered.endsWith(`${path.sep}review`), registered);
@@ -29,9 +34,9 @@ module.exports = {
     t.step('check the tree');
     assert.equal(t.find('plugin:team-test:review').checked, true);
     assert.equal(t.find('plugin:team-test:docs').checked, false);
+    assert.equal(t.find('plugin:team-two:docs').checked, true);
     const roots = hook.tree().filter((n) => n.id.startsWith('repo:'));
-    assert.equal(roots.length, 1);
-    assert.equal(roots[0].label, 'team-test');
+    assert.deepEqual(roots.map((root) => root.label).sort(), ['team-test', 'team-two']);
 
     t.step('check what Cursor registered');
     await t.waitFor(

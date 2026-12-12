@@ -124,9 +124,9 @@ test('sync stops before rebasing when the upstream path diff fails', async (t) =
   const f = await setupFiles(t);
   const head = git(['rev-parse', 'HEAD'], f.clone);
   writeFile(f.clone, 'untracked.md', 'local\n');
-  pushCommit(f.work, 'b.md', 'team\n', 'team updates b');
+  const incoming = pushCommit(f.work, 'b.md', 'team\n', 'team updates b');
   const run = (args, ...rest) => {
-    if (args[0] === 'diff' && args.includes('HEAD...@{u}')) {
+    if (args[0] === 'diff' && args.includes(`${head}...${incoming}`)) {
       return { code: 128, stdout: '', stderr: 'cannot read upstream tree' };
     }
     return f.args.run(args, ...rest);

@@ -46,6 +46,32 @@ module.exports = {
     const log = await t.git(['--git-dir', t.data.bare, 'log', '-1', '--format=%s', 'main']);
     assert.equal(log.stdout, 'Live test commit');
     await t.waitFor(() => !t.find(`changes:${key}`), 'the Local changes node to go');
+
+    t.step('keep local changes if the upstream moves during Discard confirmation');
+    const skill = path.join(clone, 'review', 'skills', 'code-review', 'SKILL.md');
+    fs.appendFileSync(skill, '\nKeep this pending edit.\n');
+    const extra = path.join(clone, 'local.txt');
+    fs.writeFileSync(extra, 'Keep this untracked file.\n');
+    await t.waitFor(() => t.find(`changes:${key}`), 'local changes to discard');
+    const head = (await t.git(['rev-parse', 'HEAD'], clone)).stdout;
+    hook.respond(async (c) => {
+      if (c.kind === 'showWarningMessage' && c.modal && c.buttons.includes('Discard')) {
+        const next = await t.git(['commit-tree', 'HEAD^{tree}', '-p', head, '-m', 'Incoming commit'], clone);
+        assert.equal(next.code, 0, next.stderr);
+        const moved = await t.git(['update-ref', 'refs/remotes/origin/main', next.stdout], clone);
+        assert.equal(moved.code, 0, moved.stderr);
+        return 'Discard';
+      }
+      return undefined;
+    });
+    await vscode.commands.executeCommand('teamPlugins.discardLocalChanges', { repo: key });
+    await t.waitFor(
+      () => t.messages('showErrorMessage').some((c) => /checkout or its incoming revision changed/.test(c.message)),
+      'the Discard refusal',
+    );
+    assert.equal((await t.git(['rev-parse', 'HEAD'], clone)).stdout, head);
+    assert.match(fs.readFileSync(skill, 'utf8'), /Keep this pending edit/);
+    assert.equal(fs.readFileSync(extra, 'utf8'), 'Keep this untracked file.\n');
     t.noSpinner();
   },
 };

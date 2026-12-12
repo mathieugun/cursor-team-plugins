@@ -207,7 +207,7 @@ for (const [what, failing, upstream] of [
     if (upstream !== 'main') {
       const before = git(['rev-parse', 'main'], f.origin);
       writeFile(f.clone, 'f.md', withLine(1, 'later'));
-      assert.equal((await commitAndPush({ ...f.args, message: 'later' })).branch, 'wip/fail');
+      assert.equal((await commitAndPush({ ...f.args, message: 'later', expectedBranch: 'wip/fail' })).branch, 'wip/fail');
       assert.equal(git(['rev-parse', 'main'], f.origin), before);
     }
     const s = await sync.syncManaged({ ...f.sargs, branch: 'wip/fail' });

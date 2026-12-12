@@ -459,11 +459,40 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   nothing to undo; then `git merge --ff-only <hash>` brings it level. When that fails (a file saved in the clone during
   the push, in a path the merge changes), the result says `cloneBehind`, no state is written (an `upToDate` record
   would make timed syncs skip the clone) and the command syncs that repository at once, which puts the edit back on
-  top of the merge or reports a conflict. It never rebases: the branch's pushed commits are shared with the other
+  top of the merge or reports a conflict. If the checkout or candidate changes during the push, validation
+  stops the fast-forward and the immediate sync. The message confirms the successful push and suggests
+  **Sync now**. The merge never rebases because the branch's pushed commits are shared with the other
   machines. Picked from the palette, both commands say so when no repository follows another branch, and nothing when
   the pick is cancelled. **Open pull request** is the command `teamPlugins.openPullRequest`; on a host
   whose page only comes from the push output (GitHub Enterprise, self-hosted GitLab, Bitbucket) the row has no such
   item and the palette command explains.
+- `lib/refresh.js` starts syncs in parallel. The first completion queues a pass immediately. Other completions
+  can join until that pass starts, even when it is waiting for an earlier pass. A slow repository never holds
+  up the first pass. Widely spaced completions can still require one pass per repository.
+
+  Request 63 measured simultaneous completions on Windows with Node 24.22.1 (2026-12-12). Two runs per
+  version used separate copies of the team fixture and counted calls in catalog reads, change checks and
+  update summaries. Git returned a fixed HEAD and an empty tree. Seen data stayed in memory. Counts below
+  exclude sync, UI and partial copies. They measure work for this burst, not elapsed time.
+
+  | Repositories | Passes before → after | Catalog reads | Directory scans | Git calls at startup | Git calls on refresh |
+  | ---: | ---: | ---: | ---: | ---: | ---: |
+  | 5 | 5 → 1 | 25 → 5 | 200 → 40 | 90 → 30 | 75 → 15 |
+  | 10 | 10 → 1 | 100 → 10 | 800 → 80 | 330 → 60 | 300 → 30 |
+  | 25 | 25 → 1 | 625 → 25 | 5000 → 200 | 1950 → 150 | 1875 → 75 |
+
+- `lib/checkout.js` captures the repository root, origin identity, local branch, HEAD and incoming revision
+  in memory. Sync, branch switches, contribution commands and Discard validate the candidate under the
+  repository lock before applying incoming files. Discard releases the lock while the user decides.
+  Validation compares local refs. It does not poll the server for newer commits. Discard binds to the
+  existing checkout even when the configured URL changes. For a different URL spelling, Git's
+  `ls-remote --get-url` can verify an alias against the effective fetch and push destinations without
+  contacting a server. A normalized clone key alone is insufficient because it drops the port and user.
+  Sync checks the intended upstream before returning `upToDate`, including when the wrong branch is level.
+- `for-each-ref` reads the branch, commit and upstream mapping together. `remote -v` reads effective URLs
+  in the C locale. A Windows fixture with one changed file, a passing check and no rebase used 38 Git
+  calls for Commit and push after batching, down from 57 with separate queries (request 63, 2026-12-12).
+  The same fixture used 20 calls before checkout validation.
 - The team's new commits are rebased under the local changes. Before rebasing, `git merge-tree --write-tree`
   (Git 2.38 or later) checks for conflicts with tracked changes. Untracked paths are compared with the untrimmed
   NUL-delimited list of changed upstream paths. If that query fails, the update stops and reports the Git error.
