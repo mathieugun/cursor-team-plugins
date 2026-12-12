@@ -39,7 +39,7 @@ function removeOldTempDirs({ dir = os.tmpdir(), maxAgeMs = 60 * 60 * 1000, now =
 }
 
 function rmDir(dir) {
-  require('../lib/sync').removeTree(dir);
+  require('../lib/fsUtil').removeTree(dir);
 }
 
 function writeFile(root, rel, text = '') {

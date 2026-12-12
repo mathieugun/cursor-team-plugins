@@ -9,7 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { removeTree } = require('../lib/sync');
+const { removeTree } = require('../lib/fsUtil');
 
 const FIXTURE = path.resolve(__dirname, '..', 'test', 'fixtures', 'team-repo');
 // The presets of the README's example, in terms of the fixture's plugins.

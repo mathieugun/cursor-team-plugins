@@ -84,7 +84,7 @@ without asking.
   equal can't tell them apart: give them different values).
 - Two extension plugins in folders of the same name (`a/same`, `b/same`) both load and are both named `same`: Cursor
   keys registrations by path (probe, Cursor 3.31.15, 2026-11-24). Never register two plugins with one folder name.
-- With Cursor's runtime on Windows, `fs.rmSync` throws EPERM on git's read-only object files: use `sync.removeTree`.
+- With Cursor's runtime on Windows, `fs.rmSync` throws EPERM on git's read-only object files: use `fsUtil.removeTree`.
 - `git reset --hard @{u}` resets to the upstream as of the last fetch: a test expecting `updated` afterwards needs a
   new remote commit.
 
@@ -322,6 +322,9 @@ without asking.
   `ConfigurationTarget.WorkspaceFolder` read (`inspect(...).workspaceValue` / `workspaceFolderValue`) and write the same
   `<folder>/.vscode/settings.json`: clearing `workspaceValue` right after writing `workspaceFolderValue` erases what was
   just written unless guarded by `if (vscode.workspace.workspaceFile)` (request 42, isolated Cursor live run, 2026-12-06).
+- `vscode.workspace.getConfiguration(...)` returns a snapshot: its `inspect()` doesn't see an `update()` made after it
+  was created. A plan that walks settings scopes and writes as it goes must ask for each scope's configuration when it
+  reaches it, not up front (request 64 review, 2026-12-12; from the VS Code API's documented behaviour, not probed).
 - A project branch override always gets its own clone `<canonical>+<sha8(projectBranch)>`, even when it names the
   branch the global clone already follows: a project pinning `stable` while the global branch is `stable`, or pinning
   `main` while the global entry follows the default `main`, makes a second clone of the same branch beside the global

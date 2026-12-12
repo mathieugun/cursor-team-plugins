@@ -59,6 +59,12 @@ is request 16.
     interpolation fields are `command`, `args`, `env`, `url` and `headers`), how a relative path is resolved, and
     whether `envFile` works in a plugin's `mcp.json` and in a Remote-SSH window.
 - Search and filter in the view.
+- **One Git URL parser** (left out of request 64 on 2026-12-12; 09-full-code-review.md item E, 04-architecture.md
+  #4). `repos` (`isLocalPath`, `repoUrlError`, `normalizeUrl`), `remoteErrors` (`remoteHost`), `pullRequest`
+  (`parseRemote`), `invite` (`isNetworkGitUrl`) and `newRepo` (`urlError`) each parse URLs with their own regexes.
+  Share one parsed form (transport prefix, kind, scheme, user info, host, port, path) and keep each caller's rules.
+  Clone keys come from `normalizeUrl`: freeze the current outputs of all six functions over a corpus of URLs on
+  `win32` and `posix` as a fixture first, and require the refactor to match it exactly.
 - **Pick the files to commit**: checkboxes in Local changes, so **Commit and push** leaves half-done edits out.
 - Show in the view the `projectPlugins` entries that match nothing, instead of only in the log (the catalog warnings
   show in the view since request 16).
