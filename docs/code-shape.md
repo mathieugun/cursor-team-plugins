@@ -176,6 +176,12 @@
   are surfaced in `otherClones` (repository view warning, status bar warning, and log). Origin matching also finds
   clones whose older keys split bracketed IPv6 hosts at a colon or treated a POSIX `h:/...` SCP URL as a local path.
   Local repositories have a lock too.
+- `normalizeUrl`, `remoteHost` and `parseRemote` read a URL through `parseGitUrl` (`lib/gitUrl.js`). `normalizeUrl`
+  keeps odd readings of malformed URLs (`https://h:abc/x` gives `https/h:abc/x`, `ssh://u@/x` gives `u@/x`): its
+  result names clone folders, so a corrected one would clone again. `isNetworkGitUrl`, `isLocalPath`, `repoUrlError` and
+  `urlError` don't use the parser: they decide what is accepted, on the text as typed. `legacyNormalizeUrl` is a frozen
+  copy of 0.9.3. Git reads `https:/h/x` (one slash) as SCP form, host `https`, and `https:///h/x` and `https://h:/x` as
+  HTTPS URLs (`git ls-remote`, Git for Windows, 2026-12-12).
 - Git accepts a remote absolute path in SCP form, including `git.example.com:/srv/team.git` and `[::1]:/r.git`.
   `h:/srv/team.git` is also SCP syntax on POSIX. Git for Windows reads it as a drive path. On Windows
   `path.isAbsolute` also accepts `\repos\team.git`, which depends on the current drive, so the repository validator

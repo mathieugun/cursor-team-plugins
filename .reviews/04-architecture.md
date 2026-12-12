@@ -7,9 +7,8 @@ Reviewed version `0.9.3` at `800ae35` by static inspection of `extension.js`, `l
 - **#1 and #2 remain open.** `PluginTree.getChildren` still assembles the repository subtree, and `syncCopy`
   still handles the ordinary-file reconciliation within its filesystem workflow.
 - **#3 is complete.** Request 34 extracted `lib/frontmatter.js`.
-- **#4 remains open.** The new `repoUrlError` shares validation between Add repository and Create team repository.
-  URL parsing still differs across callers, and IPv6 normalization still fails. See `03-bugs.md` #1 and
-  `08-sample-and-follow-ups.md` #1.
+- **#4 is complete.** Request 65 (2026-12-12) extracted `lib/gitUrl.js`, used where a host or path is read; the
+  validation functions keep their own rules.
 - **#5 and #6 are partly addressed.** Request 56 made `filesOf` recursive in `scripts/package.js` and tests the
   nested sample files in the VSIX. Request 34 fixed the `..foo` containment check. Broader decomposition and
   shared filesystem and locking helpers remain deferred.

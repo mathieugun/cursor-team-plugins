@@ -273,6 +273,7 @@ a stale catalog with a newer HEAD.
 
 - **Git URLs.** Share a parsed representation across `lib/repos.js`, `lib/remoteErrors.js`, `lib/invite.js`,
   `lib/pullRequest.js` and `lib/newRepo.js`. Preserve the different validation rules and existing clone keys.
+  *(Done in `65-git-url-parser.md`: `lib/gitUrl.js`; the validation functions keep their own rules.)*
 - **Filesystem helpers.** Move `removeTree` and case-sensitivity detection into a small filesystem module
   when changing their callers.
 - **Locking.** Separate generic interprocess locks and heartbeats from stale Git index-lock recovery.

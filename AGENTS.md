@@ -51,9 +51,10 @@ only the current version, with no history). Internals, platform notes, detailed 
   `noticeEntries`, `noticeText`, `noticeMessage`, `ago`, `shortDate`, `lastLine`, `readGitData`, `rangeHashes`,
   `treeEntries`, `skillFiles`, `changedFiles`, `fileChanges`, `seeFiles`: the update summary), `contribute` (`commitAndPush`, `branchNameError`, `createBranch`, `resetPushedCheckout`, `mergeDefault`, `defaultBranchName`, `commitAll`, `IDENTITY_MESSAGE`), `pullRequest` (`parseRemote`,
   `pullRequestPage`: the hosting service's new pull request page of a pushed branch), `cursorApi`,
-  `registrar`, `remoteErrors` (`classify`, `remoteHost`, `describeRemote`, `remoteResult`, `projectBranchResult`, `TRANSPORT`, `withoutCredentials`, `redactUrls`,
+  `registrar`, `remoteErrors` (`classify`, `remoteHost`, `describeRemote`, `remoteResult`, `projectBranchResult`, `withoutCredentials`, `redactUrls`,
   `redactingUi`: classified git failures with a message and the actions to offer, and the credentials of URLs removed
-  from settings, the log, messages and notifications), `names` (`nameError`, `serverNameError`, `NAME_RULE`,
+  from settings, the log, messages and notifications), `gitUrl` (`TRANSPORT`, `parseScp`, `parseGitUrl`: the parts of a
+  Git URL, no dependency; which URLs are accepted stays each caller's rule), `names` (`nameError`, `serverNameError`, `NAME_RULE`,
   `SERVER_RULE`: the name rules, no dependency), `authoring` (scaffolds and drafts: `nameError`, `serverNameError` (from `names`), `yamlScalar`,
   `itemFile`, `createItem`, `splitCommandLine`, `mcpEntry`, `addMcpServer`, `topLevelNameError`, `pluginLocation`,
   `destinationError`, `pluginDirError`, `createPlugin`, `movePlugin`, `renameIds`, `declaredPathsError`, `clashError`, `publishFile`, `publishError`, `repoRelative`), `jsonc` (`tokens`, `addMember`,
@@ -98,7 +99,9 @@ only the current version, with no history). Internals, platform notes, detailed 
   git repositories, no network. `fixtures/team-repo/` is the test team repository (plugins `review`: skills
   `code-review`, `security-check`, rule `style.mdc`, command `review-pr`, agent `reviewer` and `mcp.json` with servers
   `lint` and `tickets`; `docs`: skill `write-readme`, with a folded description);
-  `make-test-repo.test.js` checks its catalog, so change the two together. `remote.test.js` with `remote-helpers.js`
+  `make-test-repo.test.js` checks its catalog, so change the two together. `fixtures/git-urls.json` holds the
+  outputs of the URL functions before `lib/gitUrl.js`, for `gitUrl.test.js`: never regenerate it to make a test pass (a
+  changed `normalizeUrl` clones every such repository again). `remote.test.js` with `remote-helpers.js`
   and `fake-ssh.js` runs the remote cases against a fake ssh and a `git http-backend` server, with git isolated from the
   user's config. `live/` (`runner.js`, the scenarios `*.live.js`) needs Cursor's extension host and is not run by
   `scripts/test.js`. `live-test.test.js` runs the launcher against a fake Cursor (`fixtures/live-fake/`).

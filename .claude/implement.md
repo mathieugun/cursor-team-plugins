@@ -373,6 +373,10 @@ without asking.
   4854 ms (-0.01 s), wall time 67.2 s against 68.7 s (medians of 3 and 8 runs). Under the 0.5 s per launch bar:
   dropped, don't probe again unless Cursor's boot changes a lot.
 
+- `normalizeUrl` resolves a relative path against the current folder (and, on Windows, `/x` against the current drive).
+  To find which frozen outputs depend on it, run from two folders several levels deep on different drives: from
+  `C:/Windows` and `D:/git`, `../a` gave the same `file:/a` and looked independent (request 65, Node 24, 2026-12-12).
+
 ## Implementer lessons
 <!-- One line per project-specific mistake seen in review. -->
 
