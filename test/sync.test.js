@@ -731,7 +731,7 @@ test('discardLocalChanges returns no credentials', async (t) => {
   const root = tmpDir();
   t.after(() => rmDir(root));
   const r = await sync.discardLocalChanges({
-    run: fakeRun({ reset: { code: 128, stderr: SECRET_STDERR } }),
+    run: fakeRun({ 'rev-parse': { code: 0, stdout: root }, reset: { code: 128, stderr: SECRET_STDERR } }),
     managedRepo: root,
     lockFile: path.join(root, 'sync.lock'),
   });
@@ -1121,4 +1121,81 @@ test('writeState uses a unique temp filename and leaves no .tmp-* leftovers', (t
     fs.readdirSync(root).filter((n) => n.startsWith('blocked.tmp-')),
     [],
   );
+});
+
+test('P1.5: verifyCheckout rejects an outer parent repo and discardLocalChanges refuses to reset it', async (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  const outer = path.join(root, 'outer');
+  const inner = path.join(outer, 'managed-missing-git');
+  fs.mkdirSync(inner, { recursive: true });
+  git(['init', '-b', 'main'], outer);
+  git(['config', 'user.name', 'Test'], outer);
+  git(['config', 'user.email', 'test@example.com'], outer);
+  writeFile(outer, 'tracked.txt', 'original');
+  git(['add', 'tracked.txt'], outer);
+  git(['commit', '-m', 'init'], outer);
+  // Dirty the outer repo so a mistaken reset --hard / clean -fd would destroy it
+  writeFile(outer, 'tracked.txt', 'dirty');
+  writeFile(outer, 'untracked.txt', 'keep me');
+
+  const gitRun = makeGit('git');
+  const v = await sync.verifyCheckout(gitRun, inner);
+  assert.equal(v.ok, false);
+  assert.match(v.message, /refusing to modify/);
+
+  const res = await sync.discardLocalChanges({
+    run: gitRun,
+    managedRepo: inner,
+    lockFile: path.join(root, 'repo.lock'),
+  });
+  assert.equal(res.ok, false);
+  assert.match(res.message, /refusing to modify/);
+  assert.equal(fs.readFileSync(path.join(outer, 'tracked.txt'), 'utf8'), 'dirty');
+  assert.equal(fs.readFileSync(path.join(outer, 'untracked.txt'), 'utf8'), 'keep me');
+});
+
+test('isTempCloneName and removeLeftovers ignore legal .tmp- clone names', (t) => {
+  assert.equal(sync.isTempCloneName('repo-12345678.tmp-42-1700000000000'), true);
+  assert.equal(sync.isTempCloneName('plugins.tmp-beta-12345678'), false);
+  assert.equal(sync.isTempCloneName('repo-12345678.tmp-custom'), false);
+
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  const managed = path.join(root, 'repo-12345678');
+  const leftover = path.join(root, 'repo-12345678.tmp-42-1700000000000');
+  const legalSibling = path.join(root, 'repo-12345678.tmp-custom');
+  fs.mkdirSync(managed, { recursive: true });
+  fs.mkdirSync(leftover, { recursive: true });
+  fs.mkdirSync(legalSibling, { recursive: true });
+
+  sync.removeLeftovers(managed);
+  assert.equal(fs.existsSync(leftover), false);
+  assert.equal(fs.existsSync(legalSibling), true);
+});
+
+test('verifyCheckout accepts Windows 8.3 short paths when available', { skip: process.platform !== 'win32' }, async (t) => {
+  const { execFileSync } = require('child_process');
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  const longDir = path.join(root, 'Long Folder Name Here');
+  fs.mkdirSync(longDir, { recursive: true });
+  git(['init', '-b', 'main'], longDir);
+  let shortPath = '';
+  try {
+    shortPath = execFileSync(
+      'powershell',
+      ['-NoProfile', '-Command', `(New-Object -ComObject Scripting.FileSystemObject).GetFolder('${longDir}').ShortPath`],
+      { encoding: 'utf8' },
+    ).trim();
+  } catch {
+    t.skip('8.3 short paths unavailable');
+    return;
+  }
+  if (!shortPath || shortPath.toLowerCase() === longDir.toLowerCase()) {
+    t.skip('8.3 short path not distinct on this volume');
+    return;
+  }
+  const v = await sync.verifyCheckout(makeGit('git'), shortPath);
+  assert.equal(v.ok, true, v.message);
 });

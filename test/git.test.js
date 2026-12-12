@@ -3,8 +3,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { makeGit, cleanProgress } = require('../lib/git');
+const fs = require('fs');
 const path = require('path');
-const { tmpDir, rmDir } = require('./helpers');
+const { tmpDir, rmDir, git, writeFile } = require('./helpers');
 
 test('run trims stdout unless asked not to', async () => {
   const run = makeGit('git');
@@ -149,4 +150,85 @@ test('git forces LC_ALL=C and LANG=C regardless of parent locale', async (t) => 
   const r = await fake(['-e', script], process.cwd());
   assert.equal(r.code, 0);
   assert.deepEqual(JSON.parse(r.stdout), { LC_ALL: 'C', LANG: 'C' });
+});
+
+test('P1.5: makeGit strips inherited repo-redirecting env vars while keeping author, config, and explicit per-call env', async (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  const outer = path.join(root, 'outer');
+  const inner = path.join(outer, 'inner');
+  fs.mkdirSync(inner, { recursive: true });
+  git(['init', '-b', 'main'], outer);
+  git(['config', 'user.name', 'Test'], outer);
+  git(['config', 'user.email', 'test@example.com'], outer);
+  writeFile(outer, 'outer.txt', 'outer');
+  git(['add', 'outer.txt'], outer);
+  git(['commit', '-m', 'outer'], outer);
+
+  git(['init', '-b', 'main'], inner);
+  git(['config', 'user.name', 'Test'], inner);
+  git(['config', 'user.email', 'test@example.com'], inner);
+  writeFile(inner, 'inner.txt', 'inner');
+  git(['add', 'inner.txt'], inner);
+  git(['commit', '-m', 'inner'], inner);
+  writeFile(inner, 'inner.txt', 'inner modified');
+
+  const keys = [
+    'GIT_DIR',
+    'GIT_WORK_TREE',
+    'GIT_INDEX_FILE',
+    'GIT_OBJECT_DIRECTORY',
+    'GIT_COMMON_DIR',
+    'GIT_AUTHOR_NAME',
+    'GIT_AUTHOR_EMAIL',
+    'GIT_CONFIG_COUNT',
+    'GIT_CONFIG_KEY_0',
+    'GIT_CONFIG_VALUE_0',
+  ];
+  const saved = new Map(keys.map((k) => [k, process.env[k]]));
+  t.after(() => {
+    for (const [k, v] of saved) {
+      if (v === undefined) {
+        delete process.env[k];
+      } else {
+        process.env[k] = v;
+      }
+    }
+  });
+  process.env.GIT_DIR = path.join(outer, '.git');
+  process.env.GIT_WORK_TREE = outer;
+  process.env.GIT_INDEX_FILE = path.join(outer, '.git', 'index');
+  process.env.GIT_OBJECT_DIRECTORY = path.join(outer, '.git', 'objects');
+  process.env.GIT_COMMON_DIR = path.join(outer, '.git');
+  process.env.GIT_AUTHOR_NAME = 'Custom Author';
+  process.env.GIT_AUTHOR_EMAIL = 'custom@example.com';
+  process.env.GIT_CONFIG_COUNT = '1';
+  process.env.GIT_CONFIG_KEY_0 = 'teamplugins.probe';
+  process.env.GIT_CONFIG_VALUE_0 = 'kept';
+
+  const run = makeGit('git');
+  const top = await run(['rev-parse', '--show-toplevel'], inner);
+  assert.equal(top.code, 0);
+  const norm = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
+  assert.equal(norm(fs.realpathSync(path.resolve(top.stdout))), norm(fs.realpathSync(inner)));
+
+  const status = await run(['status', '--porcelain'], inner);
+  assert.equal(status.code, 0);
+  assert.equal(status.stdout, 'M inner.txt');
+
+  // Preserved author and GIT_CONFIG_* env vars
+  const cfg = await run(['config', '--get', 'teamplugins.probe'], inner);
+  assert.equal(cfg.code, 0);
+  assert.equal(cfg.stdout, 'kept');
+
+  const ident = await run(['var', 'GIT_AUTHOR_IDENT'], inner);
+  assert.equal(ident.code, 0);
+  assert.ok(ident.stdout.startsWith('Custom Author <custom@example.com>'));
+
+  // Explicit per-call env override (e.g. GIT_INDEX_FILE) is preserved
+  const tmpIdx = path.join(inner, '.git', 'custom-index');
+  const script = 'console.log(JSON.stringify({ idx: process.env.GIT_INDEX_FILE, dir: process.env.GIT_DIR }))';
+  const envCheck = await fake(['-e', script], inner, 10000, { env: { GIT_INDEX_FILE: tmpIdx } });
+  assert.equal(envCheck.code, 0);
+  assert.deepEqual(JSON.parse(envCheck.stdout), { idx: tmpIdx });
 });

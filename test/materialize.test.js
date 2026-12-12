@@ -8,12 +8,15 @@ const path = require('path');
 const { readCatalog } = require('../lib/catalog');
 const {
   holderName,
+  legacyHolderName,
+  resolveHolderDir,
   copyRootOf,
   syncCopy,
   markCopySynced,
   resolveConflict,
   conflictVersions,
   gcFiltered,
+  isTempBuildName,
   hashCache,
   caseInsensitive,
   syncCopyLocked,
@@ -160,6 +163,9 @@ test('holderName depends on the plugin and the selection only', (t) => {
   const beta = holderName({ ...plugin, projectBranch: 'beta' }, ids);
   assert.notEqual(stable, a);
   assert.notEqual(stable, beta);
+  assert.equal(holderName({ ...plugin, folder: path.basename(plugin.dir) }, ids), a);
+  assert.notEqual(holderName({ ...plugin, folder: 'p-acme' }, ids), a);
+  assert.notEqual(holderName({ ...plugin, dir: path.join(path.dirname(plugin.dir), 'other', 'p') }, ids), a);
 });
 
 test('an edit of the copy goes to the repository', (t) => {
@@ -2137,4 +2143,199 @@ test('partial copy skips refused declared links directly and along ancestor path
   const r3 = syncCopy(p3, p3Ids, path.join(root, 'filtered', holderName(p3, p3Ids)));
   assert.ok(fs.existsSync(path.join(r3.copyRoot, 'scripts', 'run.sh')));
   assert.ok(!fs.existsSync(path.join(r3.copyRoot, 'extra', 'leak.mdc')));
+});
+
+test('P1.1: folder collision allocates distinct holders and preserves unresolved conflicts', (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  const repo = path.join(root, 'repo');
+  makePlugin(repo, 'review', { skills: ['a', 'b'] });
+  const basePlugin = readCatalog(repo).plugins[0];
+  const ids = ['review/skills/a'];
+  const filtered = path.join(root, 'filtered');
+
+  const h1 = path.join(filtered, holderName(basePlugin, ids));
+  const r1 = syncCopy(basePlugin, ids, h1);
+  // Create an unresolved conflict in the initial holder
+  fs.writeFileSync(path.join(basePlugin.dir, 'skills/a/SKILL.md'), 'team edit');
+  fs.writeFileSync(path.join(r1.copyRoot, 'skills/a/SKILL.md'), 'agent edit');
+  const c1 = syncCopy(basePlugin, ids, h1);
+  assert.deepEqual(c1.conflicts.map((c) => c.rel), ['skills/a/SKILL.md']);
+
+  // Folder-name collision: review -> review-acme
+  const collided = { ...basePlugin, folder: 'review-acme' };
+  const h2 = path.join(filtered, holderName(collided, ids));
+  assert.notEqual(h2, h1);
+  const r2 = syncCopy(collided, ids, h2);
+  assert.equal(path.basename(r2.copyRoot), 'review-acme');
+  // Original holder still holds the user's conflicting copy intact
+  assert.equal(fs.readFileSync(path.join(r1.copyRoot, 'skills/a/SKILL.md'), 'utf8'), 'agent edit');
+
+  // Remove the collision: review-acme -> review
+  assert.equal(path.join(filtered, holderName(basePlugin, ids)), h1);
+  const c2 = syncCopy(basePlugin, ids, h1);
+  assert.deepEqual(c2.conflicts.map((c) => c.rel), ['skills/a/SKILL.md']);
+  assert.equal(fs.readFileSync(path.join(r1.copyRoot, 'skills/a/SKILL.md'), 'utf8'), 'agent edit');
+
+  // Direct syncCopy against a holder that already has another child folder refuses to wipe it
+  assert.throws(
+    () => syncCopy(collided, ids, h1),
+    /already holds another copy/,
+  );
+  assert.equal(fs.readFileSync(path.join(r1.copyRoot, 'skills/a/SKILL.md'), 'utf8'), 'agent edit');
+});
+
+test('P1.2: distinct sources get distinct holders, refuse mismatched manifest source, and backfill v2 without source', (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  const managedRepo = path.join(root, 'managed');
+  const localRepo = path.join(root, 'local');
+  makePlugin(managedRepo, 'review', { skills: ['a', 'b'] });
+  makePlugin(localRepo, 'review', { skills: ['a', 'b'] });
+  const managedPlugin = readCatalog(managedRepo).plugins[0];
+  const localPlugin = readCatalog(localRepo).plugins[0];
+  const ids = ['review/skills/a'];
+  const filtered = path.join(root, 'filtered');
+
+  const hManaged = path.join(filtered, holderName(managedPlugin, ids));
+  const hLocal = path.join(filtered, holderName(localPlugin, ids));
+  assert.notEqual(hManaged, hLocal);
+
+  const rManaged = syncCopy(managedPlugin, ids, hManaged);
+  fs.writeFileSync(path.join(rManaged.copyRoot, 'skills/a/SKILL.md'), 'managed copy edit');
+  syncCopy(managedPlugin, ids, hManaged);
+  assert.equal(fs.readFileSync(path.join(managedPlugin.dir, 'skills/a/SKILL.md'), 'utf8'), 'managed copy edit');
+  assert.notEqual(fs.readFileSync(path.join(localPlugin.dir, 'skills/a/SKILL.md'), 'utf8'), 'managed copy edit');
+
+  // Switching to local plugin syncs its own copy without touching managed
+  const rLocal = syncCopy(localPlugin, ids, hLocal);
+  fs.writeFileSync(path.join(rLocal.copyRoot, 'skills/a/SKILL.md'), 'local copy edit');
+  syncCopy(localPlugin, ids, hLocal);
+  assert.equal(fs.readFileSync(path.join(localPlugin.dir, 'skills/a/SKILL.md'), 'utf8'), 'local copy edit');
+  assert.equal(fs.readFileSync(path.join(managedPlugin.dir, 'skills/a/SKILL.md'), 'utf8'), 'managed copy edit');
+
+  // Direct syncCopy against a mismatched manifest source throws without modifying either side
+  assert.throws(() => syncCopy(localPlugin, ids, hManaged), /belongs to another source/);
+  assert.equal(fs.readFileSync(path.join(localPlugin.dir, 'skills/a/SKILL.md'), 'utf8'), 'local copy edit');
+  assert.equal(fs.readFileSync(path.join(managedPlugin.dir, 'skills/a/SKILL.md'), 'utf8'), 'managed copy edit');
+
+  // Older v2 manifest without `source` still syncs and backfills `source`
+  const manifestFile = path.join(hLocal, '.team-plugins-sync.json');
+  const m = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+  delete m.source;
+  fs.writeFileSync(manifestFile, JSON.stringify(m));
+  fs.writeFileSync(path.join(rLocal.copyRoot, 'skills/a/SKILL.md'), 'backfilled edit');
+  syncCopy(localPlugin, ids, hLocal);
+  assert.equal(fs.readFileSync(path.join(localPlugin.dir, 'skills/a/SKILL.md'), 'utf8'), 'backfilled edit');
+  const mAfter = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+  assert.equal(mAfter.source, path.resolve(localPlugin.dir));
+});
+
+test('P2.4: isTempBuildName and gcFiltered distinguish legal .tmp- plugin names from temp build directories', (t) => {
+  assert.equal(isTempBuildName('review-0123456789ab.tmp-1234-deadbeef'), true);
+  assert.equal(isTempBuildName('review.tmp-beta-0123456789ab'), false);
+  assert.equal(isTempBuildName('review.tmp-1234-nothexzz'), false);
+
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  const filtered = path.join(root, 'filtered');
+  const legalHolder = path.join(filtered, 'review.tmp-beta-0123456789ab');
+  const tempBuild = path.join(filtered, 'review-0123456789ab.tmp-1234-deadbeef');
+  fs.mkdirSync(legalHolder, { recursive: true });
+  fs.mkdirSync(tempBuild, { recursive: true });
+  const twoHoursAgo = Date.now() - 2 * 60 * 60 * 1000;
+  const dt = new Date(twoHoursAgo);
+  fs.utimesSync(legalHolder, dt, dt);
+  fs.utimesSync(tempBuild, dt, dt);
+
+  const removed = gcFiltered(filtered, [], 7 * 24 * 60 * 60 * 1000);
+  assert.deepEqual(removed, [tempBuild]);
+  assert.ok(fs.existsSync(legalHolder));
+  assert.ok(!fs.existsSync(tempBuild));
+
+  // A legal plugin name containing .tmp- and a nested filename containing .tmp- both sync cleanly.
+  const repo = path.join(root, 'repo');
+  makePlugin(repo, 'review.tmp-beta', { skills: ['a', 'b'] });
+  const plugin = readCatalog(repo).plugins[0];
+  fs.writeFileSync(path.join(plugin.dir, 'skills/a/notes.tmp-draft.md'), 'v1\n');
+  const ids = ['review.tmp-beta/skills/a'];
+  const name = holderName(plugin, ids);
+  assert.equal(isTempBuildName(name), false);
+  const holder = path.join(filtered, name);
+  const first = syncCopy(plugin, ids, holder);
+  assert.equal(fs.readFileSync(path.join(first.copyRoot, 'skills/a/notes.tmp-draft.md'), 'utf8'), 'v1\n');
+  fs.writeFileSync(path.join(first.copyRoot, 'skills/a/notes.tmp-draft.md'), 'v2\n');
+  const second = syncCopy(plugin, ids, holder);
+  assert.deepEqual(second.actions, [{ action: 'toSource', rel: 'skills/a/notes.tmp-draft.md' }]);
+  assert.equal(fs.readFileSync(path.join(plugin.dir, 'skills/a/notes.tmp-draft.md'), 'utf8'), 'v2\n');
+});
+
+test('H1/M2: resolveHolderDir migrates pre-upgrade holders safely and syncCopyLocked never registers foreign source', (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  const managedRepo = path.join(root, 'managed');
+  const localRepo = path.join(root, 'local');
+  makePlugin(managedRepo, 'review', { skills: ['a', 'b'] });
+  makePlugin(localRepo, 'review', { skills: ['a', 'b'] });
+  const managedBase = readCatalog(managedRepo).plugins[0];
+  const localBase = readCatalog(localRepo).plugins[0];
+  const managedPlugin = {
+    ...managedBase,
+    name: 'team:review',
+    children: managedBase.children.map((c) => ({ ...c, id: `team:${c.id}` })),
+  };
+  const localPlugin = {
+    ...localBase,
+    name: 'team:review',
+    children: localBase.children.map((c) => ({ ...c, id: `team:${c.id}` })),
+  };
+  const ids = ['team:review/skills/a'];
+  const filtered = path.join(root, 'filtered');
+
+  // Pre-upgrade (1.0.16) holder with an unresolved conflict and no `source` field in manifest
+  const legacyDir = path.join(filtered, legacyHolderName(managedPlugin, ids));
+  const r1 = syncCopy(managedPlugin, ids, legacyDir);
+  fs.writeFileSync(path.join(managedPlugin.dir, 'skills/a/SKILL.md'), 'team v2');
+  fs.writeFileSync(path.join(r1.copyRoot, 'skills/a/SKILL.md'), 'user v2');
+  const c1 = syncCopy(managedPlugin, ids, legacyDir);
+  assert.deepEqual(c1.conflicts.map((c) => c.rel), ['skills/a/SKILL.md']);
+  const manifestPath = path.join(legacyDir, '.team-plugins-sync.json');
+  const legacyManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  delete legacyManifest.source;
+  fs.writeFileSync(manifestPath, JSON.stringify(legacyManifest));
+
+  // First apply after upgrade reuses legacyDir, keeps the conflict, and backfills source
+  assert.equal(resolveHolderDir(filtered, managedPlugin, ids), legacyDir);
+  const c2 = syncCopy(managedPlugin, ids, legacyDir);
+  assert.deepEqual(c2.conflicts.map((c) => c.rel), ['skills/a/SKILL.md']);
+  assert.equal(JSON.parse(fs.readFileSync(manifestPath, 'utf8')).source, path.resolve(managedPlugin.dir));
+
+  // A different source (localRepo) does NOT reuse legacyDir; it gets its own holder
+  const localHolder = resolveHolderDir(filtered, localPlugin, ids);
+  assert.notEqual(localHolder, legacyDir);
+  assert.equal(localHolder, path.join(filtered, holderName(localPlugin, ids)));
+
+  // syncCopyLocked never falls back to keep() on ESOURCEMISMATCH
+  let kept = false;
+  const lockedRes = syncCopyLocked({
+    lockFile: path.join(root, 'local.lock'),
+    copyRoot: copyRootOf(localPlugin, legacyDir),
+    syncOne: () => syncCopy(localPlugin, ids, legacyDir).copyRoot,
+    keep: () => {
+      kept = true;
+      return copyRootOf(localPlugin, legacyDir);
+    },
+  });
+  assert.equal(lockedRes.path, null);
+  assert.equal(kept, false);
+  assert.equal(lockedRes.error.code, 'ESOURCEMISMATCH');
+
+  // M1: without markCopySynced, resetting the repo reverts unchanged copy files and turns an unsynced copy edit into a conflict
+  const hM1 = path.join(filtered, holderName(localPlugin, ids));
+  const m1 = syncCopy(localPlugin, ids, hM1);
+  fs.writeFileSync(path.join(localPlugin.dir, 'skills/a/SKILL.md'), 'reset to upstream');
+  fs.writeFileSync(path.join(m1.copyRoot, 'skills/a/SKILL.md'), 'unsynced copy edit');
+  const m1After = syncCopy(localPlugin, ids, hM1);
+  assert.deepEqual(m1After.conflicts.map((c) => c.rel), ['skills/a/SKILL.md']);
+  assert.equal(fs.readFileSync(path.join(m1.copyRoot, 'skills/a/SKILL.md'), 'utf8'), 'unsynced copy edit');
 });
