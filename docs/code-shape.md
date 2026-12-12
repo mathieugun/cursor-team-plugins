@@ -51,9 +51,18 @@
   `GIT_INDEX_FILE` + `commit-tree` (which skips `pre-commit`/`commit-msg` hooks) so the shared project-branch checkout
   is never renamed or retargeted; `resetPushedCheckout` resets it only after `.vscode/settings.json` is written and only
   when `HEAD` and the working tree still match what was pushed.
-- `git merge-tree --write-tree --name-only @{u} <git stash create>` finds the real conflicts (committed or not)
+- Project cleanup uses the temporary index to compare the carried files again after checkout validation.
+  A Windows fixture (request 63, 2026-12-12) lost a tracked edit and a new file to a hard reset and clean.
+  Two-tree `read-tree -m -u` refused the edited file and left the new file alone, but restored a file
+  deleted during validation. An explicit `diff-files --quiet` checks for late deletions before the update.
+  The mixed reset then updates the real index and branch without writing working files.
+- A fetch in another window can move the upstream while a confirmation is open. Capture the checkout and
+  incoming commit before asking, then validate them under the repository lock. Pass the commit ID to Git
+  so even a ref change after validation cannot substitute another incoming commit. The lock coordinates
+  extension windows. External Git clients can still change files or refs independently.
+- `git merge-tree --write-tree --name-only <incoming> <git stash create>` finds the real conflicts (committed or not)
   without touching the clone: exit 1 lists the files; `stash create` skips untracked files, which are compared with
-  `diff --name-only HEAD...@{u}`.
+  `diff --name-only HEAD...<incoming>`.
 - `git.js` trims stdout: calls that parse `status -z` or read `git show` content need `{ trim: false }` (the trim drops
   the first status column and the last newline).
 - `syncCopy` decides by content, not mtimes (Cursor's runtime on Windows keeps the source's mtime on copy, and mtimes
@@ -175,7 +184,9 @@
 - Ids are `<repository>:<id>` through the merged catalog (the repository name is the `name` of `marketplace.json`, else
   the last part of the URL; of two repositories with one name the first, locals first, loads). `normalizeIds` reads a
   0.4 id as `<repository>:<id>`: the user's lists are rewritten in `doApply`, a project's lists never by themselves.
-- `doRefresh` syncs the repositories in parallel and runs `doApply` after each one; while a repository is syncing
+- `doRefresh` syncs repositories in parallel. Each `doApply` reads catalogs across repositories, so
+  `syncAndApply` shares a queued pass among all syncs that finish before it starts. A sync that finishes
+  during a pass needs another pass because its catalog may already have been read. While a repository is syncing
   (`repoStates` `syncing`), `doApply` keeps the catalog read before that sync (its folder is changing under git) and
   skips its local changes.
 - Tree ids are `repo:<key>`, `plugin:<repo>:<plugin>` and `item:<repo>:<id>`, `changes:<key>`, `conflicts:<key>`,

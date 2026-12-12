@@ -293,6 +293,47 @@ test('mergeDefault never creates again a branch deleted on the server after its 
   assert.equal(git(['rev-parse', 'HEAD'], f.clone), head);
 });
 
+test('mergeDefault refuses to publish a merge after its default branch ref changes', async (t) => {
+  const f = await setupStable(t, { own: true });
+  f.teamPush('f.md', withLine(1, 'team'), 'team f');
+  const head = git(['rev-parse', 'HEAD'], f.clone);
+  const run = async (args, ...rest) => {
+    const r = await f.run(args, ...rest);
+    if (args.includes('merge-tree') && r.code === 0) {
+      f.teamPush('new.md', 'later\n', 'later change');
+      git(['fetch', 'origin'], f.clone);
+    }
+    return r;
+  };
+  const result = await f.merge({ run });
+  assert.equal(result.kind, 'error');
+  assert.match(result.message, /checkout or its incoming revision changed/);
+  assert.equal(f.tip('stable'), head);
+  assert.equal(git(['rev-parse', 'HEAD'], f.clone), head);
+});
+
+test('mergeDefault skips the local fast-forward when a ref changes during the push', async (t) => {
+  const f = await setupStable(t, { own: true });
+  f.teamPush('f.md', withLine(1, 'team'), 'team f');
+  const head = git(['rev-parse', 'HEAD'], f.clone);
+  const previous = git(['rev-parse', 'origin/main'], f.clone);
+  const stateBefore = fs.readFileSync(f.sargs.stateFile, 'utf8');
+  const run = async (args, ...rest) => {
+    const r = await f.run(args, ...rest);
+    if (args.includes('push') && r.code === 0) {
+      git(['update-ref', 'refs/remotes/origin/main', previous], f.clone);
+    }
+    return r;
+  };
+  const result = await f.merge({ run });
+  assert.equal(result.kind, 'merged');
+  assert.equal(result.cloneBehind, true);
+  assert.equal(result.checkoutChanged, true);
+  assert.equal(f.tip('stable'), result.head);
+  assert.equal(git(['rev-parse', 'HEAD'], f.clone), head);
+  assert.equal(fs.readFileSync(f.sargs.stateFile, 'utf8'), stateBefore);
+});
+
 test('mergeDefault leaves a clone the fast-forward could not move behind, unrecorded, with the edit kept', async (t) => {
   const f = await setupStable(t, { own: true });
   f.teamPush('f.md', withLine(1, 'team'), 'team f');

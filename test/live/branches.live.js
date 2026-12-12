@@ -295,6 +295,33 @@ module.exports = {
       60000,
     );
     await t.idle();
+
+    t.step('warn when edits remain in the previous shared project checkout');
+    answer('stable', undefined, undefined, 'This project');
+    await vscode.commands.executeCommand('teamPlugins.switchBranch', { repo: key });
+    await t.waitFor(() => hook.registrations()['team-test:review'] === projectRegistered, 'stable project registered again');
+    await t.idle();
+    const projectFile = path.join(projectClone, 'carried.txt');
+    fs.writeFileSync(projectFile, 'push this\n');
+    const listener = vscode.workspace.onDidChangeConfiguration((event) => {
+      if (event.affectsConfiguration('teamPlugins.projectRepositories') &&
+          readProjectSettings()['teamPlugins.projectRepositories']?.[0]?.branch === 'live/project') {
+        fs.writeFileSync(projectFile, 'later edit\n');
+      }
+    });
+    try {
+      hook.clearCalls();
+      answer(undefined, 'live/project', 'Project change');
+      await vscode.commands.executeCommand('teamPlugins.pushToBranch', { repo: projectKey });
+      await t.waitFor(
+        () => t.messages('showWarningMessage').some((c) => c.message.includes('shared stable checkout')),
+        'warning about retained changes',
+      );
+      assert.equal(fs.readFileSync(projectFile, 'utf8'), 'later edit\n');
+      assert.equal((await t.git(['--git-dir', bare, 'show', 'live/project:carried.txt'])).stdout, 'push this');
+    } finally {
+      listener.dispose();
+    }
     t.noSpinner();
   },
 };
