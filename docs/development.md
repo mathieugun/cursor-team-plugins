@@ -316,9 +316,11 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   registered from a partial copy under that name, even when fully selected.
 - A fully selected plugin is registered from the clone itself, so Cursor sees `git pull` changes directly. A partial
   plugin is registered from a partial copy (`.cursor/plugins/filtered/<name>-<hash>/<plugin folder>`: the folder is
-  named by the plugin and the selection, and Cursor names an extension plugin after its folder, so the copy keeps the
-  same name) that holds only the selected items. The name hashed is `<repository>:<plugin>`, so the copies
-  of 0.4 are built again under new holders once, at the upgrade.
+  named by the plugin, selection, hook state, project branch, registration folder and canonical source path, and Cursor
+  names an extension plugin after its folder, so the copy keeps the same name) that holds only the selected items. The
+  name hashed is `<repository>:<plugin>`, so the copies of 0.4 are built again under new holders once, at the upgrade;
+  pre-1.0.17 holders on disk whose manifest matches the same source (or has no `source`) are reused via
+  `resolveHolderDir` so conflicts and pending edits survive the upgrade.
 - Each holder has a `README.md` beside the registered plugin folder. The note names the repository and the absolute
   source folder, explains two-way edits and lists the generated MCP and hook files to edit at the source. It is created
   with the copy and refreshed when its text changes. The v2 `.team-plugins-sync.json` record keeps the optional
@@ -427,7 +429,12 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   push; two cases are not handled: another window syncing between the push and the write may switch the clone back to
   the old branch once (it is clean then; `switchInPlace` keeps tips, and the next sync goes forward again), and a
   settings write that throws leaves the branch on the server and the clone on it until the next sync puts it back on
-  the branch the setting names. The partial copies need nothing: no file changes.
+  the branch the setting names. For a project-pinned branch, `createBranch` runs with `follow: false` (building any
+  carried commit via a temporary `GIT_INDEX_FILE` + `commit-tree`) so the shared project-branch checkout is never
+  renamed or retargeted; after `.vscode/settings.json` is updated, `resetPushedCheckout` resets the old checkout only
+  if `HEAD` and the working tree still match what was pushed (preserving any edits saved during the push), and a sync
+  activates the new branch through its own allocated checkout. Partial copies need no `markCopySynced`: normal three-way
+  sync reverts carried files and turns any unsynced copy edits into conflicts instead of overwriting them.
 - Push to a new branch returns the page from `pullRequest.pullRequestPage`: built from the repository URL for `github.com`
   (`compare/<target>...<branch>?quick_pull=1`), `gitlab.com`
   (`-/merge_requests/new?merge_request[source_branch]=…&merge_request[target_branch]=…`) and Azure DevOps
@@ -469,7 +476,7 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
 - Projects: **Enable in this project** writes to `teamPlugins.projectEnabled` and also records the repository's
   `{ name, url }` (without `branch`) in `teamPlugins.projectRepositories` (a local clone: the URL of its `origin`; none:
   only logged). An optional `branch` on a `projectRepositories` entry overrides the global branch for this window using
-  an isolated clone `<canonical>+<sha8(projectBranch)>` and a `holderName` branch marker; **Use global branch** removes
+  an isolated clone `<canonical>+<sha8(projectBranch)>` and a `holderName` branch, folder, and source marker; **Use global branch** removes
   the override while leaving the unused clone on disk. **Disable in this project** writes to `teamPlugins.projectDisabled`
   without adding to `projectRepositories`, and **Use default** clears overrides from `projectEnabled`, deprecated
   `projectPlugins`, and `projectDisabled` (keeping `projectRepositories` if it pins a branch). A

@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const sync = require('../lib/sync');
-const { commitAndPush, createBranch } = require('../lib/contribute');
+const { commitAndPush, createBranch, resetPushedCheckout } = require('../lib/contribute');
 const { writeFile, git, commitAll } = require('./helpers');
 const { fwd, EIGHT, withLine, OPTS, setup } = require('./contribute-helpers');
 
@@ -349,4 +349,73 @@ test('createBranch starts from the last fetched tip, not from a newer one on the
   assert.equal(r.head, fetched);
   assert.equal(git(['rev-parse', 'refs/heads/wip/x'], f.origin), fetched);
   assert.notEqual(git(['rev-parse', 'refs/heads/main'], f.origin), fetched);
+});
+
+test('P1.4: createBranch with follow=false leaves clean checkout on its branch and upstream', async (t) => {
+  const f = await setup(t);
+  const headBefore = git(['rev-parse', 'HEAD'], f.clone);
+  const r = await createBranch({ ...f.args, branch: 'next', follow: false, repoUrl: fwd(f.origin) });
+  assert.equal(r.kind, 'created');
+  assert.equal(r.carried, false);
+  assert.equal(r.branch, 'next');
+  assert.equal(r.from, 'main');
+  assert.equal(git(['rev-parse', 'refs/heads/next'], f.origin), headBefore);
+  assert.equal(git(['rev-parse', '--abbrev-ref', 'HEAD'], f.clone), 'main');
+  assert.equal(git(['rev-parse', '--symbolic-full-name', '@{u}'], f.clone), 'refs/remotes/origin/main');
+  assert.equal(git(['rev-parse', 'HEAD'], f.clone), headBefore);
+});
+
+test('P1.4: createBranch with follow=false and local edits pushes temp-index commit without touching checkout, and resetPushedCheckout guards edits', async (t) => {
+  const f = await setup(t);
+  const headBefore = git(['rev-parse', 'HEAD'], f.clone);
+  writeFile(f.clone, 'a.txt', 'local edit\n');
+  writeFile(f.clone, 'extra.txt', 'untracked\n');
+
+  const r = await createBranch({
+    ...f.args,
+    branch: 'next',
+    message: 'push from project branch',
+    follow: false,
+    repoUrl: fwd(f.origin),
+  });
+  assert.equal(r.kind, 'created');
+  assert.equal(r.carried, true);
+  assert.equal(r.baseHead, headBefore);
+  assert.ok(r.pushedTree);
+  // Remote branch has the new commit with both files
+  assert.equal(git(['rev-parse', 'refs/heads/next'], f.origin), r.head);
+  assert.equal(git(['show', 'refs/heads/next:a.txt'], f.origin), 'local edit');
+  assert.equal(git(['show', 'refs/heads/next:extra.txt'], f.origin), 'untracked');
+  // Local checkout stayed on main, tracking origin/main, HEAD unchanged, edits intact
+  assert.equal(git(['rev-parse', '--abbrev-ref', 'HEAD'], f.clone), 'main');
+  assert.equal(git(['rev-parse', '--symbolic-full-name', '@{u}'], f.clone), 'refs/remotes/origin/main');
+  assert.equal(git(['rev-parse', 'HEAD'], f.clone), headBefore);
+  assert.equal(fs.readFileSync(path.join(f.clone, 'a.txt'), 'utf8'), 'local edit\n');
+  assert.equal(fs.readFileSync(path.join(f.clone, 'extra.txt'), 'utf8'), 'untracked\n');
+
+  // If an edit arrives during/after the push, resetPushedCheckout keeps it
+  writeFile(f.clone, 'a.txt', 'edit saved during push\n');
+  const kept = await resetPushedCheckout({
+    run: f.args.run,
+    repo: f.clone,
+    lockFile: f.args.lockFile,
+    baseHead: r.baseHead,
+    pushedTree: r.pushedTree,
+  });
+  assert.deepEqual(kept, { kind: 'kept', reason: 'editedDuringPush' });
+  assert.equal(fs.readFileSync(path.join(f.clone, 'a.txt'), 'utf8'), 'edit saved during push\n');
+
+  // When the worktree matches pushedTree, resetPushedCheckout resets cleanly to @{u}
+  writeFile(f.clone, 'a.txt', 'local edit\n');
+  const reset = await resetPushedCheckout({
+    run: f.args.run,
+    repo: f.clone,
+    lockFile: f.args.lockFile,
+    baseHead: r.baseHead,
+    pushedTree: r.pushedTree,
+  });
+  assert.deepEqual(reset, { kind: 'reset' });
+  assert.equal(git(['status', '--porcelain'], f.clone), '');
+  assert.equal(fs.existsSync(path.join(f.clone, 'extra.txt')), false);
+  assert.equal(git(['rev-parse', '--abbrev-ref', 'HEAD'], f.clone), 'main');
 });

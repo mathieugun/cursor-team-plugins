@@ -15,7 +15,9 @@ const {
   removeProjectEnabled,
   projectScopeUpdates,
   desiredRegistrations,
+  preserveBranchAliases,
 } = require('../lib/selection');
+const { mergeCatalogs, normalizeIds } = require('../lib/repos');
 
 const child = (id, kind) => ({ id, kind, name: id.split('/').pop(), file: `/x/${id}`, description: '' });
 const catalog = {
@@ -382,4 +384,60 @@ test('isDisabledByProject detects items and plugins blocked by projectDisabled',
   // Leaf plugin
   const effLeaf = effective(catalog, { enabled: ['P3'], excluded: [] }, { enabled: [], disabled: ['P3'] });
   assert.equal(isDisabledByProject(catalog, effLeaf, 'P3'), true);
+});
+
+test('P2.1: preserveBranchAliases keeps raw global aliases for project-branch repos when toggling other items', () => {
+  const featCatalog = mergeCatalogs([
+    {
+      desc: { key: 'k1', name: 'team', projectBranch: 'feat' },
+      catalog: {
+        plugins: [
+          {
+            name: 'new',
+            dir: '/r/new',
+            children: [
+              { id: 'new/skills/a', kind: 'skill', name: 'a', file: '/r/new/skills/a/SKILL.md', description: '' },
+              { id: 'new/skills/b', kind: 'skill', name: 'b', file: '/r/new/skills/b/SKILL.md', description: '' },
+            ],
+          },
+          {
+            name: 'other',
+            dir: '/r/other',
+            children: [],
+          },
+        ],
+        renamed: { old: 'new' },
+        warnings: [],
+      },
+    },
+  ]);
+
+  const rawUser = { enabled: ['team:old'], excluded: ['team:old/skills/b'] };
+  // Runtime resolution resolves old -> new for both enabled and excluded
+  const resolvedUser = {
+    enabled: normalizeIds(featCatalog, rawUser.enabled),
+    excluded: normalizeIds(featCatalog, rawUser.excluded),
+  };
+  assert.deepEqual(resolvedUser, { enabled: ['team:new'], excluded: ['team:new/skills/b'] });
+
+  // Toggling another plugin (`team:other`) preserves raw global aliases `team:old` and `team:old/skills/b`
+  const afterToggleOther = toggle(featCatalog, resolvedUser, 'team:other', true);
+  assert.deepEqual(preserveBranchAliases(featCatalog, rawUser, afterToggleOther), {
+    enabled: ['team:old', 'team:other'],
+    excluded: ['team:old/skills/b'],
+  });
+
+  // Explicitly unticking `team:new` removes `team:old`
+  const afterUntickNew = toggle(featCatalog, resolvedUser, 'team:new', false);
+  assert.deepEqual(preserveBranchAliases(featCatalog, rawUser, afterUntickNew), {
+    enabled: [],
+    excluded: [],
+  });
+
+  // If the raw list already holds both `team:old` and `team:new`, `team:new` is not dropped
+  const bothRaw = { enabled: ['team:old', 'team:new'], excluded: [] };
+  assert.deepEqual(preserveBranchAliases(featCatalog, bothRaw, { enabled: ['team:new', 'team:other'], excluded: [] }), {
+    enabled: ['team:new', 'team:other'],
+    excluded: [],
+  });
 });

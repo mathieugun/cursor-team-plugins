@@ -909,3 +909,34 @@ test('withBranch sets or clears the branch of the first matching entry', () => {
   const twice = [{ url: 'u1', branch: 'a' }, 'u1'];
   assert.deepEqual(withBranch(twice, normalizeUrl('u1', 'linux'), 'z', 'linux'), [{ url: 'u1', branch: 'z' }, 'u1']);
 });
+
+test('P2.1: mergeCatalogs tracks projectBranchRepos and normalizeIds skips them when requested', () => {
+  const merged = mergeCatalogs([
+    {
+      desc: { key: 'k1', name: 'team', projectBranch: 'feat' },
+      catalog: {
+        plugins: [{ name: 'new', dir: '/r1/new', children: [] }],
+        renamed: { old: 'new' },
+        warnings: [],
+      },
+    },
+    {
+      desc: { key: 'k2', name: 'other', projectBranch: '' },
+      catalog: {
+        plugins: [{ name: 'p2', dir: '/r2/p2', children: [] }],
+        renamed: { p1: 'p2' },
+        warnings: [],
+      },
+    },
+  ]);
+  assert.deepEqual([...merged.projectBranchRepos], ['team']);
+
+  // Without skipRepos (userSelection): resolves renames on both repos
+  assert.deepEqual(normalizeIds(merged, ['team:old', 'other:p1']), ['other:p2', 'team:new']);
+
+  // With skipRepos: keeps project-branch repo IDs as-is while still normalizing other repos
+  assert.deepEqual(
+    normalizeIds(merged, ['team:old', 'other:p1'], { skipRepos: merged.projectBranchRepos }),
+    ['other:p2', 'team:old'],
+  );
+});

@@ -26,7 +26,7 @@ const {
   KIND_LABELS,
 } = require('./lib/treeModel');
 const {
-  holderName,
+  resolveHolderDir,
   copyRootOf,
   syncCopy,
   markCopySynced,
@@ -251,7 +251,7 @@ function readExistingClones(pluginsRoot) {
   }
   const clones = [];
   for (const e of entries) {
-    if (!e.isDirectory() || e.name.includes('.tmp-') || e.name.startsWith('dup-')) {
+    if (!e.isDirectory() || sync.isTempCloneName(e.name) || e.name.startsWith('dup-')) {
       continue;
     }
     let cfgText = '';
@@ -828,7 +828,7 @@ async function doApply() {
   let retryApply = false;
   const desired = selection.desiredRegistrations(catalog, eff, (plugin, ids, hooksDisabled) => {
     const d = active.find((x) => x.key === plugin.repoKey);
-    const holder = path.join(filteredRoot, holderName(plugin, ids, hooksDisabled));
+    const holder = resolveHolderDir(filteredRoot, plugin, ids, hooksDisabled);
     const copyRoot = copyRootOf(plugin, holder);
     const keep = () => {
       const old = [...previous.values()].find((e) => e.holder === holder);
@@ -922,13 +922,21 @@ function rememberRepoNames() {
   return former;
 }
 
+function rawUserSelection() {
+  const c = cfg();
+  return {
+    enabled: stringList(c.get('enabled')),
+    excluded: stringList(c.get('excluded')),
+  };
+}
+
 // 0.4 ids in the user's lists (`review`, `review/skills/x`) become `<repository>:<id>`, once the catalog knows them,
 // and ids of renamed repositories, plugins and items follow the renames.
 async function migrateIds() {
   const c = cfg();
   for (const key of ['enabled', 'excluded']) {
     const raw = stringList(c.get(key));
-    const next = normalizeIds(catalog, raw);
+    const next = normalizeIds(catalog, raw, { skipRepos: catalog.projectBranchRepos });
     if (next.join('\n') !== [...new Set(raw)].sort().join('\n')) {
       try {
         await c.update(key, next, vscode.ConfigurationTarget.Global);
@@ -1817,9 +1825,6 @@ function startCopyWatcher() {
   const { filteredRoot } = paths();
   fs.mkdirSync(filteredRoot, { recursive: true });
   const onFile = (uri) => {
-    if (uri.fsPath.includes('.tmp-')) {
-      return;
-    }
     const inside = [...partialCopies.values()].some((e) => {
       const rel = path.relative(e.copyRoot, uri.fsPath);
       return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
@@ -2325,9 +2330,11 @@ async function onCheckboxChange(e) {
     }
   }
   const config = cfg();
+  const raw = rawUserSelection();
+  const persisted = selection.preserveBranchAliases(catalog, raw, user);
   for (const key of ['enabled', 'excluded']) {
-    if (JSON.stringify(user[key]) !== JSON.stringify(before[key])) {
-      await config.update(key, user[key], vscode.ConfigurationTarget.Global);
+    if (JSON.stringify(persisted[key]) !== JSON.stringify(raw[key])) {
+      await config.update(key, persisted[key], vscode.ConfigurationTarget.Global);
     }
   }
   // unticking switches an item off, the project's enable override included (the user commits .vscode/settings.json)
@@ -3564,6 +3571,7 @@ async function newBranchFlow(
           branch: name,
           from: carry ? '' : currentName,
           message,
+          follow: !d.projectBranch,
           lockFile: d.lockFile,
           repoUrl: d.url,
           log,
@@ -3574,7 +3582,35 @@ async function newBranchFlow(
   switch (result.kind) {
     case 'created':
       if (d.projectBranch) {
-        await setProjectRepositoryBranch(projectFolder, d, name);
+        try {
+          await setProjectRepositoryBranch(projectFolder, d, name);
+        } catch (err) {
+          log(`could not update .vscode/settings.json for ${labelOf(d)}: ${err.message}`);
+          ui.showErrorMessage(
+            `Team plugins: created branch ${name} on ${labelOf(d)}, but could not finish updating .vscode/settings.json (${err.message}). Check your project settings; the ${d.projectBranch} checkout was not reset.`,
+          );
+          break;
+        }
+        if (result.carried) {
+          const cleanup = await enqueue(() =>
+            contribute.resetPushedCheckout({
+              run,
+              repo: d.dir,
+              lockFile: d.lockFile,
+              baseHead: result.baseHead,
+              pushedTree: result.pushedTree,
+              log,
+            }),
+          );
+          if (cleanup.kind === 'kept') {
+            log(`kept ${d.projectBranch} checkout after pushing ${name}: ${cleanup.reason}`);
+            ui.showInformationMessage(
+              `Team plugins: edits saved during the push remain in the ${d.projectBranch} checkout.`,
+            );
+          } else if (cleanup.kind !== 'reset') {
+            log(`could not reset ${d.projectBranch} checkout after pushing ${name}: ${cleanup.message || cleanup.kind}`);
+          }
+        }
         created = name;
         if (result.carried) {
           reportPushedBranch(result, d, wantsPage, { inProject: true });
@@ -3611,7 +3647,7 @@ async function newBranchFlow(
         ui.showErrorMessage(`Team plugins (${labelOf(d)}): ${result.message}`);
       }
   }
-  await refresh({ sync: false });
+  await refresh({ sync: Boolean(d.projectBranch && created) });
   return created;
 }
 
@@ -3691,9 +3727,11 @@ async function enableNew(id, { warn = true } = {}) {
   if (!(e && (owner.name === id ? e.full : e.included.has(id)))) {
     next = selection.toggle(catalog, user, id, true);
     const config = cfg();
+    const raw = rawUserSelection();
+    const persisted = selection.preserveBranchAliases(catalog, raw, next);
     for (const key of ['enabled', 'excluded']) {
-      if (JSON.stringify(next[key]) !== JSON.stringify(user[key])) {
-        await config.update(key, next[key], vscode.ConfigurationTarget.Global);
+      if (JSON.stringify(persisted[key]) !== JSON.stringify(raw[key])) {
+        await config.update(key, persisted[key], vscode.ConfigurationTarget.Global);
       }
     }
   }
@@ -3808,9 +3846,11 @@ async function offerPresets(d, { preselect = '', quiet = false } = {}) {
     changes = presetLib.presetChanges(confirmed, before, ids);
   }
   const config = cfg();
+  const raw = rawUserSelection();
+  const persisted = selection.preserveBranchAliases(confirmed, raw, changes.user);
   for (const key of ['enabled', 'excluded']) {
-    if (JSON.stringify(changes.user[key]) !== JSON.stringify(before[key])) {
-      await config.update(key, changes.user[key], vscode.ConfigurationTarget.Global);
+    if (JSON.stringify(persisted[key]) !== JSON.stringify(raw[key])) {
+      await config.update(key, persisted[key], vscode.ConfigurationTarget.Global);
     }
   }
   log(`applied preset(s) ${names.join(', ')} of ${label}`);
@@ -4434,7 +4474,9 @@ async function renameCommand(node) {
   }
   const from = child ? child.id : plugin.name;
   const to = `${plugin.repo}:${result.id}`;
-  await renameUserIds(from, to);
+  if (!repo.projectBranch) {
+    await renameUserIds(from, to);
+  }
   await apply();
   log(`renamed ${label} ${from} to ${to}`);
   offerPublish(repo, `Renamed ${fullName} to ${newFullName}`);
@@ -4587,17 +4629,25 @@ async function shareCommand(uri, uris) {
     names.push(name);
   }
   const results = await enqueue(() =>
-    withRepoLock(repo, () => items.map((item, i) => share.shareItem(item, plugin.dir, names[i], repo.dir))),
+    withRepoLock(repo, () =>
+      items.map((item, i) => {
+        const snapshot = share.snapshotOriginal(item);
+        if (snapshot) {
+          snapshot.expectedDestKey = share.expectedDestinationKey(item, names[i]);
+        }
+        return { snapshot, result: share.shareItem(item, plugin.dir, names[i], repo.dir) };
+      }),
+    ),
   );
   if (!results) {
     return;
   }
-  const shared = []; // { item, name, result }
-  results.forEach((result, i) => {
+  const shared = []; // { item, name, result, snapshot, inCatalog }
+  results.forEach(({ snapshot, result }, i) => {
     if (result.error) {
       ui.showErrorMessage(`Team plugins: could not share ${items[i].name}: ${result.error}`);
     } else {
-      shared.push({ item: items[i], name: names[i], result });
+      shared.push({ item: items[i], name: names[i], result, snapshot, inCatalog: false });
     }
   });
   if (shared.length === 0) {
@@ -4606,8 +4656,10 @@ async function shareCommand(uri, uris) {
   await apply();
   const fresh = catalog.plugins.find((p) => p.name === plugin.name);
   const ids = [];
-  for (const { item, name, result } of shared) {
+  for (const entry of shared) {
+    const { item, name, result } = entry;
     const child = fresh && fresh.children.find((c) => samePath(c.file, result.file));
+    entry.inCatalog = Boolean(child);
     log(`shared ${item.src} as ${child ? child.id : name} in ${result.file}`);
     if (child) {
       ids.push(child.id);
@@ -4656,7 +4708,18 @@ async function shareCommand(uri, uris) {
   } else {
     text = `Copied ${what} to ${plugin.name} in your clone: commit and push it with your own git tools.`;
   }
-  const offerRemove = !disabledInProject && (!fromOutside || shared.every(({ item }) => outside.canRemoveOriginal(item)));
+  const checkRemovable = (entry) =>
+    !hasUnsavedDocument(entry.item.src, entry.item.kind === 'skill') &&
+    share.canRemoveSharedOriginal({
+      item: entry.item,
+      snapshot: entry.snapshot,
+      destFile: entry.result.file,
+      destName: entry.name,
+      skipped: entry.result.skipped,
+      inCatalog: entry.inCatalog,
+      canRemoveLocation: fromOutside ? () => outside.canRemoveOriginal(entry.item) : null,
+    }).ok;
+  const offerRemove = !disabledInProject && shared.some(checkRemovable);
   if (offerRemove) {
     buttons.push(removeLabel);
   }
@@ -4666,7 +4729,7 @@ async function shareCommand(uri, uris) {
       if (choice === 'Commit and push') {
         await vscode.commands.executeCommand('teamPlugins.commitAndPush', { repo: repo.key });
       } else if (offerRemove && choice === removeLabel) {
-        await removeOriginals(shared, plugin.name, remote, fromOutside);
+        await removeOriginals(shared, plugin.name, remote, checkRemovable);
         if (fromOutside) {
           outsideProvider.refresh();
         }
@@ -4675,13 +4738,29 @@ async function shareCommand(uri, uris) {
     .then(undefined, (err) => log(`cannot offer the closing choices of the share: ${err.message}`));
 }
 
+function hasUnsavedDocument(targetPath, isDir) {
+  return vscode.workspace.textDocuments.some(
+    (d) => d.isDirty && (samePath(d.uri.fsPath, targetPath) || (isDir && insideFolded(targetPath, d.uri.fsPath))),
+  );
+}
+
+function leftOriginalsMessage(left) {
+  return `Team plugins: left ${left.length === 1 ? left[0] : `${left.length} originals`} in place because the original changed, has unsaved edits, moved, or its copy is no longer intact.`;
+}
+
 // Removes the originals of shared items: to the trash, or in a remote window (no trash there) deleted for good once the
 // user confirmed it in a modal dialog.
-async function removeOriginals(shared, pluginName, remote, fromOutside) {
+async function removeOriginals(shared, pluginName, remote, checkRemovable) {
+  const candidates = shared.filter(checkRemovable);
+  const left = shared.filter((entry) => !candidates.includes(entry)).map((entry) => entry.item.src);
+  if (candidates.length === 0) {
+    ui.showInformationMessage(leftOriginalsMessage(left));
+    return;
+  }
   if (remote) {
-    const paths = shared.map(({ item }) => item.src);
+    const paths = candidates.map(({ item }) => item.src);
     const choice = await ui.showWarningMessage(
-      shared.length === 1 ? `Delete ${paths[0]} for good?` : `Delete the ${paths.length} originals for good?`,
+      candidates.length === 1 ? `Delete ${paths[0]} for good?` : `Delete the ${paths.length} originals for good?`,
       {
         modal: true,
         detail: `This remote window has no trash: they can't be recovered. The copies in ${pluginName} stay.\n\n${paths.join('\n')}`,
@@ -4692,20 +4771,23 @@ async function removeOriginals(shared, pluginName, remote, fromOutside) {
       return;
     }
   }
-  for (const { item } of shared) {
-    if (fromOutside && !outside.canRemoveOriginal(item)) {
-      ui.showInformationMessage('Team plugins: the original folder changed. It was left in place.');
+  for (const entry of candidates) {
+    if (!checkRemovable(entry)) {
+      left.push(entry.item.src);
       continue;
     }
     try {
-      await vscode.workspace.fs.delete(item.uri, { recursive: true, useTrash: !remote });
-      log(`${remote ? 'deleted' : 'moved to the trash'}: ${item.src}`);
+      await vscode.workspace.fs.delete(entry.item.uri, { recursive: true, useTrash: !remote });
+      log(`${remote ? 'deleted' : 'moved to the trash'}: ${entry.item.src}`);
     } catch (err) {
       const how = remote ? 'delete' : 'move';
       ui.showErrorMessage(
-        `Team plugins: could not ${how} ${item.src}${remote ? '' : ' to the trash'}: ${err.message}`,
+        `Team plugins: could not ${how} ${entry.item.src}${remote ? '' : ' to the trash'}: ${err.message}`,
       );
     }
+  }
+  if (left.length > 0) {
+    ui.showInformationMessage(leftOriginalsMessage(left));
   }
 }
 
@@ -5705,12 +5787,7 @@ async function replaceOriginals({ groups, choices, dropped, plan, url, pluginNam
       return;
     }
   }
-  const unsavedIn = (original) => {
-    const target = original.src || original.file;
-    return vscode.workspace.textDocuments.some(
-      (d) => d.isDirty && (samePath(d.uri.fsPath, target) || (original.src && insideFolded(target, d.uri.fsPath))),
-    );
-  };
+  const unsavedIn = (original) => hasUnsavedDocument(original.src || original.file, Boolean(original.src));
   // checked before anything is ticked, and again right before each original is touched
   const movable = (original) => {
     if (!newRepo.stillSame(original.copy) || unsavedIn(original)) {

@@ -15,6 +15,9 @@ const {
   shareNameError,
   shareItem,
   renameSkillName,
+  snapshotOriginal,
+  expectedDestinationKey,
+  canRemoveSharedOriginal,
 } = require('../lib/share');
 const { tmpDir, rmDir, writeFile, makePlugin } = require('./helpers');
 
@@ -278,4 +281,170 @@ test('shareItem refuses a folder that is a link to outside the repository', (t) 
     error: 'p/rules/a.mdc leads outside the repository through a link',
   });
   assert.deepEqual(fs.readdirSync(path.join(root, 'outside')), []);
+});
+
+test('P1.3: snapshotOriginal, expectedDestinationKey, and canRemoveSharedOriginal verify all invariants', (t) => {
+  const root = fixture(t);
+  makePlugin(root, 'p');
+  const pluginDir = path.join(root, 'p');
+
+  // 1. Unchanged rule file -> ok
+  const ruleFile = writeFile(root, 'project/.cursor/rules/style.mdc', '---\ndescription: style\n---\nbody\n');
+  const ruleItem = shareKind(ruleFile);
+  const ruleSnap = snapshotOriginal(ruleItem);
+  ruleSnap.expectedDestKey = expectedDestinationKey(ruleItem, 'style');
+  const ruleRes = shareItem(ruleItem, pluginDir, 'style');
+  assert.deepEqual(
+    canRemoveSharedOriginal({
+      item: ruleItem,
+      snapshot: ruleSnap,
+      destFile: ruleRes.file,
+      destName: 'style',
+      skipped: ruleRes.skipped,
+      inCatalog: true,
+    }),
+    { ok: true },
+  );
+
+  // Missing from catalog
+  assert.deepEqual(
+    canRemoveSharedOriginal({
+      item: ruleItem,
+      snapshot: ruleSnap,
+      destFile: ruleRes.file,
+      destName: 'style',
+      skipped: ruleRes.skipped,
+      inCatalog: false,
+    }),
+    { ok: false, reason: 'missingFromCatalog' },
+  );
+
+  // Skipped symlinks
+  assert.deepEqual(
+    canRemoveSharedOriginal({
+      item: ruleItem,
+      snapshot: ruleSnap,
+      destFile: ruleRes.file,
+      destName: 'style',
+      skipped: ['link'],
+      inCatalog: true,
+    }),
+    { ok: false, reason: 'skippedLinks' },
+  );
+
+  // Outside canRemoveLocation returns false -> moved
+  assert.deepEqual(
+    canRemoveSharedOriginal({
+      item: ruleItem,
+      snapshot: ruleSnap,
+      destFile: ruleRes.file,
+      destName: 'style',
+      skipped: [],
+      inCatalog: true,
+      canRemoveLocation: () => false,
+    }),
+    { ok: false, reason: 'moved' },
+  );
+
+  // Modified destination -> destinationChanged
+  fs.writeFileSync(ruleRes.file, 'modified dest');
+  assert.deepEqual(
+    canRemoveSharedOriginal({
+      item: ruleItem,
+      snapshot: ruleSnap,
+      destFile: ruleRes.file,
+      destName: 'style',
+      skipped: [],
+      inCatalog: true,
+    }),
+    { ok: false, reason: 'destinationChanged' },
+  );
+  // Restore destination, then edit original -> originalChanged
+  fs.writeFileSync(ruleRes.file, fs.readFileSync(ruleFile));
+  fs.writeFileSync(ruleFile, 'edited original');
+  assert.deepEqual(
+    canRemoveSharedOriginal({
+      item: ruleItem,
+      snapshot: ruleSnap,
+      destFile: ruleRes.file,
+      destName: 'style',
+      skipped: [],
+      inCatalog: true,
+    }),
+    { ok: false, reason: 'originalChanged' },
+  );
+
+  // 2. Renamed skill (SKILL.md frontmatter name: changed via renameSkillName) -> ok
+  const skillFile = writeFile(root, 'project/.cursor/skills/old-skill/SKILL.md', '---\nname: old-skill\ndescription: d\n---\nbody\n');
+  writeFile(root, 'project/.cursor/skills/old-skill/notes.txt', 'notes');
+  const skillItem = shareKind(skillFile);
+  const skillSnap = snapshotOriginal(skillItem);
+  skillSnap.expectedDestKey = expectedDestinationKey(skillItem, 'new-skill');
+  const skillRes = shareItem(skillItem, pluginDir, 'new-skill');
+  assert.deepEqual(
+    canRemoveSharedOriginal({
+      item: skillItem,
+      snapshot: skillSnap,
+      destFile: skillRes.file,
+      destName: 'new-skill',
+      skipped: skillRes.skipped,
+      inCatalog: true,
+    }),
+    { ok: true },
+  );
+
+  // Newly added file in skill folder -> originalChanged
+  writeFile(root, 'project/.cursor/skills/old-skill/extra.txt', 'new file');
+  assert.deepEqual(
+    canRemoveSharedOriginal({
+      item: skillItem,
+      snapshot: skillSnap,
+      destFile: skillRes.file,
+      destName: 'new-skill',
+      skipped: skillRes.skipped,
+      inCatalog: true,
+    }),
+    { ok: false, reason: 'originalChanged' },
+  );
+
+  // 3. Symlinked SKILL.md (entryFile)
+  const targetSkillMd = writeFile(root, 'shared-skill.md', '---\nname: linked-skill\ndescription: d\n---\nbody\n');
+  const linkedDir = path.join(root, 'project/.cursor/skills/linked-skill');
+  fs.mkdirSync(linkedDir, { recursive: true });
+  const linkedEntry = path.join(linkedDir, 'SKILL.md');
+  try {
+    fs.symlinkSync(targetSkillMd, linkedEntry, 'file');
+  } catch (err) {
+    if (err.code === 'EPERM' || err.code === 'EACCES') {
+      return t.skip('file symlinks require elevated permissions on this machine');
+    }
+    throw err;
+  }
+  const linkedItem = { kind: 'skill', name: 'linked-skill', ext: '', src: linkedDir, entryFile: linkedEntry };
+  const linkedSnap = snapshotOriginal(linkedItem);
+  linkedSnap.expectedDestKey = expectedDestinationKey(linkedItem, 'linked-skill');
+  const linkedRes = shareItem(linkedItem, pluginDir, 'linked-skill');
+  assert.deepEqual(
+    canRemoveSharedOriginal({
+      item: linkedItem,
+      snapshot: linkedSnap,
+      destFile: linkedRes.file,
+      destName: 'linked-skill',
+      skipped: linkedRes.skipped,
+      inCatalog: true,
+    }),
+    { ok: true },
+  );
+  fs.writeFileSync(targetSkillMd, '---\nname: linked-skill\ndescription: edited\n---\nbody\n');
+  assert.deepEqual(
+    canRemoveSharedOriginal({
+      item: linkedItem,
+      snapshot: linkedSnap,
+      destFile: linkedRes.file,
+      destName: 'linked-skill',
+      skipped: linkedRes.skipped,
+      inCatalog: true,
+    }),
+    { ok: false, reason: 'originalChanged' },
+  );
 });

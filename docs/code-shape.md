@@ -3,7 +3,10 @@
 - `vscode.cursor.plugins` has only `addPlugin` and `removePlugin`, both taking `{ path }` (a plain string makes
   `removePlugin` throw); `registerPath` of Cursor's docs does not exist. One call registers one plugin root, named
   after its **folder** (not `plugin.json`'s `name`): filtered copies keep the plugin's folder name
-  (`filtered/<name>-<hash>/<folder>`; the hash uses the plugin name, selection and whether hooks are suppressed.
+  (`filtered/<name>-<hash>/<folder>`; the hash uses the plugin name, selection, whether hooks are suppressed,
+  project branch, effective `folder` when colliding, and canonical `source` directory. `syncCopy` refuses a holder
+  whose manifest `source` differs or that already holds another child folder or unresolved conflicts, and `gcFiltered`
+  matches temp build directories strictly with `\.tmp-\d+-[0-9a-f]{8}$`.
   Ordinary file changes keep the path stable so an agent editing the copy keeps writing to a registered folder).
 - Cursor watches registered plugin folders: a `git pull` or an edit inside one needs no re-registration.
 - Registrations are per window and not persisted: register at every activation, which also makes the per-project
@@ -43,7 +46,11 @@
   sync never repairs (the names match) and where Commit and push would push to the old branch. A local branch already
   named like the new one is kept under `refs/team-plugins/old/` and deleted first: `branch -M` over it would merge its
   config into the renamed branch's (two `merge` values). The push source is the commit's hash, never `HEAD` (git 2.47
-  probe, 2026-12-06, request 41: a pushed hash updates `refs/remotes/origin/<new>`; status unchanged by the rename).
+  probe, 2026-12-06, request 41: a pushed hash updates `refs/remotes/origin/<new>`; status unchanged by the rename). For
+  project-pinned branches, `createBranch` runs with `follow: false` and builds the commit via a temporary
+  `GIT_INDEX_FILE` + `commit-tree` (which skips `pre-commit`/`commit-msg` hooks) so the shared project-branch checkout
+  is never renamed or retargeted; `resetPushedCheckout` resets it only after `.vscode/settings.json` is written and only
+  when `HEAD` and the working tree still match what was pushed.
 - `git merge-tree --write-tree --name-only @{u} <git stash create>` finds the real conflicts (committed or not)
   without touching the clone: exit 1 lists the files; `stash create` skips untracked files, which are compared with
   `diff --name-only HEAD...@{u}`.
@@ -184,7 +191,11 @@
 - `merge-tree --write-tree` needs git 2.38: `checkConflicts` checks `git version` first.
 - git runs non-interactive and in the C locale: `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never` (GCM 2.6 then fails
   with "Cannot prompt because user interactivity has been disabled" instead of opening a window), `LC_ALL=C`, `LANG=C`
-  (so English git output is parsed regardless of the user's locale), stdin closed.
+  (so English git output is parsed regardless of the user's locale), stdin closed. `lib/git.js` (`cleanGitEnv`) also
+  strips inherited repository-redirecting variables (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, etc.) while keeping
+  `GIT_CONFIG_*`, author/committer, SSH, and explicit per-call `env` overrides; `sync.verifyCheckout` confirms
+  `rev-parse --show-toplevel` matches the expected checkout before destructive git operations (`discardLocalChanges`,
+  `switchInPlace`, `resetPushedCheckout`).
 - SSH keys with a passphrase are not supported (checked by hand): an agent started in a terminal sets `SSH_AUTH_SOCK`
   only there, so Cursor's git never sees it; only Windows' agent service with `core.sshCommand` set to Windows'
   OpenSSH would work.
@@ -389,5 +400,9 @@
   `<canonical>+<sha8(projectBranch)>`. `+` is never emitted by `safeFs`, so global clone lookup excludes those keys.
   For bracketed IPv6 hosts and single-letter hosts on POSIX, `listRepos` also matches the normalized origin and
   branch suffix to reuse the old folder when the canonical project clone is absent. `holderName` in
-  `lib/materialize.js` appends `\0branch:<projectBranch>`,
-  keeping the global and project checkouts and their two-way `syncCopy` separate.
+  `lib/materialize.js` appends `\0branch:<projectBranch>`, `\0folder:<folder>` (when colliding), and
+  `\0source:<canonicalSource>`, keeping checkouts and their two-way `syncCopy` separate.
+- Project-branch renames (`renamed` in `marketplace.json`) are resolved dynamically in `userSelection` (`normalizeIds`
+  without `skipRepos`), but never written back to global user settings: `migrateIds` skips `catalog.projectBranchRepos`,
+  `renameCommand` skips `renameUserIds` on project-pinned branches, and `selection.preserveBranchAliases` restores raw
+  global aliases before persisting selection updates.
