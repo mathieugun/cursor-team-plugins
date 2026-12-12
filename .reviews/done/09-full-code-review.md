@@ -4,6 +4,16 @@ Reviewed version `1.0.16` at `c909e2d`. The review covers the extension, core li
 configuration, tests, packaging and release automation. All line numbers refer to that revision.
 The behavior requested in 60-review-executable-updates.md was still pending at review time.
 
+## Closed on 2026-12-12 at `729fc35`
+
+All 13 findings are fixed: P1.1 to P1.5, P2.1 and P2.4 in `61-review-p1-safety-and-isolation.md`, P2.2, P2.3, P2.5 to
+P2.7 and P3.1 in `62-review-p2-p3-fixes.md`. Of the architecture items, B is done in `63-checkout-and-refresh.md`
+(the approval step itself is request 60-review-executable-updates.md), A and F in `64-architecture-follow-ups.md`, and
+E there and in `65-git-url-parser.md`. The release job now runs `scripts/check_vsix.py` on the VSIX it publishes.
+What is left of C and D moved to `10-remaining-items.md`. The text below is the review as written.
+
+## Summary at review time
+
 The review found **13 open issues**. The five P1 findings deserve attention before a wider rollout. They
 involve losing unpublished edits, writing to an unintended checkout, or breaking isolation between projects.
 The existing tests cover many individual operations well. The biggest gaps occur when the source, selection,

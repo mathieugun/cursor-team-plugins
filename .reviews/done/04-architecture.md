@@ -2,6 +2,11 @@
 
 Reviewed version `0.9.3` at `800ae35` by static inspection of `extension.js`, `lib/`, and `scripts/`, then re-ranked after a verification pass to prioritize focused extractions over broad rewrites. Related reviews from the same pass: `03-bugs.md`, `05-code-smells.md`, `06-tests.md`. Earlier reviews: `01-review.md`, `02-review.md` (kept items folded in below).
 
+## Closed on 2026-12-12 at `729fc35`
+
+#1 (request 58), #2, #6 and the settings readers of #8 (request 64) are done since the status below, as are #3 and #4.
+What is left of #5 and #7 moved to `10-remaining-items.md`.
+
 ## Status on 2026-12-10 at `59aa100`
 
 - **#1 and #2 remain open.** `PluginTree.getChildren` still assembles the repository subtree, and `syncCopy`

@@ -38,6 +38,11 @@ jobs:
         id: package
         run: echo "vsix=$(node scripts/package.js)" >> "$GITHUB_OUTPUT"
 
+      - name: Check the VSIX
+        env:
+          VSIX: ${{ steps.package.outputs.vsix }}
+        run: python3 scripts/check_vsix.py "$VSIX"
+
       - name: Verify the tag and prepare the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}

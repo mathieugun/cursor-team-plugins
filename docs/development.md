@@ -20,7 +20,8 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   for commits that update `.github/workflows/`. The `main` push starts one workflow run. After both check jobs
   pass, it calls `.github/workflows/release.yml` in that run. A tag push alone starts no workflow.
 - The release job matches the commit subject to the version in `package.json` and builds the VSIX with Node 24.22.1
-  so retries use the same ZIP compressor. `scripts/release.py` checks that the tested commit is on `origin/main`,
+  so retries use the same ZIP compressor. `scripts/check_vsix.py` checks that file before anything is published: a
+  problem stops the job. `scripts/release.py` checks that the tested commit is on `origin/main`,
   including when `main` has advanced, and that the remote version tag points to that exact commit. If the branch
   push omitted the tag, push the tag and rerun the failed release job. The helper uses `GITHUB_TOKEN` to create the
   GitHub release if needed and uploads the VSIX if missing. It publishes an existing draft once the asset is
@@ -92,7 +93,8 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   names are in the file, and that every entry has a content type. Without an argument it builds the working tree's
   VSIX first. `scripts/zip.js`'s `readZip` doesn't check CRCs, so a ZIP writer that emitted zero CRCs passed
   `test/package.test.js` (which keeps the required-file and excluded-file checks). CI runs
-  `scripts/check_vsix_test.py` (its `unittest`, with one broken copy per check) in the Python step.
+  `scripts/check_vsix_test.py` (its `unittest`, with one broken copy per check) in the Python step, and the release job runs
+  the checker on the VSIX it is about to publish.
 - **`test/remote.test.js`** stands in for a real server, with real git: a fake ssh script (`test/fake-ssh.js`, set
   through `core.sshCommand`; it prints the real ssh messages for an unknown or changed host key and a refused login, or
   stays silent) and a node `http` server that runs `git http-backend` behind basic auth (`test/remote-helpers.js`). It
