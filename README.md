@@ -230,7 +230,10 @@ missing descriptions, invalid JSON, conflict markers) and reports them in the vi
 
 Background updates keep your local changes on top of new team commits. If the same lines conflict, updates pause until
 you push to a new branch or discard. For partially enabled plugins, two-way copy conflicts appear under **Conflicts**,
-where you can compare and choose **Keep repository version** or **Keep copy version**.
+where you can compare and choose **Keep repository version** or **Keep copy version**. Commands that act on a
+repository (**Commit and push**, **Push to a new branch…**, **Merge default branch**, **Rename**, **Move to a
+repository**, and preset edits) stop for that repository if its partial copies have unresolved conflicts, a busy sync
+lock, or a sync failure (**Discard local changes** still allows conflicts); other repositories stay usable.
 
 ### Following another branch
 
@@ -262,7 +265,7 @@ extension reads it live without running mutating git commands, replacing any URL
 
 ## Staying up to date
 
-Repositories sync at startup, every `teamPlugins.updateIntervalMinutes` (60 by default; `0` disables polling), and on
+Repositories sync at startup, every `teamPlugins.updateIntervalMinutes` (60 by default; 5–10080 minutes when enabled, `0` disables polling and retries), and on
 **Sync now**. Start a new chat to pick up updated items.
 
 After an update, a notification summarizes who changed what ("Alice updated code-review"), and the view marks new or
@@ -381,7 +384,7 @@ If access fails, the error notification offers **Open terminal** to run `git ls-
 | --- | --- | --- |
 | `teamPlugins.repositories` | `[]` | Repositories to follow: Git URLs or `{ "url", "branch" }` objects (omitted branch = default branch); **Switch branch…** writes the branch for you. |
 | `teamPlugins.localRepositories` | `[]` | Your own local clones; each replaces the followed repository of the same name. |
-| `teamPlugins.updateIntervalMinutes` | `60` | Minutes between background syncs (`0` = startup and **Sync now** only). |
+| `teamPlugins.updateIntervalMinutes` | `60` | Minutes between background syncs (5–10080 when enabled; `0` = startup and **Sync now** only, disables polling and offline retries). |
 | `teamPlugins.enabled` | `[]` | Plugins and single items enabled in every project (managed by the view). |
 | `teamPlugins.excluded` | `[]` | Items excluded from plugins listed in `teamPlugins.enabled` (managed by the view). |
 | `teamPlugins.projectEnabled` | `[]` | Plugins or items enabled in a project (workspace/folder `.vscode/settings.json`). |

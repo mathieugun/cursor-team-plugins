@@ -21,8 +21,10 @@ const {
   caseInsensitive,
   syncCopyLocked,
   createCopyRetry,
+  flushPartialEntries,
+  flushBlockMessage,
 } = require('../lib/materialize');
-const { removeTree } = require('../lib/sync');
+const { removeTree, withLockSync, acquireLock, releaseLock } = require('../lib/sync');
 const { spawnSync } = require('child_process');
 const { tmpDir, rmDir, writeFile, makePlugin } = require('./helpers');
 
@@ -2338,4 +2340,140 @@ test('H1/M2: resolveHolderDir migrates pre-upgrade holders safely and syncCopyLo
   const m1After = syncCopy(localPlugin, ids, hM1);
   assert.deepEqual(m1After.conflicts.map((c) => c.rel), ['skills/a/SKILL.md']);
   assert.equal(fs.readFileSync(path.join(m1.copyRoot, 'skills/a/SKILL.md'), 'utf8'), 'unsynced copy edit');
+});
+
+test('P2.3: flushPartialEntries isolates busy locks, read errors, and conflicts per repository', () => {
+  const entryA = { plugin: { repoKey: 'repo-a', name: 'a:review', pluginName: 'review' }, ids: ['a:review/skills/x'], holder: '/h/a' };
+  const entryB = { plugin: { repoKey: 'repo-b', name: 'b:docs', pluginName: 'docs' }, ids: ['b:docs/skills/y'], holder: '/h/b' };
+
+  // One repo busy, another healthy: busy repo reports status 'busy', healthy repo still syncs.
+  const synced = [];
+  const busyRes = flushPartialEntries({
+    entries: [entryA, entryB],
+    lockOf: (e) => e.plugin.repoKey,
+    withLockSync: ({ lockFile }, fn) => (lockFile === 'repo-a' ? { kind: 'busy' } : { kind: 'done', value: fn() }),
+    syncOne: (e) => {
+      synced.push(e.plugin.repoKey);
+      return { toSource: true, conflicts: [] };
+    },
+  });
+  assert.deepEqual(synced, ['repo-b']);
+  assert.equal(busyRes.repos.get('repo-a').status, 'busy');
+  assert.equal(busyRes.repos.get('repo-b').status, 'ok');
+  assert.equal(busyRes.toSource, true);
+  assert.ok(busyRes.retry);
+  assert.match(flushBlockMessage(busyRes.repos.get('repo-a'), { action: 'commit and push' }), /sync lock.*review/);
+  assert.equal(flushBlockMessage(busyRes.repos.get('repo-b'), { action: 'commit and push' }), null);
+
+  // File read error (EACCES): reports status 'error' with plugin name and error message; retry after fix succeeds.
+  let failOnce = true;
+  const errRes = flushPartialEntries({
+    entries: [entryA],
+    lockOf: () => 'repo-a',
+    withLockSync: (_opts, fn) => ({ kind: 'done', value: fn() }),
+    lockedCodes: ['EACCES'],
+    syncOne: () => {
+      if (failOnce) {
+        failOnce = false;
+        const err = new Error('permission denied');
+        err.code = 'EACCES';
+        throw err;
+      }
+      return { toSource: true, conflicts: [] };
+    },
+  });
+  assert.equal(errRes.repos.get('repo-a').status, 'error');
+  assert.equal(errRes.retry, 'EACCES');
+  assert.match(
+    flushBlockMessage(errRes.repos.get('repo-a'), { action: 'commit and push' }),
+    /review.*permission denied/,
+  );
+  assert.match(
+    flushBlockMessage(errRes.repos.get('repo-a'), { action: 'discard local changes', allowConflicts: true }),
+    /review.*permission denied/,
+  );
+
+  // Retry after fixing succeeds and carries pending edit.
+  const fixedRes = flushPartialEntries({
+    entries: [entryA],
+    lockOf: () => 'repo-a',
+    withLockSync: (_opts, fn) => ({ kind: 'done', value: fn() }),
+    syncOne: () => ({ toSource: true, conflicts: [] }),
+  });
+  assert.equal(fixedRes.repos.get('repo-a').status, 'ok');
+  assert.equal(fixedRes.toSource, true);
+  assert.equal(flushBlockMessage(fixedRes.repos.get('repo-a'), { action: 'commit and push' }), null);
+
+  // Conflicts block contribution/rename/move/branch/merge, but allow discard (allowConflicts: true).
+  const conflictRes = flushPartialEntries({
+    entries: [entryA],
+    lockOf: () => 'repo-a',
+    withLockSync: (_opts, fn) => ({ kind: 'done', value: fn() }),
+    syncOne: () => ({ toSource: false, conflicts: [{ rel: 'skills/x/SKILL.md' }] }),
+  });
+  assert.equal(conflictRes.repos.get('repo-a').status, 'conflict');
+  assert.match(
+    flushBlockMessage(conflictRes.repos.get('repo-a'), { action: 'commit and push' }),
+    /conflicts in review \(skills\/x\/SKILL\.md\)/,
+  );
+  assert.equal(
+    flushBlockMessage(conflictRes.repos.get('repo-a'), { action: 'discard local changes', allowConflicts: true }),
+    null,
+  );
+  // Busy still blocks discard even with allowConflicts: true.
+  assert.match(
+    flushBlockMessage(busyRes.repos.get('repo-a'), { action: 'discard local changes', allowConflicts: true }),
+    /sync lock/,
+  );
+});
+
+test('P2.3: flushPartialEntries with real syncCopy and real withLockSync carries edits on retry after busy lock', (t) => {
+  const root = tmpDir(t, 'flush-real');
+  makePlugin(root, 'review', { skills: ['code-review'] });
+  const cat = readCatalog(root);
+  const plugin = { ...cat.plugins[0], repoKey: 'repo-real', name: 'team:review', pluginName: 'review' };
+  const ids = ['review/skills/code-review'];
+  const holder = path.join(root, 'filtered', 'review-holder');
+  syncCopy(plugin, ids, holder);
+
+  // Edit the partial copy.
+  const copySkill = path.join(copyRootOf(plugin, holder), 'skills', 'code-review', 'SKILL.md');
+  const sourceSkill = path.join(plugin.dir, 'skills', 'code-review', 'SKILL.md');
+  const originalText = fs.readFileSync(sourceSkill, 'utf8');
+  fs.writeFileSync(copySkill, `${originalText}\nedited-in-copy\n`);
+
+  // Hold the real repository lock to simulate another window syncing.
+  const lockFile = path.join(root, 'locks', 'repo-real.lock');
+  fs.mkdirSync(path.dirname(lockFile), { recursive: true });
+  const held = acquireLock(lockFile);
+  assert.equal(held, true);
+  const entry = { plugin, ids, holder, hooksDisabled: false };
+  const runFlush = () =>
+    flushPartialEntries({
+      entries: [entry],
+      lockOf: () => lockFile,
+      withLockSync: ({ lockFile: lf }, fn) => withLockSync(lf, fn),
+      syncOne: (e) => {
+        const res = syncCopy(e.plugin, e.ids, e.holder, e.hooksDisabled);
+        return {
+          ...res,
+          toSource: res.actions.some(
+            (a) => a.action === 'toSource' || a.action === 'renamedInSource' || a.action === 'deletedInSource',
+          ),
+        };
+      },
+    });
+
+  const blocked = runFlush();
+  assert.equal(blocked.repos.get('repo-real').status, 'busy');
+  assert.match(flushBlockMessage(blocked.repos.get('repo-real'), { action: 'commit and push' }), /sync lock/);
+  assert.equal(fs.readFileSync(sourceSkill, 'utf8'), originalText);
+
+  // Release the lock and retry: the pending copy edit reaches the source repository.
+  releaseLock(lockFile);
+  const flushed = runFlush();
+  assert.equal(flushed.repos.get('repo-real').status, 'ok');
+  assert.equal(flushed.toSource, true);
+  assert.equal(flushBlockMessage(flushed.repos.get('repo-real'), { action: 'commit and push' }), null);
+  assert.match(fs.readFileSync(sourceSkill, 'utf8'), /edited-in-copy/);
 });

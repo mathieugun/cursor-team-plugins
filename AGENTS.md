@@ -31,18 +31,18 @@ only the current version, with no history). Internals, platform notes, detailed 
   its plugins carry `customPaths`, the kinds `plugin.json` declares, and `declaredPaths` for declared `skills`/`rules`;
   default `commands`/`agents` use full paths and their children carry `instructionChars` for the item tooltip),
   `checks` (`splitFrontmatter`, `lintFrontmatter`, `parseItemFrontmatter`, `itemMeta`, `checkItemText`, `conflictMarkerLine`,
-  `parseJsonc`, `checkJsonText`, `skillKey`, `pushProblems`: problems Cursor would drop or misread, shown in the view, as
+  `parseJsonc`, `checkJsonText`, `skillKey`, `pushProblems`, `problemsKey`: problems Cursor would drop or misread, shown in the view, as
   diagnostics and before a push), `repos` (the list of repositories: `isLocalPath`, `repoUrlError`, `normalizeUrl`, `listRepos`
   (takes the `drafts` folder), `assignNames`, `mergeCatalogs`, `normalizeIds`, `followRenames`, `rememberNames`,
   `originUrl`, `migratedSettings`, `missingRepos`, `unlocatedRepos`, `projectRepoEntry`,
   `withProjectRepo`, `withoutProjectRepo`, `withProjectBranch`, `projectBranchOf`, `followsDefault`, `withBranch`), `hooks` (plugin hook configuration discovery, `normalizeDeclaredPath`,
   `matchesDeclaredComponent`, `manifestFromEntries`, `manifestOptions`, event validation and manifest filtering), `selection` (selection model, on the merged catalog, including `preserveBranchAliases`), `treeModel` (`isActive`, `isEmptyDrafts`, `buildTree`,
   `buildRepositoryTree`, `buildChangesNode`, `buildConflictsNode`, `repoStatus`, `buildRepoNode`, `buildMissingNodes`, `itemDecoration`), `materialize`
-  (`holderName`, `legacyHolderName`, `resolveHolderDir`, `copyRootOf`, `syncCopy`, `markCopySynced`, `resolveConflict`, `conflictVersions`, `gcFiltered`, `isTempBuildName`, `hashCache`, `caseInsensitive`, `syncCopyLocked`, `createCopyRetry`: partial plugin copies kept
+  (`holderName`, `legacyHolderName`, `resolveHolderDir`, `copyRootOf`, `syncCopy`, `markCopySynced`, `resolveConflict`, `conflictVersions`, `gcFiltered`, `isTempBuildName`, `hashCache`, `caseInsensitive`, `syncCopyLocked`, `createCopyRetry`, `flushPartialEntries`, `flushBlockMessage`: partial plugin copies kept
   in sync both ways), `git` (`makeGit`, `cleanProgress`, `cleanGitEnv`), `sync` (managed clone: `syncManaged`, `verifyCheckout`, `localChanges`, `checkConflicts`, `gitVersionOf`, `parseStatusZ`,
   `discardLocalChanges`, `changedPaths`, `withLock`, `withLockSync`, `removeStaleIndexLock`, `isTempCloneName`, `removeLeftovers`, `recentlySynced`,
   `revFileArgs`, `checkRemote`, `listRemoteBranches`, `blockingChanges`, `rememberUpstream`, `oldBranchRef`, `writeState`), `updates` (`parseLsTree`, `parseLog`, `parseIdent`, `withRoot`, `itemPath`, `pluginPath`,
-  `updateItems`, `serverEntry`, `serverText`, `fingerprints`, `removalPaths`, `lastChanges`, `baselineRecord`,
+  `updateItems`, `serverEntry`, `serverText`, `fingerprints`, `removalPaths`, `lastChanges`, `resolveMcpChanges`, `baselineRecord`,
   `computeMarks`, `entryOf`, `markSeen`, `mergeSeen`, `readSeen`, `writeSeen`, `updateSeen`, `mcpFilesOf`, `readHead`,
   `noticeEntries`, `noticeText`, `noticeMessage`, `ago`, `shortDate`, `lastLine`, `readGitData`, `rangeHashes`,
   `treeEntries`, `skillFiles`, `changedFiles`, `fileChanges`, `seeFiles`: the update summary), `contribute` (`commitAndPush`, `branchNameError`, `createBranch`, `resetPushedCheckout`, `mergeDefault`, `defaultBranchName`, `commitAll`, `IDENTITY_MESSAGE`), `pullRequest` (`parseRemote`,
@@ -66,7 +66,7 @@ only the current version, with no history). Internals, platform notes, detailed 
   context cost estimate), `newRepo` (`scan`, `previewMarkdown`, `redactServer`, `stillSame`, `buildRepository`,
   `checkEmptyRemote`, `initAndCommit`, `pushNew`, `remoteBranchState`, `repositoryEntry`, `originalsOf`, `removeServers`,
   `urlError`: creating a team repository from existing items), `invite` (`isNetworkGitUrl`, `buildInviteLink`,
-  `parseInviteUri`, `inviteTarget`, `findConfiguredRepo`, `alreadyConfiguredMessage`: `cursor://` invite links), `sample` (`samplePaths`, `copyMissing`,
+  `parseInviteUri`, `inviteTarget`, `findConfiguredRepo`, `alreadyConfiguredMessage`: `cursor://` invite links), `polling` (`normalizeIntervalMinutes`, `pollDelayMs`, `createPollingController`: bounded polling and offline retry timers), `sample` (`samplePaths`, `copyMissing`,
   `readmeToShow`: copies the bundled sample catalog and project, checking destination directories). `git` also has
   `cleanProgress`.
 - `resources/`: the icon, the walkthrough pages and `resources/sample/` (`catalog/`, `project/`: the bundled sample,

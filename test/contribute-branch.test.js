@@ -419,3 +419,76 @@ test('P1.4: createBranch with follow=false and local edits pushes temp-index com
   assert.equal(fs.existsSync(path.join(f.clone, 'extra.txt')), false);
   assert.equal(git(['rev-parse', '--abbrev-ref', 'HEAD'], f.clone), 'main');
 });
+
+test('P2.2: createBranch (follow true and false) with beforeCommit returning false stops without committing or pushing', async (t) => {
+  for (const follow of [true, false]) {
+    const f = await setup(t);
+    const headBefore = git(['rev-parse', 'HEAD'], f.clone);
+    writeFile(f.clone, 'a.txt', 'conflict\n<<<<<<< HEAD\n');
+    const r = await createBranch({
+      ...f.args,
+      branch: `wip-${follow ? 'follow' : 'stay'}`,
+      message: 'should not commit',
+      follow,
+      repoUrl: fwd(f.origin),
+      beforeCommit: async ({ tree, changed }) => {
+        assert.ok(tree);
+        assert.ok(changed.includes('a.txt'));
+        return {
+          ok: false,
+          problems: [{ file: 'a.txt', line: 2, severity: 'error', message: 'conflict marker' }],
+          key: 'a.txt|2|error|conflict marker',
+        };
+      },
+    });
+    assert.equal(r.kind, 'checksChanged');
+    assert.equal(r.key, 'a.txt|2|error|conflict marker');
+    assert.equal(git(['rev-parse', 'HEAD'], f.clone), headBefore);
+    assert.equal(git(['rev-parse', '--abbrev-ref', 'HEAD'], f.clone), 'main');
+    assert.equal(git(['diff', '--cached', '--name-only'], f.clone), '');
+    assert.equal(git(['branch', '--list', `wip-${follow ? 'follow' : 'stay'}`], f.origin), '');
+  }
+});
+
+test('P2.2: createBranch detects mid-check edits (follow: true) and commits the exact checked tree (follow: false)', async (t) => {
+  // follow: true -> file edited during beforeCommit triggers contentChanged with clean index.
+  const f1 = await setup(t);
+  const head1 = git(['rev-parse', 'HEAD'], f1.clone);
+  writeFile(f1.clone, 'race.txt', 'v1\n');
+  const raced = await createBranch({
+    ...f1.args,
+    branch: 'wip-race',
+    message: 'race',
+    follow: true,
+    repoUrl: fwd(f1.origin),
+    beforeCommit: async () => {
+      writeFile(f1.clone, 'race.txt', 'v2-during-check\n');
+      return { ok: true };
+    },
+  });
+  assert.equal(raced.kind, 'checksChanged');
+  assert.equal(raced.reason, 'contentChanged');
+  assert.equal(git(['rev-parse', 'HEAD'], f1.clone), head1);
+  assert.equal(git(['diff', '--cached', '--name-only'], f1.clone), '');
+  assert.equal(git(['branch', '--list', 'wip-race'], f1.origin), '');
+
+  // follow: false -> pushed commit's tree equals the exact tree passed to beforeCommit, even if working tree changes after.
+  const f2 = await setup(t);
+  writeFile(f2.clone, 'stay.txt', 'checked-content\n');
+  let checkedTree = '';
+  const created = await createBranch({
+    ...f2.args,
+    branch: 'wip-exact-tree',
+    message: 'exact tree',
+    follow: false,
+    repoUrl: fwd(f2.origin),
+    beforeCommit: async ({ tree }) => {
+      checkedTree = tree;
+      writeFile(f2.clone, 'stay.txt', 'edited-after-check\n');
+      return { ok: true };
+    },
+  });
+  assert.equal(created.kind, 'created');
+  assert.equal(created.pushedTree, checkedTree);
+  assert.equal(git(['rev-parse', 'refs/heads/wip-exact-tree^{tree}'], f2.origin), checkedTree);
+});

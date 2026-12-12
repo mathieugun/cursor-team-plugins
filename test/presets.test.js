@@ -338,3 +338,16 @@ test('removePreset removes one preset, and the key with the last one', () => {
   assert.deepEqual(parseJsonc(none), { name: 't' });
   assert.ok(!none.includes('teamPresets'));
 });
+
+test('renamePresetIds normalizes surrounding spaces and deduplicates after normalization', () => {
+  const out = renamePresetIds(
+    {
+      trimmed: { enable: [' review ', ' review/skills/code-review ', ' docs '] },
+      dupes: { enable: [' review ', 'review', 'reviewed'] },
+    },
+    'review',
+    'reviewed',
+  );
+  assert.deepEqual(out.trimmed.enable, ['reviewed', 'reviewed/skills/code-review', ' docs ']);
+  assert.deepEqual(out.dupes.enable, ['reviewed']);
+});

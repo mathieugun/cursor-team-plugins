@@ -77,8 +77,9 @@
           "type": "number",
           "default": 60,
           "minimum": 0,
+          "maximum": 10080,
           "scope": "application",
-          "description": "How often to check the repositories for updates. 0: only at startup and with \"Sync now\"."
+          "description": "How often to check the repositories for updates (5 to 10080 minutes when enabled). 0: only at startup and with \"Sync now\" (disables periodic checks and offline retries)."
         },
         "teamPlugins.enabled": {
           "type": "array",

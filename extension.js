@@ -35,7 +35,10 @@ const {
   gcFiltered,
   syncCopyLocked,
   createCopyRetry,
+  flushPartialEntries,
+  flushBlockMessage,
 } = require('./lib/materialize');
+const polling = require('./lib/polling');
 const { makeGit } = require('./lib/git');
 const { redactUrls, redactingUi, projectBranchResult } = require('./lib/remoteErrors');
 const { checkGit, gitCheckMessage, DOWNLOAD_URL } = require('./lib/gitCheck');
@@ -77,7 +80,6 @@ const COPY_RETRY_MS = 2000;
 const COPY_RETRY_MAX = 30;
 const RESTART_OVERLAP_MS = 1000; // how long a restarted watchTree keeps its replaced watcher
 const LOCKED_CODES = ['EBUSY', 'EPERM', 'EACCES'];
-const OFFLINE_RETRY_MS = 5 * 60 * 1000;
 const OLD_EXTENSION_ID = 'mg.cursor-team-plugins'; // the publisher was `mg` up to 0.4.0
 
 // Every dialog goes through `ui`: in Test mode (scripts/live-test.js) it is replaced by a recorder that never
@@ -136,8 +138,7 @@ let unlocated = []; // names of repositories this project uses and its settings 
 const missingNotified = new Set(); // normalized urls already announced in this window
 let knownSources = null; // Set of `${key}|${branch}` of the managed repositories, null until activation finished
 let lastApplyErrors = 0;
-let timer = null;
-let offlineTimer = null;
+const pollController = polling.createPollingController();
 let watchers = [];
 let draftsWatched = false; // whether the last startWatchers call watched the drafts folder
 let debounceTimer = null;
@@ -652,21 +653,16 @@ function openGitTerminal(url) {
 
 // Retries an unreachable server after OFFLINE_RETRY_MS, whatever the update interval is.
 function scheduleOfflineRetry() {
-  if (offlineTimer) {
-    clearTimeout(offlineTimer);
-    offlineTimer = null;
-  }
   const minutes = intervalMinutes();
   const offline = listConfigured().some((d) => {
     const r = isManaged(d) ? stateOf(d.key).lastResult : null;
     return !!r && r.kind === 'offline';
   });
-  if (minutes > 0 && offline) {
-    offlineTimer = setTimeout(() => {
-      offlineTimer = null;
-      timedSync(Math.max(5, minutes) * 60000);
-    }, OFFLINE_RETRY_MS);
-  }
+  pollController.scheduleOffline({
+    minutes,
+    hasOffline: offline,
+    onTick: () => timedSync(polling.pollDelayMs(minutes)),
+  });
 }
 
 function notifyAfterSync(result, d, { hadClone, userInitiated }) {
@@ -1163,6 +1159,30 @@ async function updateRepo(d, s, run) {
       }
     }
     const last = updates.lastChanges(paths, git.commits);
+    if (record && git.commits.length > 0) {
+      const mcpItems = [
+        ...items
+          .filter((i) => i.kind === 'mcp' && fps.has(i.id) && record.items[i.id]?.oid !== fps.get(i.id))
+          .map((i) => ({ ...i, stopAt: record.items[i.id]?.commit || '' })),
+        ...Object.entries(record.items || {})
+          .filter(([id, entry]) => !items.some((i) => i.id === id) && entry && entry.kind === 'mcp' && typeof entry.path === 'string')
+          .map(([id, entry]) => ({ id, kind: 'mcp', path: entry.path, name: entry.name, stopAt: entry.commit || '' })),
+      ];
+      if (mcpItems.length > 0) {
+        const mcpLastKey = JSON.stringify(mcpItems.map((i) => [i.id, i.path, i.name, i.stopAt]).sort());
+        if (!git.mcpLast || git.mcpLastKey !== mcpLastKey) {
+          git.mcpLast = await updates.resolveMcpChanges({ run, repoDir: d.dir, mcpItems, commits: git.commits });
+          git.mcpLastKey = mcpLastKey;
+        }
+        for (const item of mcpItems) {
+          if (git.mcpLast.has(item.id)) {
+            last.set(item.id, git.mcpLast.get(item.id));
+          } else {
+            last.delete(item.id);
+          }
+        }
+      }
+    }
     const result = updates.computeMarks({
       items,
       fps,
@@ -1304,19 +1324,34 @@ async function markFilesSeen(d, u, item, rels) {
   if (!changes || !rels.some((rel) => changes.has(rel))) {
     return;
   }
+  const previous = u.record.items[item.id];
+  const seen = previous && u.trees?.get(previous.oid);
   await writeSeenChanges(d, u, [
-    {
-      id: item.id,
-      previous: u.record.items[item.id],
-      entry: updates.seeFiles({
-        entry: u.record.items[item.id],
-        item,
-        rels,
-        changes,
-        headTree: u.fps.get(item.id),
-        head: u.git.head,
-      }),
-    },
+    seen
+      ? {
+          id: item.id,
+          previous,
+          seeFiles: {
+            item,
+            rels,
+            seen,
+            headFiles: updates.skillFiles(u.git.tree, u.git.modes, item.path),
+            headTree: u.fps.get(item.id),
+            head: u.git.head,
+          },
+        }
+      : {
+          id: item.id,
+          previous,
+          entry: updates.seeFiles({
+            entry: previous,
+            item,
+            rels,
+            changes,
+            headTree: u.fps.get(item.id),
+            head: u.git.head,
+          }),
+        },
   ]);
 }
 
@@ -1756,44 +1791,42 @@ function updateConflicts() {
 
 // A change of a partial copy goes to the repository (and the other way); the view then shows it in Local changes.
 function syncPartials() {
-  let toSource = false;
-  let retry = '';
-  for (const entry of partialCopies.values()) {
-    const lockFile = lockOf(entry.plugin.repoKey);
-    if (!lockFile) {
-      continue; // its repository is no longer configured
-    }
-    const locked = sync.withLockSync(lockFile, () => {
-      try {
-        const { actions, conflicts, skipped, notes } = syncCopy(entry.plugin, entry.ids, entry.holder, entry.hooksDisabled);
-        logCopyActions(entry.plugin, actions);
-        logSkipped(entry.plugin, skipped);
-        logNotes(entry.plugin, notes);
-        entry.conflicts = conflicts;
-        toSource =
-          toSource ||
-          actions.some((a) => a.action === 'toSource' || a.action === 'renamedInSource' || a.action === 'deletedInSource');
-      } catch (err) {
-        log(`cannot sync the partial copy of ${entry.plugin.name}: ${err.message}`);
-        if (LOCKED_CODES.includes(err.code)) {
-          retry = err.code;
-        }
-      }
-    });
-    if (locked.kind === 'busy') {
-      retry = 'another window holds the sync lock';
+  const flushed = flushPartialEntries({
+    entries: [...partialCopies.values()].filter((e) => !!lockOf(e.plugin.repoKey)),
+    lockOf: (e) => lockOf(e.plugin.repoKey),
+    withLockSync: ({ lockFile }, fn) => sync.withLockSync(lockFile, fn),
+    lockedCodes: LOCKED_CODES,
+    syncOne: (entry) => {
+      const res = syncCopy(entry.plugin, entry.ids, entry.holder, entry.hooksDisabled);
+      logCopyActions(entry.plugin, res.actions);
+      logSkipped(entry.plugin, res.skipped);
+      logNotes(entry.plugin, res.notes);
+      entry.conflicts = res.conflicts;
+      return {
+        ...res,
+        toSource: res.actions.some(
+          (a) => a.action === 'toSource' || a.action === 'renamedInSource' || a.action === 'deletedInSource',
+        ),
+      };
+    },
+  });
+  for (const r of flushed.repos.values()) {
+    for (const e of r.errors) {
+      log(`cannot sync the partial copy of ${e.plugin}: ${e.message}`);
     }
   }
-  copyRetry.finishSync({ retry });
+  copyRetry.finishSync({ retry: flushed.retry });
   const changed = updateConflicts();
-  if (toSource) {
-    return refreshChanges().then(updateStatus);
+  if (flushed.toSource) {
+    return refreshChanges()
+      .then(updateStatus)
+      .then(() => flushed);
   }
   if (changed) {
     treeProvider.refresh();
     updateStatus();
   }
-  return undefined;
+  return flushed;
 }
 
 // Copy edits still waiting for the watcher's debounce go to the repository first, so that a commit includes them.
@@ -1802,7 +1835,17 @@ async function flushPartials() {
     clearTimeout(copyDebounce);
     copyDebounce = null;
   }
-  await enqueue(syncPartials);
+  return enqueue(syncPartials);
+}
+
+function ensureFlushed(flushed, repoKey, opts) {
+  const msg = flushBlockMessage(flushed && flushed.repos && flushed.repos.get(repoKey), opts);
+  if (!msg) {
+    return true;
+  }
+  log(msg);
+  ui.showErrorMessage(`Team plugins: ${msg}`);
+  return false;
 }
 
 // After a clone was reset to the team version (discard), the partial copies of its plugins take the
@@ -2511,20 +2554,15 @@ async function useProjectDefaultCommand(node) {
 // ---- timer and watchers ------------------------------------------------------------------------------------------
 
 function stopTimer() {
-  if (timer) {
-    clearInterval(timer);
-    timer = null;
-  }
+  pollController.dispose();
 }
 
 function startTimer() {
-  stopTimer();
-  const minutes = intervalMinutes();
-  if (minutes <= 0 || !listConfigured().some(isManaged)) {
-    return;
-  }
-  const every = Math.max(5, minutes);
-  timer = setInterval(() => timedSync(every * 60000), every * 60000);
+  pollController.update({
+    minutes: intervalMinutes(),
+    hasManaged: listConfigured().some(isManaged),
+    onTick: (delayMs) => timedSync(delayMs),
+  });
 }
 
 function readState(stateFile) {
@@ -3482,15 +3520,22 @@ async function newBranchFlow(
     }
   }
   if (flushCopies) {
-    await flushPartials();
+    const flushed = await flushPartials();
+    if (!ensureFlushed(flushed, d.key, { action: 'create a branch' })) {
+      return '';
+    }
   }
   const blocking = await readBlocking(d, run);
   if (!blocking) {
     return '';
   }
   const carry = isBlocked(blocking);
-  if (carry && !(await confirmChecks(d))) {
-    return '';
+  let checked = { ok: true, key: '', tree: '', approved: false };
+  if (carry) {
+    checked = await confirmChecks(d);
+    if (!checked.ok) {
+      return '';
+    }
   }
   if (!list) {
     list = await vscode.window.withProgress(
@@ -3558,26 +3603,55 @@ async function newBranchFlow(
     );
     return '';
   }
-  const result = await enqueue(() =>
-    vscode.window.withProgress(
-      {
-        location: vscode.ProgressLocation.Notification,
-        title: carry ? `Team plugins: pushing your changes to branch ${name}…` : `Team plugins: creating branch ${name}…`,
-      },
-      () =>
-        contribute.createBranch({
-          run,
-          repo: d.dir,
-          branch: name,
-          from: carry ? '' : currentName,
-          message,
-          follow: !d.projectBranch,
-          lockFile: d.lockFile,
-          repoUrl: d.url,
-          log,
-        }),
-    ),
-  );
+  let result;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    result = await enqueue(() =>
+      vscode.window.withProgress(
+        {
+          location: vscode.ProgressLocation.Notification,
+          title: carry ? `Team plugins: pushing your changes to branch ${name}…` : `Team plugins: creating branch ${name}…`,
+        },
+        () =>
+          contribute.createBranch({
+            run,
+            repo: d.dir,
+            branch: name,
+            from: carry ? '' : currentName,
+            message,
+            follow: !d.projectBranch,
+            lockFile: d.lockFile,
+            repoUrl: d.url,
+            beforeCommit: carry ? makeBeforeCommit(() => checked) : undefined,
+            log,
+          }),
+      ),
+    );
+    if (result.kind !== 'checksChanged') {
+      break;
+    }
+    if (attempt === 2) {
+      break;
+    }
+    checked = await confirmChecks(
+      d,
+      result.message
+        ? { error: result.message }
+        : Array.isArray(result.problems)
+          ? { problems: result.problems, key: result.key, tree: result.tree }
+          : null,
+    );
+    if (!checked.ok) {
+      return '';
+    }
+  }
+  if (result.kind === 'checksChanged') {
+    ui.showErrorMessage(
+      result.message
+        ? `Team plugins: the check before pushing failed: ${result.message}`
+        : `Team plugins: files in ${labelOf(d)} kept changing during validation. Save your edits and try again.`,
+    );
+    return '';
+  }
   let created = '';
   switch (result.kind) {
     case 'created':
@@ -3887,7 +3961,10 @@ function readMarketplaceText(file) {
 // the file is read again here, as the user may have changed it while the questions were open. Returns { error } or {}
 // (written), null when another window holds the lock.
 async function editMarketplace(d, file, edit) {
-  await flushPartials();
+  const flushed = await flushPartials();
+  if (!ensureFlushed(flushed, d.key, { action: 'edit marketplace.json', allowConflicts: true })) {
+    return null;
+  }
   return enqueue(() =>
     withRepoLock(d, () => {
       try {
@@ -4333,7 +4410,10 @@ async function moveDraftCommand(node) {
   if (choice !== 'Move') {
     return;
   }
-  await flushPartials();
+  const flushed = await flushPartials();
+  if (!ensureFlushed(flushed, plugin.repoKey, { action: 'move this draft' })) {
+    return;
+  }
   const draftsDesc = descs.find((d) => d.key === plugin.repoKey);
   const result = await enqueue(() =>
     withPluginUnregistered(plugin.name, () =>
@@ -4447,7 +4527,10 @@ async function renameCommand(node) {
   const newName = typed.trim();
   const newFullName = fullName.slice(0, leafAt) + newName;
   const record = repo.kind !== 'drafts';
-  await flushPartials();
+  const flushed = await flushPartials();
+  if (!ensureFlushed(flushed, repo.key, { action: 'rename' })) {
+    return;
+  }
   const result = await enqueue(() => {
     const renameLocked = () =>
       withRepoLock(repo, () => {
@@ -6007,15 +6090,22 @@ function registerCommands(context) {
       ui.showInformationMessage(NO_CLONE);
       return;
     }
-    await flushPartials();
+    const flushed = await flushPartials();
     await refreshChanges();
-    const d = await pickRepo(arg, { filter: hasWork, placeHolder: 'Repository whose local changes to discard' });
+    const discardFlushOpts = { action: 'discard local changes', allowConflicts: true };
+    const d = await pickRepo(arg, {
+      filter: (r) => hasWork(r) || Boolean(flushBlockMessage(flushed?.repos?.get(r.key), discardFlushOpts)),
+      placeHolder: 'Repository whose local changes to discard',
+    });
     if (!d) {
       ui.showInformationMessage('Nothing to discard.');
       return;
     }
     if (d.kind !== 'managed') {
       ui.showInformationMessage(NO_CLONE);
+      return;
+    }
+    if (!ensureFlushed(flushed, d.key, discardFlushOpts)) {
       return;
     }
     const s = stateOf(d.key);
@@ -6340,15 +6430,22 @@ async function pickToContribute(arg, { placeHolder, nothingText }) {
     ui.showInformationMessage(NOT_MANAGED);
     return undefined;
   }
-  await flushPartials();
+  const flushed = await flushPartials();
   await refreshChanges();
-  const d = await pickRepo(arg, { filter: hasWork, placeHolder });
+  const contributeFlushOpts = { action: 'commit and push' };
+  const d = await pickRepo(arg, {
+    filter: (r) => hasWork(r) || Boolean(flushBlockMessage(flushed?.repos?.get(r.key), contributeFlushOpts)),
+    placeHolder,
+  });
   if (!d) {
     ui.showInformationMessage(nothingText);
     return undefined;
   }
   if (d.kind !== 'managed') {
     ui.showInformationMessage(NOT_MANAGED);
+    return undefined;
+  }
+  if (!ensureFlushed(flushed, d.key, contributeFlushOpts)) {
     return undefined;
   }
   const s = stateOf(d.key);
@@ -6376,26 +6473,43 @@ function readSmallText(file) {
   }
 }
 
-// Before a push: checks the plugins the push changes (lib/checks.js). Returns true to go on: no problem, or the user
-// chose "Push anyway". "Open files" opens the files of the problems and stops.
-async function confirmChecks(d) {
-  let problems;
-  try {
-    const collectChangedPaths = testChangedPaths || sync.changedPaths;
-    const changed = await collectChangedPaths({ run: makeGit(gitPath()), repo: d.dir });
-    problems = checks.pushProblems({ catalog: readCatalog(d.dir), repoDir: d.dir, changed, readFile: readSmallText });
-  } catch (err) {
-    log(`check before pushing ${labelOf(d)}: ${err.message}`);
+// Before a push: checks the plugins the push changes (lib/checks.js). Returns { ok, key, tree, approved }.
+// "Open files" opens the files of the problems and stops.
+async function confirmChecks(d, precomputed = null) {
+  if (precomputed && precomputed.error) {
+    log(`check before pushing ${labelOf(d)}: ${precomputed.error}`);
     const choice = await ui.showWarningMessage(
-      `The check before pushing failed: ${err.message}`,
+      `The check before pushing failed: ${precomputed.error}`,
       { modal: true },
       'Push anyway',
     );
-    return choice === 'Push anyway';
+    const ok = choice === 'Push anyway';
+    return { ok, key: '', tree: '', approved: ok, checkFailedApproved: ok };
+  }
+  let problems;
+  const tree = (precomputed && precomputed.tree) || '';
+  if (precomputed && Array.isArray(precomputed.problems)) {
+    problems = precomputed.problems;
+  } else {
+    try {
+      const collectChangedPaths = testChangedPaths || sync.changedPaths;
+      const changed = await collectChangedPaths({ run: makeGit(gitPath()), repo: d.dir });
+      problems = checks.pushProblems({ catalog: readCatalog(d.dir), repoDir: d.dir, changed, readFile: readSmallText });
+    } catch (err) {
+      log(`check before pushing ${labelOf(d)}: ${err.message}`);
+      const choice = await ui.showWarningMessage(
+        `The check before pushing failed: ${err.message}`,
+        { modal: true },
+        'Push anyway',
+      );
+      const ok = choice === 'Push anyway';
+      return { ok, key: '', tree: '', approved: ok, checkFailedApproved: ok };
+    }
   }
   if (problems.length === 0) {
-    return true;
+    return { ok: true, key: '', tree, approved: false, checkFailedApproved: false };
   }
+  const key = (precomputed && precomputed.key) || checks.problemsKey(problems);
   log(`check before pushing ${labelOf(d)}: ${problems.length} problem(s)`);
   const shown = (p) => (p.file ? path.relative(d.dir, p.file).split(path.sep).join('/') : '(repository)');
   for (const p of problems) {
@@ -6412,7 +6526,7 @@ async function confirmChecks(d) {
     'Open files',
   );
   if (choice === 'Push anyway') {
-    return true;
+    return { ok: true, key, tree, approved: true };
   }
   if (choice === 'Open files') {
     const first = new Map();
@@ -6433,7 +6547,36 @@ async function confirmChecks(d) {
       }
     }
   }
-  return false;
+  return { ok: false, key, tree, approved: false };
+}
+
+function makeBeforeCommit(getChecked) {
+  return async ({ git, repo, tree, changed }) => {
+    const checked = getChecked();
+    let problems;
+    try {
+      const effectiveChanged = testChangedPaths ? await testChangedPaths({ run: git, repo }) : changed;
+      problems = checks.pushProblems({
+        catalog: readCatalog(repo),
+        repoDir: repo,
+        changed: effectiveChanged,
+        readFile: readSmallText,
+      });
+    } catch (err) {
+      if (checked && checked.checkFailedApproved) {
+        return { ok: true };
+      }
+      return { ok: false, message: err.message };
+    }
+    const key = checks.problemsKey(problems);
+    if (problems.length === 0) {
+      return { ok: true };
+    }
+    if (checked && checked.approved && key === checked.key && (!checked.tree || tree === checked.tree)) {
+      return { ok: true };
+    }
+    return { ok: false, problems, key, tree };
+  };
 }
 
 async function commitAndPushCommand(arg) {
@@ -6444,7 +6587,8 @@ async function commitAndPushCommand(arg) {
   if (!d) {
     return;
   }
-  if (!(await confirmChecks(d))) {
+  let checked = await confirmChecks(d);
+  if (!checked.ok) {
     return;
   }
   const { changes } = stateOf(d.key);
@@ -6465,21 +6609,50 @@ async function commitAndPushCommand(arg) {
       return;
     }
   }
-  const result = await enqueue(() =>
-    vscode.window.withProgress(
-      { location: vscode.ProgressLocation.Notification, title: 'Team plugins: committing and pushing…' },
-      () =>
-        contribute.commitAndPush({
-          run: makeGit(gitPath()),
-          repo: d.dir,
-          message,
-          lockFile: d.lockFile,
-          stateFile: d.stateFile,
-          repoUrl: d.url,
-          log,
-        }),
-    ),
-  );
+  let result;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    result = await enqueue(() =>
+      vscode.window.withProgress(
+        { location: vscode.ProgressLocation.Notification, title: 'Team plugins: committing and pushing…' },
+        () =>
+          contribute.commitAndPush({
+            run: makeGit(gitPath()),
+            repo: d.dir,
+            message,
+            lockFile: d.lockFile,
+            stateFile: d.stateFile,
+            repoUrl: d.url,
+            beforeCommit: makeBeforeCommit(() => checked),
+            log,
+          }),
+      ),
+    );
+    if (result.kind !== 'checksChanged') {
+      break;
+    }
+    if (attempt === 2) {
+      break;
+    }
+    checked = await confirmChecks(
+      d,
+      result.message
+        ? { error: result.message }
+        : Array.isArray(result.problems)
+          ? { problems: result.problems, key: result.key, tree: result.tree }
+          : null,
+    );
+    if (!checked.ok) {
+      return;
+    }
+  }
+  if (result.kind === 'checksChanged') {
+    ui.showErrorMessage(
+      result.message
+        ? `Team plugins: the check before pushing failed: ${result.message}`
+        : `Team plugins: files in ${labelOf(d)} kept changing during validation. Save your edits and try again.`,
+    );
+    return;
+  }
   reportContribution(result, 'Nothing to commit or push.', d);
   await refresh({ sync: false });
 }
@@ -6524,7 +6697,10 @@ async function mergeDefaultCommand(arg) {
   const def = defaultBranchOf(d);
   const b = d.branch;
   // edits waiting in partial copies reach the clone, so that the level check sees them
-  await flushPartials();
+  const flushed = await flushPartials();
+  if (!ensureFlushed(flushed, d.key, { action: 'merge the default branch' })) {
+    return;
+  }
   await refreshChanges();
   const choice = await ui.showWarningMessage(
     `Merge ${def} into ${b} and push ${b}?`,
@@ -7132,8 +7308,6 @@ function activate(context) {
 
 async function deactivate() {
   stopTimer();
-  clearTimeout(offlineTimer);
-  offlineTimer = null;
   clearInterval(keepAliveTimer);
   keepAliveTimer = null;
   stopWatchers();
