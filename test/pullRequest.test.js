@@ -16,6 +16,21 @@ test('parseRemote', () => {
 
 const build = (url, branch, extra = {}) => pullRequestPage({ url, branch, target: 'main', ...extra });
 
+test('pullRequestPage leaves no part of a password in the link', () => {
+  assert.equal(
+    build('https://me:pa@ss@org.visualstudio.com/proj/_git/r', 'b').url,
+    'https://org.visualstudio.com/proj/_git/r/pullrequestcreate?sourceRef=b&targetRef=main',
+  );
+  assert.equal(
+    build('https://me:pa@ss@github.com/o/r', 'b').url,
+    'https://github.com/o/r/compare/main...b?quick_pull=1',
+  );
+});
+
+test('pullRequestPage reads a URL with a transport prefix', () => {
+  assert.equal(build('https::https://github.com/o/r', 'b').url, 'https://github.com/o/r/compare/main...b?quick_pull=1');
+});
+
 test('pullRequestPage builds the GitHub page', () => {
   assert.deepEqual(build('https://github.com/o/r.git', 'team-plugins/ann-20261126-1200'), {
     url: 'https://github.com/o/r/compare/main...team-plugins/ann-20261126-1200?quick_pull=1',
