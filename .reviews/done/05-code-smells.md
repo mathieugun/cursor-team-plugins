@@ -2,6 +2,11 @@
 
 Reviewed version `0.9.3` at `800ae35` by static inspection of `extension.js`, `lib/`, and `scripts/`, then trimmed after a verification pass to remove false positives and keep non-bug cleanups opportunistic. Related reviews from the same pass: `03-bugs.md`, `04-architecture.md`, `06-tests.md`. Earlier reviews: `01-review.md`, `02-review.md`.
 
+## Closed on 2026-12-12 at `729fc35`
+
+No bug is open here. The notes that still hold, measured again, moved to `10-remaining-items.md`. The repeated
+`NAME` regex of #5 is done.
+
 ## Status on 2026-12-10 at `59aa100`
 
 - **#2 and #5 remain opportunistic.** The large workflows are still in place. See `04-architecture.md` for the

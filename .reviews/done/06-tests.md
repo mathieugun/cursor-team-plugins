@@ -2,6 +2,11 @@
 
 Reviewed version `0.9.3` at `800ae35` by static inspection of `test/`, `test/live/`, `scripts/test.js`, `scripts/live_check_test.py`, and `.github/workflows/checks.yml`, then updated after a verification pass. Related reviews from the same pass: `03-bugs.md`, `04-architecture.md`, `05-code-smells.md`.
 
+## Closed on 2026-12-12 at `729fc35`
+
+The P1 coverage is complete. The CI gap on `extension.js` and the test notes that still hold moved to
+`10-remaining-items.md`.
+
 ## P1 — Regression tests for top bugs (covered)
 
 1. **Regression coverage for `32-lock-copy-and-url-safety.md` is complete.** Verified on 2026-12-10 at `59aa100`.

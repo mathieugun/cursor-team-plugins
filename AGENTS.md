@@ -117,8 +117,8 @@ only the current version, with no history). Internals, platform notes, detailed 
   pre-commit hook, so an agent fixes the lint before it finishes (not `PostToolUse`: half-written code would be flagged).
 - `.github/workflows/checks.yml`: on branch pushes, runs tests on Ubuntu and Windows, lint on Ubuntu and the Python
   checks on both. For a `Release: v<version>` commit pushed to `main`, it calls the release job after checks pass.
-- `.github/workflows/release.yml`: checks the release commit subject against `package.json`, builds the VSIX, and
-  uses `release.py` to verify the checked commit is on `origin/main` and matches the remote tag before publishing
+- `.github/workflows/release.yml`: checks the release commit subject against `package.json`, builds the VSIX,
+  checks it with `check_vsix.py`, and uses `release.py` to verify the checked commit is on `origin/main` and matches the remote tag before publishing
   the GitHub release asset. It publishes to Open VSX when `OVSX_PAT` is set.
 - `.requests/`: requests being worked on (`NN-<name>.md`) with their plans (`NN-<name>.plan.md`), finished ones in
   `done/`, ideas not picked yet in `ideas.md` (the `/implement` skill's layout; not packaged).
