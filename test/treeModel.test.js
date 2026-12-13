@@ -215,6 +215,11 @@ test('buildConflictsNode', () => {
   );
 });
 
+test('a managed copy conflict can come from an edit made on one side', () => {
+  const node = buildConflictsNode([{ plugin: 'p', rel: 'x.md', source: 'S', copy: 'C', holder: 'H', managed: true }], 'k');
+  assert.equal(node.tooltip, 'Files with unresolved edits from a plugin copy. Both versions are kept until you choose one.');
+});
+
 test('the tooltip of the Local changes node says the changes stay on one machine', () => {
   const changes = { files: [{ path: 'a.md', status: 'modified' }], ahead: 0 };
   const here = buildChangesNode(changes, 'k');

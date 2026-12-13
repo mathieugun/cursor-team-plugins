@@ -14,6 +14,7 @@ const SKILL_FILE = `file:${PLUGIN}/skills/check:${encodeURIComponent('references
 const DEFAULT = 'hooks/hooks.json';
 const CUSTOM = 'config/alternate.json';
 const HOOK_CONFIG = JSON.stringify({ version: 1, hooks: { sessionEnd: [{ command: 'echo fixture hook' }] } });
+const NEW_SKILL = 'skills/new-check/SKILL.md';
 
 module.exports = {
   setup(ctx) {
@@ -27,6 +28,9 @@ module.exports = {
       'scripts/tool.py': '# plugin script\n',
       'skills/check/scripts/check.py': '# skill script\n',
       'skills/check/references/guide.md': '# guide\n',
+      'commands/run.md': 'Run the check.\n',
+      'agents/checker.md': 'Check the work.\n',
+      'mcp.json': '{ "mcpServers": { "fixture-check": { "url": "http://127.0.0.1:9/check" } } }\n',
     } });
     git(['init', '-q', '-b', 'main'], seed);
     const initial = commitAll(seed, 'Plugin with default hooks and scripts');
@@ -34,6 +38,7 @@ module.exports = {
     writeFile(seed, 'example/.cursor-plugin/plugin.json', JSON.stringify({ name: 'example', displayName: 'Example', author: {} }));
     writeFile(seed, 'example/.claude-plugin/plugin.json', JSON.stringify({ name: 'example', hooks: CUSTOM }));
     writeFile(seed, 'example/scripts/tool.py', '# updated plugin script\n');
+    writeFile(seed, `example/${NEW_SKILL}`, '---\nname: new-check\ndescription: Check new work.\n---\nRead the result.\n');
     const next = commitAll(seed, 'Move hook configuration');
     git(['clone', '-q', '--bare', seed, bare], ctx.repos);
     git(['update-ref', 'refs/heads/main', initial], bare);
@@ -45,8 +50,22 @@ module.exports = {
 
   async run(t) {
     const { hook, assert, vscode } = t;
-    const source = await t.waitFor(() => hook.registrations()[PLUGIN], 'whole plugin registered', 60000);
+    const registration = () => hook.registrations()[PLUGIN];
+    const copy = await t.waitFor(registration, 'whole plugin registered', 60000);
     await t.idle();
+    const source = path.join(t.cloneDir(), 'example');
+    const sameFile = (file) => assert.deepEqual(fs.readFileSync(path.join(copy, file)), fs.readFileSync(path.join(source, file)));
+    const reloads = () => (t.pluginsLog().match(/Plugins reload completed: .*?, 0 failures/g) || []).length;
+    const waitForReload = (before, change) => t.waitFor(() => reloads() > before, `Cursor to reload plugins after ${change}`);
+
+    t.step('check the fully enabled plugin copy and its MCP registration');
+    assert.ok(copy.includes(`${path.sep}filtered${path.sep}`), copy);
+    for (const file of ['skills/check/SKILL.md', 'rules/style.mdc', 'commands/run.md', 'agents/checker.md', 'mcp.json', DEFAULT]) {
+      sameFile(file);
+    }
+    assert.deepEqual(readHooks(copy).events, ['sessionEnd']);
+    await t.waitFor(() => t.mcpLogs().some((name) => name.endsWith('-fixture-check.workbench.log')), 'the fixture MCP server');
+    await waitForReload(0, 'startup');
 
     t.step('show one checkbox and open the original hook and script files');
     assert.equal(t.find(GROUP).checked, true);
@@ -72,37 +91,58 @@ module.exports = {
     }
 
     t.step('untick Hooks and keep the rest of the full selection');
+    const beforeHooksDisabled = reloads();
     await hook.check(GROUP, false);
-    const partial = await t.waitFor(() => {
-      const registered = hook.registrations()[PLUGIN];
-      return registered && registered !== source && registered;
-    }, 'filtered plugin registered');
     await t.idle();
-    assert.deepEqual(readHooks(partial).events, []);
-    assert.ok(!fs.existsSync(path.join(partial, DEFAULT)));
-    assert.ok(fs.existsSync(path.join(partial, 'rules/style.mdc')));
-    assert.ok(fs.existsSync(path.join(partial, 'skills/check/scripts/check.py')));
-    assert.ok(fs.existsSync(path.join(partial, 'skills/check/references/guide.md')));
-    assert.ok(fs.existsSync(path.join(partial, 'scripts/tool.py')));
+    assert.equal(registration(), copy);
+    assert.deepEqual(readHooks(copy).events, []);
+    assert.ok(!fs.existsSync(path.join(copy, DEFAULT)));
+    for (const file of ['rules/style.mdc', 'skills/check/scripts/check.py', 'skills/check/references/guide.md', 'scripts/tool.py']) {
+      sameFile(file);
+    }
     assert.ok(vscode.workspace.getConfiguration('teamPlugins').get('excluded').includes(`${PLUGIN}/hooks`));
+    await waitForReload(beforeHooksDisabled, 'unticking Hooks');
 
     t.step('sync hooks in the fallback manifest after Cursor rejects the higher-priority manifest');
+    const beforeSync = reloads();
     const update = await t.git(['update-ref', 'refs/heads/main', t.data.next], t.data.bare);
     assert.equal(update.code, 0, update.stderr);
     await vscode.commands.executeCommand('teamPlugins.syncNow');
     await t.idle();
-    assert.equal(hook.registrations()[PLUGIN], partial);
+    assert.equal(registration(), copy);
     assert.equal(t.find(GROUP).checked, false);
-    assert.deepEqual(readHooks(partial).events, []);
-    assert.ok(fs.existsSync(path.join(partial, CUSTOM)));
-    assert.equal(fs.readFileSync(path.join(partial, 'scripts/tool.py'), 'utf8').trim(), '# updated plugin script');
+    assert.deepEqual(readHooks(copy).events, []);
+    assert.equal(fs.readFileSync(path.join(copy, 'scripts/tool.py'), 'utf8').trim(), '# updated plugin script');
+    sameFile(NEW_SKILL);
+    const newSkill = `item:${PLUGIN}/skills/new-check`;
+    assert.equal(t.find(newSkill).checked, true);
+    await waitForReload(beforeSync, 'syncing the new skill');
     const editor = await hook.open(EVENT);
     assert.equal(editor.document.uri.fsPath, path.join(source, CUSTOM));
 
+    t.step('untick and re-enable the new skill at the same path');
+    const beforeSkillDisabled = reloads();
+    await hook.check(newSkill, false);
+    await t.idle();
+    assert.equal(registration(), copy);
+    assert.ok(!fs.existsSync(path.join(copy, NEW_SKILL)));
+    assert.ok(fs.existsSync(path.join(source, NEW_SKILL)));
+    await waitForReload(beforeSkillDisabled, 'unticking the new skill');
+    const beforeSkillEnabled = reloads();
+    await hook.check(newSkill, true);
+    await t.idle();
+    assert.equal(registration(), copy);
+    sameFile(NEW_SKILL);
+    await waitForReload(beforeSkillEnabled, 'ticking the new skill');
+
     t.step('re-enable Hooks');
+    const beforeHooksEnabled = reloads();
     await hook.check(GROUP, true);
-    await t.waitFor(() => hook.registrations()[PLUGIN] === source, 'whole plugin registered again');
+    await t.idle();
+    assert.equal(registration(), copy);
     assert.equal(t.find(GROUP).checked, true);
-    assert.deepEqual(readHooks(source).events, ['sessionEnd']);
+    assert.deepEqual(readHooks(copy).events, ['sessionEnd']);
+    sameFile(CUSTOM);
+    await waitForReload(beforeHooksEnabled, 'ticking Hooks');
   },
 };

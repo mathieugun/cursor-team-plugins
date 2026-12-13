@@ -41,9 +41,9 @@ module.exports = {
       hook.respond((c) => (c.kind === 'showWarningMessage' && c.message === MERGE ? 'Merge and push' : undefined));
 
     t.step('the repository follows stable: its row offers the branch actions');
-    const registered = await t.waitFor(() => hook.registrations()['team-test:review'], 'review registered', 60000);
+    await t.waitFor(() => hook.registrations()['team-test:review'], 'review registered', 60000);
     await t.idle();
-    const clone = path.dirname(registered);
+    const clone = t.cloneDir();
     const states = hook.states();
     assert.equal(states.length, 1);
     const key = states[0].key;

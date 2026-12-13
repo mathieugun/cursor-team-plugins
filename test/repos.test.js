@@ -335,6 +335,21 @@ test('mergeCatalogs prefixes names and ids, and renames a taken folder', (t) => 
   assert.equal(path.basename(plugins[2].dir), 'review');
 });
 
+test('mergeCatalogs marks managed plugins, including pinned clones and colliding folders', (t) => {
+  const root = makeRepo(t, (dir) => makePlugin(dir, 'review', { skills: ['check'] }));
+  const localCatalog = readCatalog(root);
+  const { plugins } = mergeCatalogs([
+    { desc: { name: 'local', kind: 'local', key: 'local' }, catalog: localCatalog },
+    { desc: { name: 'drafts', kind: 'drafts', key: 'drafts' }, catalog: localCatalog },
+    { desc: { name: 'team', kind: 'managed', key: 'team+123', projectBranch: 'feature' }, catalog: localCatalog },
+  ]);
+  assert.deepEqual(plugins.map(({ managed, folder, projectBranch }) => [managed, folder, projectBranch]), [
+    [undefined, undefined, undefined],
+    [undefined, 'review-drafts', undefined],
+    [true, 'review-team', 'feature'],
+  ]);
+});
+
 test('mergeCatalogs renames folders taken inside one repository', (t) => {
   const root = makeRepo(t, (r) => {
     market(r, [['ra', 'a/review'], ['rb', 'b/review'], ['rc', 'c/review']]);

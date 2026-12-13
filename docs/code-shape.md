@@ -3,12 +3,18 @@
 - `vscode.cursor.plugins` has only `addPlugin` and `removePlugin`, both taking `{ path }` (a plain string makes
   `removePlugin` throw); `registerPath` of Cursor's docs does not exist. One call registers one plugin root, named
   after its **folder** (not `plugin.json`'s `name`): filtered copies keep the plugin's folder name
-  (`filtered/<name>-<hash>/<folder>`; the hash uses the plugin name, selection, whether hooks are suppressed,
-  project branch, effective `folder` when colliding, and canonical `source` directory. `syncCopy` refuses a holder
-  whose manifest `source` differs or that already holds another child folder or unresolved conflicts, and `gcFiltered`
-  matches temp build directories strictly with `\.tmp-\d+-[0-9a-f]{8}$`.
-  Ordinary file changes keep the path stable so an agent editing the copy keeps writing to a registered folder).
-- Cursor watches registered plugin folders: a `git pull` or an edit inside one needs no re-registration.
+  (`filtered/<name>-<hash>/<folder>`). Every managed plugin needs a copy, even a text-only plugin, since
+  Git can add its first script or hook during a pull. Registering the clone would expose files as Git writes them.
+  The managed hash uses the plugin name, canonical source, registered folder and project overrides for the
+  plugin. A project pin already has its own clone. Every Cursor window has the same user ticks, so changing those ticks or the
+  catalog can update files in place while an agent keeps editing the same path. Local and draft partial
+  copies still depend on selection. `syncCopy` rejects a different source or a holder with another child
+  instead of the expected plugin. `gcFiltered` matches temporary builds with `\.tmp-\d+-[0-9a-f]{8}$`. It renames a
+  holder to such a name before deleting it, and keeps one that holds any saved edit: a deletion that stops half-way
+  (a locked file) would leave a holder whose missing files the next sync reads as deleted by the user and carries to
+  the clone, while a renamed leftover is only an unfinished build, removed later.
+- Cursor watches registered folders and reloads plugins after additions and removals. A copy sync can
+  therefore change the selection without registering again.
 - Registrations are per window and not persisted: register at every activation, which also makes the per-project
   selection per window.
 - A `SKILL.md` is a skill only below a `.cursor/plugins` path: the managed clone and the filtered copies live under
@@ -126,17 +132,25 @@
 - Every operation that changes a managed clone holds that repository's lock file (`locks/<key>.lock`): `withCheckoutLock`
   (sync, commit and push, push to a new branch, discard: `lock.withLock` of `lib/lock.js` plus the removal of a stale
   `index.lock`; the lock's mtime is refreshed every minute, so a 30-minute clone
-  is never taken for a stale lock) and `lock.withLockSync` (partial-copy syncs, conflict resolution; in every mode, local mode included: windows with the
-  same selection share a copy). Within a window they also go through the operation queue (`enqueue`). `doApply` never
-  builds an initial partial copy while the repository lock is held: it defers registration and escalates the retry timer
+  is never taken for a stale lock) and `lock.withLockSync` (copy syncs and conflict resolution, including
+  local repositories where windows can also share a copy). Within a window they also go through the operation
+  queue (`enqueue`). When another operation holds the repository lock, `doApply` defers the update of the copy
+  and escalates the retry timer
   to run `doApply` once the lock clears (continuing on capped backoff past 60 s so long remote operations never leave a
-  deferred initial copy unregistered, while re-evaluating the current selection on each retry).
+  deferred copy waiting, while re-evaluating the current selection on each retry). Meanwhile a plugin the window has
+  registered stays registered from its copy, and a window's first apply starts from the existing copy (`keepsCopy`):
+  unregistering it would take its skills, rules and servers away from the agent for as long as another window
+  holds the lock, and the copy still holds the last selection that was applied. It goes only when an item or the
+  hooks had to go off, since that item could still be running from the old copy. The copies of a repository are
+  flushed and synced under one hold of the lock, with the catalog checked once (`flushPartialEntries`,
+  `syncPartials`): the check re-read the whole catalog for each plugin (175 ms each, about 3.5 s for 20 plugins of 10
+  skills), and one hold makes the check true for every entry.
 - `enqueue` returns the operation's promise. The queue logs and recovers from failures on a separate promise, and
   registered commands show the reason through `ui`. Move and Rename apply again if a write throws after unregistering
   a plugin.
 - `Registrar` keeps a registration when Cursor rejects its removal, retries on the next apply and defers a replacement
   for the same name or resolved path until removal succeeds. It remembers the physical path at registration, so a
-  failed removal can be retried even if the catalog's alias changes or disappears. A tracked partial copy stays
+  failed removal can be retried even if the catalog's alias changes or disappears. A tracked copy stays
   protected from cleanup. Direct removal before Move or Rename rejects with Cursor's reason.
 - `acquireLock` publishes complete owner records (`<pid> <iso> <token> <host>`) atomically via a temporary file and
   `fs.linkSync` (verified on Windows and Linux: fails with `EEXIST` without overwriting and never exposes an empty lock
@@ -152,15 +166,16 @@
 - Links (symlinks, junctions) in a plugin: `listFiles` follows them only inside the repository; a junction reads as
   `isSymbolicLink()`, never `isDirectory()`.
 - `fs.rmSync` fails with EPERM on git's read-only files with Cursor's runtime on Windows: use `fsUtil.removeTree`.
-- Partial-copy hashes are cached per window (`hashCache`, by full path): the key holds size, mtime, ctime, birthtime and
+- Copy hashes are cached per window (`hashCache`, by full path): the key holds size, mtime, ctime, birthtime and
   ino because a copy keeps the source's mtime and ctime on Windows; a file changed less than 2 s ago is never cached
   (two writes in one clock tick share their timestamps); the module's own writes and deletions drop their entry.
-- A path of the copy under a skill or rule left out of the selection never reaches the clone: deleted from the copy when
-  unchanged since the last sync, otherwise left there and reported.
+- An excluded file must leave the registered managed folder even when edited, since keeping it there
+  would leave the item enabled. Preserve pending edits separately so resolving a conflict remains possible.
+  Local and draft partial copies keep their previous behavior of reporting excluded edits in place.
 - A plugin's Hooks group is one item (`<repository>:<plugin>/hooks`). The catalog reads the hook configuration
   Cursor would load, lists its events and opens the original file. File rows (a skill's folder, a plugin's `scripts/`)
   have no checkbox: a skill owns its whole folder in copies and updates, so its files follow it. Copies with hooks left
-  out use a separate holder, strip the hook table from a default file shared with MCP, and generate `hooks: {}` in
+  out strip the hook table from a default file shared with MCP and generate `hooks: {}` in
   manifests that declare hooks. A file containing only default hooks is omitted. The holder stays filtered while a saved exclusion has no catalog item.
 - Two plugins registered with the same folder name both load, and both are named after that folder (Cursor 3.31.15,
   probe with two extension plugins `a/same` and `b/same`): so `mergeCatalogs` gives a plugin whose folder name is taken

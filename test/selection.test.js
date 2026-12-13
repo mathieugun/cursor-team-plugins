@@ -134,6 +134,39 @@ test('desiredRegistrations', () => {
   ]);
 });
 
+test('active managed plugins use the copy callback for full and partial selections', () => {
+  const cat = { plugins: catalog.plugins.map((p) => ({ ...p, managed: true })) };
+  const calls = [];
+  const registrations = (user, project = {}) =>
+    desiredRegistrations(cat, effective(cat, user, project), (plugin, ids, hooksDisabled) => {
+      calls.push({ plugin, ids, hooksDisabled });
+      return '/copy';
+    }, project);
+  assert.deepEqual([...registrations({ enabled: ['P1'] })], [['P1', '/copy']]);
+  assert.deepEqual(calls[0].ids, [R1, S1, S2]);
+  assert.deepEqual(calls[0].plugin.copyOverrides, { enabled: [], disabled: [] });
+  assert.deepEqual([...registrations({ enabled: [S1], excluded: ['P1/hooks'] })], [['P1', '/copy']]);
+  assert.deepEqual(calls[1].ids, [S1]);
+  assert.equal(calls[1].hooksDisabled, true);
+  assert.deepEqual([...registrations({ enabled: [] })], []);
+  assert.equal(calls.length, 2);
+});
+
+test('copy callback receives only this managed plugin’s normalized project overrides', () => {
+  const cat = mergeCatalogs([{ desc: { name: 'team', kind: 'managed', key: 'team' }, catalog }]);
+  const project = {
+    enabled: normalizeIds(cat, ['P1', 'team:P1', 'P2']),
+    disabled: normalizeIds(cat, [S2, 'team:P1/hooks', 'team:P10/skills/s2', S2]),
+  };
+  const seen = new Map();
+  desiredRegistrations(cat, effective(cat, {}, project), (p) => seen.set(p.name, p.copyOverrides), project);
+  assert.deepEqual([...seen], [
+    ['team:P1', { enabled: ['team:P1'], disabled: ['team:P1/hooks', `team:${S2}`] }],
+    ['team:P2', { enabled: ['team:P2'], disabled: [] }],
+  ]);
+  assert.equal(cat.plugins[0].copyOverrides, undefined);
+});
+
 test('desiredRegistrations registers a renamed plugin from a copy even when it is full', () => {
   const renamed = { plugins: [{ ...catalog.plugins[1], folder: 'review-two' }, catalog.plugins[2]], warnings: [] };
   const eff = effective(renamed, { enabled: ['P2', 'P3'], excluded: [] }, {});

@@ -273,6 +273,37 @@ test('omitting default hooks keeps an MCP server that shares their file across s
   assert.deepEqual(readHooks(copyRoot).events, []);
 });
 
+test('a managed copy applies hook and MCP exclusions and restores the ordinary bytes at the same path', (t) => {
+  const f = fixture(t);
+  const source = f.json(DEFAULT, config('sessionEnd'));
+  const mcpSource = f.json('mcp.json', {
+    mcpServers: { a: { command: 'server-a' }, b: { command: 'server-b' } },
+  });
+  const plugin = { ...f.plugin(), managed: true };
+  const all = plugin.children.map((c) => c.id);
+  const holder = path.join(f.root, 'filtered', holderName(plugin, all));
+  const { copyRoot } = syncCopy(plugin, all, holder);
+  const copy = path.join(copyRoot, DEFAULT);
+  const mcpCopy = path.join(copyRoot, 'mcp.json');
+  const original = fs.readFileSync(source, 'utf8');
+  const mcpOriginal = fs.readFileSync(mcpSource, 'utf8');
+  assert.equal(fs.readFileSync(copy, 'utf8'), original);
+  assert.equal(fs.readFileSync(mcpCopy, 'utf8'), mcpOriginal);
+  assert.deepEqual(readHooks(copyRoot).events, ['sessionEnd']);
+  const partial = all.filter((id) => id !== HOOKS && id !== 'example/mcp/b');
+  assert.equal(holderName(plugin, partial, true), path.basename(holder));
+  assert.equal(syncCopy(plugin, partial, holder, true).copyRoot, copyRoot);
+  assert.deepEqual(readHooks(copyRoot).events, []);
+  assert.ok(!fs.existsSync(copy));
+  assert.deepEqual(JSON.parse(fs.readFileSync(mcpCopy, 'utf8')).mcpServers, { a: { command: 'server-a' } });
+  assert.deepEqual(syncCopy(plugin, partial, holder, true).actions, []);
+  assert.equal(syncCopy(plugin, all, holder).copyRoot, copyRoot);
+  assert.equal(fs.readFileSync(copy, 'utf8'), original);
+  assert.equal(fs.readFileSync(mcpCopy, 'utf8'), mcpOriginal);
+  assert.equal(fs.readFileSync(source, 'utf8'), original);
+  assert.deepEqual(readHooks(copyRoot).events, ['sessionEnd']);
+});
+
 test('linked hook configs cannot become active in a copy and script rows stay in the plugin', (t) => {
   const f = fixture(t);
   const hookConfig = f.json('config/hooks.json', config('sessionEnd'));

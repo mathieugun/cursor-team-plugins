@@ -65,15 +65,13 @@ module.exports = {
 
     t.step('untick the nested command and check the registered copy');
     await hook.check(item(COMMAND), false);
-    const filtered = await t.waitFor(() => {
-      const p = registration();
-      return p && p.includes(`${path.sep}filtered${path.sep}`) ? p : null;
-    }, 'tools registered from a filtered copy');
-    await t.waitFor(() => registeredByCursor(filtered), 'Cursor registered the filtered copy');
+    await t.idle();
+    assert.equal(registration(), registered);
+    await t.waitFor(() => registeredByCursor(registered), 'Cursor registered the copy');
     assert.equal(t.find(item(COMMAND)).checked, false);
     assert.deepEqual(config().get('excluded'), [COMMAND]);
-    assert.ok(!fs.existsSync(path.join(filtered, 'commands/build/ci/run.markdown')));
-    assert.ok(fs.existsSync(path.join(filtered, 'agents/build/ci/helper.md')));
+    assert.ok(!fs.existsSync(path.join(registered, 'commands/build/ci/run.markdown')));
+    assert.ok(fs.existsSync(path.join(registered, 'agents/build/ci/helper.md')));
     assert.equal(hook.viewDescription(), '~4 tokens per chat');
 
     t.step('rename the excluded command and check its nested ID in settings and the record');
@@ -87,14 +85,19 @@ module.exports = {
     assert.equal(t.find(item(RENAMED)).label, 'build/ci/verify');
     assert.equal(t.find(item(RENAMED)).checked, false);
     assert.ok(!t.find(item(COMMAND)));
-    assert.ok(!fs.existsSync(path.join(registered, 'commands/build/ci/run.markdown')));
-    assert.match(fs.readFileSync(path.join(registered, 'commands/build/ci/verify.markdown'), 'utf8'), /^name: verify$/m);
-    const market = JSON.parse(fs.readFileSync(path.join(registered, '..', '.cursor-plugin/marketplace.json'), 'utf8'));
+    const clone = t.cloneDir();
+    assert.equal(registration(), registered);
+    assert.ok(!fs.existsSync(path.join(clone, 'tools', 'commands/build/ci/run.markdown')));
+    assert.ok(!fs.existsSync(path.join(registered, 'commands/build/ci/verify.markdown')));
+    assert.match(fs.readFileSync(path.join(clone, 'tools', 'commands/build/ci/verify.markdown'), 'utf8'), /^name: verify$/m);
+    const market = JSON.parse(fs.readFileSync(path.join(clone, '.cursor-plugin/marketplace.json'), 'utf8'));
     assert.deepEqual(market.renamed, { 'tools/commands/build/ci/run.markdown': 'tools/commands/build/ci/verify.markdown' });
 
-    t.step('tick the renamed command and register the full plugin again');
+    t.step('tick the renamed command in the same registered copy');
     await hook.check(item(RENAMED), true);
-    await t.waitFor(() => registration() === registered, 'tools registered from the clone again');
+    await t.idle();
+    assert.equal(registration(), registered);
+    assert.match(fs.readFileSync(path.join(registered, 'commands/build/ci/verify.markdown'), 'utf8'), /^name: verify$/m);
     assert.equal(t.find(item(RENAMED)).checked, true);
     assert.deepEqual(config().get('excluded'), []);
     t.noSpinner();

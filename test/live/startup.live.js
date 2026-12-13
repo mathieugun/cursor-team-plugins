@@ -28,7 +28,7 @@ module.exports = {
     await t.idle();
     t.step('check the registrations');
     assert.ok(registered.endsWith(`${path.sep}review`), registered);
-    assert.ok(registered.includes(`${path.sep}repos${path.sep}`), registered);
+    assert.ok(registered.includes(`${path.sep}filtered${path.sep}`), registered);
     assert.equal(hook.registrations()['team-test:docs'], undefined);
 
     t.step('check the tree');
@@ -40,7 +40,7 @@ module.exports = {
 
     t.step('check what Cursor registered');
     await t.waitFor(
-      () => /Registered extension plugin: review from .*[\\/]repos[\\/]/.test(t.pluginsLog()),
+      () => /Registered extension plugin: review from .*[\\/]filtered[\\/]/.test(t.pluginsLog()),
       'Cursor registered review',
     );
     await t.waitFor(

@@ -228,16 +228,24 @@ If you change a repository URL while you have local edits, the extension may be 
 push destination. Restore the previous URL to push those edits first. If you no longer need the edits,
 **Discard local changes** still works on the existing checkout.
 
-A README beside each partial copy tells the agent where edits sync and which generated files to edit at the source.
+Cursor runs each enabled plugin from a working copy when Team Plugins manages the clone. Opening an item in the
+view opens the source file. An agent can edit ordinary files directly in the copy. Edit each file in one place
+and Team Plugins syncs it both ways while Cursor is open. A README beside the copy lists any generated files to
+edit only at the source. If an item is missing from the copy, edit it in the source folder named there. A tick made
+while a repository is syncing takes effect when the sync ends.
+
+Keep scripts and their supporting files inside the plugin folder, for example in `scripts/`. A server can refer
+to `${CURSOR_PLUGIN_ROOT}/scripts/run.py`. Sibling folders such as `../shared/` aren't included in the copy.
 
 Before pushing, the extension checks changed plugins for issues Cursor silently drops (invalid YAML frontmatter,
 missing descriptions, invalid JSON, conflict markers) and reports them in the view, Problems panel and push dialog.
 
 Background updates keep your local changes on top of new team commits. If the same lines conflict, updates pause until
-you push to a new branch or discard. For partially enabled plugins, two-way copy conflicts appear under **Conflicts**,
-where you can compare and choose **Keep repository version** or **Keep copy version**. Commands that act on a
+you push to a new branch or discard. If you edit the same file differently in the copy and the repository before
+they sync, use **Conflicts** to compare and choose **Keep repository version** or **Keep copy version**.
+Unticking a conflicted item in a managed plugin keeps the pending edit outside the active copy. Commands that act on a
 repository (**Commit and push**, **Push to a new branch…**, **Merge default branch**, **Rename**, **Move to a
-repository**, and preset edits) stop for that repository if its partial copies have unresolved conflicts, a busy sync
+repository**, and preset edits) stop for that repository if its copies have unresolved conflicts, a busy sync
 lock, or a sync failure (**Discard local changes** still allows conflicts); other repositories stay usable.
 
 ### Following another branch
@@ -429,8 +437,10 @@ If access fails, the error notification offers **Open terminal** to run `git ls-
 - **No three-way merge**: copy/repo conflicts are resolved by picking one version; upstream clashes with local changes
   are resolved by pushing to a new branch or discarding.
 - **All-or-nothing commits**: **Commit and push** commits all local changes in that repository (no per-file staging).
-- **MCP servers**: config changes require a window reload; unticking stops a server after ~30 s. Partial-copy
-  `mcp.json` files drop comments and local edits there are not pushed back.
+- **MCP servers** keep their old configuration while running. Reload the window to pick up changes. Unticking
+  removes a server from Cursor within seconds and its process stops about 30 seconds later. When only some
+  servers in a file are enabled, edit the original file. The generated copy omits comments and edits there
+  won't sync back.
 - **Hooks & custom manifest paths**: hooks toggle as one group; custom `commands`, `agents` or `mcpServers` paths in
   `plugin.json` are not individually selectable; non-folder marketplace sources are skipped.
 - **Drafts, renames & branches**: drafts are local-only and not backed up; renames don't rewrite references inside

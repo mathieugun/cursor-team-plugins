@@ -1,6 +1,6 @@
 'use strict';
 
-// An edit in the managed clone shows as a local change; Commit and push sends it to the team repository.
+// An edit in a registered copy reaches the managed clone; Commit and push sends it to the team repository.
 
 const fs = require('fs');
 const path = require('path');
@@ -19,18 +19,23 @@ module.exports = {
     t.step('wait for review to be registered');
     const registered = await t.waitFor(() => hook.registrations()['team-test:review'], 'review registered', 60000);
     await t.idle();
-    const clone = path.dirname(registered);
     const states = hook.states();
     assert.equal(states.length, 1);
     const key = states[0].key;
+    const clone = t.cloneDir(key);
+    const rel = path.join('skills', 'code-review', 'SKILL.md');
+    const skill = path.join(clone, 'review', rel);
+    const copySkill = path.join(registered, rel);
 
-    t.step('edit a skill in the clone');
-    fs.appendFileSync(path.join(clone, 'review', 'skills', 'code-review', 'SKILL.md'), '\nEdited by the live test.\n');
+    t.step('edit a skill in the registered copy of the fully ticked plugin');
+    assert.equal(t.find('plugin:team-test:review').checked, true);
+    fs.appendFileSync(copySkill, '\nEdited by the live test.\n');
     const changes = await t.waitFor(() => t.find(`changes:${key}`), 'the Local changes node');
     assert.ok(
       changes.children.some((c) => c.label.includes('SKILL.md')),
       JSON.stringify(changes.children.map((c) => c.label)),
     );
+    assert.equal(fs.readFileSync(skill, 'utf8'), fs.readFileSync(copySkill, 'utf8'));
 
     t.step('commit and push');
     hook.respond((c) =>
@@ -48,7 +53,6 @@ module.exports = {
     await t.waitFor(() => !t.find(`changes:${key}`), 'the Local changes node to go');
 
     t.step('keep local changes if the upstream moves during Discard confirmation');
-    const skill = path.join(clone, 'review', 'skills', 'code-review', 'SKILL.md');
     fs.appendFileSync(skill, '\nKeep this pending edit.\n');
     const extra = path.join(clone, 'local.txt');
     fs.writeFileSync(extra, 'Keep this untracked file.\n');
