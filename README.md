@@ -244,7 +244,7 @@ missing descriptions, invalid JSON, conflict markers) and reports them in the vi
 
 Background updates keep your local changes on top of new team commits. If the same lines conflict, updates pause until
 you push to a new branch or discard. If you edit the same file differently in the copy and the repository before
-they sync, use **Conflicts** to compare and choose **Keep repository version** or **Keep copy version**.
+they sync, use **Conflicts** (in orange, `teamPlugins.conflictForeground`) to **Compare** and choose **Keep repository version** or **Keep copy version**.
 Unticking a conflicted item in a managed plugin keeps the pending edit outside the active copy. Commands that act on a
 repository (**Commit and push**, **Push to a new branch…**, **Merge default branch**, **Rename**, **Move to a
 repository**, and preset edits) stop for that repository if its copies have unresolved conflicts, a busy sync

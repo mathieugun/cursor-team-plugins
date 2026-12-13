@@ -213,6 +213,16 @@
           "highContrast": "gitDecoration.modifiedResourceForeground",
           "highContrastLight": "gitDecoration.modifiedResourceForeground"
         }
+      },
+      {
+        "id": "teamPlugins.conflictForeground",
+        "description": "Colour of the Conflicts group and its files in the Team Plugins view.",
+        "defaults": {
+          "dark": "charts.orange",
+          "light": "charts.orange",
+          "highContrast": "charts.orange",
+          "highContrastLight": "charts.orange"
+        }
       }
     ],
     "commands": [
@@ -530,6 +540,11 @@
           "command": "teamPlugins.discardLocalChanges",
           "when": "view == teamPlugins.plugins && viewItem == changes",
           "group": "1_changes@3"
+        },
+        {
+          "command": "teamPlugins.openConflict",
+          "when": "view == teamPlugins.plugins && viewItem == conflict",
+          "group": "0_compare@1"
         },
         {
           "command": "teamPlugins.keepRepositoryVersion",

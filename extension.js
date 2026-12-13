@@ -2343,6 +2343,7 @@ const ITEM_KINDS = ['skill', 'rule', 'command', 'agent', 'mcp'];
 // Project items are marked by a file decoration (label colour + badge): plugin and item rows carry a
 // team-plugins:/<key> resourceUri, which no other decoration provider touches.
 const ITEM_SCHEME = 'team-plugins';
+const CONFLICT_COLOR = 'teamPlugins.conflictForeground';
 const decorationEmitter = new vscode.EventEmitter();
 let projectStates = new Map(); // item uri -> { project: 'all' | 'some' | 'disabled' | 'someDisabled' | 'mixed' | null, mark: 'new' | 'updated' | null }
 
@@ -2354,6 +2355,11 @@ function itemUri(key) {
 // query keeps it apart from any item key.
 function fileUri(key, rel) {
   return vscode.Uri.from({ scheme: ITEM_SCHEME, path: `/${key}`, query: encodeURIComponent(rel) });
+}
+
+// The URI of the Conflicts group and its files, always coloured; the authority keeps it apart from any item key.
+function conflictUri(id) {
+  return vscode.Uri.from({ scheme: ITEM_SCHEME, authority: 'conflict', path: `/${id}` });
 }
 
 // Records the project state and the mark of the plugin and item nodes (and of the marked file rows below an item);
@@ -2390,6 +2396,9 @@ const projectDecorations = {
   provideFileDecoration(uri) {
     if (uri.scheme !== ITEM_SCHEME) {
       return undefined;
+    }
+    if (uri.authority === 'conflict') {
+      return new vscode.FileDecoration(undefined, undefined, new vscode.ThemeColor(CONFLICT_COLOR));
     }
     const state = projectStates.get(uri.toString());
     const decoration = state ? itemDecoration(state.project, state.mark) : null;
@@ -2674,6 +2683,10 @@ class PluginTree {
       );
     } else if (TREE_ICONS[node.kind]) {
       item.iconPath = new vscode.ThemeIcon(node.kind === 'plugin' && node.partial ? 'pie-chart' : TREE_ICONS[node.kind]);
+    }
+    if (node.kind === 'conflicts' || node.kind === 'conflict') {
+      item.iconPath = new vscode.ThemeIcon(TREE_ICONS[node.kind], new vscode.ThemeColor(CONFLICT_COLOR));
+      item.resourceUri = conflictUri(node.id);
     }
     if (node.kind === 'error') {
       item.command = { command: 'teamPlugins.showLog', title: 'Show log' };
@@ -7441,6 +7454,11 @@ function testHook(context, uriHandler) {
     decoration: (key, rel) => {
       const d = projectDecorations.provideFileDecoration(rel === undefined ? itemUri(key) : fileUri(key, rel));
       return d ? { badge: d.badge, tooltip: d.tooltip, color: d.color && d.color.id } : null;
+    },
+    rowColor: (id) => {
+      const uri = treeProvider.getTreeItem(testFindNode(id)).resourceUri;
+      const d = uri && projectDecorations.provideFileDecoration(uri);
+      return (d && d.color && d.color.id) || null;
     },
     badge: () => (treeView.badge ? { value: treeView.badge.value, tooltip: treeView.badge.tooltip } : null),
     viewDescription: () => (treeView && treeView.description) || '',

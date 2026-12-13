@@ -212,7 +212,7 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
     launch: idle, `deactivate`, the subscriptions disposed in reverse), `tree` (labels, descriptions, tooltips,
     icons, checkbox states), `open` (runs a node's file-opening command), `check` (ticks or unticks a node like a
     click), `registrations`, `diagnostics` (the
-    problems published to the Problems panel, by path), `decoration`, `badge` (the
+    problems published to the Problems panel, by path), `decoration`, `rowColor` (the colour of a row, by id), `badge` (the
     number on the view's icon), `updates` (a repository's counts, marks and removed items), `states` (per repository),
     `status` (status bar), `logLines`, `gitCheck` (the result of the last **Check git**), `storage` and `logUri`.
   - Scenario `walkthrough`: **Get started** opens the walkthrough tab (`Walkthrough: Team plugins`, run again until it
@@ -1096,7 +1096,8 @@ interface to maintain for a one-off command).
 - Project items are marked with a file decoration: plugin, skill and rule rows carry a `team-plugins:/<key>`
   `resourceUri`, and the extension's `FileDecorationProvider` returns the colour (`teamPlugins.projectItemForeground`
   for project-enabled, `teamPlugins.projectDisabledItemForeground` for project-disabled) and the `P` / `P-` badge (and
-  the `N`/`M` marks of the update summary, combining as `PN`/`PM`/`-N`/`-M`). Custom tree views apply
+  the `N`/`M` marks of the update summary, combining as `PN`/`PM`/`-N`/`-M`). The **Conflicts** group and its files carry `team-plugins://conflict/<id>`, always
+  coloured (`teamPlugins.conflictForeground`). Custom tree views apply
   `explorer.decorations.colors`/`badges` to them.
 - A selected row loses the project colour while the view has the keyboard focus. Cursor's stylesheet has
   `.monaco-list:focus .selected .monaco-icon-label, ...:after { color: inherit !important }` (label and badge take the
