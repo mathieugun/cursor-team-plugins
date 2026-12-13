@@ -44,6 +44,7 @@ const {
   flushBlockMessage,
 } = require('./lib/materialize');
 const polling = require('./lib/polling');
+const { createTreeWatcher } = require('./lib/treeWatcher');
 const { syncAndApply } = require('./lib/refresh');
 const { makeGit } = require('./lib/git');
 const { redactUrls, redactingUi, projectBranchResult } = require('./lib/remoteErrors');
@@ -86,7 +87,6 @@ const WALKTHROUGH_ID = 'gettingStarted';
 const BUSY_TEXT = 'Another Cursor window is syncing the team plugins: try again in a moment.';
 const COPY_RETRY_MS = 2000;
 const COPY_RETRY_MAX = 30;
-const RESTART_OVERLAP_MS = 1000; // how long a restarted watchTree keeps its replaced watcher
 const LOCKED_CODES = ['EBUSY', 'EPERM', 'EACCES'];
 const OLD_EXTENSION_ID = 'mg.cursor-team-plugins'; // the publisher was `mg` up to 0.4.0
 
@@ -148,13 +148,13 @@ let knownSources = null; // Set of `${key}|${branch}` of the managed repositorie
 let lastApplyErrors = 0;
 const pollController = polling.createPollingController();
 let watchers = [];
-let draftsWatched = false; // whether the last startWatchers call watched the drafts folder
+const repoTrees = new Map(); // repository folder -> its watchTree
 let debounceTimer = null;
 // how long the watchers wait for more file events before an apply or a partial-copy sync; the live runner shortens
 // both through the test hook (`debounce`)
 let applyDebounceMs = 1000;
 let copyDebounceMs = 500;
-let treeRestarts = 0; // watchTree restarts waiting for their timer
+let treeRestarts = 0; // the trees of watchTree whose watcher is restarting
 let queue = Promise.resolve();
 let storage = '';
 let extensionRoot = ''; // the extension's folder: where resources/sample is
@@ -578,7 +578,7 @@ async function syncRepo(d, run, { userInitiated, check }) {
       readStateFile(d); // another window is syncing: show what it recorded last; its next write re-applies here
     }
     if (s.lastResult.kind === 'cloned') {
-      startWatchers(); // the clone watcher was created before the folder existed
+      rewatchRepository(d.dir);
     }
     if (s.lastResult.kind === 'cloned' || s.lastResult.kind === 'switched') {
       s.updatesBaseline = true; // another clone or branch: nothing there is new to the user
@@ -786,6 +786,15 @@ function staleCopyError() {
   });
 }
 
+// Other ticks than this window's were applied to the copies. Nothing retries it: a window of this computer catches up
+// when its settings do, one of another computer sharing this machine over SSH waits for its user.
+function otherTicksError() {
+  return Object.assign(
+    new Error("another window or computer applied other ticks to these plugin copies. To apply this window's ticks, change one or reload the window."),
+    { code: 'ECOPYSELECTION' },
+  );
+}
+
 function matchesCopyRepo(d, repos) {
   return repos.some((current) => current.key === d.key && current.branch === d.branch && samePath(current.dir, d.dir));
 }
@@ -889,9 +898,7 @@ function prepareManagedCopies({ plan, entries, settings, desired, copies, previo
       }
       plan.revision = managedCopyState.apply(d.key, plan.user);
       if (!plan.revision) {
-        const err = staleCopyError();
-        err.code = 'ECOPYSELECTION';
-        throw err;
+        throw otherTicksError();
       }
       for (const entry of entries) {
         const { plugin, ids, hooksDisabled } = entry;
@@ -1110,8 +1117,8 @@ async function doApply() {
     touchFiltered(holders);
     gcFiltered(filteredRoot, holders, FILTERED_MAX_AGE_MS);
   }
-  if (descs.some((d) => d.kind === 'drafts') && !draftsWatched) {
-    startWatchers(); // the drafts folder was created (by this window or another one) after the watchers started
+  if (watchers.length > 0) {
+    watchRepositories(); // a clone or the drafts folder may have been created, by this window or another one
   }
   await refreshChanges();
   await refreshUpdates(readAt);
@@ -2196,9 +2203,11 @@ function startCopyWatcher() {
       const rel = path.relative(e.copyRoot, uri.fsPath);
       return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
     });
-    if (!inside) {
-      return;
+    if (inside) {
+      debouncedSync();
     }
+  };
+  const debouncedSync = () => {
     if (copyDebounce) {
       clearTimeout(copyDebounce);
     }
@@ -2207,7 +2216,7 @@ function startCopyWatcher() {
       enqueue(syncPartials);
     }, copyDebounceMs);
   };
-  copyWatcher = watchTree(filteredRoot, onFile);
+  copyWatcher = watchTree(filteredRoot, onFile, debouncedSync);
 }
 
 function stopCopyWatcher() {
@@ -2918,6 +2927,10 @@ function stopWatchers() {
     w.dispose();
   }
   watchers = [];
+  for (const tree of repoTrees.values()) {
+    tree.dispose();
+  }
+  repoTrees.clear();
   if (debounceTimer) {
     clearTimeout(debounceTimer);
     debounceTimer = null;
@@ -2935,7 +2948,6 @@ function readStateFile(d) {
 }
 
 function startWatchers() {
-  stopWatchers();
   const stateDir = path.join(storage, 'state');
   fs.mkdirSync(stateDir, { recursive: true });
   const w = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(stateDir), '*.json'));
@@ -2970,15 +2982,41 @@ function startWatchers() {
   selectionWatcher.onDidChange(onSelection);
   watchers.push(selectionWatcher);
 
-  // an edit inside a clone (an agent's, another window's partial copy, a direct edit) reaches this window's catalog,
-  // partial copies and Local changes
-  const list = listConfigured();
-  for (const d of list) {
-    if (!d.duplicateOf) {
-      watchers.push(watchTree(d.dir, onRepoFile));
+  watchRepositories();
+}
+
+// An edit inside a clone (an agent's, another window's partial copy, a direct edit) reaches this window's catalog,
+// partial copies and Local changes. Only what changed in the list starts or stops: a watcher stopped right after its
+// start is never released by Cursor (lib/treeWatcher.js). A missing clone is watched by the apply that follows its
+// creation; a missing local repository is watched at once, since Cursor polls for the folder and nothing else would
+// notice it.
+function watchRepositories() {
+  const dirs = new Set(
+    listConfigured()
+      .filter((d) => !d.duplicateOf && (d.kind !== 'managed' || fs.existsSync(d.dir)))
+      .map((d) => d.dir),
+  );
+  for (const [dir, tree] of repoTrees) {
+    if (!dirs.has(dir)) {
+      tree.dispose();
+      repoTrees.delete(dir);
     }
   }
-  draftsWatched = list.some((d) => d.kind === 'drafts');
+  for (const dir of dirs) {
+    if (!repoTrees.has(dir)) {
+      repoTrees.set(dir, watchTree(dir, onRepoFile, debouncedApply));
+    }
+  }
+}
+
+// The folder was created or replaced: a watcher of the former one sees nothing in it.
+function rewatchRepository(dir) {
+  const tree = [...repoTrees].find(([watched]) => samePath(watched, dir))?.[1];
+  if (tree) {
+    tree.restart();
+  } else if (watchers.length > 0) {
+    watchRepositories();
+  }
 }
 
 // .git changes (fetch, the editor's own git status) don't change plugin files
@@ -2996,59 +3034,25 @@ function isDirectory(fsPath) {
   }
 }
 
-// Watches every file below dir; returns { dispose }. On a Linux remote the recursive watcher watches a new folder but
-// not the subfolders it already holds when it appears (a partial copy built aside and renamed into place, `mkdir -p`):
-// a new folder restarts the watcher, which then watches the whole tree as it is. A new watcher misses the events of its
-// first moments (on Windows a write within about 60 ms of its start, request 53), so the replaced one keeps watching
-// for RESTART_OVERLAP_MS: an event in the overlap may come twice, which the debounces of the callers absorb. The
-// pending restarts are counted in `treeRestarts`, which the hook's `idle` waits for.
-function watchTree(dir, onFile) {
-  let watcher = null;
-  let restartTimer = null;
-  const retiring = new Set(); // { watcher, timer } of the replaced watchers still in their overlap
-  const start = () => {
-    watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(dir), '**/*'));
-    watcher.onDidCreate((uri) => {
-      if (!restartTimer && !isGitPath(uri.fsPath) && isDirectory(uri.fsPath)) {
-        treeRestarts += 1;
-        restartTimer = setTimeout(() => {
-          restartTimer = null;
-          treeRestarts -= 1;
-          if (watcher) {
-            const old = { watcher, timer: null };
-            old.timer = setTimeout(() => {
-              retiring.delete(old);
-              old.watcher.dispose();
-            }, RESTART_OVERLAP_MS);
-            retiring.add(old);
-            start();
-          }
-        }, 300);
-      }
-      onFile(uri);
-    });
-    watcher.onDidChange(onFile);
-    watcher.onDidDelete(onFile);
-  };
-  start();
-  return {
-    dispose() {
-      if (restartTimer) {
-        clearTimeout(restartTimer);
-        restartTimer = null;
-        treeRestarts -= 1;
-      }
-      for (const old of retiring) {
-        clearTimeout(old.timer);
-        old.watcher.dispose();
-      }
-      retiring.clear();
-      if (watcher) {
-        watcher.dispose();
-        watcher = null;
-      }
+// Watches every file below dir, the folders that appear later included (lib/treeWatcher.js); returns { dispose }.
+// `catchUp` is called when changes may have been missed. The restarts are counted in `treeRestarts`, which the hook's
+// `idle` waits for.
+function watchTree(dir, onFile, catchUp) {
+  return createTreeWatcher({
+    onFile,
+    isNewFolder: (uri) => !isGitPath(uri.fsPath) && isDirectory(uri.fsPath),
+    catchUp,
+    onBusy: (n) => {
+      treeRestarts += n;
     },
-  };
+    watch: (onCreate, onChange) => {
+      const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(dir), '**/*'));
+      watcher.onDidCreate(onCreate);
+      watcher.onDidChange(onChange);
+      watcher.onDidDelete(onChange);
+      return watcher;
+    },
+  });
 }
 
 // ---- activation --------------------------------------------------------------------------------------------------
@@ -3338,9 +3342,9 @@ async function trySampleCommand() {
     }
   } else {
     if (copied.catalogFiles > 0) {
-      // restored files (or the whole folder, deleted by hand): a watcher created on a missing folder never fires, and
-      // the row must show them before it is revealed
-      startWatchers();
+      // restored files (or the whole folder, deleted by hand, which Cursor only notices at its next poll): the row must show them before
+      // it is revealed
+      rewatchRepository(paths.catalogDir);
       await apply();
     }
     const d = descs.find((x) => x.normalized === normalized && !x.duplicateOf);
@@ -7569,7 +7573,7 @@ function activate(context) {
         .map((d) => d.key),
     );
     knownSources = now;
-    startWatchers();
+    watchRepositories();
     startTimer();
     refresh({ sync: true, check });
     return true;

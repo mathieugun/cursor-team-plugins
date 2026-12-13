@@ -42,6 +42,8 @@ reload. (VSIX installs do not auto-update.)
 
 In a Remote-SSH window, Cursor's agent runs on the remote machine. Click **Install in SSH: \<host\>** in the remote
 window's Extensions view and reload. Repositories are cloned on the remote machine using its git credentials.
+If you connect to one remote account from several computers, they share its plugin copies. The computer that last
+ticked an item, opened or reloaded a window, or committed decides which items these copies hold.
 
 ## Getting started
 

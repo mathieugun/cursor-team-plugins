@@ -452,7 +452,10 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   record adopts it too. A missing or damaged record blocks nobody: the next apply writes a new one. A stale watcher
   or queued flush must wait for a fresh apply. Project overrides stay per window and influence the holder name
   independently. Limit: an SSH host has one copy for every computer that connects to it:
-  two computers with different ticks share it, and both run the most recent selection.
+  two computers with different ticks share it, and both run the ticks applied last. A new window has observed no
+  revision yet, so it samples the recorded one and may replace it: opening or reloading a window applies its computer's
+  ticks too (the maintainer's choice, 2026-12-13). A window whose ticks were replaced keeps its plugins and logs why;
+  it sends no copy edit until a tick, a reload or a command that flushes first (a commit) applies its own ticks.
 - Several windows share one clone: a lock file serialises every operation that changes it (sync, commit and push, push
   to a new branch, discard, partial-copy syncs, which take the lock in local mode too since windows with the same selection
   share a copy), and the other windows notice the new state through the files of `state/`. An edit in a managed clone
@@ -813,7 +816,7 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   `SKILL.md` as a skill only below such a folder (a whole plugin is registered from the catalog itself).
   Nothing there removes an unknown folder (`removeLeftovers` only takes a clone's `*.tmp-*` siblings).
 - When **Try** runs again for a catalog already in the settings and restores files (or the whole folder, deleted by
-  hand), it restarts the watchers (one made on a missing folder never fires) and awaits an apply before revealing. The catalog is an ordinary `teamPlugins.localRepositories` entry with no git
+  hand), it restarts that folder's watcher (Cursor only notices the new folder at its next poll) and awaits an apply before revealing. The catalog is an ordinary `teamPlugins.localRepositories` entry with no git
   (`syncRepo` reads a local repository's head, which fails without git and gives no update marks), revealed after its
   first sync through `pendingRevealRepos`. The command ticks nothing: the user ticks `review`.
 - The project's README opens by itself, as a text tab: at activation `showSampleReadme` asks `readmeToShow` whether
@@ -1070,7 +1073,7 @@ interface to maintain for a one-off command).
   Local changes; it is committed and pushed from a window on that machine. Several windows on the same remote machine
   share its clone, as local windows do.
 - Two computers on one SSH host with different ticks share one copy (`copy-selection/<key>.json` is on the host): both
-  run the most recent selection, so the last tick wins for both.
+  run the ticks applied last. A tick, opening or reloading a window, and a commit all apply that computer's ticks.
 - The status bar tooltip shows `Machine: <host> (remote window)`, and the error messages name the machine. In a remote
   window, **Output > Team Plugins** and Cursor's own plugin log are on the remote machine.
 
