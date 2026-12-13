@@ -66,6 +66,9 @@ module.exports = {
     const [, holder, rel] = parsed;
     assert.equal(rel, REL);
     assert.equal(holder, path.dirname(registration));
+    assert.equal(hook.rowColor(`conflicts:${key}`), 'teamPlugins.conflictForeground');
+    assert.equal(hook.rowColor(childId), 'teamPlugins.conflictForeground');
+    assert.equal(hook.rowColor('plugin:team-test:review'), null);
     assert.equal(read(cloneFile), cloneEdit);
     assert.equal(read(copyFile), copyEdit);
     const node = { kind: 'conflict', rel, holder, plugin: 'review' };
