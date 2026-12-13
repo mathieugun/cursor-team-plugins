@@ -12,15 +12,11 @@ Ranked for adoption. Two people must say yes before the walkthrough even starts:
 fills the team repository, and each **teammate**, who installs the extension and must see why it's worth it. The
 walkthrough assumes a team repository URL already exists. Request 26 covers having no repository yet (create one from
 what you already have); request 29 (invite link) covers getting teammates in, and together they make a two-minute
-demo; the first pick below is the gate for an organisation-wide rollout. The update summary, which kept
-the value visible after day one, is request 15; the check before pushing, which keeps an adopted repository healthy,
-is request 16.
+demo. Pausing what an update changes (request 60) is the gate for an organisation-wide rollout. The update summary
+(request 15) kept the value visible after day one. The check before pushing (request 16) keeps an adopted repository
+healthy.
 
-1. **Review executable changes before they run.** When an update changes hooks, MCP servers or scripts, show the diff
-   and ask before applying it. Today a team commit reaches everyone's agent with no check. Not a convincer for one
-   developer, but what a lead or security team asks before rolling the extension out widely. Follow-up: pin a tag or
-   commit, and roll back the last update.
-2. **One repository for Cursor and Claude Code** (to check). Claude Code's plugin format
+1. **One repository for Cursor and Claude Code** (to check). Claude Code's plugin format
    (`.claude-plugin/marketplace.json`, skills, commands, agents, `.mcp.json`) is close to Cursor's: a repository that
    serves both lets a team using both tools adopt it as its one source of truth. Writing both manifests (when creating
    a repository or a plugin) looks cheap; syncing into Claude Code itself is out of scope. First check how far the two
@@ -35,6 +31,8 @@ is request 16.
 
 ## Smaller follow-ups
 
+- **Pin and roll back updates** (after `60-review-executable-updates.md`). Pin a tag or commit, and roll
+  back the last applied update.
 - **File patterns per plugin** (taken out of request 29 on 2026-11-28). A plugin declares patterns such as `**/*.py`
   in `marketplace.json`, and a project that matches them and has no `projectPlugins` list suggests the plugin. A weaker
   signal than a project list.
