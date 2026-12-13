@@ -108,8 +108,17 @@ without asking.
   (`~/.cursor-server/bin/linux-x64/<commit>/bin/cursor-server --install-extension <vsix> --force`), then a window
   reload. In a remote window `vscode.workspace.fs.delete(..., { useTrash: true })` fails ("provider does not support
   it"): a plan that deletes user files remotely needs another way (live test 0.8.0, Linux host, 2026-11-25).
-- File watchers on a Linux remote miss subfolders that appear together with their parent (see `watchTree` in
-  docs/code-shape.md): test watcher changes there with `mkdir -p a/b` and a write in `b`, not only a write in an existing folder.
+- File watchers on a Linux remote miss subfolders that appear together with their parent (see `lib/treeWatcher.js` in
+  docs/code-shape.md). Two watchers of one path with the same options are one watch: a second one started before the first
+  is disposed restarts nothing, and a recursive one disposed while its start waits for a `stat` is never released
+  (Cursor 3.34.8, 2026-12-13, read in `workbench.desktop.main.js`, `activeWatchers` and `$watch`; the first seen on a
+  Linux host). The Windows live scenarios can't show it: test watcher changes on a Linux remote with `mkdir -p a/b` and
+  a write in `b`, not only a write in an existing folder, and in a clone made by the running window.
+- A Remote-SSH live test needs no hand step: a throwaway local profile (`--user-data-dir`, signed out) opens
+  `--new-window --remote ssh-remote+<host> <folder>` on the hidden desktop (`scripts/win_desktop_run.py`), a helper
+  extension installed on the host with the server's CLI runs reload and close commands from request files, ticks are
+  edits of that profile's `settings.json`, and two profiles stand in for two computers. Close the windows before
+  stopping the local Cursor, else the server's extension hosts linger (request 66 live tests, 2026-12-13).
 - Run the suite on a Linux remote with `python scripts/live_check.py test --host <host>` (the Cursor server's node, the
   working tree with LF endings). A plain `git archive HEAD` sends CRLF files here (`core.autocrlf=true`): CI checks
   out LF, so the script archives with `core.autocrlf=false` (request 24, 2026-11-28: `patch` of an LF diff failed

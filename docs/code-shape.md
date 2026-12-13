@@ -260,11 +260,21 @@
   never ends.
 - On a Linux remote (Cursor 3.31 server) a recursive `createFileSystemWatcher` outside the workspace watches a new folder
   but not the subfolders it already holds when it appears (`mkdir -p a/b`: files in `b` are never reported; a partial
-  copy is built aside and renamed into place, so none of it was watched). `watchTree` restarts the watcher on every new
-  folder (outside `.git`); a restarted watcher covers the whole tree as it is then. The replaced watcher keeps
-  watching for `RESTART_OVERLAP_MS` (1 s) after the new one starts, because a new watcher misses a write made in about
-  its first 60 ms (Windows, request 53), and disposing the old one at once lost such writes. An event in the overlap
-  may come twice; the callers' debounces absorb it.
+  copy is built aside and renamed into place, so none of it was watched). On Linux `lib/treeWatcher.js` restarts the
+  watcher on every new folder (outside `.git`); a restarted watcher covers the whole tree as it is then. The old
+  watcher must end first, with a gap: the window's `FileService` counts the watchers of one path and options
+  (`activeWatchers`) and starts only the first, and the watcher process keeps a watch whose request is the same before
+  and after, so a new watcher that overlaps the old one watches nothing new (read in Cursor 3.34.8's code; seen over
+  SSH: edits of a copy created while the window was open were not sent before a reload). What changes in the gap is
+  never reported, so the tree is synced once 2 s after the new watcher starts. A recursive watcher must not be disposed
+  right after its start either: the window waits for a `stat` before it registers the watch (`$watch` of
+  `MainThreadFileSystemEventService`), an end that arrives meanwhile (`$unwatch`) finds nothing, and the watch that then
+  starts is never released, so no later restart starts anything before a window reload. Hence the 2 s minimum life, and
+  `watchRepositories` starts or stops only the repositories that changed (each finished clone used to restart every
+  watcher). A watcher of a missing folder works: Cursor polls for the folder, then watches it (a local repository
+  created, or deleted and created again, showed within 1.3 s; later edits in 0.3 s; live probe on Windows, Cursor
+  3.34.8, 2026-12-13). Windows and macOS watch a tree natively:
+  no restart there, where a new watcher also missed the writes of its first 60 ms (Windows, request 53).
 - Linux git says `repository '<path>' does not exist` for a missing local path (Windows git: `does not appear to be a
   git repository`).
 - Cursor's extension gallery (`marketplace.cursorapi.com`) mirrors Open VSX live: publishing there is how the extension
@@ -312,10 +322,10 @@
   a partial-copy sync; production keeps 1 s and 500 ms), after every start, since a restart reloads the module. The
   hook's `idle` keeps its 300 ms quiet window. That window covers Cursor's file watcher, which delivers an event 77-160 ms
   after a write in the clone or in `state/`, both on an idle machine and beside the full suite with 5 workers (probe
-  scenario, Cursor 3.33.34, 2026-12-09, request 53). `idle` also waits for `watchTree`'s pending restarts. Before the
-  overlap of the replaced watcher (above), a write within about 70 ms of a restart was lost, which the 500 ms copy
-  debounce used to hide: with 100 ms `updates` failed 5 times in 18 runs (a deletion in a new partial copy never
-  reached the clone). With the overlap it passed 18 in 18 even with `idle` not waiting for the restarts.
+  scenario, Cursor 3.33.34, 2026-12-09, request 53). `idle` also waits for `watchTree`'s pending restarts (Linux only
+  now). When Windows restarted its watchers too, a write within about 70 ms of a restart was lost, which the 500 ms
+  copy debounce used to hide: with 100 ms `updates` failed 5 times in 18 runs (a deletion in a new partial copy never
+  reached the clone).
 - In `remote.test.js` the HTTP server runs in the test process, so a synchronous git against it deadlocks.
 - Walkthrough steps tick only from a change after Cursor registered the walkthrough (it puts an already-matching
   `onContext` in `sessionEvents` and never progresses it): `teamPlugins.gitReady` is set only by Check git, never at
