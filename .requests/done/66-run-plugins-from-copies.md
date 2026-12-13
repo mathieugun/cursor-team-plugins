@@ -78,3 +78,14 @@ To settle in the plan:
 - The same file edited in the clone and in the copy before they sync becomes a conflict. Today that happens only to
   partly ticked plugins.
 - Edits made in a copy while no Cursor window is open reach the clone when one opens.
+
+## Decisions (2026-12-13)
+
+- Keep scripts and supporting files inside the plugin. Document placement, no shared-script migration.
+- Keep synchronous builds and the existing retry policy. Typical plugins have few scripts.
+- Keep unsent edits to unticked items outside the registered folder and available under Conflicts.
+- Update the editing README from request 59 beside each copy. Tell agents they can edit ordinary files
+  directly, where missing items and scripts belong, and exactly which files require editing at the source.
+- When a copy cannot be updated right now, its plugin keeps running on the copy as it is. It is removed only if turning
+  an item off fails.
+- The last tick wins. Two computers on the same SSH host share one copy of each plugin.

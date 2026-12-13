@@ -35,9 +35,9 @@ module.exports = {
 
     t.step('wait for review to be registered');
     const registered = await t.waitFor(() => hook.registrations()['team-test:review'], 'review registered', 60000);
-    const clone = path.dirname(registered);
     await t.idle();
     const key = hook.states()[0].key;
+    const clone = t.cloneDir(key);
     assert.equal(hook.badge(), null);
     assert.equal(t.find(CODE_REVIEW).description, 'skill');
     assert.ok(fs.existsSync(path.join(hook.storage, 'seen', `${key}.json`)), 'the seen record is missing');
@@ -71,6 +71,8 @@ module.exports = {
     );
     assert.deepEqual(notice.buttons, ['What changed']);
     await t.idle();
+    assert.equal(hook.registrations()['team-test:review'], registered);
+    assert.match(fs.readFileSync(path.join(registered, 'skills', 'code-review', 'SKILL.md'), 'utf8'), /Always read the diff first/);
 
     t.step('the view marks the two items');
     const codeReview = t.find(CODE_REVIEW);
@@ -185,15 +187,14 @@ module.exports = {
 
     t.step('delete the seen skill through a partial copy');
     await hook.check('item:team-test:review/skills/security-check', false);
-    const copy = await t.waitFor(() => {
-      const dir = hook.registrations()['team-test:review'];
-      return dir?.includes(`${path.sep}filtered${path.sep}`) && dir;
-    }, 'review registered from a filtered copy');
     await t.idle();
+    assert.equal(hook.registrations()['team-test:review'], registered);
+    assert.ok(!fs.existsSync(path.join(registered, 'skills', 'security-check')));
     hook.clearCalls();
     const skillDoc = path.join('skills', 'code-review', 'SKILL.md');
     const source = path.join(clone, 'review', skillDoc);
-    fs.unlinkSync(path.join(copy, skillDoc));
+    const copyFile = path.join(registered, skillDoc);
+    fs.unlinkSync(copyFile);
     await t.waitFor(() => !fs.existsSync(source) && !t.find(CODE_REVIEW), 'the local deletion to reach the clone and view');
     await t.idle();
     assert.deepEqual(hook.updates(key).counts, { new: 0, updated: 0, removed: 0 });
@@ -205,6 +206,8 @@ module.exports = {
     await vscode.commands.executeCommand('teamPlugins.discardLocalChanges', { repo: key });
     await t.waitFor(() => fs.existsSync(source) && t.find(CODE_REVIEW)?.description === 'skill', 'the unmarked skill to be restored');
     await t.idle();
+    assert.equal(hook.registrations()['team-test:review'], registered);
+    assert.equal(fs.readFileSync(copyFile, 'utf8'), fs.readFileSync(source, 'utf8'));
     assert.deepEqual(hook.updates(key).counts, { new: 0, updated: 0, removed: 0 });
     assert.equal(hook.badge(), null);
 

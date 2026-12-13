@@ -377,6 +377,15 @@ without asking.
   To find which frozen outputs depend on it, run from two folders several levels deep on different drives: from
   `C:/Windows` and `D:/git`, `../a` gave the same `file:/a` and looked independent (request 65, Node 24, 2026-12-12).
 
+- Managed copy probes (request 66, isolated Cursor 3.34.8 Windows, 2026-12-13, temporary startup scenarios).
+  Cursor Plugins.log recorded 20/20 successful reloads 1.02–1.44 s after adding or removing individual
+  skills, rules, commands, agents and hooks. Agent host dist/5675.js calls 48577.Y_ again. This establishes
+  rediscovery only. A stdio server removed for 6.5 or 36.5 s then restored with changed arguments ran the
+  new command within 1.2 s in four trials. Watch the MCP census and server markers. Cached tool JSON
+  remained after the removed process got EOF at 31 s. Rapid changes before rediscovery remain untested.
+  A sibling script at `${CURSOR_PLUGIN_ROOT}/../shared/run.py` launched twice from the original clone.
+  Keep scripts inside each plugin so they travel with its copy.
+
 ## Implementer lessons
 <!-- One line per project-specific mistake seen in review. -->
 

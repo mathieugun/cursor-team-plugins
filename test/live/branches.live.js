@@ -49,10 +49,10 @@ module.exports = {
     t.step('the row of the repository shows the default branch');
     const registered = await t.waitFor(() => hook.registrations()['team-test:review'], 'review registered', 60000);
     await t.idle();
-    const clone = path.dirname(registered);
     const states = hook.states();
     assert.equal(states.length, 1);
     const key = states[0].key;
+    const clone = t.cloneDir(key);
     const row = () => t.find(`repo:${key}`);
     await t.waitFor(
       () => row() && row().tooltip.includes("Branch: main (team's default branch)"),
@@ -78,6 +78,7 @@ module.exports = {
     await t.waitFor(() => JSON.stringify(userRepositories()) === JSON.stringify([{ url: bare, branch: 'stable' }]), 'the setting');
     await t.waitFor(async () => (await branchOf(clone)) === 'stable', 'the clone on stable', 60000);
     await t.idle();
+    assert.equal(hook.registrations()['team-test:review'], registered);
     await t.waitFor(
       () => row().description.startsWith('stable · ') && row().tooltip.includes("Branch: stable (team's default branch: main)"),
       'the row on stable',
@@ -228,8 +229,8 @@ module.exports = {
     );
     await t.idle();
     const projectRegistered = await t.waitFor(() => hook.registrations()['team-test:review'], 'project review registered');
-    const projectClone = path.dirname(projectRegistered);
-    assert.notEqual(projectClone, clone);
+    const projectClone = t.cloneDir(projectKey);
+    assert.notEqual(projectRegistered, registered);
     assert.equal(await branchOf(projectClone), 'stable');
     assert.equal(await branchOf(clone), 'main');
 

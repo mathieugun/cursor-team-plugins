@@ -1,7 +1,7 @@
 'use strict';
 
 // A skill whose frontmatter Cursor can't parse shows as a problem in the view and as a diagnostic (on the clone file and
-// on its partial copy). Either push command asks before continuing if the check fails. A failed queued write is reported.
+// on its registered copy). Either push command asks before continuing if the check fails. A failed queued write is reported.
 
 const fs = require('fs');
 const path = require('path');
@@ -33,7 +33,7 @@ module.exports = {
     t.step('wait for review to be registered');
     const registered = await t.waitFor(() => hook.registrations()['team-test:review'], 'review registered', 60000);
     await t.idle();
-    const clone = path.dirname(registered);
+    const clone = t.cloneDir();
     const skill = path.join(clone, 'review', 'skills', 'code-review', 'SKILL.md');
     const key = hook.states()[0].key;
 
@@ -51,6 +51,8 @@ module.exports = {
     assert.equal(first[0].severity, 'error');
     assert.equal(first[0].line, 3);
     assert.ok(first[0].message.startsWith('Frontmatter is not valid YAML, so Cursor drops this skill'), first[0].message);
+    const copySkill = path.join(registered, 'skills', 'code-review', 'SKILL.md');
+    assert.deepEqual(await t.waitFor(() => diagnosticsOf(copySkill), 'a diagnostic on the copy of SKILL.md'), first);
 
     t.step('commit and push, cancel the check');
     const before = (await t.git(['--git-dir', t.data.bare, 'log', '-1', '--format=%H', 'main'])).stdout;
@@ -86,13 +88,10 @@ module.exports = {
     assert.equal(log.stdout, 'Live check commit');
     hook.respond(() => undefined);
 
-    t.step('untick security-check: the partial copy gets the diagnostic too');
+    t.step('untick security-check: the same copy keeps the diagnostic');
     await hook.check('item:team-test:review/skills/security-check', false);
-    const copy = await t.waitFor(() => {
-      const p = hook.registrations()['team-test:review'];
-      return p && p.includes(`${path.sep}filtered${path.sep}`) ? p : null;
-    }, 'review registered from a filtered copy');
-    const copySkill = path.join(copy, 'skills', 'code-review', 'SKILL.md');
+    await t.idle();
+    assert.equal(hook.registrations()['team-test:review'], registered);
     const mirrored = await t.waitFor(() => diagnosticsOf(copySkill), 'a diagnostic on the copy of SKILL.md');
     assert.equal(mirrored[0].line, 3);
     assert.ok(mirrored[0].message.startsWith('Frontmatter is not valid YAML, so Cursor drops this skill'), mirrored[0].message);

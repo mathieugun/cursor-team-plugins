@@ -265,6 +265,7 @@ async function runScenario(job, state, started) {
         save();
       },
       waitFor,
+      cloneDir: (key = hook.states()[0].key) => path.join(hook.storage, '.cursor', 'plugins', 'repos', key),
       // each call's time too, for the report's `Slowest steps:`
       idle: () => timed('idleMs', () => hook.idle(), (step, ms) => step.idleCalls.push(ms)),
       find(id) {

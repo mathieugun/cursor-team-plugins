@@ -35,9 +35,9 @@ module.exports = {
     const { hook, assert, vscode } = t;
     const userRepositories = () => vscode.workspace.getConfiguration('teamPlugins').inspect('repositories').globalValue;
     t.step('wait for review to be registered');
-    const registered = await t.waitFor(() => hook.registrations()['team-test:review'], 'review registered', 60000);
+    await t.waitFor(() => hook.registrations()['team-test:review'], 'review registered', 60000);
     await t.idle();
-    const clone = path.dirname(registered);
+    const clone = t.cloneDir();
     const states = hook.states();
     assert.equal(states.length, 1);
     const key = states[0].key;

@@ -86,7 +86,7 @@ module.exports = {
       changes.children.some((c) => c.label.includes('SKILL.md') && `${c.description || ''}`.includes('custom-skills/alpha')),
       JSON.stringify(changes.children.map((c) => ({ label: c.label, description: c.description }))),
     );
-    const cloneDir = path.join(path.dirname(path.dirname(path.dirname(registered))), 'repos', repoKey);
+    const cloneDir = t.cloneDir(repoKey);
     assert.equal(fs.readFileSync(path.join(cloneDir, 'layout', 'custom-skills', 'alpha', 'SKILL.md'), 'utf8'), edited);
     t.noSpinner();
   },

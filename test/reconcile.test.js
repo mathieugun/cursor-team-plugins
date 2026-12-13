@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { decideFile, decideLeftOut, decideGenerated } = require('../lib/reconcile');
+const { decideFile, decideLeftOut, decideGenerated, pendingProjectionEdit } = require('../lib/reconcile');
 
 const h1 = 'h1';
 const h2 = 'h2';
@@ -52,4 +52,15 @@ test('decideGenerated: a generated copy file is replaced only while the user has
   assert.deepEqual(decideGenerated({ generated: g, copy: h1, base: h2 }), { write: false, keep: true, base: h2 });
   assert.deepEqual(decideGenerated({ generated: g, copy: h1, base: '' }), { write: false, keep: true, base: '' });
   assert.deepEqual(decideGenerated({ generated: g, copy: h1, base: undefined }), { write: false, keep: true, base: undefined });
+});
+
+test('a changing projection preserves only pending ordinary copy edits, including deletions', () => {
+  assert.equal(pendingProjectionEdit({ source: h1, copy: undefined, base: h1 }), true);
+  assert.equal(pendingProjectionEdit({ source: h2, copy: undefined, base: h1 }), true);
+  assert.equal(pendingProjectionEdit({ source: h1, copy: undefined }), false);
+  assert.equal(pendingProjectionEdit({ source: h1, copy: undefined, base: '' }), false);
+  assert.equal(pendingProjectionEdit({ source: h1, copy: undefined, base: '', conflict: true }), true);
+  assert.equal(pendingProjectionEdit({ source: h1, copy: h2, base: h1 }), true);
+  assert.equal(pendingProjectionEdit({ source: h2, copy: h1, base: h1 }), false);
+  assert.equal(pendingProjectionEdit({ source: h2, copy: h2, base: h1 }), false);
 });

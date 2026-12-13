@@ -27,7 +27,7 @@ module.exports = {
     const SKILL = 'item:team-test:review/skills/code-review';
 
     t.step('wait for review to be registered');
-    const registered = await t.waitFor(() => hook.registrations()['team-test:review'], 'review registered', 60000);
+    await t.waitFor(() => hook.registrations()['team-test:review'], 'review registered', 60000);
     await t.idle();
 
     t.step('the plugin, its items, the title and the status bar');
@@ -49,7 +49,7 @@ module.exports = {
     assert.ok(hook.status().tooltip.includes('In every chat: ~39 tokens (3 descriptions ~39)'), hook.status().tooltip);
 
     t.step('make the rule always applied');
-    const clone = path.dirname(registered);
+    const clone = t.cloneDir();
     fs.writeFileSync(path.join(clone, 'review', 'rules', 'style.mdc'), ALWAYS_STYLE);
     await t.waitFor(() => (t.find(RULE) || { description: '' }).description === 'rule · always', 'the rule row to read rule · always');
     assert.ok(

@@ -39,7 +39,7 @@ module.exports = {
     );
     await t.idle();
     const key = hook.states()[0].key;
-    const clone = path.join(hook.storage, '.cursor', 'plugins', 'repos', key);
+    const clone = t.cloneDir(key);
     assert.ok(fs.existsSync(clone), `no clone at ${clone}`);
     const cloneFile = path.join(clone, 'review', 'skills', 'code-review', 'SKILL.md');
     const copyFile = path.join(registration, 'skills', 'code-review', 'SKILL.md');
@@ -75,7 +75,7 @@ module.exports = {
     await hook.open(childId);
     await t.waitFor(
       () =>
-        vscode.window.tabGroups.all.some((g) => g.tabs.some((tab) => tab.label === 'SKILL.md (repository ↔ partial copy)')),
+        vscode.window.tabGroups.all.some((g) => g.tabs.some((tab) => tab.label === 'SKILL.md (repository ↔ plugin copy)')),
       'the diff tab',
     );
     assert.equal(t.messages('showErrorMessage').length, 0, JSON.stringify(t.messages('showErrorMessage')));
@@ -96,7 +96,7 @@ module.exports = {
     const modals = t.messages('showWarningMessage').filter((c) => c.message === MODAL);
     assert.equal(modals.length, 1, JSON.stringify(t.messages('showWarningMessage')));
     assert.equal(modals[0].modal, true);
-    assert.equal(modals[0].detail, "The partial copy's version is replaced.");
+    assert.equal(modals[0].detail, "The plugin copy's version is replaced.");
     assert.deepEqual(modals[0].buttons, [KEEP]);
     assert.ok(
       t
@@ -134,6 +134,34 @@ module.exports = {
       !t.messages('showInformationMessage').some((c) => c.message.includes('no longer in conflict')),
       JSON.stringify(t.messages('showInformationMessage')),
     );
+    t.step('untick a conflicted skill and keep its pending edit without turning it back on');
+    hook.respond(() => undefined);
+    const pending = `pending edit\n${original}`;
+    fs.writeFileSync(cloneFile, original);
+    fs.writeFileSync(copyFile, pending);
+    await t.waitFor(() => t.find(childId), 'a second conflict');
+    // a link where an unticked skill would be: the copy can't be updated, and the plugin stops since a skill went off
+    const link = path.join(registration, 'skills', 'security-check');
+    fs.symlinkSync(path.join(registration, 'rules'), link, process.platform === 'win32' ? 'junction' : 'dir');
+    hook.clearCalls();
+    await hook.check('item:team-test:review/skills/code-review', false);
+    await t.waitFor(() => !hook.registrations()['team-test:review'], 'review unregistered');
+    await t.waitFor(() => /Plugin copies not updated: team-test:review /.test(hook.status().tooltip), 'the status bar names review');
+    assert.ok(t.find(childId), 'the conflict stays listed while the copy fails');
+    fs.unlinkSync(link);
+    await t.waitFor(() => hook.registrations()['team-test:review'] === registration, 'review back', 60000);
+    await t.idle();
+    assert.deepEqual(t.messages('showWarningMessage').map((c) => c.message), []);
+    assert.equal(hook.registrations()['team-test:review'], registration);
+    assert.ok(!fs.existsSync(copyFile));
+    assert.ok(t.find(childId));
+    assert.equal(read(cloneFile), original);
+    hook.respond((c) => (c.modal && c.buttons.includes('Keep copy version') ? 'Keep copy version' : undefined));
+    await vscode.commands.executeCommand('teamPlugins.keepCopyVersion', node);
+    await t.idle();
+    assert.equal(read(cloneFile), pending);
+    assert.ok(!fs.existsSync(copyFile));
+    assert.equal(t.find(childId), undefined);
     t.noSpinner();
   },
 };

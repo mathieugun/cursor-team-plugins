@@ -70,16 +70,18 @@ module.exports = {
       JSON.stringify(ws),
     );
 
-    t.step('ticking security-check clears projectDisabled and registers full review from source');
+    t.step('ticking security-check clears projectDisabled and uses a different copy');
     await hook.check('item:team-test:review/skills/security-check', true);
-    await t.waitFor(
+    const full = await t.waitFor(
       () => {
         const p = hook.registrations()['team-test:review'];
-        return p && !p.includes(`${path.sep}filtered${path.sep}`) ? p : null;
+        return p && p !== copy && p.includes(`${path.sep}filtered${path.sep}`) ? p : null;
       },
-      'review registered from source after ticking security-check',
+      'review registered from a distinct copy after ticking security-check',
     );
     await t.idle();
+    assert.ok(fs.existsSync(path.join(full, 'skills', 'security-check', 'SKILL.md')));
+    assert.ok(!fs.existsSync(path.join(copy, 'skills', 'security-check')));
     ws = readWsSettings();
     assert.ok(!(ws['teamPlugins.projectDisabled'] || []).includes('team-test:review/skills/security-check'), JSON.stringify(ws));
 
@@ -91,5 +93,11 @@ module.exports = {
     assert.equal(ws['teamPlugins.projectEnabled'], undefined, JSON.stringify(ws));
     assert.equal(ws['teamPlugins.projectDisabled'], undefined, JSON.stringify(ws));
     assert.equal(ws['teamPlugins.projectRepositories'], undefined, JSON.stringify(ws));
+
+    t.step('restore the review override and reuse its previous copy');
+    await vscode.commands.executeCommand('teamPlugins.disableInProject', { kind: 'skill', key: 'team-test:review/skills/security-check' });
+    await t.waitFor(() => hook.registrations()['team-test:review'] === copy, 'review registered from its first copy');
+    assert.ok(!fs.existsSync(path.join(copy, 'skills', 'security-check')));
+    assert.ok(fs.existsSync(path.join(full, 'skills', 'security-check', 'SKILL.md')));
   },
 };
