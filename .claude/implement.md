@@ -395,6 +395,12 @@ without asking.
   A sibling script at `${CURSOR_PLUGIN_ROOT}/../shared/run.py` launched twice from the original clone.
   Keep scripts inside each plugin so they travel with its copy.
 
+- `t.git` in a live scenario never throws: check its `code`. A `git checkout` refused because the extension's `git status`
+  held `.git/index.lock` failed in silence in 4 of 8 parallel runs and the scenario timed out later (request 67,
+  2026-12-14; that status has `GIT_OPTIONAL_LOCKS=0` since).
+- Cursor and the catalog take inline manifest hooks only as `hooks: { version: 1, hooks: { <event>: [...] } }`: a bare
+  event table gives no `<plugin>/hooks` item (`readCatalog` in a script, request 67, 2026-12-14).
+
 ## Implementer lessons
 <!-- One line per project-specific mistake seen in review. -->
 

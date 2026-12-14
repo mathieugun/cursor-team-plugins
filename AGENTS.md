@@ -38,12 +38,12 @@ only the current version, with no history). Internals, platform notes, detailed 
   `withProjectRepo`, `withoutProjectRepo`, `withProjectBranch`, `projectBranchOf`, `followsDefault`, `withBranch`), `hooks` (plugin hook configuration discovery, `normalizeDeclaredPath`,
   `matchesDeclaredComponent`, `manifestFromEntries`, `manifestOptions`, event validation and manifest filtering), `selection` (selection model, on the merged catalog, including `preserveBranchAliases`), `treeModel` (`isActive`, `isEmptyDrafts`, `buildTree`,
   `buildRepositoryTree`, `buildChangesNode`, `buildConflictsNode`, `repoStatus`, `buildRepoNode`, `buildMissingNodes`, `itemDecoration`), `materialize`
-  (`holderName`, `legacyHolderName`, `resolveHolderDir`, `copyRootOf`, `syncCopy`, `markCopySynced`, `resolveConflict`, `conflictVersions`, `readCopyConflicts`, `gcFiltered`, `isTempBuildName`, `hashCache`, `syncCopyLocked`, `createCopyRetry`, `flushPartialEntries`, `flushBlockMessage`: managed plugin copies and partial local or draft copies kept
-  in sync both ways), `copyState` (`createCopyState`, `selectionKey`, `keepsCopy`, `catalogKey`: managed copy selection revisions and checks across windows),
-  `reconcile` (`decideFile`, `decideLeftOut`, `decideGenerated`, `pendingProjectionEdit`: copy decisions over
+  (`holderName`, `legacyHolderName`, `resolveHolderDir`, `copyRootOf`, `syncCopy`, `markCopySynced`, `resolveConflict`, `conflictVersions`, `readCopyConflicts`, `unsentEdits`, `gcFiltered`, `isTempBuildName`, `hashCache`, `syncCopyLocked`, `createCopyRetry`, `flushPartialEntries`, `flushBlockMessage`: managed plugin copies and partial local or draft copies kept
+  in sync both ways), `copyState` (`createCopyState` (`adoptAll`), `selectionKey`, `keepsCopy`, `catalogKey`: managed copy selection revisions and checks across windows),
+  `reconcile` (`UNRESOLVED`, `decideFile`, `decideLeftOut`, `decideGenerated`, `pendingProjectionEdit`: copy decisions over
   hashes), `fsUtil` (`removeTree`, `caseInsensitive`, `writeFileAtomic`), `lock` (`acquireLock`, `releaseLock`,
   `withLock`, `withLockSync`, `withLockRetry`: generic interprocess locks), `git` (`makeGit`, `cleanProgress`, `cleanGitEnv`), `refresh` (`syncAndApply` batches completed
-  syncs), `checkout` (`verifyCheckout`, `readCommit`, `captureCheckout`, `validateCheckout` for managed checkouts),
+  syncs), `checkout` (`verifyCheckout`, `readCommit`, `captureCheckout`, `validateCheckout` for managed checkouts, `headOf`),
   `sync` (managed clone: `syncManaged`, `prepareDiscard`, `localChanges`, `checkConflicts`, `gitVersionOf`, `parseStatusZ`,
   `discardLocalChanges`, `changedPaths`, `withCheckoutLock`, `removeStaleIndexLock`, `isTempCloneName`, `removeLeftovers`, `recentlySynced`,
   `revFileArgs`, `checkRemote`, `listRemoteBranches`, `blockingChanges`, `rememberUpstream`, `oldBranchRef`, `writeState`), `updates` (`parseLsTree`, `parseLog`, `parseIdent`, `withRoot`, `itemPath`, `pluginPath`,
@@ -110,7 +110,9 @@ only the current version, with no history). Internals, platform notes, detailed 
   `outside.live.js` checks the lazy view, opening, refresh, team marks and Share. `presets.live.js` checks presets
   (apply, save, remove, the invite link's preset and the picker after adding a repository); `open-git-server.js` serves
   a repository over http for it and for `invite-link.live.js`. `sample.live.js` checks the sample catalog and project
-  (linked-directory refusal, copies into storage, local repository, `ui.openFolder`).
+  (linked-directory refusal, copies into storage, local repository, `ui.openFolder`). `copy-edits.live.js` holds an
+  edit in a plugin copy (watcher debounce stretched) through branch switches, a conflict, a commit on the same branch
+  and a plugin leaving the catalog.
   `manual-remote-checks.md` is the short hand checklist for what these can't cover (the real ssh and
   credential manager, a protected branch on a real server).
 - `biome.json`: read-only JavaScript correctness checks for `extension.js`, `lib/`, `scripts/` and `test/`.

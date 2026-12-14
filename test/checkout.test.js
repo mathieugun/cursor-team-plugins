@@ -4,10 +4,10 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { captureCheckout, validateCheckout } = require('../lib/checkout');
+const { captureCheckout, validateCheckout, headOf } = require('../lib/checkout');
 const { commitAndPush, createBranch, resetPushedCheckout } = require('../lib/contribute');
 const { syncManaged, prepareDiscard, discardLocalChanges } = require('../lib/sync');
-const { writeFile, git, commitAll } = require('./helpers');
+const { tmpDir, rmDir, writeFile, git, commitAll } = require('./helpers');
 const { fwd, setup } = require('./contribute-helpers');
 
 const changed = /checkout or its incoming revision changed.*Sync now/;
@@ -235,6 +235,32 @@ test('Discard leaves tracked and untracked work alone when the confirmed upstrea
   assert.equal((await discardLocalChanges({ ...args, candidate: fresh.candidate })).ok, true);
   assert.equal(git(['rev-parse', 'HEAD'], f.clone), fresh.candidate.tip);
   assert.equal(fs.existsSync(path.join(f.clone, 'extra.md')), false);
+});
+
+test('headOf follows the commit of the branch, with no git process', (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  assert.equal(headOf(root), '');
+  git(['init', '-b', 'main'], root);
+  assert.equal(headOf(root), 'refs/heads/main', 'an unborn branch');
+  writeFile(root, 'a.md', 'one\n');
+  const first = commitAll(root, 'one');
+  const onMain = headOf(root);
+  assert.equal(onMain, `refs/heads/main ${first}`);
+  writeFile(root, 'a.md', 'two\n');
+  const second = commitAll(root, 'two');
+  assert.equal(headOf(root), `refs/heads/main ${second}`);
+  git(['checkout', '-b', 'other'], root);
+  assert.equal(headOf(root), `refs/heads/other ${second}`, 'a new branch at the same commit');
+  git(['pack-refs', '--all'], root);
+  assert.equal(headOf(root), `refs/heads/other ${second}`, 'packed refs');
+  git(['checkout', '--detach'], root);
+  assert.equal(headOf(root), second);
+  git(['checkout', 'main'], root);
+  git(['reset', '--hard', first], root);
+  assert.equal(headOf(root), `refs/heads/main ${first}`);
+  writeFile(root, 'linked/.git', 'gitdir: ../.git\n');
+  assert.equal(headOf(path.join(root, 'linked')), '', 'a .git file');
 });
 
 test('project branch cleanup keeps carried edits when the original checkout upstream changes', async (t) => {

@@ -171,12 +171,21 @@
   (two writes in one clock tick share their timestamps); the module's own writes and deletions drop their entry.
 - An excluded file must leave the registered managed folder even when edited, since keeping it there
   would leave the item enabled. Preserve pending edits separately so resolving a conflict remains possible.
-  Local and draft partial copies keep their previous behavior of reporting excluded edits in place.
+  Local and draft partial copies keep their previous behavior of reporting excluded edits in place. When the item is
+  ticked again, the saved edit goes back in place as an ordinary conflict: the copy then holds the user's text, so
+  nothing else overwrites it, and `resolveConflict` needs no case of its own. Its record entry is `'unresolved'`, not
+  `''`: an unknown base settles a deletion on one side by itself (`decideFile`), and the conflict would vanish. The
+  repository's text copied back instead (1.0.19) made a later edit of the copy overwrite the clone and left the copy
+  stale after a resolution.
 - A plugin's Hooks group is one item (`<repository>:<plugin>/hooks`). The catalog reads the hook configuration
   Cursor would load, lists its events and opens the original file. File rows (a skill's folder, a plugin's `scripts/`)
   have no checkbox: a skill owns its whole folder in copies and updates, so its files follow it. Copies with hooks left
   out strip the hook table from a default file shared with MCP and generate `hooks: {}` in
   manifests that declare hooks. A file containing only default hooks is omitted. The holder stays filtered while a saved exclusion has no catalog item.
+  A file with nothing to strip (a default hook file without `hooks`, a manifest without hooks) is an ordinary file:
+  treated as generated, it listed one-way paths that were no different from the source and displaced the copy's edits.
+  In a managed copy the record's `projected` entry of such a file only tells the next sync to put the repository's text
+  back, which it does in one sync without a backup.
 - Two plugins registered with the same folder name both load, and both are named after that folder (Cursor 3.31.15,
   probe with two extension plugins `a/same` and `b/same`): so `mergeCatalogs` gives a plugin whose folder name is taken
   the folder `<folder>-<repository>` (`plugin.folder`), and `desiredRegistrations` always registers it from a copy
@@ -226,7 +235,11 @@
 - `merge-tree --write-tree` needs git 2.38: `checkConflicts` checks `git version` first.
 - git runs non-interactive and in the C locale: `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never` (GCM 2.6 then fails
   with "Cannot prompt because user interactivity has been disabled" instead of opening a window), `LC_ALL=C`, `LANG=C`
-  (so English git output is parsed regardless of the user's locale), stdin closed. `lib/git.js` (`cleanGitEnv`) also
+  (so English git output is parsed regardless of the user's locale), stdin closed. The status
+  that follows each apply (`localChanges` with `background`) also has `GIT_OPTIONAL_LOCKS=0`: `git status` otherwise takes
+  `index.lock` to save the refreshed index, and a `git checkout` run in the clone at that moment failed on it in 4 of 8
+  live runs (2026-12-14). Never set it for every call: `git stash create` fails on an index no status has refreshed, so
+  syncs with local edits stopped with an error. `lib/git.js` (`cleanGitEnv`) also
   strips inherited repository-redirecting variables (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, etc.) while keeping
   `GIT_CONFIG_*`, author/committer, SSH, and explicit per-call `env` overrides; `sync.verifyCheckout` confirms
   `rev-parse --show-toplevel` matches the expected checkout before destructive git operations (`discardLocalChanges`,
@@ -455,6 +468,14 @@
 - Partial-copy flushes (`flushPartialEntries` / `flushBlockMessage` in `lib/materialize.js`) track status per repository
   (`ok`, `conflict`, `busy`, `error`) so a busy lock or read error on one repository blocks only commands targeting that
   repository without stalling unrelated repositories.
+- A branch switch (`switchBranchCommand`, `clearProjectBranch`, Switch to default branch) flushes the copies first
+  (`flushedBeforeSwitch`): an edit still waiting for its debounce is not in the clone yet, so the check for local
+  changes would see a clean clone, switch it in place and carry the edit to another branch. `flushPartials` runs
+  `applyIfStale` before it, because a flush that finds its plan outdated by a settings change, a catalog change or a
+  commit would fail on what the next apply settles; an apply already waiting is run now rather than pushed back (a
+  copy edit that needs an apply only schedules one when none is waiting, or frequent edits would starve it).
+  `checkout.headOf` reads the commit from the ref files, not from `git`: the plan is checked for every flush, under the
+  lock, and `.git/HEAD` alone (`ref: refs/heads/<branch>`) never changes with a commit, a pull or a reset.
 - Pre-commit validation (`beforeCommit` in `lib/contribute.js`) runs under the repository lock against the exact
   candidate tree (`worktreeTreeHash` / `HEAD^{tree}`) and verifies `git write-tree` after `git add -A` matches it, so
   an edit saved while a confirmation dialog is open forces a fresh check instead of committing unvalidated content.

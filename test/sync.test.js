@@ -8,6 +8,7 @@ const os = require('os');
 const path = require('path');
 const { makeGit } = require('../lib/git');
 const sync = require('../lib/sync');
+const { withLockSync } = require('../lib/lock');
 const { tmpDir, rmDir, writeFile, git, IDENTITY } = require('./helpers');
 const { fwd, makeOrigin, setup, pushCommit, refsOf, pushDev, MIN2_AGO } = require('./sync-helpers');
 
@@ -44,6 +45,56 @@ test('sync lifecycle: clone, upToDate, updated, discard', async (t) => {
   pushCommit(f.work, 'p/after-discard.txt', 'x', 'after discard');
   r = await sync.syncManaged(args);
   assert.equal(r.kind, 'updated');
+});
+
+test('discardLocalChanges calls onReset once the clone is reset, with the lock still held', async (t) => {
+  const f = await setup(t);
+  const { args } = f;
+  await sync.syncManaged(args);
+  pushCommit(f.work, 'p/notes.txt', 'one', 'second commit');
+  await sync.syncManaged(args);
+  const file = path.join(args.managedRepo, 'p', 'notes.txt');
+  fs.appendFileSync(file, ' local edit');
+  const seen = [];
+  const d = await sync.discardLocalChanges({
+    run: args.run,
+    managedRepo: args.managedRepo,
+    lockFile: args.lockFile,
+    onReset: () => {
+      seen.push({
+        text: fs.readFileSync(file, 'utf8'),
+        again: withLockSync(args.lockFile, () => assert.fail('the lock is held')).kind,
+      });
+    },
+  });
+  assert.equal(d.ok, true);
+  assert.deepEqual(seen, [{ text: 'one', again: 'busy' }]);
+  assert.equal(fs.existsSync(args.lockFile), false);
+});
+
+test('discardLocalChanges does not call onReset when the lock is busy or the checkout is refused', async (t) => {
+  const f = await setup(t);
+  const { args } = f;
+  await sync.syncManaged(args);
+  const onReset = () => assert.fail('nothing was reset');
+  fs.writeFileSync(args.lockFile, 'other');
+  const busy = await sync.discardLocalChanges({ run: args.run, managedRepo: args.managedRepo, lockFile: args.lockFile, onReset });
+  assert.equal(busy.busy, true);
+  fs.rmSync(args.lockFile);
+  // a commit made while the confirmation was open: the prepared candidate no longer describes the clone
+  const location = { run: args.run, managedRepo: args.managedRepo, lockFile: args.lockFile };
+  const { candidate } = await sync.prepareDiscard(location);
+  git([...IDENTITY, 'commit', '--allow-empty', '-m', 'meanwhile'], args.managedRepo);
+  const moved = await sync.discardLocalChanges({ ...location, candidate, onReset });
+  assert.equal(moved.ok, false);
+  assert.ok(!moved.busy, moved.message);
+  const inner = path.join(tmpDir(), 'outer', 'managed-missing-git');
+  t.after(() => rmDir(path.dirname(path.dirname(inner))));
+  fs.mkdirSync(inner, { recursive: true });
+  git(['init', '-b', 'main'], path.dirname(inner));
+  const refused = await sync.discardLocalChanges({ run: args.run, managedRepo: inner, lockFile: args.lockFile, onReset });
+  assert.equal(refused.ok, false);
+  assert.match(refused.message, /refusing to modify/);
 });
 
 // a marker inside .git: it survives only if the managed clone is switched in place, never deleted and cloned again
@@ -368,6 +419,24 @@ test('an interrupted url switch is completed by the next sync', async (t) => {
   assert.equal(git(['remote', 'get-url', 'origin'], clone), other.origin);
   assert.equal(refsOf(clone, 'refs/team-plugins/switch'), '');
   assert.equal(git(['rev-parse', 'HEAD'], clone), git(['rev-parse', 'HEAD'], other.work));
+});
+
+test('a background localChanges leaves the index alone, and an update after it still merges', async (t) => {
+  const f = await setup(t);
+  const { args } = f;
+  await sync.syncManaged(args);
+  const index = path.join(args.managedRepo, '.git', 'index');
+  const [first, second] = git(['ls-files'], args.managedRepo).split(/\r?\n/);
+  // an index that is out of date: a plain status would save the new time, under index.lock
+  fs.utimesSync(path.join(args.managedRepo, first), 1000, 1000);
+  fs.appendFileSync(path.join(args.managedRepo, second), '\nlocal edit\n');
+  const before = fs.readFileSync(index);
+  const changes = await sync.localChanges({ run: args.run, repo: args.managedRepo, background: true });
+  assert.deepEqual(changes.files.map((c) => c.path), [second]);
+  assert.ok(fs.readFileSync(index).equals(before), 'the index was rewritten');
+  pushCommit(f.work, 'p/other.txt', 'one', 'team commit');
+  assert.equal((await sync.syncManaged(args)).kind, 'updated');
+  assert.ok(fs.readFileSync(path.join(args.managedRepo, second), 'utf8').endsWith('local edit\n'));
 });
 
 test('localChanges reports a failing status', async () => {
