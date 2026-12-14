@@ -204,7 +204,8 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
     Answer dialogs with `t.hook.respond(fn)` and read what was shown with `t.messages(kind)`: use **Sync now**
     (`teamPlugins.syncNow`) to get an error message reliably (a sync that isn't user-initiated shows it once, and the
     check after a settings change only when the window has focus).
-  - The hook (`activate`'s return value in Test mode only): `calls`, `reveals` (tree node ids revealed by `revealRepo`),
+  - The hook (`activate`'s return value in Test mode only): `calls`, `reveals` (tree node ids revealed by `revealRepo` and by
+    **Show**), `toggles` (`+<id>` / `-<id>` of the rows opened and closed), `viewVisible`,
     `clearCalls`, `respond` (the scripted answers of
     the recorder that replaces `ui`, including `writeClipboard`), `handleUri` (delivers a URI string to the registered
     URI handler), `idle` (nothing in flight for 300 ms), `debounce` (`{ applyMs, copyMs }`: the watcher debounces,
@@ -412,6 +413,8 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   row. They nest as folder rows, folders first; names starting with `.`, `node_modules` and `__pycache__` are skipped;
   links are followed inside the plugin only and cycles stop; after 500 files a `more files not shown` row ends the
   list. They have no selection IDs and follow their owner (a partial copy already carries the whole skill folder).
+  In a managed repository a plugin also lists the scripts of its other folders (`pluginFileRows`, from the code of the
+  commit), so that a script an update can pause has its row before and after. What the listing skips has one only while paused.
   Hook rows stay out of the update summary because an inline hook can share a manifest with unrelated settings.
 - Copies suppress hooks when the group is off and there is a candidate hook configuration or a saved
   exclusion. Candidates include declarations shadowed by another manifest. `syncCopy` strips the hook
@@ -1007,6 +1010,59 @@ interface to maintain for a one-off command).
   throws on more), so a project item with a mark reads `PN` or `PM`. A decoration has no tooltip: Cursor appends it to
   the row's own tooltip after ` • `, which already carries the project and mark lines (the mark line showed twice,
   request 51 hand check). The number on the view's icon is `TreeView.badge`, set after every `refreshUpdates`.
+
+### Pausing
+
+Request 60. What an update changed that runs code does not run until the user accepts it. `lib/codeVersions.js` reads the
+code a commit holds (`codeOf`: it writes the tree to `<storage>/incoming/<random>/` with a temporary index and
+`checkout-index`, reads the catalog and removes the folder; `readCode` keeps the last 8 commits in `<storage>/code/<key>.json`).
+`lib/pausing.js` decides and holds the record.
+
+- **Components and keys**, from content only: `server:` (sha1 of the entry), `hooks:` (sha1 of version and hooks; a manifest
+  with inline hooks: only the hooks), `script:` (git object id; a script is a file with a known extension or the executable
+  bit) and `declared:` (the `mcpServers` of a manifest, the files it names and the plugin's own `.mcp.json` and `mcp.json`,
+  which Cursor merges below a declaration although the view doesn't list them; also with an empty declaration). Nothing
+  tells which hook, server or skill runs a script. A script notes the innermost skill whose folder holds it (`skill`) only
+  because the copy leaves out the folder of a skill that is off.
+- **The record** `<storage>/accepted/<sha1 of the normalised URL, 16>.json`: `accepted` keys with dates, `items` per clone
+  (the last commit at which a server, hook group, script or declaring plugin was accepted: only wording and the diff), `asked`, and a `revision` that changes only with
+  `accepted`. Missing: the baseline accepts every component of every clone on disk (also written before the first update
+  after installing this version). Damaged: nothing accepted. Every apply re-reads it under the copy lock.
+- **Deciding** (`pausedItems`, `applyPauses`): a server or hook group the raw selection turns on pauses when its version is
+  not accepted (`added` when no clone knew it, else `changed`), and a plugin with declared servers pauses as a whole for
+  them; the rest of it is then listed once it is back. A script of an active plugin is an entry of its own (kind `script`,
+  id `<plugin id>/script/<path>`), unless its skill is off. `applyPauses` takes the paused items out of the selection, leaves
+  it alone for scripts, and keeps the selection before the pauses in `raw`: the view ticks and counts from it. `held`
+  lists the unaccepted scripts of each active plugin, the ones of skills that are off too: its copy must not receive them.
+- **The view** (`lib/treeModel.js`): a paused script is paused on its file row (`pauseFileRow`: box, icon, text, context
+  value `script.paused`, the entry's id as `key`), and the folders and the skill above it count it (`pausedBelow`). Those
+  and every paused row have the colour `teamPlugins.pausedItemForeground`, which wins over the marks and the project
+  colours; the `N`/`M` badge stays. After each refresh the tree opens the rows above what is paused or marked and was not
+  before (`rowsToShow`, `rowsNotShown`, `PluginTree.showRowsSoon`), only while the view is visible.
+- **Own commits** (`trustOwn`): a component is accepted when every commit since an accepted version is the user's (author
+  email of `git var GIT_AUTHOR_IDENT`). Up to 500 commits; a moved unaccepted file, more commits or no email: paused.
+  `pausedBeyondOwn` repeats it until it finds no more: a plugin paused as a whole hides its hooks and scripts.
+- **The copies**: `syncCopy(..., held)` neither creates nor copies a held file (the copy keeps the version it has, or none
+  when it was built meanwhile) and carries no executable bit for it; a plugin
+  paused as a whole is `frozen`: only its conflicts are read. `plan.accepted` is the record's revision, re-read under the lock
+  and in `checkManagedPlan` (a different one is `staleCopyError`). A watcher on `accepted/` applies when another window's
+  revision differs.
+- **Asking** (`syncManaged`'s `prepare`): called under the checkout lock before the rebase and before a switch. With `ask`
+  (activation, timer, offline retry, a changed source except a new URL or branch) it computes what the update would pause
+  (tree = the tip, or the first line of `git merge-tree --write-tree` when the clone is ahead; needs git 2.38) and a non-empty
+  answer gives `{ kind: 'waiting', items }`: nothing changes, the row says `Update available`, one message a day per
+  repository (`asked`) offers **Update now**. **Sync now**, Discard, Merge default and **Update now** never ask.
+- **Accepting** (`acceptPaused`, `acceptTurnedOn`) finishes before any settings write and is never called from a settings
+  change. A paused row accepts itself only. What is turned on brings its scripts (`componentsToAccept`): a skill, those of its
+  folder; a plugin that was off, those outside skills and its declared servers, whichever of its rows is ticked. Callers: the
+  checkbox, presets, `enableNew`, Enable in project. A plugin or skill with a paused script can't be renamed: the script's
+  new path would escape `held`.
+- **Known limits**: see the README; a hand-made uncommitted rename of a
+  paused item's folder is the user's own work; an edit of a held script in the copy is a conflict like any other.
+- Live scenarios: `pausing.live.js` (rows, copy, a real server that only starts once ticked, notification, Show changes,
+  ticking, preset, project item), `pausing-ask.live.js` (the question, Later, once a day, Update now, silent text updates
+  and own commits, Sync now, the sync of a start, a clone moved by another window) and `pausing-commands.live.js` (Commit and
+  push, Merge default, Discard, a branch switch, two accepted branches). Storage folders: `accepted/`, `code/`, `incoming/`.
 
 ### Checks
 

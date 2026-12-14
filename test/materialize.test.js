@@ -3336,3 +3336,107 @@ test('flushPartialEntries flushes the entries of a repository under one lock and
   assert.equal(busy.repos.get('repo').status, 'busy');
   assert.deepEqual(busy.repos.get('repo').busy, ['one', 'two', 'three']);
 });
+
+// ---- held files (request 60): a paused item doesn't receive them yet ----------------------------------------------
+
+const HELD = new Set(['scripts/x.sh']);
+const withScript = (dir) => writeFile(dir, 'scripts/x.sh', 'v1\n');
+const heldRecord = (f) => JSON.parse(fs.readFileSync(path.join(f.holder, '.team-plugins-sync.json'), 'utf8'));
+
+test('a held script changed in the repository stays old in the copy and the record; released, it is copied without a conflict', (t) => {
+  const f = managedCopy(t, withScript);
+  assert.equal(fs.readFileSync(f.cp('scripts/x.sh'), 'utf8'), 'v1\n');
+  const base = heldRecord(f).files['scripts/x.sh'];
+  fs.writeFileSync(f.src('scripts/x.sh'), 'v2\n');
+  const held = syncCopy(f.plugin, f.ids, f.holder, false, HELD);
+  assert.deepEqual(held.actions, []);
+  assert.deepEqual(held.conflicts, []);
+  assert.equal(fs.readFileSync(f.cp('scripts/x.sh'), 'utf8'), 'v1\n');
+  assert.equal(fs.readFileSync(f.src('scripts/x.sh'), 'utf8'), 'v2\n');
+  assert.equal(heldRecord(f).files['scripts/x.sh'], base);
+  const released = syncCopy(f.plugin, f.ids, f.holder, false, new Set());
+  assert.deepEqual(released.actions, [{ action: 'toCopy', rel: 'scripts/x.sh' }]);
+  assert.deepEqual(released.conflicts, []);
+  assert.equal(fs.readFileSync(f.cp('scripts/x.sh'), 'utf8'), 'v2\n');
+});
+
+test('a held script that is missing in the copy is not created, and the first build leaves it out', (t) => {
+  const f = managedCopy(t);
+  writeFile(f.plugin.dir, 'scripts/x.sh', 'v1\n');
+  const held = syncCopy(f.plugin, f.ids, f.holder, false, HELD);
+  assert.deepEqual(held.actions, []);
+  assert.equal(fs.existsSync(f.cp('scripts/x.sh')), false);
+  assert.equal(Object.hasOwn(heldRecord(f).files, 'scripts/x.sh'), false);
+  // the first build of another holder
+  const other = path.join(f.root, 'other', 'holder');
+  const first = syncCopy(f.plugin, f.ids, other, false, HELD);
+  assert.equal(fs.existsSync(path.join(first.copyRoot, 'scripts/x.sh')), false);
+  assert.equal(fs.existsSync(path.join(first.copyRoot, 'skills/a/SKILL.md')), true);
+  assert.equal(Object.hasOwn(JSON.parse(fs.readFileSync(path.join(other, '.team-plugins-sync.json'), 'utf8')).files, 'scripts/x.sh'), false);
+  // released: it is copied
+  const released = syncCopy(f.plugin, f.ids, other, false, new Set());
+  assert.deepEqual(released.actions, [{ action: 'toCopy', rel: 'scripts/x.sh' }]);
+});
+
+test('a held script deleted in the repository is deleted in the copy', (t) => {
+  const f = managedCopy(t, withScript);
+  fs.rmSync(f.src('scripts/x.sh'));
+  const held = syncCopy(f.plugin, f.ids, f.holder, false, HELD);
+  assert.deepEqual(held.actions, [{ action: 'deletedInCopy', rel: 'scripts/x.sh' }]);
+  assert.equal(fs.existsSync(f.cp('scripts/x.sh')), false);
+});
+
+test('a held script edited in the copy is a conflict that touches neither side; with an unchanged copy it is released by markCopySynced', (t) => {
+  const f = managedCopy(t, withScript);
+  fs.writeFileSync(f.src('scripts/x.sh'), 'v2\n');
+  fs.writeFileSync(f.cp('scripts/x.sh'), 'mine\n');
+  const held = syncCopy(f.plugin, f.ids, f.holder, false, HELD);
+  assert.deepEqual(held.conflicts.map((c) => c.rel), ['scripts/x.sh']);
+  assert.equal(fs.readFileSync(f.cp('scripts/x.sh'), 'utf8'), 'mine\n');
+  assert.equal(fs.readFileSync(f.src('scripts/x.sh'), 'utf8'), 'v2\n');
+  // an unchanged copy, then the repository is reset (markCopySynced): released, the repository's side is copied
+  const g = managedCopy(t, withScript);
+  fs.writeFileSync(g.src('scripts/x.sh'), 'v2\n');
+  syncCopy(g.plugin, g.ids, g.holder, false, HELD);
+  assert.equal(markCopySynced(g.holder), true);
+  const released = syncCopy(g.plugin, g.ids, g.holder, false, new Set());
+  assert.deepEqual(released.actions, [{ action: 'toCopy', rel: 'scripts/x.sh' }]);
+  assert.deepEqual(released.conflicts, []);
+  assert.equal(fs.readFileSync(g.cp('scripts/x.sh'), 'utf8'), 'v2\n');
+});
+
+test('a held script that was left out with its skill until now is not created; released, it is copied', (t) => {
+  const f = managedCopy(t, (dir) => writeFile(dir, 'skills/b/run.sh', 'v1\n'));
+  const kept = f.ids.filter((id) => !id.endsWith('/skills/b'));
+  assert.equal(kept.length, f.ids.length - 1);
+  syncCopy(f.plugin, kept, f.holder);
+  assert.equal(fs.existsSync(f.cp('skills/b/run.sh')), false);
+  // the skill goes away in the repository and its script stays, changed: an ordinary file of the plugin now
+  fs.rmSync(f.src('skills/b/SKILL.md'));
+  fs.writeFileSync(f.src('skills/b/run.sh'), 'v2\n');
+  const plugin = { ...f.plugin, children: f.plugin.children.filter((c) => !c.id.endsWith('/skills/b')) };
+  for (let i = 0; i < 2; i++) {
+    const held = syncCopy(plugin, kept, f.holder, false, new Set(['skills/b/run.sh']));
+    assert.deepEqual(held.conflicts, []);
+    assert.equal(fs.existsSync(f.cp('skills/b/run.sh')), false);
+  }
+  const released = syncCopy(plugin, kept, f.holder, false, new Set());
+  assert.deepEqual(released.conflicts, []);
+  assert.equal(fs.readFileSync(f.cp('skills/b/run.sh'), 'utf8'), 'v2\n');
+  assert.equal(fs.readFileSync(f.src('skills/b/run.sh'), 'utf8'), 'v2\n');
+});
+
+test('the executable bit alone is not carried for a held file', (t) => {
+  if (process.platform === 'win32') {
+    t.skip('file modes are not tracked on Windows');
+    return;
+  }
+  const f = managedCopy(t, withScript);
+  fs.chmodSync(f.src('scripts/x.sh'), 0o755);
+  const held = syncCopy(f.plugin, f.ids, f.holder, false, HELD);
+  assert.deepEqual(held.actions, []);
+  assert.equal(fs.statSync(f.cp('scripts/x.sh')).mode & 0o111, 0);
+  const released = syncCopy(f.plugin, f.ids, f.holder, false, new Set());
+  assert.deepEqual(released.actions, [{ action: 'toCopy', rel: 'scripts/x.sh' }]);
+  assert.notEqual(fs.statSync(f.cp('scripts/x.sh')).mode & 0o111, 0);
+});

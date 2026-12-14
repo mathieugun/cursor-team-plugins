@@ -26,6 +26,9 @@ const {
   buildConflictsNode,
   repoStatus,
   itemDecoration,
+  rowsToShow,
+  rowsNotShown,
+  PAUSED_COLOR,
   KIND_LABELS,
 } = require('./lib/treeModel');
 const {
@@ -55,6 +58,8 @@ const { headOf } = require('./lib/checkout');
 const fsUtil = require('./lib/fsUtil');
 const lock = require('./lib/lock');
 const updates = require('./lib/updates');
+const pausing = require('./lib/pausing');
+const codeVersions = require('./lib/codeVersions');
 const contribute = require('./lib/contribute');
 const { pullRequestPage } = require('./lib/pullRequest');
 const { pluginApi } = require('./lib/cursorApi');
@@ -88,6 +93,7 @@ const VIEW_COMMAND = 'workbench.view.extension.teamPlugins';
 const WALKTHROUGH_ID = 'gettingStarted';
 const BUSY_TEXT = 'Another Cursor window is syncing the team plugins: try again in a moment.';
 const COPY_RETRY_MS = 2000;
+const SHOW_ROWS_MS = 200; // after a refresh: Cursor has drawn the new rows
 const COPY_RETRY_MAX = 30;
 const LOCKED_CODES = ['EBUSY', 'EPERM', 'EACCES'];
 const OLD_EXTENSION_ID = 'mg.cursor-team-plugins'; // the publisher was `mg` up to 0.4.0
@@ -116,6 +122,7 @@ let testMode = false; // the extension runs under --extensionTestsPath (scripts/
 const testLog = []; // Test mode: the lines of the log, without their timestamp
 const testCalls = []; // Test mode: the dialogs shown, as recorded by the test `ui`
 const testReveals = []; // Test mode: tree node ids revealed by revealRepo
+const testToggles = []; // Test mode: `+<id>` / `-<id>` of the rows opened and closed in the view
 const pendingRevealRepos = new Set(); // normalized URLs confirmed via invite link, to reveal after first sync
 // normalized URL or folder -> { preset, synced, link? } for a repository added (or an invite link opened) from this
 // window: preset to pre-select ('' for none), synced once a sync of it has ended here, link ({ branch }) for a link to a
@@ -141,7 +148,10 @@ let catalogs = new Map(); // repo key -> readCatalog result (kept for repositori
 // is the last sync (this window's or, from the state file, another window's); changes: { files, ahead } of a managed
 // clone, null for a local one; updates: the update summary (refreshUpdates), null when there is none; updateNotice:
 // what a sync just fetched, waiting for the marks to be named; updatesBaseline: record everything as seen at the next
-// refreshUpdates (a new clone, a branch switch).
+// refreshUpdates (a new clone, a branch switch). code: { commit, code } of the commit the last apply read
+// (lib/codeVersions.js); record: the record of accepted versions it read; paused: what was paused then (id -> entry);
+// announcePauses: this window moved the clone, so the next refreshUpdates tells what it paused; knownPaused: the ids
+// paused after the last apply.
 const repoStates = new Map();
 let missing = []; // repositories this project uses and the user doesn't follow (with where they are)
 let unlocated = []; // names of repositories this project uses and its settings don't locate
@@ -208,6 +218,11 @@ function stateOf(key) {
       updateNotice: null,
       updatesBaseline: false,
       defaultBranch: undefined,
+      code: null,
+      record: null,
+      paused: new Map(),
+      announcePauses: false,
+      knownPaused: new Set(),
     };
     repoStates.set(key, s);
   }
@@ -378,11 +393,12 @@ function lockOf(repoKey) {
   return d ? d.lockFile : null;
 }
 
-function userSelection() {
+// `cat`: the catalog the ids are read against (the incoming one, when asking what an update would pause).
+function userSelection(cat = catalog) {
   const c = cfg();
   return {
-    enabled: normalizeIds(catalog, stringList(c.get('enabled'))),
-    excluded: normalizeIds(catalog, stringList(c.get('excluded'))),
+    enabled: normalizeIds(cat, stringList(c.get('enabled'))),
+    excluded: normalizeIds(cat, stringList(c.get('excluded'))),
   };
 }
 
@@ -392,9 +408,9 @@ function projectSettingValues(key) {
 }
 
 // The ids the workspace and folder settings enable or disable (0.4 ids read as <repository>:<id>; never written back by themselves).
-function projectOverrides() {
+function projectOverrides(cat = catalog) {
   const { enabled, excluded } = rawProjectSelection();
-  return { enabled: normalizeIds(catalog, enabled), disabled: normalizeIds(catalog, excluded) };
+  return { enabled: normalizeIds(cat, enabled), disabled: normalizeIds(cat, excluded) };
 }
 
 function rawProjectSelection() {
@@ -458,12 +474,12 @@ function apply() {
 }
 
 // keys: the repositories to sync (null: all); check: the keys whose URL or branch is new (say at once whether the
-// server answers).
-function refresh({ sync: doSync, userInitiated = false, check = null, keys = null } = {}) {
-  return enqueue(() => doRefresh(doSync, userInitiated, check, keys));
+// server answers); ask: an update that would pause something waits for the user (`waiting`) instead of being installed.
+function refresh({ sync: doSync, userInitiated = false, check = null, keys = null, ask = false } = {}) {
+  return enqueue(() => doRefresh(doSync, userInitiated, check, keys, ask));
 }
 
-async function doRefresh(doSync, userInitiated, check, keys) {
+async function doRefresh(doSync, userInitiated, check, keys, ask) {
   const list = listConfigured();
   if (list.every((d) => d.kind === 'drafts')) {
     // the drafts folder alone is no repository: the view still offers to add one
@@ -484,7 +500,10 @@ async function doRefresh(doSync, userInitiated, check, keys) {
     return;
   }
   await syncAndApply(targets, {
-    syncRepo: (d) => syncRepo(d, run, { userInitiated, check: !!(check && check.has(d.key)) }),
+    syncRepo: (d) => {
+      const checking = !!(check && check.has(d.key));
+      return syncRepo(d, run, { userInitiated, check: checking, ask: ask && !checking });
+    },
     beforeApply(d) {
       const pending = d.normalized ? pendingPresets.get(d.normalized) : undefined;
       if (pending) {
@@ -507,7 +526,7 @@ async function doRefresh(doSync, userInitiated, check, keys) {
 }
 
 // Syncs one repository: a managed clone is cloned or updated, a local one is only looked at.
-async function syncRepo(d, run, { userInitiated, check }) {
+async function syncRepo(d, run, { userInitiated, check, ask = false }) {
   const s = stateOf(d.key);
   if (d.kind === 'drafts') {
     s.lastCheck = new Date();
@@ -559,6 +578,7 @@ async function syncRepo(d, run, { userInitiated, check }) {
           stateFile: d.stateFile,
           log,
           machine: remoteMachine(),
+          prepare: pauseCheck(d, run, ask),
         }),
       );
       noteDefaultBranch(s, s.lastResult);
@@ -684,6 +704,15 @@ function scheduleOfflineRetry() {
   });
 }
 
+// Whether a record of accepted versions exists for d's repository (an unreadable one counts as missing).
+function recordExists(d) {
+  try {
+    return pausing.readRecord(recordFileOf(d)) !== null;
+  } catch {
+    return false;
+  }
+}
+
 function notifyAfterSync(result, d, { hadClone, userInitiated }) {
   const s = stateOf(d.key);
   if (!['error', 'busy', 'offline'].includes(result.kind)) {
@@ -693,6 +722,9 @@ function notifyAfterSync(result, d, { hadClone, userInitiated }) {
   const ask = (kind, message, ...buttons) => ui[kind](message, ...buttons);
   switch (result.kind) {
     case 'cloned':
+      if (recordExists(d)) {
+        s.announcePauses = true; // a record from before: what this clone holds may be paused
+      }
       if (!hadClone) {
         // the catalog of this clone is not read yet: its marketplace name is what the view will show
         const clonedName = repoName(readCatalog(d.dir).name) || name;
@@ -713,6 +745,13 @@ function notifyAfterSync(result, d, { hadClone, userInitiated }) {
     case 'updated':
       // refreshUpdates says who changed what, in the apply that follows: it needs the marks
       s.updateNotice = { from: result.from, to: result.to, commits: result.commits, kept: result.kept };
+      s.announcePauses = true;
+      break;
+    case 'switched':
+      s.announcePauses = true;
+      break;
+    case 'waiting':
+      askAboutUpdate(d, result);
       break;
     case 'conflict': {
       const key = `${d.key}|conflict:${result.head}|${result.upstream || ''}|${result.files.join(',')}`;
@@ -788,6 +827,288 @@ function touchFiltered(holders) {
   }
 }
 
+// ---- pausing (request 60) ----------------------------------------------------------------------------------------
+// What a team update changed that runs code does not run until the user accepts it: lib/pausing.js decides, over the code
+// each commit holds (lib/codeVersions.js), and the record <storage>/accepted/<key>.json holds what was accepted. A
+// changed hook group or MCP server is off; a changed script keeps the version the copy has (`held`) and what runs it
+// stays on; a plugin paused as a whole keeps its copy as it is (`frozen`).
+
+const recordFileOf = (d) => pausing.recordFile(storage, d.normalized);
+const codeCacheOf = (d) => path.join(storage, 'code', path.basename(recordFileOf(d)));
+
+// The commit of what headOf read ('' for an empty repository).
+function commitOf(checkout) {
+  const m = /(?:^|\s)([0-9a-f]{40,64})$/.exec(String(checkout || ''));
+  return m ? m[1] : '';
+}
+
+// The user's email in a clone ('' when git has none), lower case, as the update summary reads it.
+async function selfOf(run, dir) {
+  const r = await run(['var', 'GIT_AUTHOR_IDENT'], dir);
+  return r.code === 0 ? updates.parseIdent(r.stdout) : '';
+}
+
+// The code of a commit of d's repository (in `dir`, a clone of it): the cache file, else git.
+function codeAt(d, commit, run, dir = d.dir) {
+  return codeVersions.readCode({
+    file: codeCacheOf(d),
+    commit,
+    compute: async () =>
+      (await codeVersions.codeOf({ run, repoDir: dir, rev: commit, workRoot: path.join(storage, 'incoming') })).code,
+  });
+}
+
+// The record of a repository that has none on this machine: everything of every clone of it is accepted. A record that
+// appeared meanwhile wins. Returns the record the file holds.
+async function writeBaseline(d, run) {
+  const { pluginsRoot } = paths();
+  const dirs = new Set([d.dir]);
+  for (const dir of [d.globalDir, ...(d.otherClones || [])]) {
+    if (dir) {
+      dirs.add(dir);
+    }
+  }
+  for (const c of readExistingClones(pluginsRoot)) {
+    if (normalizeUrl(c.origin) === d.normalized) {
+      dirs.add(path.join(pluginsRoot, 'repos', c.key));
+    }
+  }
+  const clones = [];
+  for (const dir of dirs) {
+    if (!fs.existsSync(path.join(dir, '.git'))) {
+      continue;
+    }
+    try {
+      const commit = commitOf(headOf(dir));
+      if (commit) {
+        clones.push({ cloneKey: path.basename(dir), commit, code: await codeAt(d, commit, run, dir) });
+      }
+    } catch (err) {
+      if (dir === d.dir) {
+        throw err;
+      }
+      log(`the code of ${dir} is left out of the baseline of ${labelOf(d)}: ${err.message}`);
+    }
+  }
+  const record = await pausing.updateRecord(recordFileOf(d), (current) => current || pausing.baselineRecord(clones));
+  log(`the versions of ${labelOf(d)} present now are accepted (${clones.length} clone(s) read)`);
+  return record;
+}
+
+// Changes the record under its lock: fn(record) -> { record, changed }. It must exist. Returns what the file holds.
+function changeRecord(d, fn) {
+  return pausing.updateRecord(recordFileOf(d), (current) => {
+    if (!current) {
+      throw new Error('the record of accepted versions is missing');
+    }
+    const r = fn(current);
+    return r.changed ? r.record : undefined;
+  });
+}
+
+// lib/pausing.js pausedBeyondOwn for a clone of d, with the user's email there.
+const pausedBeyondOwn = (d, run, args) => pausing.pausedBeyondOwn({ ...args, run, repoDir: d.dir, selfOf: () => selfOf(run, d.dir) });
+
+// Reads the code of the commit a managed clone is on, the record of accepted versions (the baseline when it has none),
+// accepts what only the user's own commits brought and notes the clone's items. rawEff: the selection before pauses.
+// Throws when something can't be read: the apply then keeps the copies as they are.
+async function loadPauses(d, checkout, rawEff) {
+  const s = stateOf(d.key);
+  const commit = commitOf(checkout);
+  if (!commit) {
+    s.code = null;
+    s.record = null;
+    return;
+  }
+  const run = makeGit(gitPath());
+  const code = s.code && s.code.commit === commit ? s.code.code : await codeAt(d, commit, run);
+  const prefix = `${d.name}:`;
+  let record = pausing.readRecord(recordFileOf(d)) || (await writeBaseline(d, run));
+  const { trusted } = await pausedBeyondOwn(d, run, { code, record, eff: rawEff, prefix, revs: [commit] });
+  if (trusted.length > 0) {
+    record = await changeRecord(d, (current) => pausing.accepting(current, trusted));
+  }
+  if (!record.damaged && pausing.recordingItems(record, d.key, commit, code).changed) {
+    record = await changeRecord(d, (current) => pausing.recordingItems(current, d.key, commit, code));
+  }
+  s.code = { commit, code };
+  s.record = record;
+}
+
+// The selection with the pauses of every managed repository applied (what is registered and shown): { eff, raw, paused,
+// held }. paused: id -> entry of lib/pausing.js pausedItems; held: plugin id -> the scripts a copy must not get.
+function effectiveSelection(user = userSelection(), project = projectOverrides()) {
+  const raw = selection.effective(catalog, user, project);
+  const paused = new Map();
+  const held = new Map();
+  for (const d of descs) {
+    const s = stateOf(d.key);
+    if (!isManaged(d) || !isActive(d) || !s.code || !s.record) {
+      continue;
+    }
+    const r = pausing.pausedItems({ code: s.code.code, record: s.record, eff: raw, prefix: `${d.name}:` });
+    for (const [id, p] of r.paused) {
+      paused.set(id, p);
+    }
+    for (const [id, files] of r.held) {
+      held.set(id, files);
+    }
+  }
+  return { eff: pausing.applyPauses(raw, paused), raw, paused, held };
+}
+
+const slimPaused = (p) => ({ id: p.id, kind: p.kind, name: p.name, pluginName: p.pluginName, whole: p.whole, reason: p.reason });
+
+// The managed repository of a merged id.
+const managedOfId = (id) => descs.find((x) => isManaged(x) && isActive(x) && x.name === repoOfId(id));
+
+// Accepts the component keys in the record of d, with the items of the code the view shows. Nothing is accepted
+// without a call: not by a sync, an apply or a settings change.
+async function acceptKeys(d, keys) {
+  const s = stateOf(d.key);
+  if (keys.length === 0 || !s.code) {
+    return;
+  }
+  const { commit, code } = s.code;
+  s.record = await changeRecord(d, (current) => {
+    const accepted = pausing.accepting(current, keys);
+    const items = pausing.recordingItems(accepted.record, d.key, commit, code);
+    return { record: items.record, changed: accepted.changed || items.changed };
+  });
+}
+
+// The user ticked paused rows (ids of d's paused items and scripts): those, and nothing else, are accepted.
+async function acceptPaused(d, ids) {
+  const { paused } = effectiveSelection();
+  await acceptKeys(d, ids.flatMap((id) => (paused.get(id)?.components || []).map((c) => c.key)));
+}
+
+// The user turns on what is not on now (the rows below `ids`): its current version is accepted, with the scripts that come
+// with it (lib/pausing.js componentsToAccept). What is on already stays as it is.
+async function acceptTurnedOn(ids) {
+  const { raw } = effectiveSelection();
+  for (const d of descs) {
+    const s = stateOf(d.key);
+    if (!isManaged(d) || !isActive(d) || !s.code || !s.record) {
+      continue;
+    }
+    const components = pausing.componentsToAccept({ code: s.code.code, eff: raw, prefix: `${d.name}:`, ids });
+    await acceptKeys(d, components.map((c) => c.key));
+  }
+}
+
+// Runs an accepting step before a settings write: false (the user told, nothing written) when the record can't be written.
+async function acceptedBeforeWrite(step) {
+  try {
+    await step();
+    return true;
+  } catch (err) {
+    log(`cannot accept the new version: ${err.message}`);
+    ui.showErrorMessage(`Team plugins: cannot accept the new version: ${err.message}`);
+    return false;
+  }
+}
+
+// The callback of syncManaged (lib/sync.js): what the update would pause. The baseline is written first, always: without
+// it the first update after installing this version would be accepted as what was installed. A sync that doesn't ask
+// (and a branch switch) gets []; otherwise the answer is the paused ids that aren't paused now, for the tree the update
+// would give (the tip, or the first line of `git merge-tree --write-tree` when the clone is ahead).
+function pauseCheck(d, run, ask) {
+  return async ({ head, tip, ahead, switching }) => {
+    const record = pausing.readRecord(recordFileOf(d)) || (await writeBaseline(d, run));
+    if (switching || !ask) {
+      return [];
+    }
+    let tree = tip;
+    if (ahead > 0) {
+      const merged = await run(['merge-tree', '--write-tree', head, tip], d.dir);
+      if (merged.code !== 0) {
+        throw new Error(`git merge-tree failed: ${merged.stderr || merged.stdout}`);
+      }
+      tree = merged.stdout.split(/\r?\n/)[0].trim();
+    }
+    const repos = await reposAndCatalogs();
+    const self = repos.find((r) => r.desc.key === d.key);
+    if (!self) {
+      return []; // removed from the settings during the fetch: nothing of it runs
+    }
+    const prefix = `${self.desc.name}:`;
+    const selectionWith = (own) => {
+      const merged = mergeCatalogs(
+        repos.filter((r) => isActive(r.desc)).map((r) => (r.desc.key === d.key ? { ...r, catalog: own } : r)),
+      );
+      return selection.effective(merged, userSelection(merged), projectOverrides(merged));
+    };
+    // what is paused already, from the commit the clone is on: at startup no apply has told it yet
+    const now = await pausedBeyondOwn(d, run, {
+      code: await codeAt(d, head, run), record, eff: selectionWith(readCatalog(d.dir)), prefix, revs: [head],
+    });
+    const known = now.paused;
+    stateOf(d.key).knownPaused = new Set(known.keys());
+    const incoming = await codeVersions.codeOf({ run, repoDir: d.dir, rev: tree, workRoot: path.join(storage, 'incoming') });
+    const { paused } = await pausedBeyondOwn(d, run, {
+      code: incoming.code, record: now.record, eff: selectionWith(incoming.catalog), prefix, revs: [tip, head],
+    });
+    return [...paused.values()].filter((p) => !known.has(p.id)).map(slimPaused);
+  };
+}
+
+// Every configured repository with its name and catalog: [{ desc, catalog }]. Not `descs` and `catalogs`: the first
+// sync of a session runs before any apply has filled them, and a question that found no repository would never be asked.
+async function reposAndCatalogs() {
+  const list = rawRepos().filter((d) => !d.duplicateOf);
+  const read = new Map(list.map((d) => [d.key, catalogs.get(d.key) || readCatalog(d.dir)]));
+  const named = assignNames(list, new Map([...read].map(([key, c]) => [key, c.name])));
+  const former = await rememberRepoNames(named);
+  return named.map((d) => ({ desc: { ...d, formerNames: former[d.key] || [] }, catalog: read.get(d.key) }));
+}
+
+// The question of an update that would pause something (state `waiting`): once a day per repository, whatever the
+// number of windows (`asked` in the record). Not awaited: it waits for the user.
+function askAboutUpdate(d, result) {
+  // at startup no apply has read the marketplace's name yet
+  const message = pausing.waitingMessage(repoName(readCatalog(d.dir).name) || labelOf(d), result.items);
+  (async () => {
+    let due = false;
+    await pausing.updateRecord(recordFileOf(d), (record) => {
+      if (!record || !pausing.askedDue(record.asked)) {
+        return undefined;
+      }
+      due = true;
+      return { ...record, asked: new Date().toISOString() };
+    });
+    if (!due) {
+      log(`update of ${labelOf(d)} waits: ${message}`);
+      return;
+    }
+    const choice = await ui.showInformationMessage(message, 'Update now', 'Later');
+    if (choice === 'Update now') {
+      await refresh({ sync: true, userInitiated: true, keys: new Set([d.key]) });
+    }
+  })().then(undefined, (err) => log(`cannot ask about the update of ${labelOf(d)}: ${err.message}`));
+}
+
+// Opens the view and reveals the paused row `first` (an entry of lib/pausing.js pausedItems).
+async function showPausedRow(first) {
+  await vscode.commands.executeCommand(VIEW_COMMAND);
+  let node = treeProvider.findPaused(first.id);
+  if (!node) {
+    treeProvider.getChildren();
+    node = treeProvider.findPaused(first.id);
+  }
+  if (!node) {
+    return;
+  }
+  try {
+    await treeView.reveal(node, { select: true, focus: false, expand: true });
+    if (testMode) {
+      testReveals.push(node.id);
+    }
+  } catch (err) {
+    log(`cannot reveal ${node.id}: ${err && err.message ? err.message : String(err)}`);
+  }
+}
+
 function staleCopyError() {
   return Object.assign(new Error('The plugin copy selection or catalog changed. Wait for the view to refresh and try again.'), {
     code: 'ESTALECOPY',
@@ -816,6 +1137,10 @@ function checkManagedPlan(plan, settings) {
     !managedCopyState.matches(plan.d.key, plan.revision, plan.user) || stateOf(plan.d.key).syncing || headOf(plan.d.dir) !== plan.checkout ||
     copyState.catalogKey(readCatalog(plan.d.dir)) !== plan.catalog
   ) {
+    throw staleCopyError();
+  }
+  const record = pausing.readRecord(recordFileOf(plan.d));
+  if ((record ? record.revision : null) !== plan.accepted) {
     throw staleCopyError();
   }
 }
@@ -891,27 +1216,34 @@ function prepareManagedCopies({ plan, entries, settings, desired, copies, previo
       ) {
         throw staleCopyError();
       }
+      // the pauses this apply decided by must still be the accepted versions (another window may have accepted more)
+      const record = pausing.readRecord(recordFileOf(d));
+      if ((record ? record.revision : null) !== plan.accepted) {
+        throw staleCopyError();
+      }
       plan.revision = managedCopyState.apply(d.key, plan.user);
       if (!plan.revision) {
         throw otherTicksError();
       }
       for (const entry of entries) {
-        const { plugin, ids, hooksDisabled } = entry;
+        const { plugin, ids, hooksDisabled, held } = entry;
         try {
-          if (entry.active || (justUnticked(lastOf(entry)) && fs.existsSync(entry.copyRoot))) {
+          if (!entry.frozen && (entry.active || (justUnticked(lastOf(entry)) && fs.existsSync(entry.copyRoot)))) {
             const holder = resolveHolderDir(filteredRoot, plugin, ids, hooksDisabled);
-            const { actions, conflicts, skipped, notes } = syncCopy(plugin, ids, holder, hooksDisabled);
+            const { actions, conflicts, skipped, notes } = syncCopy(plugin, ids, holder, hooksDisabled, held);
             logCopyActions(plugin, actions);
             logSkipped(plugin, skipped);
             logNotes(plugin, notes);
             entry.conflicts = conflicts;
           } else {
             entry.conflicts = readCopyConflicts(plugin, entry.holder);
+            // a plugin paused as a whole is not touched: an edit waiting in its copy is sent once it is back
+            entry.unsent = entry.frozen && justUnticked(lastOf(entry));
           }
           if (entry.active) {
             desired.set(plugin.name, entry.copyRoot);
           }
-          if (entry.active || entry.conflicts.length > 0) {
+          if (entry.active || entry.conflicts.length > 0 || entry.unsent) {
             copies.set(plugin.name, { ...entry, revision: plan.revision });
           }
         } catch (err) {
@@ -1012,25 +1344,46 @@ async function doApply() {
   }
   const user = userSelection();
   const project = projectOverrides();
-  const eff = selection.effective(catalog, user, project);
+  const settings = copySettings(); // with them: the reads below take a while, and the plans say which ticks they are for
+  const pauseProblems = new Map();
+  const rawEff = selection.effective(catalog, user, project);
+  for (const d of active.filter(isManaged)) {
+    if (!checkouts.has(d.key) || observeErrors.has(d.key)) {
+      continue;
+    }
+    try {
+      await loadPauses(d, checkouts.get(d.key), rawEff);
+    } catch (err) {
+      pauseProblems.set(d.key, err);
+      log(`cannot read what ${labelOf(d)} would pause: ${err.message}`);
+    }
+  }
+  const { eff, held, paused } = effectiveSelection(user, project);
+  for (const d of active.filter(isManaged)) {
+    stateOf(d.key).paused = new Map([...paused].filter(([id]) => repoOfId(id) === d.name));
+  }
   const { filteredRoot } = paths();
   const copies = new Map();
   const previous = partialCopies;
-  const settings = copySettings();
   const plans = new Map();
   for (const d of active.filter(isManaged)) {
     plans.set(d.key, {
       d, user: settings.user, project: settings.project,
       catalog: copyState.catalogKey(catalogs.get(d.key)), checkout: checkouts.get(d.key),
+      accepted: stateOf(d.key).record ? stateOf(d.key).record.revision : null, // the record the pauses were decided by
       failed: new Map(), // the plugins whose copy could not be updated -> the error
     });
   }
   const entries = new Map([...plans.keys()].map((key) => [key, []]));
-  const addManagedCopy = (plugin, ids, hooksDisabled, active) => {
+  // held: the scripts a copy must not receive yet; frozen: the plugin is paused as a whole and its copy isn't touched
+  const addManagedCopy = (plugin, ids, hooksDisabled, active, frozen = false) => {
     const holder = path.join(filteredRoot, holderName(plugin, ids, hooksDisabled));
+    const raw = eff.get(plugin.name).raw;
     entries.get(plugin.repoKey).push({
       plugin, ids, hooksDisabled, active, holder, copyRoot: copyRootOf(plugin, holder),
-      partial: !eff.get(plugin.name).full || hooksDisabled,
+      partial: !raw.full || raw.hooksDisabled,
+      held: held.get(plugin.name) || new Set(),
+      frozen,
     });
   };
   let retry = '';
@@ -1077,12 +1430,12 @@ async function doApply() {
   for (const plugin of catalog.plugins) {
     const e = eff.get(plugin.name);
     if (plugin.managed && !e.active) {
-      addManagedCopy(selection.withCopyOverrides(plugin, project), [], e.hooksDisabled, false);
+      addManagedCopy(selection.withCopyOverrides(plugin, project), [], e.hooksDisabled, false, paused.get(plugin.name)?.whole === true);
     }
   }
   for (const plan of plans.values()) {
     const key = plan.d.key;
-    plan.problem = observeErrors.get(key);
+    plan.problem = observeErrors.get(key) || pauseProblems.get(key);
     prepareManagedCopies({ plan, entries: entries.get(key), settings, desired, copies, previous, oldPlan: managedCopyPlans.get(key), readAt, filteredRoot });
     const problem = plan.problem || [...plan.failed.values()][0];
     if (problem && problem.code !== 'ECOPYSELECTION') {
@@ -1357,14 +1710,20 @@ async function refreshUpdates(readAt) {
       s.updates = null;
       logOnce(`updates:${d.key}:${err.message}`, `cannot read the updates of ${labelOf(d)}: ${err.message}`);
     }
+    // what this window's own move of the clone paused (a sync, a push, a merge, a switch): told once
+    const newlyPaused = s.announcePauses ? [...s.paused.values()].filter((p) => !s.knownPaused.has(p.id)) : [];
+    s.announcePauses = false;
+    s.knownPaused = new Set(s.paused.keys());
     if (s.updateNotice) {
       const notice = s.updateNotice;
       s.updateNotice = null;
       try {
-        await showUpdateNotice(d, s, notice, run);
+        await showUpdateNotice(d, s, notice, run, newlyPaused);
       } catch (err) {
         log(`cannot name the updates of ${labelOf(d)}: ${err.message}`);
       }
+    } else if (newlyPaused.length > 0) {
+      announcePaused(d, newlyPaused);
     }
   }
   updateBadge();
@@ -1502,7 +1861,7 @@ async function updateRepo(d, s, run) {
 
 // The ids (without the repository's name) of the items of d that the user's selection includes.
 function enabledLocalIds(d) {
-  const eff = selection.effective(catalog, userSelection(), projectOverrides());
+  const { eff } = effectiveSelection();
   const prefix = `${d.name}:`;
   const ids = new Set();
   for (const p of catalog.plugins.filter((x) => x.repoKey === d.key)) {
@@ -1518,7 +1877,7 @@ function enabledLocalIds(d) {
 
 // The notification of a sync that fetched commits: who changed which items (the enabled ones first). Commits that
 // touch no item keep the plain message; commits that are all the user's own say nothing.
-async function showUpdateNotice(d, s, notice, run) {
+async function showUpdateNotice(d, s, notice, run, paused = []) {
   const u = s.updates;
   const range = await updates.rangeHashes({ run, repoDir: d.dir, from: notice.from, to: notice.to });
   const entries = u
@@ -1532,14 +1891,28 @@ async function showUpdateNotice(d, s, notice, run) {
     range,
     commits: u ? u.git.commits : [],
     self: u ? u.git.self : '',
+    paused: paused.length > 0 ? pausing.pausedSentence(paused) : '',
   });
   if (!message) {
     return;
   }
   ui
-    .showInformationMessage(message.text, ...(message.button ? ['What changed'] : []))
-    .then((choice) => (choice === 'What changed' ? vscode.commands.executeCommand('teamPlugins.whatChanged', { repo: d.key }) : undefined))
+    .showInformationMessage(message.text, ...(paused.length > 0 ? ['Show'] : []), ...(message.button ? ['What changed'] : []))
+    .then((choice) => {
+      if (choice === 'Show') {
+        return showPausedRow(paused[0]);
+      }
+      return choice === 'What changed' ? vscode.commands.executeCommand('teamPlugins.whatChanged', { repo: d.key }) : undefined;
+    })
     .then(undefined, (err) => log(`cannot show what changed in ${labelOf(d)}: ${err.message}`));
+}
+
+// What a move of the clone paused when no update notice is due.
+function announcePaused(d, paused) {
+  ui
+    .showInformationMessage(`Team plugins: ${labelOf(d)}: ${pausing.pausedSentence(paused)}`, 'Show')
+    .then((choice) => (choice === 'Show' ? showPausedRow(paused[0]) : undefined))
+    .then(undefined, (err) => log(`cannot show the paused items of ${labelOf(d)}: ${err.message}`));
 }
 
 // The number on the view's icon: the items new, updated or removed since the user last looked, in every repository.
@@ -1835,8 +2208,79 @@ async function showFileChanges(node) {
   });
 }
 
+// The commit at which the record last saw the item `key` with everything accepted: this clone's, else another clone's,
+// when git still has it. '' when there is none.
+async function recordedCommit(d, record, key, run) {
+  const clones = [record.items[d.key], ...Object.entries(record.items).filter(([k]) => k !== d.key).map(([, v]) => v)];
+  for (const items of clones) {
+    const entry = items && items[key];
+    if (entry && typeof entry.commit === 'string' && entry.commit) {
+      const r = await run(['cat-file', '-e', `${entry.commit}^{commit}`], d.dir);
+      if (r.code === 0) {
+        return entry.commit;
+      }
+    }
+  }
+  return '';
+}
+
+// Show changes on a paused row: its server entry, hook file, script or declared servers against the version the user
+// accepted (nothing when it is new), whatever the update marks say. Nothing is accepted. Returns false when the node is
+// not a paused row.
+async function showPausedChanges(node) {
+  const { paused } = effectiveSelection();
+  const p = node && typeof node.key === 'string' ? paused.get(node.key) : undefined;
+  const d = p ? managedOfId(p.id) : null;
+  const s = d ? stateOf(d.key) : null;
+  if (!p || !s || !s.code || !s.record) {
+    return false;
+  }
+  const run = makeGit(gitPath());
+  const rightRev = s.code.commit;
+  const leftRev = await recordedCommit(d, s.record, pausing.itemKey({ kind: p.kind, path: p.path, name: p.name }), run);
+  const title = leftRev ? `${p.name}: since the version you accepted` : `${p.name}: added by update`;
+  const left = (file, server) => gitUri(d.dir, leftRev, file, server);
+  const right = (file, server) => gitUri(d.dir, rightRev, file, server);
+  const pairs = [];
+  if (p.whole) {
+    // the manifest and the MCP files it reads, the ones that differ
+    const files = p.components.flatMap((c) => c.files || []);
+    if (files.length > 0) {
+      const args = leftRev ? ['diff', '--name-only', '--no-renames', '-z', leftRev, rightRev] : ['ls-tree', '--name-only', '-z', rightRev];
+      const listed = await run([...args, '--', ...files], d.dir, undefined, { trim: false });
+      for (const file of listed.stdout.split('\0').filter((f) => f !== '')) {
+        pairs.push([left(file), right(file)]);
+      }
+    }
+  } else if (p.kind === 'mcp') {
+    pairs.push([left(p.path, p.name), right(p.path, p.name)]);
+  } else {
+    pairs.push([left(p.path), right(p.path)]);
+  }
+  if (pairs.length === 0) {
+    ui.showInformationMessage(`No file of ${p.name} differs from the version you accepted.`);
+  } else if (pairs.length === 1) {
+    await vscode.commands.executeCommand('vscode.diff', pairs[0][0], pairs[0][1], title);
+  } else {
+    await vscode.commands.executeCommand('vscode.changes', title, pairs.map(([l, r]) => [r, l, r]));
+  }
+  const found = updateItemOf(node);
+  if (found && found.u.marks.has(found.item.id)) {
+    const { d: repo, u, item } = found;
+    await markItemsSeen(repo, u, [updates.withRoot({ id: item.id, kind: item.kind, name: item.name, path: item.path, verb: u.marks.get(item.id) }, item)]);
+  }
+  const fileOf = skillFileOf(node); // a script of a skill
+  if (fileOf) {
+    await markFilesSeen(fileOf.d, fileOf.u, fileOf.item, [fileOf.rel]);
+  }
+  return true;
+}
+
 // Show changes on an item: its diff since the user last saw it, or (not marked) its last change.
 async function showChangesCommand(node) {
+  if (await showPausedChanges(node)) {
+    return;
+  }
   if (node && node.kind === 'file') {
     await showFileChanges(node);
     return;
@@ -2119,7 +2563,7 @@ function syncPartials() {
           return { conflicts: entry.conflicts };
         }
       }
-      const res = syncCopy(entry.plugin, entry.ids, entry.holder, entry.hooksDisabled);
+      const res = syncCopy(entry.plugin, entry.ids, entry.holder, entry.hooksDisabled, entry.held);
       logCopyActions(entry.plugin, res.actions);
       logSkipped(entry.plugin, res.skipped);
       logNotes(entry.plugin, res.notes);
@@ -2348,8 +2792,12 @@ function updateStatus() {
   if (lastApplyErrors > 0) {
     lines.push(`Registration errors: ${lastApplyErrors} (see the log)`);
   }
-  const cost = contextCost.selectionCost(catalog, selection.effective(catalog, userSelection(), projectOverrides()));
+  const { eff: runningSelection, paused: pausedNow } = effectiveSelection();
+  const cost = contextCost.selectionCost(catalog, runningSelection);
   lines.push(...contextCost.statusLines(cost));
+  if (pausedNow.size > 0) {
+    lines.push(`Paused until you review them: ${pausedNow.size}`);
+  }
   if (registrar) {
     const { filteredRoot } = paths();
     const names = [...registrar.current].map(([name, p]) => {
@@ -2393,7 +2841,7 @@ const ITEM_KINDS = ['skill', 'rule', 'command', 'agent', 'mcp'];
 const ITEM_SCHEME = 'team-plugins';
 const CONFLICT_COLOR = 'teamPlugins.conflictForeground';
 const decorationEmitter = new vscode.EventEmitter();
-let projectStates = new Map(); // item uri -> { project: 'all' | 'some' | 'disabled' | 'someDisabled' | 'mixed' | null, mark: 'new' | 'updated' | null }
+let projectStates = new Map(); // row uri -> { project: 'all' | 'some' | 'disabled' | 'someDisabled' | 'mixed' | null, mark: 'new' | 'updated' | null, paused: whether it or something in it is }
 
 function itemUri(key) {
   return vscode.Uri.from({ scheme: ITEM_SCHEME, path: `/${key}` });
@@ -2410,28 +2858,31 @@ function conflictUri(id) {
   return vscode.Uri.from({ scheme: ITEM_SCHEME, authority: 'conflict', path: `/${id}` });
 }
 
-// Records the project state and the mark of the plugin and item nodes (and of the marked file rows below an item);
-// tells the decoration service only when it changed.
+// The URI that carries a row's badge and colour: a row with a checkbox (a plugin, an item, a paused script) by its key, a
+// marked file or a folder by its owner and path.
+function rowUri(node) {
+  if (node.checked !== undefined) {
+    return itemUri(node.key);
+  }
+  const shown = (node.kind === 'file' || node.kind === 'folder') && node.item && (node.mark || node.pausedBelow);
+  return shown ? fileUri(node.item, node.rel) : undefined;
+}
+
+// Records the project state, the mark and the pause of the plugin, item, file and folder rows; tells the decoration
+// service only when it changed.
 function updateProjectStates(nodes) {
   const next = new Map();
-  const files = (rows) => {
-    for (const c of rows) {
-      if (c.mark && c.item) {
-        next.set(fileUri(c.item, c.rel).toString(), { project: null, mark: c.mark });
-      }
-      files(c.children || []);
+  const record = (row) => {
+    const uri = rowUri(row);
+    const paused = !!(row.paused || row.pausedBelow);
+    if (uri && (row.project || row.mark || paused)) {
+      next.set(uri.toString(), { project: row.project || null, mark: row.mark || null, paused });
+    }
+    for (const c of row.children || []) {
+      record(c);
     }
   };
-  for (const n of nodes.filter((x) => x.kind === 'plugin')) {
-    for (const m of [n, ...n.children]) {
-      if (m.project || m.mark) {
-        next.set(itemUri(m.key).toString(), { project: m.project || null, mark: m.mark || null });
-      }
-      if (m !== n) {
-        files(m.children || []);
-      }
-    }
-  }
+  nodes.filter((x) => x.kind === 'plugin').forEach(record);
   const flat = (map) => JSON.stringify([...map]);
   if (flat(next) !== flat(projectStates)) {
     projectStates = next;
@@ -2449,13 +2900,13 @@ const projectDecorations = {
       return new vscode.FileDecoration(undefined, undefined, new vscode.ThemeColor(CONFLICT_COLOR));
     }
     const state = projectStates.get(uri.toString());
-    const decoration = state ? itemDecoration(state.project, state.mark) : null;
+    const decoration = state ? itemDecoration(state.project, state.mark, state.paused) : null;
     if (!decoration) {
       return undefined;
     }
     // no tooltip: Cursor appends it to the row's own tooltip, which already has the project and mark lines
     return new vscode.FileDecoration(
-      decoration.badge,
+      decoration.badge || undefined,
       undefined,
       decoration.color ? new vscode.ThemeColor(decoration.color) : undefined,
     );
@@ -2520,7 +2971,7 @@ class OutsideTree {
       }
     };
     index(this.groups);
-    this.marks = outside.match(this.groups, catalog, selection.effective(catalog, userSelection(), projectOverrides()), registrar?.current ?? new Map());
+    this.marks = outside.match(this.groups, catalog, effectiveSelection().eff, registrar?.current ?? new Map());
     if (testMode) {
       this.scans++;
     }
@@ -2634,10 +3085,18 @@ class PluginTree {
     this.onDidChangeTreeData = this._emitter.event;
     this._parents = new Map();
     this._nodes = new Map();
+    this._toShow = new Map(); // lib/treeModel.js rowsToShow of the current rows
+    this._above = new Set(); // the ids of the rows above them
+    this._shown = new Map(); // id -> state of those the view opened itself at
+    this._showTimer = null;
   }
 
   refresh() {
     this._emitter.fire();
+  }
+
+  showing() {
+    return this._showTimer !== null;
   }
 
   getParent(node) {
@@ -2649,6 +3108,11 @@ class PluginTree {
       this.getChildren();
     }
     return this._nodes.get(id);
+  }
+
+  // The row of a paused plugin, item or script, by its key: a script's row is that of its file.
+  findPaused(key) {
+    return [...this._nodes.values()].find((n) => n.paused && n.key === key);
   }
 
   _index(nodes, parent) {
@@ -2670,7 +3134,7 @@ class PluginTree {
       return [];
     }
     const project = projectOverrides();
-    const eff = selection.effective(catalog, userSelection(), project);
+    const { eff, paused } = effectiveSelection(userSelection(), project);
     const states = new Map();
     for (const d of descs) {
       if (!isEmptyDrafts(d)) {
@@ -2689,19 +3153,75 @@ class PluginTree {
       missing,
       unlocated,
       machine: remoteMachine(),
+      paused,
     });
     updateProjectStates(pluginNodes);
     this._parents.clear();
     this._nodes.clear();
     this._index(roots, undefined);
+    this._toShow = rowsToShow(roots);
+    this._above = new Set([...this._toShow.values()].flatMap((r) => r.parents));
+    for (const id of this._shown.keys()) {
+      if (!this._toShow.has(id)) {
+        this._shown.delete(id); // marked or paused again later: shown again
+      }
+    }
+    this.showRowsSoon();
     return roots;
+  }
+
+  // Opens the rows above what became paused, new or updated since the last time, so that a row the user closed stays
+  // closed until something else happens below it. getTreeItem's state only counts the first time Cursor draws a row:
+  // after that only `reveal` opens it. Waits while the view is hidden: `reveal` would bring it up.
+  showRowsSoon() {
+    if (this._showTimer || !treeView || !treeView.visible || rowsNotShown(this._toShow, this._shown).length === 0) {
+      return;
+    }
+    this._showTimer = setTimeout(async () => {
+      try {
+        await this._showRows();
+        this._showTimer = null;
+        this.showRowsSoon(); // what changed meanwhile
+      } catch (err) {
+        this._showTimer = null; // the next refresh tries again
+        log(`cannot open the rows that changed: ${err && err.message ? err.message : String(err)}`);
+      }
+    }, SHOW_ROWS_MS);
+  }
+
+  async _showRows() {
+    const rows = this._toShow;
+    const ids = rowsNotShown(rows, this._shown);
+    const reveal = async (id, expand) => {
+      const node = treeView.visible ? this.findById(id) : undefined;
+      if (node) {
+        await treeView.reveal(node, { select: false, focus: false, expand });
+      }
+    };
+    // opening a row opens those above it
+    for (const id of new Set(ids.map((i) => rows.get(i).parents.at(-1)).filter(Boolean))) {
+      await reveal(id, true);
+    }
+    const first = ids.find((i) => rows.get(i).state === 'paused') || ids[0];
+    if (first) {
+      await reveal(first, false); // scrolls to it
+    }
+    if (treeView.visible) {
+      for (const id of ids.filter((i) => this._toShow.has(i))) {
+        this._shown.set(id, rows.get(id).state); // not one ticked or seen meanwhile
+      }
+    }
+  }
+
+  dispose() {
+    clearTimeout(this._showTimer);
   }
 
   getTreeItem(node) {
     let state = vscode.TreeItemCollapsibleState.None;
     if (node.children.length) {
       state =
-        node.kind === 'changes' || node.kind === 'conflicts' || node.kind === 'repo'
+        node.kind === 'changes' || node.kind === 'conflicts' || node.kind === 'repo' || this._above.has(node.id)
           ? vscode.TreeItemCollapsibleState.Expanded
           : vscode.TreeItemCollapsibleState.Collapsed;
     }
@@ -2723,6 +3243,8 @@ class PluginTree {
     } else if (node.kind === 'changes' && node.error) {
       item.iconPath = new vscode.ThemeIcon('warning');
       item.command = { command: 'teamPlugins.showLog', title: 'Show log' };
+    } else if (node.paused) {
+      item.iconPath = new vscode.ThemeIcon('debug-pause', new vscode.ThemeColor(PAUSED_COLOR));
     } else if (node.problem) {
       const isError = node.problem === 'error';
       item.iconPath = new vscode.ThemeIcon(
@@ -2742,10 +3264,10 @@ class PluginTree {
       item.command = { command: 'teamPlugins.openChange', title: 'Open changes', arguments: [node] };
     } else if (node.kind === 'conflict') {
       item.command = { command: 'teamPlugins.openConflict', title: 'Compare', arguments: [node] };
-    } else if ((node.kind === 'file' || node.kind === 'folder') && node.mark && node.item) {
-      item.resourceUri = fileUri(node.item, node.rel); // the icon stays the explicit one above; the URI carries the badge
-    } else if (node.checked !== undefined) {
-      item.resourceUri = itemUri(node.key);
+    } else if (rowUri(node)) {
+      item.resourceUri = rowUri(node); // the icon stays the explicit one above; the URI carries the badge and the colour
+    }
+    if (node.checked !== undefined) {
       const checkState = node.checked ? vscode.TreeItemCheckboxState.Checked : vscode.TreeItemCheckboxState.Unchecked;
       item.checkboxState = node.checkboxTooltip ? { state: checkState, tooltip: node.checkboxTooltip } : checkState;
     }
@@ -2762,17 +3284,41 @@ async function onCheckboxChange(e) {
   let user = before;
   const unchecked = [];
   const checkedNodes = [];
+  const pausedTicks = [];
   for (const [node, state] of e.items) {
     if (node.checked === undefined) {
       continue;
     }
     const checked = state === vscode.TreeItemCheckboxState.Checked;
+    if (checked && node.paused) {
+      pausedTicks.push(node); // accepting is all a tick does on a paused row: the selection already includes it
+      continue;
+    }
     user = selection.toggle(catalog, user, node.key, checked);
     if (checked) {
       checkedNodes.push(node);
     } else {
       unchecked.push(node);
     }
+  }
+  // what the ticks turn on is accepted first: an apply between this and the settings write would see it on and paused
+  const accepted = await acceptedBeforeWrite(async () => {
+    for (const d of descs.filter((x) => isManaged(x) && isActive(x))) {
+      const ids = pausedTicks.map((n) => n.key).filter((id) => repoOfId(id) === d.name);
+      if (ids.length > 0) {
+        await acceptPaused(d, ids);
+      }
+    }
+    await acceptTurnedOn(checkedNodes.map((n) => n.key));
+  });
+  if (!accepted) {
+    treeProvider.refresh(); // the boxes go back
+    return;
+  }
+  if (pausedTicks.length > 0 && checkedNodes.length === 0 && unchecked.length === 0) {
+    await apply();
+    treeProvider.refresh();
+    return;
   }
   const config = cfg();
   const raw = rawUserSelection();
@@ -2859,6 +3405,9 @@ async function clearOtherProjectScopes(chosenFolder, node, hasConflict, transfor
 async function enableInProjectCommand(node, chosenFolder) {
   const folder = chosenFolder || (await pickProjectFolder());
   if (!folder) {
+    return;
+  }
+  if (!(await acceptedBeforeWrite(() => acceptTurnedOn([node.key])))) {
     return;
   }
   const config = vscode.workspace.getConfiguration(SECTION, folder.uri);
@@ -2965,7 +3514,7 @@ function timedSync(intervalMs) {
     log('timed sync skipped: other windows synced every repository recently');
     return;
   }
-  refresh({ sync: true, keys });
+  refresh({ sync: true, keys, ask: true });
 }
 
 function debouncedApply() {
@@ -3030,6 +3579,30 @@ function startWatchers() {
   seenWatcher.onDidCreate(() => debouncedApply());
   seenWatcher.onDidChange(() => debouncedApply());
   watchers.push(seenWatcher);
+
+  // what the user accepted: another window accepting reaches this one; this window's own write (and a write that only
+  // changes `items` or `asked`) carries the revision it already knows
+  const acceptedDir = path.join(storage, 'accepted');
+  fs.mkdirSync(acceptedDir, { recursive: true });
+  const acceptedWatcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(acceptedDir), '*.json'));
+  const onAccepted = (uri) => {
+    let record;
+    try {
+      record = pausing.readRecord(uri.fsPath);
+    } catch {
+      return; // the next apply reads it again
+    }
+    const revision = record ? record.revision : null;
+    const differs = listConfigured().some(
+      (d) => isManaged(d) && samePath(recordFileOf(d), uri.fsPath) && (stateOf(d.key).record ? stateOf(d.key).record.revision : null) !== revision,
+    );
+    if (differs) {
+      debouncedApply();
+    }
+  };
+  acceptedWatcher.onDidCreate(onAccepted);
+  acceptedWatcher.onDidChange(onAccepted);
+  watchers.push(acceptedWatcher);
 
   const selections = path.join(storage, 'copy-selection');
   fs.mkdirSync(selections, { recursive: true });
@@ -4093,6 +4666,7 @@ async function newBranchFlow(
         ui.showErrorMessage(`Team plugins (${labelOf(d)}): ${result.message}`);
       }
   }
+  stateOf(d.key).announcePauses = true; // the clone may now be on a branch with the team's commits
   await refresh({ sync: Boolean(d.projectBranch && created) });
   return created;
 }
@@ -4171,6 +4745,9 @@ async function enableNew(id, { warn = true } = {}) {
   const e = selection.effective(catalog, user, project).get(owner.name);
   let next = user;
   if (!(e && (owner.name === id ? e.full : e.included.has(id)))) {
+    if (!(await acceptedBeforeWrite(() => acceptTurnedOn([id])))) {
+      return true; // nothing is turned on: the user was told why
+    }
     next = selection.toggle(catalog, user, id, true);
     const config = cfg();
     const raw = rawUserSelection();
@@ -4290,6 +4867,9 @@ async function offerPresets(d, { preselect = '', quiet = false } = {}) {
     // the selection may have changed while the dialog was open (another window): build on the current one
     before = userSelection();
     changes = presetLib.presetChanges(confirmed, before, ids);
+  }
+  if (!(await acceptedBeforeWrite(() => acceptTurnedOn([...changes.items.map((c) => c.id), ...changes.plugins.map((p) => p.name)])))) {
+    return;
   }
   const config = cfg();
   const raw = rawUserSelection();
@@ -4855,6 +5435,16 @@ async function renameCommand(node) {
   }
   const repo = plugin ? descs.find((d) => d.key === plugin.repoKey) : null;
   if (!plugin || !repo || (target.kind !== 'plugin' && !child)) {
+    return;
+  }
+  // a renamed paused item would escape the pause: its new id, or the new path of its script, is not what the pause names
+  const { paused: pausedNow } = effectiveSelection();
+  const blocking = pausedNow.get(target.key)
+    || [...pausedNow.values()].find((p) => (target.kind === 'plugin' ? p.plugin === plugin.name : p.skill === target.key));
+  if (blocking) {
+    ui.showErrorMessage(
+      `Team plugins: ${pausing.pauseName(blocking)} is paused. Tick it to accept the new version, or untick its plugin, before renaming ${child ? child.name : plugin.pluginName}.`,
+    );
     return;
   }
   if (child) {
@@ -6529,6 +7119,8 @@ function registerCommands(context) {
       ui.showWarningMessage(BUSY_TEXT);
     } else if (!result.ok) {
       ui.showErrorMessage(`Team plugins: ${result.message}`);
+    } else {
+      stateOf(d.key).announcePauses = true; // the clone moved to the team's version
     }
     await refresh({ sync: true, userInitiated: true, keys: new Set([d.key]) });
   });
@@ -7052,6 +7644,7 @@ async function commitAndPushCommand(arg) {
     return;
   }
   reportContribution(result, 'Nothing to commit or push.', d);
+  stateOf(d.key).announcePauses = true; // the push may have brought the team's commits into the clone
   await refresh({ sync: false });
 }
 
@@ -7128,6 +7721,7 @@ async function mergeDefaultCommand(arg) {
     ),
   );
   reportMerge(result, d, def);
+  stateOf(d.key).announcePauses = true; // the merge brought the default branch into the clone
   // Sync around edits saved during the push. If checkout validation found a different revision, leave it for Sync now.
   await refresh(result.cloneBehind && !result.checkoutChanged ? { sync: true, keys: new Set([d.key]) } : { sync: false });
 }
@@ -7367,6 +7961,7 @@ async function testIdle({ timeoutMs = 30000 } = {}) {
         copyDebounce ||
         treeRestarts > 0 ||
         copyRetry.pending() ||
+        treeProvider.showing() ||
         [...repoStates.values()].some((s) => s.syncing) ||
         q !== queue ||
         c !== checkboxChain;
@@ -7425,8 +8020,11 @@ function testHook(context, uriHandler) {
   return {
     calls: () => [...testCalls],
     reveals: () => [...testReveals],
+    toggles: () => [...testToggles],
+    viewVisible: () => treeView.visible,
     clearCalls: () => {
       testCalls.length = 0;
+      testToggles.length = 0;
       testReveals.length = 0;
     },
     respond: (fn) => {
@@ -7544,6 +8142,22 @@ function testHook(context, uriHandler) {
         changes: s.changes,
       })),
     status: () => ({ text: statusItem.text, tooltip: String(statusItem.tooltip || '') }),
+    // the sync a timer does (it asks before installing an update that would pause something)
+    timedSync: () => refresh({ sync: true, ask: true }),
+    // the same sync as the first of a session: nothing that only an apply fills is known yet
+    startupSync: () =>
+      enqueue(() => {
+        descs = [];
+        catalogs = new Map();
+        repoStates.clear();
+        return doRefresh(true, false, null, null, true);
+      }),
+    // what the last apply paused for a repository key, and its record file (request 60)
+    paused: (key) => [...stateOf(key).paused.values()].map(({ id, reason, whole, kind, name }) => ({ id, reason, whole, kind, name })),
+    recordFile: (key) => {
+      const d = listConfigured().find((x) => x.key === key);
+      return d ? recordFileOf(d) : null;
+    },
     logLines: () => [...testLog],
     gitCheck: () => lastGitCheck,
     storage,
@@ -7583,7 +8197,13 @@ function activate(context) {
     manageCheckboxStateManually: true,
     showCollapseAll: true,
   });
-  context.subscriptions.push(treeView);
+  context.subscriptions.push(
+    treeView,
+    treeProvider,
+    treeView.onDidChangeVisibility(() => treeProvider.showRowsSoon()),
+    treeView.onDidExpandElement((e) => testMode && testToggles.push(`+${e.element.id}`)),
+    treeView.onDidCollapseElement((e) => testMode && testToggles.push(`-${e.element.id}`)),
+  );
   outsideProvider = new OutsideTree(context.globalStorageUri);
   outsideView = vscode.window.createTreeView('teamPlugins.outside', { treeDataProvider: outsideProvider });
   context.subscriptions.push(
@@ -7650,7 +8270,7 @@ function activate(context) {
     knownSources = now;
     watchRepositories();
     startTimer();
-    refresh({ sync: true, check });
+    refresh({ sync: true, check, ask: true });
     return true;
   };
 
@@ -7696,7 +8316,7 @@ function activate(context) {
     .catch((err) => log(`cannot move the settings of 0.4: ${err.message}`))
     .then(() => {
       knownSources = managedSources();
-      refresh({ sync: true });
+      refresh({ sync: true, ask: true });
       startTimer();
       startWatchers();
     });

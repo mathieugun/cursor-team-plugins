@@ -31,8 +31,8 @@ healthy.
 
 ## Smaller follow-ups
 
-- **Pin and roll back updates** (after `60-review-executable-updates.md`). Pin a tag or commit, and roll
-  back the last applied update.
+- **Pin and roll back updates** (after `60-review-executable-updates.md`, which is done: it can be picked now). Pin a
+  tag or commit, and roll back the last applied update.
 - **File patterns per plugin** (taken out of request 29 on 2026-11-28). A plugin declares patterns such as `**/*.py`
   in `marketplace.json`, and a project that matches them and has no `projectPlugins` list suggests the plugin. A weaker
   signal than a project list.

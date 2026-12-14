@@ -215,6 +215,16 @@
         }
       },
       {
+        "id": "teamPlugins.pausedItemForeground",
+        "description": "Colour of what an update paused, and of the folders and skills that hold a paused script, in the Team Plugins view. It wins over the other colours.",
+        "defaults": {
+          "dark": "charts.blue",
+          "light": "charts.blue",
+          "highContrast": "charts.blue",
+          "highContrastLight": "charts.blue"
+        }
+      },
+      {
         "id": "teamPlugins.conflictForeground",
         "description": "Colour of the Conflicts group and its files in the Team Plugins view.",
         "defaults": {
@@ -511,15 +521,15 @@
       "view/item/context": [
         {
           "command": "teamPlugins.enableInProject",
-          "when": "view == teamPlugins.plugins && viewItem =~ /^(plugin|child|hooks)(\\.projectDisabled|\\.projectPartial)?$/"
+          "when": "view == teamPlugins.plugins && viewItem =~ /^(plugin|child|hooks)(\\.projectDisabled|\\.projectPartial)?(\\.paused)?$/"
         },
         {
           "command": "teamPlugins.disableInProject",
-          "when": "view == teamPlugins.plugins && viewItem =~ /^(plugin|child|hooks)(\\.projectEnabled|\\.projectPartial)?$/"
+          "when": "view == teamPlugins.plugins && viewItem =~ /^(plugin|child|hooks)(\\.projectEnabled|\\.projectPartial)?(\\.paused)?$/"
         },
         {
           "command": "teamPlugins.useProjectDefault",
-          "when": "view == teamPlugins.plugins && viewItem =~ /\\.project(Enabled|Disabled|Partial)$/"
+          "when": "view == teamPlugins.plugins && viewItem =~ /\\.project(Enabled|Disabled|Partial)(\\.paused)?$/"
         },
         {
           "command": "teamPlugins.commitAndPush",
@@ -573,7 +583,7 @@
         },
         {
           "command": "teamPlugins.showChanges",
-          "when": "view == teamPlugins.plugins && viewItem =~ /^(child(\\.project(Enabled|Disabled))?|skillFile(\\.(new|updated))?)$/",
+          "when": "view == teamPlugins.plugins && viewItem =~ /^(child(\\.project(Enabled|Disabled))?(\\.paused)?|skillFile(\\.(new|updated))?|(plugin|child|hooks)(\\.project(Enabled|Disabled|Partial))?\\.paused|script\\.paused)$/",
           "group": "0_updates@1"
         },
         {

@@ -97,3 +97,40 @@ test("the walkthrough's files and commands exist", () => {
     }
   }
 });
+
+// The context values of a paused row end with `.paused` (request 60): the menus that match a plugin, an item or a hook group
+// by an end anchor still match it.
+test('the item menus match the paused context values', () => {
+  const menus = require('../package.json').contributes.menus['view/item/context'];
+  const matches = (command, value) => {
+    const entries = menus.filter((m) => m.command === command);
+    assert.ok(entries.length > 0, command);
+    return entries.some((m) => {
+      const found = /viewItem =~ \/(.*)\/$/.exec(m.when);
+      return !!found && new RegExp(found[1]).test(value);
+    });
+  };
+  const states = ['', '.projectEnabled', '.projectDisabled', '.projectPartial'];
+  for (const kind of ['plugin', 'child', 'hooks']) {
+    for (const state of states) {
+      const plain = kind + state;
+      const paused = `${plain}.paused`;
+      assert.equal(matches('teamPlugins.enableInProject', paused), matches('teamPlugins.enableInProject', plain), paused);
+      assert.equal(matches('teamPlugins.disableInProject', paused), matches('teamPlugins.disableInProject', plain), paused);
+      assert.equal(matches('teamPlugins.useProjectDefault', paused), matches('teamPlugins.useProjectDefault', plain), paused);
+      assert.equal(matches('teamPlugins.showChanges', paused), true, paused);
+    }
+  }
+  assert.equal(matches('teamPlugins.enableInProject', 'child.paused'), true);
+  assert.equal(matches('teamPlugins.useProjectDefault', 'child.projectEnabled.paused'), true);
+  // the row of a paused script only has Show changes
+  assert.equal(matches('teamPlugins.showChanges', 'script.paused'), true);
+  for (const command of ['teamPlugins.enableInProject', 'teamPlugins.disableInProject', 'teamPlugins.useProjectDefault']) {
+    assert.equal(matches(command, 'script.paused'), false, command);
+  }
+  // Show changes stays off the rows that have nothing to show
+  assert.equal(matches('teamPlugins.showChanges', 'plugin'), false);
+  assert.equal(matches('teamPlugins.showChanges', 'hooks'), false);
+  assert.equal(matches('teamPlugins.showChanges', 'child'), true);
+  assert.equal(matches('teamPlugins.showChanges', 'skillFile.updated'), true);
+});

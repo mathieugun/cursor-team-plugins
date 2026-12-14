@@ -232,6 +232,11 @@
   `projectDisabled`). A selected row in the focused view shows no colour (Cursor's
   `.monaco-list:focus .selected .monaco-icon-label { color: inherit !important }`; details in `docs/development.md`):
   not a refresh bug.
+- `collapsibleState` counts only the first time Cursor draws a row: a refresh keeps the rows as the user left them, so
+  `PluginTree` opens what an update marked or paused with `treeView.reveal(node, { expand: true, select: false, focus: false })`
+  (Cursor 3.33, live scenario `pausing`). It also returns `Expanded` for those rows: one drawn later starts open, and then
+  Cursor fires no `onDidExpandElement`. `reveal` brings a hidden view up, so the rows wait until the view is visible.
+  `_shown` remembers what was opened, so that the many refreshes don't reopen a row the user closed.
 - `merge-tree --write-tree` needs git 2.38: `checkConflicts` checks `git version` first.
 - git runs non-interactive and in the C locale: `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never` (GCM 2.6 then fails
   with "Cannot prompt because user interactivity has been disabled" instead of opening a window), `LC_ALL=C`, `LANG=C`
@@ -481,6 +486,23 @@
   an edit saved while a confirmation dialog is open forces a fresh check instead of committing unvalidated content.
   The initial approval binds to `problemsKey` (and to `tree` after a recheck); rare index flags (`skip-worktree` or
   `assume-unchanged`) can differ between `worktreeTreeHash` and the real index.
+- Pausing (request 60): keys come from content only (a hash of a server entry, of a hook configuration, a git object id for a
+  script), never from names or paths, so a rename or a move of an accepted file pauses nothing, and an identical file
+  elsewhere counts as accepted. `items` of the record is per clone: with one entry per item, two windows on two branches
+  would overwrite each other at every apply and each write would wake the other; it never decides a pause. Accepting
+  comes before the settings write: an apply between them would see the item on and unaccepted. A changed script
+  is held (not copied) and paused by itself, whatever runs it: which hook, server or skill does can't be read from a command
+  line, and the first version, which paused every hook and server of the plugin for it, paused a server that is only a URL
+  and freed the hooks with that server's tick (hand check, 2026-12-14). A script of a skill that is off is held but not
+  paused in the view, since the skill's tick accepts it. The pause shows on the script's file row, which stays after the tick: a
+  row only for the pause went away when ticked, which made no sense to the user. A plugin
+  paused as a whole is frozen because writing its new `plugin.json` would start the new servers, also in another window that
+  still has it registered (a registration takes 1 to 1.4 s to change). `trustOwn` goes past an accepted commit
+  (`behind`) instead of stopping at it: a merge can hide a teammate's commit on the other side of it. It reads the history of
+  every file the key comes from (`files`) and trusts nothing unless one of those commits gave that very key: with the
+  manifest's history alone, a teammate's edit of the MCP file it names counted as the user's. `pauseCheck` reads
+  the repositories and their catalogs itself (`reposAndCatalogs`): the first sync of a session runs before any apply, when
+  `descs`, `catalogs` and `stateOf().paused` are empty, and a check over them found nothing to pause, so a start never asked.
 - Polling intervals (`lib/polling.js`) clamp enabled delays to `[5, 10080]` minutes (well below Node's 32-bit
   `2147483647` ms signed timer limit) to prevent `TimeoutOverflowWarning` 1 ms hot loops, and setting `0` cancels both
   the periodic interval and any pending offline retry timer.

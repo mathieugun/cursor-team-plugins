@@ -801,3 +801,97 @@ test('verifyCheckout accepts Windows 8.3 short paths when available', { skip: pr
   const v = await sync.verifyCheckout(makeGit('git'), shortPath);
   assert.equal(v.ok, true, v.message);
 });
+
+// ---- prepare: an update that would pause something waits (request 60) ----------------------------------------------
+
+test('prepare gets the fetched tip, and the items it returns make the update wait without changing anything', async (t) => {
+  const f = await setup(t);
+  const { args } = f;
+  assert.equal((await sync.syncManaged(args)).kind, 'cloned');
+  const head = git(['rev-parse', 'HEAD'], args.managedRepo);
+  const tip = pushCommit(f.work, 'p/notes.txt', 'one', 'second commit');
+  fs.appendFileSync(path.join(args.managedRepo, 'p', 'skills', 's', 'SKILL.md'), 'local edit\n');
+  const stash = git(['stash', 'list'], args.managedRepo);
+  const calls = [];
+  const items = [{ id: 'acme:p/mcp/x', kind: 'mcp', name: 'x', pluginName: 'p', whole: false }];
+  const r = await sync.syncManaged({ ...args, prepare: async (info) => { calls.push(info); return items; } });
+  assert.equal(r.kind, 'waiting');
+  assert.equal(r.head, head);
+  assert.equal(r.upstream, tip);
+  assert.equal(r.behind, 1);
+  assert.deepEqual(r.items, items);
+  assert.deepEqual(calls, [{ head, tip, ahead: 0, switching: false }]);
+  assert.equal(git(['rev-parse', 'HEAD'], args.managedRepo), head);
+  assert.match(fs.readFileSync(path.join(args.managedRepo, 'p', 'skills', 's', 'SKILL.md'), 'utf8'), /local edit/);
+  assert.equal(git(['stash', 'list'], args.managedRepo), stash);
+  assert.equal(fs.existsSync(path.join(args.managedRepo, 'p', 'notes.txt')), false);
+  const state = JSON.parse(fs.readFileSync(args.stateFile, 'utf8'));
+  assert.equal(state.kind, 'waiting');
+  assert.deepEqual(state.items, items);
+  // an empty list installs the update
+  const done = await sync.syncManaged({ ...args, prepare: async () => [] });
+  assert.equal(done.kind, 'updated');
+  assert.equal(git(['rev-parse', 'HEAD'], args.managedRepo), tip);
+});
+
+test('prepare that throws ends the sync with an error that changes nothing; it is not called when there is nothing to install', async (t) => {
+  const f = await setup(t);
+  const { args } = f;
+  let calls = 0;
+  const prepare = async () => {
+    calls++;
+    throw new Error('no git data');
+  };
+  assert.equal((await sync.syncManaged({ ...args, prepare })).kind, 'cloned');
+  assert.equal(calls, 0, 'not on a first clone');
+  assert.equal((await sync.syncManaged({ ...args, prepare })).kind, 'upToDate');
+  assert.equal(calls, 0, 'not when up to date');
+  const head = git(['rev-parse', 'HEAD'], args.managedRepo);
+  pushCommit(f.work, 'p/notes.txt', 'one', 'second commit');
+  const r = await sync.syncManaged({ ...args, prepare });
+  assert.equal(r.kind, 'error');
+  assert.match(r.message, /cannot check what the update would pause: no git data/);
+  assert.equal(calls, 1);
+  assert.equal(git(['rev-parse', 'HEAD'], args.managedRepo), head);
+});
+
+test('prepare is not called on a conflict, and a branch switch calls it and ignores its list', async (t) => {
+  const f = await setup(t);
+  const { args } = f;
+  pushDev(f);
+  assert.equal((await sync.syncManaged(args)).kind, 'cloned');
+  const calls = [];
+  const prepare = async (info) => {
+    calls.push(info);
+    return [{ id: 'acme:p/hooks' }];
+  };
+  const r = await sync.syncManaged({ ...args, branch: 'dev', prepare });
+  assert.equal(r.kind, 'switched');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].switching, true);
+  assert.equal(calls[0].tip, '');
+  // a conflict is found before prepare
+  const clone = args.managedRepo;
+  writeFile(clone, 'p/c.txt', 'local\n');
+  git(['add', '-A'], clone);
+  git([...IDENTITY, 'commit', '-m', 'local'], clone);
+  pushDevFile(f, 'p/c.txt', 'team\n');
+  calls.length = 0;
+  const conflict = await sync.syncManaged({ ...args, branch: 'dev', prepare });
+  assert.equal(conflict.kind, 'conflict');
+  assert.equal(calls.length, 0);
+});
+
+test('recentlySynced accepts a waiting result', () => {
+  const now = Date.parse('2026-01-01T12:00:00Z');
+  assert.equal(sync.recentlySynced({ kind: 'waiting', at: new Date(now - 60000).toISOString() }, 60 * 60000, now), true);
+});
+
+function pushDevFile(f, file, text) {
+  git(['checkout', 'dev'], f.work);
+  writeFile(f.work, file, text);
+  git(['add', '-A'], f.work);
+  git([...IDENTITY, 'commit', '-m', 'team c'], f.work);
+  git(['push', 'origin', 'dev'], f.work);
+  git(['checkout', 'main'], f.work);
+}

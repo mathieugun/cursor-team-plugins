@@ -10,6 +10,9 @@ Simplified with the user on 2026-12-13. An earlier version held back updates beh
 command; the user found it too complicated. Their idea: turn off what is about to change, before it changes, mark it,
 and let a click turn it back on. An automatic update first asks whether to run now.
 
+Changed with the user on 2026-12-14, after the hand checks: a changed script is paused by itself. Before, it paused the
+skill, or the hooks and all the MCP servers of its plugin, whether they ran it or not, and one tick freed them all.
+
 Today a teammate's commit reaches everyone's agent as soon as the managed clone updates, with no check.
 
 ## Pausing
@@ -20,14 +23,20 @@ When an update changes something that runs code and that the user has on, the up
 | --- | --- |
 | An MCP server's configuration | That server |
 | A plugin's hook configuration | That plugin's hook group |
-| A script inside a skill | That skill |
-| A script elsewhere in the plugin | That plugin's hook group and MCP servers |
+| A script, inside a skill or elsewhere in the plugin | That script |
 | MCP servers declared in `plugin.json` (they have no tick) | The whole plugin |
 
-- A paused item is off in Cursor, shown unticked and marked **Paused: changed by update**. Ticking it accepts the new
-  version: the mark goes away and it runs again. It can stay paused for as long as the user likes.
-- **Show changes** on a paused item opens the diff since the accepted version, including the scripts that caused the
-  pause. Looking at a change, or marking it as seen, never turns the item on.
+- A paused server, hook group or plugin is off in Cursor, shown unticked and marked **Paused: changed by update**. Ticking
+  it accepts the new version: the mark goes away and it runs again. It can stay paused for as long as the user likes.
+- A paused script keeps its old version in the plugin, and the hooks, servers and skills that may run it stay on. Nothing
+  tries to tell which of them do. The mark and the box show on the script's file row, which is there before and after. A
+  script that an update added stays out of the plugin until its tick.
+- Paused rows have a colour of their own, which wins over the one of an updated item. The folders and the skill that hold a
+  paused script have it too.
+- The view opens itself to show the items and files an update paused or marked. What the user closes stays closed until
+  something else changes there.
+- **Show changes** on a paused row opens that row's diff since the accepted version. Looking at a change, or marking it
+  as seen, never accepts it.
 - An item that runs code, added to a fully ticked plugin, starts paused and marked **Paused: added by update**.
 - A script is a file with a known script extension or Git's executable bit. Text-only edits (skill, rule, command, agent,
   documentation, a manifest's description or version) never pause anything.
@@ -43,8 +52,8 @@ list of paused items is kept: an item that changes again stays paused, one that 
   paused as a whole comes back with the plugin's tick.
 - **Turning on something that was off accepts its current version**, whether the user ticks it, ticks its plugin or
   applies a preset. Items that are off are never paused: they show as new or updated, like today.
-- When a script elsewhere in the plugin paused several items, ticking one accepts that script for all of them. An item
-  whose own configuration also changed stays paused.
+- A tick accepts its own row and nothing else. Turning on a skill that was off also accepts the scripts in its folder, and
+  turning on a plugin that was off, or any item of it, its scripts outside skills.
 - Ticking a paused item that a project's settings turned on only accepts it. It isn't added to the user's own selection.
 - Nothing in a repository or in a project's settings can accept a version.
 - The user's own changes never pause anything: every commit that touched the item's code since the accepted version must
@@ -73,7 +82,7 @@ list of paused items is kept: an item that changes again stays paused, one that 
 
 ## The rule to keep
 
-Cursor must never see a changed file of an item before that item is off, in any open window.
+Cursor must never see a changed server, hook or script before its tick, in any open window.
 
 With request 66, Cursor only reads copies. So a copy takes files from the clone only once the pauses are worked out for
 the commit the clone is on. Today `doApply` refreshes the copies before it reads the updates, and `syncPartials` can
@@ -93,8 +102,9 @@ clone has moved, leave the copy alone until the next apply.
 
 ## Limits
 
-- A skill's text can tell the agent to run a script elsewhere in the plugin, or any command. Only the items in the table
-  are paused.
+- A skill's text can tell the agent to run any command. Only what the table lists is paused.
+- Until every row is ticked, a hook, a server or a skill's text can be newer than the script it runs, or name a script that
+  isn't there yet. A plugin copy built while a script is paused (a branch pinned by a project) has no old version of it.
 - A file outside every plugin folder, a script with neither a known extension nor the executable bit, or something a
   command downloads when it runs, isn't followed.
 - The message looks at what is on in the window that updates. An item that only another window's project turns on can be
