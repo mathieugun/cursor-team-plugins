@@ -48,6 +48,7 @@ const {
   flushBlockMessage,
 } = require('./lib/materialize');
 const polling = require('./lib/polling');
+const { createViewOpener } = require('./lib/openView');
 const { createTreeWatcher } = require('./lib/treeWatcher');
 const { syncAndApply } = require('./lib/refresh');
 const { makeGit } = require('./lib/git');
@@ -89,7 +90,6 @@ const {
 } = require('./lib/repos');
 
 const SECTION = 'teamPlugins';
-const VIEW_COMMAND = 'workbench.view.extension.teamPlugins';
 const WALKTHROUGH_ID = 'gettingStarted';
 const BUSY_TEXT = 'Another Cursor window is syncing the team plugins: try again in a moment.';
 const COPY_RETRY_MS = 2000;
@@ -735,7 +735,7 @@ function notifyAfterSync(result, d, { hadClone, userInitiated }) {
         )
           .then((choice) => {
             if (choice === 'Open view') {
-              return vscode.commands.executeCommand(VIEW_COMMAND);
+              return openView();
             }
             return undefined;
           })
@@ -773,7 +773,7 @@ function notifyAfterSync(result, d, { hadClone, userInitiated }) {
             return vscode.commands.executeCommand('teamPlugins.pushToBranch', { repo: d.key });
           }
           if (choice === 'Show changes') {
-            return vscode.commands.executeCommand(VIEW_COMMAND);
+            return openView();
           }
           if (choice === 'Discard local changes') {
             return vscode.commands.executeCommand('teamPlugins.discardLocalChanges', { repo: d.key });
@@ -1090,7 +1090,7 @@ function askAboutUpdate(d, result) {
 
 // Opens the view and reveals the paused row `first` (an entry of lib/pausing.js pausedItems).
 async function showPausedRow(first) {
-  await vscode.commands.executeCommand(VIEW_COMMAND);
+  await openView();
   let node = treeProvider.findPaused(first.id);
   if (!node) {
     treeProvider.getChildren();
@@ -2509,7 +2509,7 @@ function updateConflicts() {
           : `Team plugins: ${fresh.length} files were changed both in the repository and in a partial copy since the last sync. Both versions are kept until you choose one in the Conflicts group.`,
         'Show conflicts',
       )
-      .then((choice) => (choice ? vscode.commands.executeCommand(VIEW_COMMAND) : undefined))
+      .then((choice) => (choice ? openView() : undefined))
       .then(undefined, (err) => log(`cannot open Team Plugins view: ${err.message}`));
   }
   return before !== list.map((c) => `${c.holder}|${c.rel}`).join('\n');
@@ -3782,8 +3782,15 @@ function localOrigin(d) {
   }
 }
 
+// Every way of opening the view from here goes through this: Cursor's own command can leave it blank after a reload.
+const openView = createViewOpener({
+  run: (command) => vscode.commands.executeCommand(command),
+  isVisible: () => treeView.visible || outsideView.visible,
+  log: (line) => log(line),
+});
+
 async function revealRepo(repoKey) {
-  await vscode.commands.executeCommand(VIEW_COMMAND);
+  await openView();
   const id = `repo:${repoKey}`;
   let node = treeProvider.findById(id);
   if (!node) {
@@ -3906,7 +3913,7 @@ async function handleInviteUri(uri) {
     pendingPresets.delete(normalized);
     throw err;
   }
-  await vscode.commands.executeCommand(VIEW_COMMAND);
+  await openView();
 }
 
 async function addLocalRepositoryCommand() {
@@ -3985,7 +3992,7 @@ async function trySampleCommand() {
     if (d) {
       await revealRepo(d.key);
     } else {
-      await vscode.commands.executeCommand(VIEW_COMMAND);
+      await openView();
     }
   }
   const choice = await ui.showInformationMessage(
@@ -4089,7 +4096,7 @@ function warnLocalChanges(d, files, unpushed) {
         return vscode.commands.executeCommand('teamPlugins.pushToBranch', { repo: d.key });
       }
       if (choice === 'Show changes') {
-        return vscode.commands.executeCommand(VIEW_COMMAND);
+        return openView();
       }
       return undefined;
     })
@@ -4123,7 +4130,7 @@ function warnProjectCloneChanges(d, files, unpushed, doing) {
     `Team plugins: the clone of ${labelOf(d)} on branch ${d.projectBranch} (${remoteMachine() || 'this machine'}) has local changes (${files} uncommitted file(s), ${unpushed} unpushed commit(s)). ${doing} now would leave them in a clone this window no longer shows: push or discard them first.`,
     'Show changes',
   )
-    .then((choice) => (choice === 'Show changes' ? vscode.commands.executeCommand(VIEW_COMMAND) : undefined))
+    .then((choice) => (choice === 'Show changes' ? openView() : undefined))
     .then(undefined, (err) => log(`local changes action failed: ${err.message}`));
 }
 
@@ -6981,6 +6988,7 @@ function registerCommands(context) {
       await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(d.dir), { forceNewWindow: true });
     }
   });
+  reg('teamPlugins.openView', openView);
   reg('teamPlugins.showLog', () => output.show());
   reg('teamPlugins.checkGit', checkGitCommand);
   reg('teamPlugins.getStarted', () =>
@@ -8183,7 +8191,7 @@ function activate(context) {
 
   statusItem = vscode.window.createStatusBarItem('teamPlugins.status', vscode.StatusBarAlignment.Left, 100);
   statusItem.name = 'Team plugins';
-  statusItem.command = VIEW_COMMAND;
+  statusItem.command = 'teamPlugins.openView';
   statusItem.text = '$(plug) Team plugins';
   statusItem.show();
   context.subscriptions.push(statusItem);

@@ -445,6 +445,8 @@ If access fails, the error notification offers **Open terminal** to run `git ls-
   `Registered extension plugin: <name>`).
 - **Status bar** (`Team plugins: <count>`): hover for per-repository status, last commit and registered plugins. A
   warning icon means a paused/failed sync; a plug-off icon means offline.
+- **Blank Team Plugins view after a reload**: a Cursor bug. Click **Team plugins** in the status bar, run
+  **Team Plugins: Open view**, or open another view and come back. The view's own icon can't repair it.
 - **Missing item**: check its row in the view for an error icon explaining why Cursor drops it.
 - **`vscode.cursor.plugins is missing`**: update Cursor. **`git was not found`**: install git 2.38+ (or set `git.path`)
   and run **Team Plugins: Check git**.

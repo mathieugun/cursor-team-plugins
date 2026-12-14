@@ -419,3 +419,7 @@ without asking.
   (a missing folder on `PATH` fails silently; find it with `git --exec-path`), and `Git\bin\git.exe` (a launcher) first
   on `PATH`. Suite timings there vary by about ±30% between runners with the same configuration: compare medians of
   several jobs, never one run (request 45, throwaway-branch runs 47913918931 and 47915227691).
+- A live scenario cannot reproduce what Cursor does after a window reload: with `--extensionTestsPath` storage is in memory.
+  Use a helper extension on `*` that runs `workbench.action.reloadWindow`, without `--extensionTestsPath`, on a hidden
+  desktop (`scripts/win_desktop_run.py`); console errors show only with `--enable-logging=stderr` (request 68, Cursor
+  3.34.14, 2026-12-14). `treeView.visible` stays false in a blank side bar and when the section is collapsed.

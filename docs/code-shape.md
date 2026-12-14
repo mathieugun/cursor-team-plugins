@@ -237,6 +237,18 @@
   (Cursor 3.33, live scenario `pausing`). It also returns `Expanded` for those rows: one drawn later starts open, and then
   Cursor fires no `onDidExpandElement`. `reveal` brings a hidden view up, so the rows wait until the view is visible.
   `_shown` remembers what was opened, so that the many refreshes don't reopen a row the user closed.
+- The view is opened through `openView` (`lib/openView.js`), never with `workbench.view.extension.teamPlugins` alone:
+  after a reload Cursor can leave the side bar blank, without even the section headers (Cursor 3.34.14, 2026-12-14,
+  request 68). Its side bar restores the last view before the extension's container is registered, logs `no composite
+  descriptor found for workbench.view.extension.teamPlugins` (a console error: in Cursor's own output with
+  `--enable-logging=stderr`, not in `renderer.log`), gives up, and ignores every later request for the same view.
+  Reproduced when the side bar was closed on Team Plugins before the reload, and with it open in a window without a
+  folder. Showing another view first is the only way out found: `closeSidebar`, `toggleSidebarVisibility` twice,
+  `teamPlugins.plugins.focus` and the view command twice leave it blank. From the extension, blank looks the same as
+  both sections collapsed (`visible` is false): `openView` runs `teamPlugins.plugins.focus`, which also opens the
+  section, so that only a blank view is still not visible 500 ms later (a healthy one takes up to 80 ms) and goes
+  through the Explorer. Nothing repairs it at startup: the extension can't tell that the user has moved on to another
+  view, and the view must not come up by itself.
 - `merge-tree --write-tree` needs git 2.38: `checkConflicts` checks `git version` first.
 - git runs non-interactive and in the C locale: `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never` (GCM 2.6 then fails
   with "Cannot prompt because user interactivity has been disabled" instead of opening a window), `LC_ALL=C`, `LANG=C`

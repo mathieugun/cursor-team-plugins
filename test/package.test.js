@@ -72,7 +72,6 @@ test("the walkthrough's files and commands exist", () => {
   const root = path.join(__dirname, '..');
   const pkg = require('../package.json');
   const commands = new Set(pkg.contributes.commands.map((c) => c.command));
-  commands.add('workbench.view.extension.teamPlugins');
   const commandLinks = (text) => [...text.matchAll(/\(command:([\w.]+)\)/g)].map((m) => m[1]);
   assert.ok(pkg.contributes.walkthroughs.length > 0);
   for (const w of pkg.contributes.walkthroughs) {
