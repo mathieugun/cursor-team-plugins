@@ -13,6 +13,8 @@ const {
   buildRepoNode,
   buildMissingNodes,
   itemDecoration,
+  rowsToShow,
+  rowsNotShown,
 } = require('../lib/treeModel');
 
 const child = (id, kind) => ({ id, kind, name: id.split('/').pop(), file: `/x/${id}`, description: '' });
@@ -1367,4 +1369,203 @@ test('buildRepositoryTree scopes updates per repository without mutating inputs'
   assert.deepEqual([...betaSummary.marks.keys()], ['review/skills/code-review']);
   assert.deepEqual([...betaSummary.last.keys()], ['review', 'review/skills/code-review']);
   assert.deepEqual([...betaSummary.files.keys()], []);
+});
+
+test('repoStatus and the repository tooltip for an update that waits', () => {
+  const items = [{ kind: 'mcp', name: 'tickets', pluginName: 'review', whole: false }];
+  const state = { lastResult: { kind: 'waiting', head: 'abc1234', items } };
+  const s = repoStatus(MANAGED, state);
+  assert.deepEqual([s.text, s.icon, s.problem], ['Update available', 'cloud-download', false]);
+  const node = buildRepoNode(MANAGED, state, [], { plugins: 0, items: 0 }, []);
+  assert.match(node.tooltip, /Waiting: it will pause MCP server tickets\. Sync now installs it\./);
+});
+
+test('paused rows: unticked, marked, and the plugin stays ticked and counted from the selection before the pauses', () => {
+  const { applyPauses } = require('../lib/pausing');
+  const raw = effective(catalog, { enabled: ['P1', 'P2'], excluded: [] }, {});
+  const paused = new Map([
+    ['P1/skills/s1', { id: 'P1/skills/s1', plugin: 'P1', kind: 'skill', reason: 'changed', whole: false }],
+    ['P1/rules/r1.mdc', { id: 'P1/rules/r1.mdc', plugin: 'P1', kind: 'rule', reason: 'added', whole: false }],
+  ]);
+  const eff = applyPauses(raw, paused);
+  const [p1, p2] = buildTree(catalog, eff, {}, { paused });
+  assert.equal(p1.checked, true);
+  assert.equal(p1.partial, false);
+  assert.match(p1.description, /2 paused/);
+  assert.equal(p1.contextValue, 'plugin');
+  assert.equal(p1.children[0].checked, false);
+  assert.equal(p1.children[0].contextValue, 'child.paused');
+  assert.match(p1.children[0].description, /Paused: changed by update$/);
+  assert.match(p1.children[0].tooltip, /An update changed code/);
+  assert.deepEqual(p1.children[0].paused, { reason: 'changed', whole: false });
+  assert.match(p1.children[2].description, /Paused: added by update$/);
+  assert.equal(p1.children[2].contextValue, 'child.paused');
+  assert.equal(p1.children[1].checked, true);
+  assert.equal(p1.children[1].paused, null);
+  assert.equal(p1.children[1].contextValue, 'child');
+  assert.equal(p2.description, '');
+});
+
+// A plugin P with the skill s (files run.sh, notes.md), scripts/x.sh, and the scripts of its commit, `rels` of them paused.
+function scriptTree(rels, { updates = null, moreScripts = false } = {}) {
+  const { applyPauses } = require('../lib/pausing');
+  const dir = path.join(path.sep, 'repo', 'P');
+  const at = (rel) => path.join(dir, ...rel.split('/'));
+  const skill = {
+    ...child('P/skills/s', 'skill'),
+    file: at('skills/s/SKILL.md'),
+    files: ['lib/run.sh', 'notes.md'].map((name) => ({ name, file: at(`skills/s/${name}`) })),
+  };
+  const plugin = {
+    name: 'P', displayName: 'P', version: '', description: '', dir, children: [skill],
+    scripts: [{ name: 'x.sh', file: at('scripts/x.sh') }], moreScripts,
+  };
+  const cat = { plugins: [plugin], warnings: [] };
+  const inSkill = (rel) => (rel.startsWith('skills/s/') ? 'P/skills/s' : null);
+  const all = ['go.sh', 'hooks/notify.sh', 'scripts/x.sh', 'skills/s/lib/run.sh', '.tools/hidden.sh', 'node_modules/a/b.js', 'scripts/past-limit.sh'];
+  const paused = new Map(
+    rels.map((rel) => [
+      `P/script/${rel}`,
+      {
+        id: `P/script/${rel}`, plugin: 'P', pluginName: 'P', kind: 'script', name: path.posix.basename(rel), rel, skill: inSkill(rel),
+        reason: rel === 'go.sh' ? 'added' : 'changed', whole: false,
+      },
+    ]),
+  );
+  const eff = applyPauses(effective(cat, { enabled: ['P'], excluded: [] }, {}), paused);
+  const [root] = buildTree(cat, eff, {}, { paused, updates, scripts: new Map([['P', all.map((rel) => ({ rel, skill: inSkill(rel) }))]]) });
+  const rows = new Map();
+  const walk = (nodes) => nodes.forEach((n) => { rows.set(n.id, n); walk(n.children); });
+  walk([root]);
+  return { root, rows };
+}
+
+test('a paused script is paused on the row its file always has', () => {
+  const before = scriptTree([]);
+  assert.deepEqual([...before.rows.keys()], [
+    'plugin:P',
+    'item:P/skills/s',
+    'folder:P/skills/s:lib',
+    'file:P/skills/s:lib%2Frun.sh',
+    'file:P/skills/s:notes.md',
+    'folder:P:hooks',
+    'file:P:hooks%2Fnotify.sh',
+    'folder:P:scripts',
+    'file:P:scripts%2Fx.sh',
+    'file:P:go.sh',
+  ]);
+  assert.ok([...before.rows.values()].every((r) => r.kind !== 'file' || (r.checked === undefined && !r.paused)));
+
+  const { root, rows } = scriptTree(['scripts/x.sh', 'hooks/notify.sh', 'go.sh', 'skills/s/lib/run.sh']);
+  assert.deepEqual([...rows.keys()], [...before.rows.keys()], 'no row comes or goes with a pause');
+  assert.equal(root.checked, true);
+  assert.match(root.description, /4 paused/);
+  const x = rows.get('file:P:scripts%2Fx.sh');
+  assert.equal(x.key, 'P/script/scripts/x.sh');
+  assert.equal(x.checked, false);
+  assert.equal(x.contextValue, 'script.paused');
+  assert.equal(x.description, 'Paused: changed by update');
+  assert.equal(x.checkboxTooltip, 'Paused: tick to accept this version');
+  assert.match(x.tooltip, /An update changed this script\. The plugin keeps the version it had\./);
+  assert.equal(rows.get('file:P:go.sh').description, 'Paused: added by update');
+  assert.match(rows.get('file:P:go.sh').tooltip, /An update added this script\. The plugin does not have it yet\./);
+  for (const id of ['folder:P:scripts', 'folder:P:hooks', 'folder:P/skills/s:lib']) {
+    assert.equal(rows.get(id).description, '1 paused', id);
+    assert.equal(rows.get(id).pausedBelow, 1, id);
+    assert.equal(rows.get(id).checked, undefined, id);
+  }
+  const skill = rows.get('item:P/skills/s');
+  assert.equal(skill.checked, true);
+  assert.equal(skill.description, 'skill · 1 script paused');
+  assert.equal(skill.contextValue, 'child');
+  assert.equal(rows.get('file:P/skills/s:notes.md').checked, undefined);
+});
+
+test('a paused script the view would not list has a row while it is paused', () => {
+  const { rows } = scriptTree(['.tools/hidden.sh', 'node_modules/a/b.js', 'scripts/past-limit.sh', 'skills/s/.bin/y.sh'], { moreScripts: true });
+  for (const id of ['file:P:.tools%2Fhidden.sh', 'file:P:node_modules%2Fa%2Fb.js', 'file:P:scripts%2Fpast-limit.sh', 'file:P/skills/s:.bin%2Fy.sh']) {
+    assert.equal(rows.get(id)?.contextValue, 'script.paused', id);
+  }
+  assert.equal(rows.get('folder:P:scripts').children.at(-1).id, 'more:P:scripts');
+});
+
+test('a paused script shows on the row that lists its file, whatever skill the commit says', () => {
+  const { applyPauses } = require('../lib/pausing');
+  const dir = path.join(path.sep, 'repo', 'P');
+  const at = (rel) => path.join(dir, ...rel.split('/'));
+  // the checkout lost skills/outer/inner/SKILL.md: outer lists run.sh now; a skill inside scripts/ is listed twice
+  const skill = (folder, name) => ({ ...child(`P/${folder}`, 'skill'), file: at(`${folder}/SKILL.md`), files: [{ name, file: at(`${folder}/${name}`) }] });
+  const plugin = {
+    name: 'P', displayName: 'P', version: '', description: '', dir, children: [skill('skills/outer', 'inner/run.sh'), skill('scripts/tool', 't.sh')],
+    scripts: [{ name: 'tool/t.sh', file: at('scripts/tool/t.sh') }],
+  };
+  const cat = { plugins: [plugin], warnings: [] };
+  const entry = (rel, of) => [`P/script/${rel}`, { id: `P/script/${rel}`, plugin: 'P', kind: 'script', name: 'x', rel, skill: of, reason: 'changed', whole: false }];
+  const paused = new Map([entry('skills/outer/inner/run.sh', 'P/skills/outer/inner'), entry('scripts/tool/t.sh', 'P/scripts/tool')]);
+  const [root] = buildTree(cat, applyPauses(effective(cat, { enabled: ['P'], excluded: [] }, {}), paused), {}, { paused });
+  const files = [];
+  const walk = (nodes) => nodes.forEach((n) => { if (n.kind === 'file') { files.push([n.id, !!n.paused]); } walk(n.children); });
+  walk([root]);
+  assert.deepEqual(files, [
+    ['file:P/skills/outer:inner%2Frun.sh', true],
+    ['file:P/scripts/tool:t.sh', true],
+    ['file:P:scripts%2Ftool%2Ft.sh', true],
+  ]);
+  assert.match(root.description, /2 paused/);
+});
+
+test('rowsToShow: the paused and marked rows with what is above them; only what is new is shown again', () => {
+  const updates = {
+    marks: new Map([['P/skills/s', 'updated']]),
+    last: new Map(),
+    files: new Map([['P/skills/s', new Map([['lib/run.sh', 'updated'], ['notes.md', 'updated']])]]),
+    now: new Date(),
+  };
+  const skill = 'item:P/skills/s';
+  const run = 'file:P/skills/s:lib%2Frun.sh';
+  const notes = 'file:P/skills/s:notes.md';
+  const marked = rowsToShow([scriptTree([], { updates }).root]);
+  assert.deepEqual([...marked], [
+    [skill, { state: 'updated', parents: ['plugin:P'] }],
+    [run, { state: 'updated', parents: ['plugin:P', skill, 'folder:P/skills/s:lib'] }],
+    [notes, { state: 'updated', parents: ['plugin:P', skill] }],
+  ]);
+  assert.deepEqual(rowsNotShown(marked, new Map()), [skill, run, notes]);
+  const shown = new Map([...marked].map(([id, r]) => [id, r.state]));
+  assert.deepEqual(rowsNotShown(marked, shown), []);
+
+  const { root, rows } = scriptTree(['skills/s/lib/run.sh'], { updates });
+  assert.equal(rows.get(run).description, 'updated · Paused: changed by update');
+  assert.equal(rows.get(run).mark, 'updated');
+  assert.equal(rows.get('folder:P/skills/s:lib').description, 'updated · 1 paused');
+  assert.equal(rows.get(skill).description, 'skill · updated · 1 script paused');
+  const paused = rowsToShow([root]);
+  assert.equal(paused.get(run).state, 'paused');
+  assert.deepEqual(rowsNotShown(paused, shown), [run], 'a row that became paused is shown again');
+  assert.deepEqual(rowsNotShown(marked, new Map([...paused].map(([id, r]) => [id, r.state]))), [], 'a tick shows nothing again');
+  assert.equal(rowsToShow([scriptTree([]).root]).size, 0);
+});
+
+test('itemDecoration: the colour of a pause wins, the badge stays', () => {
+  const color = 'teamPlugins.pausedItemForeground';
+  assert.deepEqual(itemDecoration(null, null, true), { badge: '', color });
+  assert.deepEqual(itemDecoration(null, 'updated', true), { badge: 'M', color });
+  assert.deepEqual(itemDecoration('all', 'new', true), { badge: 'PN', color });
+});
+
+test('a plugin paused as a whole is marked and its items are unticked', () => {
+  const { applyPauses } = require('../lib/pausing');
+  const raw = effective(catalog, { enabled: ['P1'], excluded: [] }, {});
+  const paused = new Map([['P1', { id: 'P1', plugin: 'P1', kind: 'plugin', reason: 'changed', whole: true }]]);
+  const [p1] = buildTree(catalog, applyPauses(raw, paused), {}, { paused });
+  assert.equal(p1.checked, false);
+  assert.equal(p1.contextValue, 'plugin.paused');
+  assert.match(p1.description, /Paused: changed by update/);
+  assert.deepEqual(p1.paused, { reason: 'changed', whole: true });
+  assert.ok(p1.children.every((c) => c.checked === false));
+  assert.equal(p1.checkboxTooltip, 'Paused: tick to accept this version and turn it on');
+  // without pauses nothing is marked
+  const [plain] = buildTree(catalog, raw, {});
+  assert.equal(plain.paused, null);
+  assert.equal(plain.checked, true);
 });

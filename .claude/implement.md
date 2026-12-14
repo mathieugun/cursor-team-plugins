@@ -400,10 +400,21 @@ without asking.
   2026-12-14; that status has `GIT_OPTIONAL_LOCKS=0` since).
 - Cursor and the catalog take inline manifest hooks only as `hooks: { version: 1, hooks: { <event>: [...] } }`: a bare
   event table gives no `<plugin>/hooks` item (`readCatalog` in a script, request 67, 2026-12-14).
+- `activate` runs its first `refresh({ sync: true })` before any apply: `descs`, `catalogs` and the fields of `stateOf()` that an
+  apply fills are still empty in a sync callback. A plan that reads them there must say where the start gets them
+  (request 60, read in the code; the live hook `startupSync()` reproduces it, 2026-12-14).
+- A server that writes a marker shows what Cursor started: `command: 'node'`, `args: ['-e', <appendFileSync of argv>, marker, 'v1']`
+  in a plugin's `mcp.json` ran within seconds in isolated Cursor, again after its entry changed (`pausing.live.js`, 2026-12-14).
 
 ## Implementer lessons
 <!-- One line per project-specific mistake seen in review. -->
 
+- A `continue` for "none of its items is listed" belongs inside the case the plan ties it to: placed after it, every plugin
+  with declared MCP servers skipped its hooks and skills, and no test had such a plugin with another change (request 60).
+- A window opened or reloaded after a push checks for updates and asks first: hand checks of an update need both windows open
+  and reloaded before the push. `live_check.py status` shows when each window's extension host started (request 60, 2026-12-14).
+- Release builds of Cursor refuse `--remote-debugging-port`: what the view draws can only be seen by the user or read through the
+  hook (`toggles`, `rowColor`), not from the window (request 60, 2026-12-14).
 - GitHub's `windows-latest` (4 vCPUs, Git 2.56.1, 2026-12-07) has native git in `Git\ucrt64\bin`, not `mingw64\bin`
   (a missing folder on `PATH` fails silently; find it with `git --exec-path`), and `Git\bin\git.exe` (a launcher) first
   on `PATH`. Suite timings there vary by about ±30% between runners with the same configuration: compare medians of

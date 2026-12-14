@@ -605,6 +605,20 @@ test('noticeMessage', () => {
   assert.equal(updates.noticeMessage({ ...base, self: '' }).button, false);
   // commits older than the log: the message stays
   assert.equal(updates.noticeMessage({ ...base, commits: [] }).button, false);
+  // what the update paused is added, and the message is then never null
+  const sentence = '1 item is paused until you review it: MCP server tickets.';
+  assert.deepEqual(updates.noticeMessage({ ...base, entries, paused: sentence }), {
+    text: `Team plugins (team): Alice updated a. Start a new chat to use the changes. ${sentence}`,
+    button: true,
+  });
+  assert.deepEqual(updates.noticeMessage({ ...base, paused: sentence }), {
+    text: `Team plugins: team updated. ${sentence}`,
+    button: false,
+  });
+  assert.deepEqual(updates.noticeMessage({ ...base, commits: [commitBy('c1', 'a@x'), commitBy('c2', 'me@x.org')], paused: sentence }), {
+    text: `Team plugins: team updated (2 new commit(s)). Start a new chat to use the changes. ${sentence}`,
+    button: false,
+  });
 });
 
 test('ago and shortDate', () => {

@@ -10,6 +10,7 @@ improvements never reach everyone else. Team plugins keeps them in normal git re
   your selected plugins in Cursor for every project.
 - **Always current.** Repositories pull in the background (hourly by default), with notifications and diffs showing
   what changed.
+- **Review before it runs.** Hooks, MCP servers and scripts that a teammate changed stay paused until you tick them.
 - **Only what you need.** Tick whole plugins or individual skills, rules, commands, agents, MCP servers and hook
   groups, with an estimate of their per-chat context cost.
 - **Per-project requirements.** Commit `.vscode/settings.json` to require specific plugins for everyone who opens a
@@ -289,12 +290,38 @@ Repositories sync at startup, every `teamPlugins.updateIntervalMinutes` (60 by d
 **Sync now**. Start a new chat to pick up updated items.
 
 After an update, a notification summarizes who changed what ("Alice updated code-review"), and the view marks new or
-updated items (`N` / `M`, theme colours `teamPlugins.newItemForeground` and `teamPlugins.updatedItemForeground`). Use
+updated items (`N` / `M`, theme colours `teamPlugins.newItemForeground` and `teamPlugins.updatedItemForeground`). The
+view opens itself at the rows an update marked or paused; a row you close stays closed until something else changes in it. Use
 **What changed** (on the notification or repository) or **Show changes** (on an item) to view diffs against the version
 you last saw; opening a diff or file marks it seen, or use **Mark all as seen**. The files inside a skill are marked
 too and have their own **Show changes**: a file's diff shows only that file, and a skill stays marked until each of its
 changed files is seen (its tooltip lists them); its own **Show changes** opens only the files that changed. When
 offline, cloned plugins keep working and sync retries automatically.
+
+### Reviewing code before it runs
+
+Hooks, MCP servers and scripts run on your machine. When an update changes one of them, or adds one, the extension
+installs the update but keeps that code **paused**: its row is unticked, with a pause icon and `Paused: changed by update`
+(or `added by update`), and the registered plugin doesn't receive it.
+
+- A paused **MCP server** or **hook group** is off until you tick it. A plugin that declares MCP servers in `plugin.json`
+  is paused as a whole.
+- A paused **script** keeps its old version, and the hooks, servers and skills that use it keep running. The pause shows on
+  the script's file row, with a box only while it is paused. A script that an update added is left out until you tick it.
+- Paused rows, and the folders and skills that hold a paused script, have their own colour
+  (`teamPlugins.pausedItemForeground`), also when they are updated.
+- **Show changes** on a paused row opens what changed since the version you accepted.
+- **Tick the row** to accept it. Each tick accepts only its own row. Ticking a plugin that is already on does not accept
+  what is paused in it.
+- A notification names what an update paused, with **Show**.
+- An automatic update (at startup or on the timer) that would pause something is not installed at once: a message asks
+  first (**Update now** or **Later**, once a day), and the repository's row shows `Update available`. **Update now** and
+  **Sync now** install it; each paused row still waits for its tick.
+
+What never pauses: text (skills, rules, commands, agents), items you have turned off, versions you accepted before
+(also when the repository goes back to them), and code that only your own commits changed (git author email).
+Repositories you already followed when this feature came are accepted as they are. Local repositories and drafts are
+yours and never pause.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/mathieugun/cursor-team-plugins/main/docs/media/what-changed.png" alt="What changed diff view showing a teammate's update to a shared skill" width="1387">
@@ -444,6 +471,13 @@ If access fails, the error notification offers **Open terminal** to run `git ls-
   removes a server from Cursor within seconds and its process stops about 30 seconds later. When only some
   servers in a file are enabled, edit the original file. The generated copy omits comments and edits there
   won't sync back.
+- **Paused items**: pausing protects against surprises, not against a hostile teammate: the author email of a commit can
+  be faked. A skill's text can still tell the agent to run any command. Until you tick every paused row of a plugin, a
+  hook, server or skill can be newer than the script it runs, or name a script that isn't there yet. An MCP server that is
+  already running uses an accepted script the next time it starts. Not followed: a file outside every plugin folder,
+  a script with neither a known extension nor Git's executable bit, and what a command downloads when it runs.
+  Without an author email in git, your own commits pause too. An item you turn on by editing `settings.json` is paused
+  when its current code isn't accepted.
 - **Hooks & custom manifest paths**: hooks toggle as one group; custom `commands`, `agents` or `mcpServers` paths in
   `plugin.json` are not individually selectable; non-folder marketplace sources are skipped.
 - **Drafts, renames & branches**: drafts are local-only and not backed up; renames don't rewrite references inside
