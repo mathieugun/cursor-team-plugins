@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { decideFile, decideLeftOut, decideGenerated, pendingProjectionEdit } = require('../lib/reconcile');
+const { UNRESOLVED, decideFile, decideLeftOut, decideGenerated, pendingProjectionEdit } = require('../lib/reconcile');
 
 const h1 = 'h1';
 const h2 = 'h2';
@@ -63,4 +63,15 @@ test('a changing projection preserves only pending ordinary copy edits, includin
   assert.equal(pendingProjectionEdit({ source: h1, copy: h2, base: h1 }), true);
   assert.equal(pendingProjectionEdit({ source: h2, copy: h1, base: h1 }), false);
   assert.equal(pendingProjectionEdit({ source: h2, copy: h2, base: h1 }), false);
+});
+
+test('UNRESOLVED: a conflict put back in place stays one while a side is missing or the sides differ', () => {
+  assert.equal(UNRESOLVED, 'unresolved');
+  const base = UNRESOLVED;
+  assert.deepEqual(decideFile({ source: h1, copy: undefined, base }), { action: 'conflict', base });
+  assert.deepEqual(decideFile({ source: undefined, copy: h1, base }), { action: 'conflict', base });
+  assert.deepEqual(decideFile({ source: h1, copy: h2, base }), { action: 'conflict', base });
+  assert.deepEqual(decideFile({ source: h1, copy: h1, base }), { action: 'same', base: h1 });
+  // unlike an unknown base, which settles a deletion on one side by itself
+  assert.equal(decideFile({ source: h1, copy: undefined, base: '' }).action, 'toCopy');
 });

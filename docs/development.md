@@ -369,11 +369,21 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   The record keeps `foldCase: true` so `markCopySynced` and `resolveConflict` compare as the sync did, and a conflict
   side is found as it is spelled on that side (`findPath`). Two names of one side that differ only in case are left
   out, the first build included. A conflict below a folder that can't be listed stays in the record until a complete
-  scan judges it.
+  scan judges it. A managed item ticked again while its edit is saved aside goes back in place: the saved edit (or a
+  file written in the copy while the path was left out) is written into the copy, the conflict is listed there and the
+  record entry is `"unresolved"` (`UNRESOLVED` in `lib/reconcile.js`), a base that matches neither side, so a deletion
+  on one side never settles it and an edit of the copy never overwrites the repository's file. The saved file is
+  removed once the record without it is written. While the repository's file is missing the edit stays saved aside,
+  and a file written in the copy at that path is saved as displaced: it would otherwise reach the repository while the
+  conflict is still listed.
+  `unsentEdits` (`lib/materialize.js`) lists the files of a managed copy that differ from its record, for a copy no
+  plugin of the catalog uses any more: the warning for such a copy counts them with its conflicts.
 - A damaged managed copy repairs itself at the next sync. A holder without its plugin folder is rebuilt in the same
   holder, with its saved edits and their conflicts kept. A missing or damaged record leaves every base unknown: a file
   that differs between the sides becomes a conflict, except a file that already holds the generated text, and the
-  edits saved earlier are named in the log. Cleanup (`gcFiltered`) renames a holder before deleting it and keeps one
+  edits saved earlier are named in the log. Once listed, such a conflict, or one on a file
+  added on both sides, has the base `"unresolved"` (in any partial copy): deleting one side leaves it listed, until the
+  user picks a version. Cleanup (`gcFiltered`) renames a holder before deleting it and keeps one
   that holds any saved edit, or a plugin folder without its record.
 - The executable bit of a managed copy is synced (not on Windows): `executable` in the record lists the files that
   had it at the last sync. A change of it alone goes from the copy when the copy's differs from the record and the
@@ -407,6 +417,11 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   exclusion. Candidates include declarations shadowed by another manifest. `syncCopy` strips the hook
   table from the default file so other data, such as MCP servers, stays available. Hook-only files are omitted.
   Manifest copies substitute `hooks: {}` for hook declarations. These generated files go from the repository to the copy.
+  A default hook file or a manifest with no hooks to strip is an ordinary file in a managed copy, and a default hook
+  file with none is one in local and draft copies too: an edit of it goes both ways, and hooks added in the copy reach
+  the repository before the next sync strips them from the copy. A file that was generated and has nothing to strip
+  any more is restored from the repository in one sync. Manifests of local and draft copies keep substituting
+  `hooks: {}`.
   Custom hook files and scripts remain available according to their file or skill ownership. A selected custom hook file inside an omitted
   skill folder is copied on its own. A shared MCP config keeps its hook configuration while omitting unchecked servers.
   A saved hook exclusion continues to request a filtered copy while its hook configuration is temporarily absent.
@@ -442,15 +457,22 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   path of an excluded skill or rule never syncs automatically to the repository.
 - Windows with the same project overrides share a managed copy. Every open window marks the copies it uses
   hourly. Unused holders are eligible for cleanup after a week, except those that hold a
-  conflict, a saved edit or an edit that never reached the repository.
+  conflict, a saved edit or an edit that never reached the repository. A managed copy whose plugin leaves the catalog,
+  or runs from another copy, is never synced again: when the window drops it, a warning counts its conflicts and its
+  edits that never reached the repository (`unsentEdits`) and offers to open the files.
   The holder's name uses the plugin name with characters other than letters,
   digits, `.`, `_` and `-` replaced by `_` (the plugin's own folder name, which Cursor uses, is unchanged).
 - `copy-selection/<key>.json` records a revision and a digest of the user selection for each managed clone.
   An apply under the lock can advance the revision when the window still has the last revision it observed.
   The last tick wins: a change of `teamPlugins.enabled` or `excluded` makes the window adopt the recorded revision
-  (`adopt` in `lib/copyState.js`), so its next apply may replace it, and a window whose settings agree with the
+  (`adopt` in `lib/copyState.js`; `adoptAll` does it for every repository the window observed, not only the active
+  ones), so its next apply may replace it, and a window whose settings agree with the
   record adopts it too. A missing or damaged record blocks nobody: the next apply writes a new one. A stale watcher
-  or queued flush must wait for a fresh apply. Project overrides stay per window and influence the holder name
+  or queued flush must wait for a fresh apply. A flush made for a command (`flushPartials`) and a conflict choice
+  first run the apply that is pending or outdated (`applyIfStale`: the debounce is waiting, or the settings, the catalog
+  or the clone's commit moved since the last one), since the user is acting here. The commit is part of the check: `headOf` in
+  `lib/checkout.js` reads it from the ref files. A copy edit that finds the plan outdated schedules an apply, unless one
+  is already waiting. Project overrides stay per window and influence the holder name
   independently. Limit: an SSH host has one copy for every computer that connects to it:
   two computers with different ticks share it, and both run the ticks applied last. A new window has observed no
   revision yet, so it samples the recorded one and may replace it: opening or reloading a window applies its computer's
@@ -458,7 +480,9 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   it sends no copy edit until a tick, a reload or a command that flushes first (a commit) applies its own ticks.
 - Several windows share one clone: a lock file serialises every operation that changes it (sync, commit and push, push
   to a new branch, discard, partial-copy syncs, which take the lock in local mode too since windows with the same selection
-  share a copy), and the other windows notice the new state through the files of `state/`. An edit in a managed clone
+  share a copy), and the other windows notice the new state through the files of `state/`. Discard resets this
+  window's copies (`markCopySynced`) under that lock, in the `onReset` of `discardLocalChanges`, so no other window
+  can send the copies' edits back in between. An edit in a managed clone
   (another window's copy, or by hand) normally reaches this window's copies and view within a second.
 - **Push to a new branch…** and **Create new branch…** are one flow (`newBranchFlow`) and one lib function
   (`createBranch`): with local changes (`blockingChanges`) it commits them when needed and pushes that commit, else the

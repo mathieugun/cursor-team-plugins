@@ -16,6 +16,7 @@ const {
   resolveConflict,
   conflictVersions,
   readCopyConflicts,
+  unsentEdits,
   gcFiltered,
   isTempBuildName,
   hashCache,
@@ -296,6 +297,50 @@ test('a deletion against an edit is a conflict', (t) => {
   assert.deepEqual(r.conflicts.map((c) => c.rel), ['hooks/z.md']);
   assert.equal(S(f, 'hooks/z.md'), 'team');
 });
+
+for (const deleted of ['source', 'copy']) {
+  test(`a conflict found without a record stays one when its ${deleted} file is deleted`, (t) => {
+    const f = setupCopy(t);
+    fs.rmSync(path.join(f.holder, '.team-plugins-sync.json'));
+    assert.deepEqual(makeConflict(f).conflicts.map((c) => c.rel), [SKILL_A]);
+    const [gone, kept] = deleted === 'source' ? [f.src(SKILL_A), f.cp(SKILL_A)] : [f.cp(SKILL_A), f.src(SKILL_A)];
+    const text = fs.readFileSync(kept, 'utf8');
+    fs.rmSync(gone);
+    for (let i = 0; i < 2; i += 1) {
+      const r = syncCopy(f.plugin, f.ids, f.holder);
+      assert.deepEqual(r.actions, []);
+      assert.deepEqual(r.conflicts.map((c) => c.rel), [SKILL_A]);
+      assert.ok(!fs.existsSync(gone));
+      assert.equal(fs.readFileSync(kept, 'utf8'), text);
+    }
+    resolveConflict(f.plugin, f.holder, SKILL_A, deleted, conflictVersions(f.plugin, f.holder, SKILL_A));
+    assert.ok(!fs.existsSync(kept), 'the deletion was chosen');
+    assert.deepEqual(syncCopy(f.plugin, f.ids, f.holder).conflicts, []);
+  });
+}
+
+for (const managed of [false, true]) {
+  for (const deleted of ['source', 'copy']) {
+    test(`a file added on both sides stays in conflict when its ${deleted} file is deleted (${managed ? 'managed' : 'local'})`, (t) => {
+      const ref = 'skills/a/new.md';
+      const f = setup(t);
+      f.plugin.managed = managed;
+      buildCopy(f);
+      fs.writeFileSync(f.src(ref), 'team');
+      fs.writeFileSync(f.cp(ref), 'agent');
+      assert.deepEqual(syncCopy(f.plugin, f.ids, f.holder).conflicts.map((c) => c.rel), [ref]);
+      const [gone, kept] = deleted === 'source' ? [f.src(ref), f.cp(ref)] : [f.cp(ref), f.src(ref)];
+      fs.rmSync(gone);
+      for (let i = 0; i < 2; i += 1) {
+        const r = syncCopy(f.plugin, f.ids, f.holder);
+        assert.deepEqual(r.actions, []);
+        assert.deepEqual(r.conflicts.map((c) => c.rel), [ref]);
+        assert.ok(!fs.existsSync(gone));
+        assert.ok(fs.existsSync(kept));
+      }
+    });
+  }
+}
 
 test('resolveConflict keeps the repository version', (t) => {
   const f = setupCopy(t);
@@ -2512,8 +2557,9 @@ test('managed excluded deletions stay conflicts through discard and re-enable', 
   assert.equal(conflictVersions(f.plugin, f.holder, SKILL_A).copy, null);
   fs.writeFileSync(f.src(SKILL_A), 'discarded repository state');
   assert.equal(markCopySynced(f.holder), true);
-  assert.deepEqual(f.sync().conflicts, [conflict]);
-  assert.equal(fs.readFileSync(f.cp(SKILL_A), 'utf8'), 'discarded repository state');
+  // ticked again: the deletion is back in place, as a conflict (the copy expected the repository's text and has none)
+  assert.deepEqual(f.sync().conflicts, [{ ...conflict, copy: f.cp(SKILL_A) }]);
+  assert.ok(!fs.existsSync(f.cp(SKILL_A)));
   if (process.platform !== 'win32') {
     assert.equal(fs.statSync(f.cp(script)).mode & 0o777, 0o755);
   }
@@ -2935,6 +2981,332 @@ test('a holder that lost its plugin folder and its record names the saved edit',
   const { notes } = f.sync(partial);
   assert.equal(notes.filter(({ reason }) => reason.includes(conflict.copy)).length, 1);
   assert.equal(fs.readFileSync(conflict.copy, 'utf8'), 'pending copy edit');
+});
+
+const readText = (file) => fs.readFileSync(file, 'utf8');
+const recordOf = (f) => readJsonFile(path.join(f.holder, RECORD));
+const leftovers = (f, kind = 'conflict|displaced') =>
+  fs.readdirSync(f.holder).filter((name) => new RegExp(`^\\.team-plugins-(?:${kind})-`).test(name));
+
+// A conflict on SKILL_A (the repository `source edit`, the copy `pending copy edit`) whose item was then left out: its
+// edit is saved aside and listed. `f.partial` is the selection without the item, `f.sync()` ticks it again.
+function leftOutConflict(t, prepare) {
+  const f = managedCopy(t, prepare);
+  f.partial = f.ids.filter((id) => id !== 'p/skills/a');
+  fs.writeFileSync(f.src(SKILL_A), 'source edit');
+  fs.writeFileSync(f.cp(SKILL_A), 'pending copy edit');
+  f.conflict = f.sync(f.partial).conflicts[0];
+  assert.equal(readText(f.conflict.copy), 'pending copy edit');
+  return f;
+}
+
+function assertPutBack(f, result) {
+  assert.deepEqual(result.conflicts, [{ rel: SKILL_A, source: f.src(SKILL_A), copy: f.cp(SKILL_A) }]);
+  assert.equal(readText(f.cp(SKILL_A)), 'pending copy edit');
+  assert.equal(readText(f.src(SKILL_A)), 'source edit');
+  assert.deepEqual(recordOf(f).saved, {});
+  assert.deepEqual(recordOf(f).conflicts, [SKILL_A]);
+  assert.equal(recordOf(f).files[SKILL_A], 'unresolved');
+}
+
+test('an item ticked again gets its saved edit back in place, still in conflict', (t) => {
+  const f = leftOutConflict(t);
+  assertPutBack(f, f.sync());
+  assert.deepEqual(leftovers(f), []);
+  fs.writeFileSync(f.cp(SKILL_A), 'second edit');
+  const again = f.sync();
+  assert.equal(readText(f.src(SKILL_A)), 'source edit');
+  assert.equal(readText(f.cp(SKILL_A)), 'second edit');
+  assert.deepEqual(again.conflicts.map((c) => c.rel), [SKILL_A]);
+  assert.deepEqual(leftovers(f), []);
+});
+
+for (const keep of ['source', 'copy']) {
+  test(`a conflict put back in place can keep ${keep}`, (t) => {
+    const f = leftOutConflict(t);
+    f.sync();
+    const done = resolveConflict(f.plugin, f.holder, SKILL_A, keep, conflictVersions(f.plugin, f.holder, SKILL_A));
+    assert.equal(done.action, keep === 'copy' ? 'toSource' : 'toCopy');
+    const kept = keep === 'copy' ? 'pending copy edit' : 'source edit';
+    assert.equal(readText(f.src(SKILL_A)), kept);
+    assert.equal(readText(f.cp(SKILL_A)), kept);
+    assert.equal(recordOf(f).files[SKILL_A], sha1(kept));
+    const after = f.sync();
+    assert.deepEqual(after.actions, []);
+    assert.deepEqual(after.conflicts, []);
+  });
+}
+
+test('an item ticked again and left out again after the repository moved saves its edit without a displaced file', (t) => {
+  const f = leftOutConflict(t);
+  f.sync();
+  fs.writeFileSync(f.src(SKILL_A), 'source v2');
+  const result = f.sync(f.partial);
+  assert.deepEqual(result.notes, []);
+  assert.deepEqual(leftovers(f, 'displaced'), []);
+  assert.equal(result.conflicts.length, 1);
+  assert.equal(readText(result.conflicts[0].copy), 'pending copy edit');
+  assert.ok(!fs.existsSync(f.cp(SKILL_A)));
+  resolveConflict(f.plugin, f.holder, SKILL_A, 'source', conflictVersions(f.plugin, f.holder, SKILL_A));
+  f.sync(f.partial);
+  assert.deepEqual(gcFiltered(f.filtered, [], -60000), [f.holder]);
+});
+
+test('a conflict whose repository file is gone stays saved aside when its item is ticked again', (t) => {
+  const ref = 'skills/a/ref.md';
+  const f = managedCopy(t, (dir) => writeFile(dir, ref, 'ref'));
+  const partial = f.ids.filter((id) => id !== 'p/skills/a');
+  fs.writeFileSync(f.src(ref), 'source edit');
+  fs.writeFileSync(f.cp(ref), 'pending copy edit');
+  f.sync(partial);
+  fs.rmSync(f.src(ref));
+  const result = f.sync();
+  assert.ok(!fs.existsSync(f.cp(ref)));
+  assert.equal(result.conflicts.length, 1);
+  assert.equal(result.conflicts[0].rel, ref);
+  assert.equal(path.dirname(result.conflicts[0].copy), f.holder);
+  resolveConflict(f.plugin, f.holder, ref, 'copy', conflictVersions(f.plugin, f.holder, ref));
+  const after = f.sync();
+  assert.deepEqual(after.conflicts, []);
+  assert.equal(readText(f.src(ref)), 'pending copy edit');
+  assert.equal(readText(f.cp(ref)), 'pending copy edit');
+});
+
+test('a file written in the copy beside a saved conflict whose repository file is gone never reaches the repository', (t) => {
+  const ref = 'skills/a/ref.md';
+  const f = managedCopy(t, (dir) => writeFile(dir, ref, 'ref'));
+  const partial = f.ids.filter((id) => id !== 'p/skills/a');
+  fs.writeFileSync(f.src(ref), 'source edit');
+  fs.writeFileSync(f.cp(ref), 'pending copy edit');
+  f.sync(partial);
+  fs.rmSync(f.src(ref));
+  f.sync();
+  fs.writeFileSync(f.cp(ref), 'new file');
+  const result = f.sync();
+  assert.ok(!fs.existsSync(f.src(ref)));
+  assert.equal(result.conflicts.length, 1);
+  assert.equal(readText(result.conflicts[0].copy), 'pending copy edit');
+  const [displaced] = leftovers(f, 'displaced');
+  assert.equal(readText(path.join(f.holder, displaced)), 'new file');
+  assert.ok(result.notes.some(({ reason }) => reason.includes(displaced)));
+  assert.deepEqual(f.sync().actions, []);
+  resolveConflict(f.plugin, f.holder, ref, 'source', conflictVersions(f.plugin, f.holder, ref));
+  const after = f.sync();
+  assert.deepEqual(after.conflicts, []);
+  assert.ok(!fs.existsSync(f.src(ref)));
+  assert.ok(!fs.existsSync(f.cp(ref)));
+});
+
+test('a file written in the copy while its item was left out goes back in place as a conflict', (t) => {
+  const f = managedCopy(t);
+  const partial = f.ids.filter((id) => id !== 'p/skills/a');
+  assert.deepEqual(f.sync(partial).conflicts, []);
+  fs.mkdirSync(path.dirname(f.cp(SKILL_A)), { recursive: true });
+  fs.writeFileSync(f.cp(SKILL_A), 'written while out');
+  const original = readText(f.src(SKILL_A));
+  const result = f.sync();
+  assert.deepEqual(result.conflicts, [{ rel: SKILL_A, source: f.src(SKILL_A), copy: f.cp(SKILL_A) }]);
+  assert.equal(readText(f.cp(SKILL_A)), 'written while out');
+  assert.equal(readText(f.src(SKILL_A)), original);
+  assert.equal(recordOf(f).files[SKILL_A], 'unresolved');
+  assert.deepEqual(leftovers(f), []);
+});
+
+// What 1.0.19 left: the repository's text copied to the copy, its record entry the hash of that text, the saved edit and
+// the conflict kept.
+function recordOf1019(f) {
+  fs.mkdirSync(path.dirname(f.cp(SKILL_A)), { recursive: true });
+  fs.copyFileSync(f.src(SKILL_A), f.cp(SKILL_A));
+  const record = recordOf(f);
+  record.files[SKILL_A] = sha1(readText(f.src(SKILL_A)));
+  delete record.projected[SKILL_A];
+  fs.writeFileSync(path.join(f.holder, RECORD), JSON.stringify(record));
+}
+
+test('a record of 1.0.19 for an item ticked again puts the saved edit back in place', (t) => {
+  const f = leftOutConflict(t);
+  recordOf1019(f);
+  assertPutBack(f, f.sync());
+  assert.deepEqual(leftovers(f), []);
+});
+
+test('a record of 1.0.19 for an item ticked again saves an edit made in the copy since as displaced', (t) => {
+  const f = leftOutConflict(t);
+  recordOf1019(f);
+  fs.writeFileSync(f.cp(SKILL_A), 'edit after the tick');
+  const result = f.sync();
+  assertPutBack(f, result);
+  const [displaced] = leftovers(f);
+  assert.equal(leftovers(f).length, 1);
+  assert.match(displaced, /^\.team-plugins-displaced-/);
+  assert.equal(readText(path.join(f.holder, displaced)), 'edit after the tick');
+  assert.ok(result.notes.some(({ reason }) => reason.includes(path.join(f.holder, displaced))));
+});
+
+test('a record of 1.0.19 for an item left out again keeps the saved edit and makes no displaced file', (t) => {
+  const f = leftOutConflict(t);
+  recordOf1019(f);
+  fs.writeFileSync(f.src(SKILL_A), 'source v2');
+  const result = f.sync(f.partial);
+  assert.deepEqual(leftovers(f, 'displaced'), []);
+  assert.equal(result.conflicts.length, 1);
+  assert.equal(readText(result.conflicts[0].copy), 'pending copy edit');
+  assert.ok(!fs.existsSync(f.cp(SKILL_A)));
+});
+
+test('an item ticked again while the repository holds its saved text has no conflict', (t) => {
+  const f = leftOutConflict(t);
+  fs.writeFileSync(f.src(SKILL_A), 'pending copy edit');
+  const result = f.sync();
+  assert.deepEqual(result.conflicts, []);
+  assert.deepEqual(leftovers(f), []);
+  assert.equal(readText(f.cp(SKILL_A)), 'pending copy edit');
+  assert.equal(recordOf(f).files[SKILL_A], sha1('pending copy edit'));
+  assert.deepEqual(recordOf(f).conflicts, []);
+});
+
+test('an MCP file whose servers all come back has the edit saved while it was generated put back in place', (t) => {
+  const f = managedCopy(t, (dir) => writeFile(dir, 'mcp.json', MCP_SOURCE));
+  const partial = f.ids.filter((id) => id !== 'p/mcp/b');
+  fs.writeFileSync(f.src('mcp.json'), `${MCP_SOURCE} `);
+  fs.writeFileSync(f.cp('mcp.json'), 'another edit');
+  const generated = f.sync(partial);
+  assert.deepEqual(Object.keys(readJsonFile(f.cp('mcp.json')).mcpServers), ['a']);
+  assert.equal(readText(generated.conflicts[0].copy), 'another edit');
+  const result = f.sync();
+  assert.deepEqual(result.conflicts, [{ rel: 'mcp.json', source: f.src('mcp.json'), copy: f.cp('mcp.json') }]);
+  assert.equal(readText(f.cp('mcp.json')), 'another edit');
+  assert.deepEqual(leftovers(f), []);
+});
+
+test('a failed record write while an item is ticked again changes nothing the next sync does not settle', (t) => {
+  const f = leftOutConflict(t);
+  const rename = fs.renameSync;
+  const mocked = t.mock.method(fs, 'renameSync', (from, to) => {
+    if (path.basename(to) === RECORD) {
+      throw Object.assign(new Error('record busy'), { code: 'EBUSY' });
+    }
+    return rename(from, to);
+  });
+  assert.throws(() => f.sync(), { code: 'EBUSY' });
+  mocked.mock.restore();
+  assertPutBack(f, f.sync());
+  assert.deepEqual(leftovers(f), []);
+});
+
+test('a saved edit put back in place keeps its executable bit', { skip: process.platform === 'win32' && 'the executable bit is not synced on Windows' }, (t) => {
+  const f = managedCopy(t);
+  const partial = f.ids.filter((id) => id !== 'p/skills/a');
+  fs.writeFileSync(f.src(SKILL_A), 'source edit');
+  fs.writeFileSync(f.cp(SKILL_A), 'pending copy edit');
+  fs.chmodSync(f.cp(SKILL_A), 0o755);
+  f.sync(partial);
+  f.sync();
+  assert.equal(fs.statSync(f.cp(SKILL_A)).mode & 0o777, 0o755);
+});
+
+const MCP_ONLY = '{"mcpServers":{"a":{"command":"x"}}}\n';
+const HOOK_TABLE = { stop: [{ command: './stop.sh' }] };
+
+test('a managed hook file holding no hooks is an ordinary file while hooks are off', (t) => {
+  const f = managedCopy(t, (dir) => {
+    writeFile(dir, '.cursor-plugin/plugin.json', JSON.stringify({ name: 'p', mcpServers: './hooks/hooks.json' }));
+    writeFile(dir, 'hooks/hooks.json', MCP_ONLY);
+  });
+  const hooksFile = 'hooks/hooks.json';
+  f.sync(f.ids, true);
+  assert.deepEqual(Object.keys(recordOf(f).projected), []);
+  assert.ok(!readText(f.note).includes(hooksFile));
+  fs.writeFileSync(f.cp(hooksFile), '{"mcpServers":{"a":{"command":"edited"}}}\n');
+  f.sync(f.ids, true);
+  assert.equal(readText(f.src(hooksFile)), '{"mcpServers":{"a":{"command":"edited"}}}\n');
+  assert.deepEqual(leftovers(f), []);
+  const withHooks = { mcpServers: { a: { command: 'edited' } }, hooks: HOOK_TABLE };
+  fs.writeFileSync(f.cp(hooksFile), JSON.stringify(withHooks));
+  f.sync(f.ids, true);
+  assert.deepEqual(readJsonFile(f.src(hooksFile)), withHooks);
+  f.sync(f.ids, true);
+  assert.equal(readJsonFile(f.cp(hooksFile)).hooks, undefined);
+  assert.deepEqual(readJsonFile(f.src(hooksFile)), withHooks);
+});
+
+test('a managed manifest whose hooks were removed is an ordinary file again after one sync', (t) => {
+  const manifest = '.cursor-plugin/plugin.json';
+  const f = managedCopy(t, (dir) =>
+    writeFile(dir, manifest, JSON.stringify({ name: 'p', hooks: { version: 1, hooks: HOOK_TABLE } })),
+  );
+  assert.ok(f.ids.includes('p/hooks'));
+  const ids = f.ids.filter((id) => id !== 'p/hooks');
+  f.sync(ids, true);
+  assert.deepEqual(Object.keys(recordOf(f).projected), [manifest]);
+  fs.writeFileSync(f.src(manifest), JSON.stringify({ name: 'p' }));
+  f.sync(ids, true);
+  assert.equal(readText(f.cp(manifest)), JSON.stringify({ name: 'p' }));
+  assert.deepEqual(Object.keys(recordOf(f).projected), []);
+  fs.writeFileSync(f.cp(manifest), JSON.stringify({ name: 'p', description: 'edited' }));
+  f.sync(ids, true);
+  assert.equal(readText(f.src(manifest)), JSON.stringify({ name: 'p', description: 'edited' }));
+  assert.deepEqual(leftovers(f), []);
+});
+
+test('a local copy syncs an edit of a hook file holding no hooks, and still drops hooks created in the copy', (t) => {
+  const { root, plugin: first } = setup(t);
+  const hooksFile = 'hooks/hooks.json';
+  writeFile(first.dir, '.cursor-plugin/plugin.json', JSON.stringify({ name: 'p', mcpServers: './hooks/hooks.json' }));
+  writeFile(first.dir, hooksFile, MCP_ONLY);
+  const plugin = readCatalog(first.repoDir).plugins[0];
+  const ids = ['p/skills/a', 'p/mcp/a'];
+  const holder = path.join(root, 'filtered', 'local');
+  const { copyRoot } = syncCopy(plugin, ids, holder, true);
+  assert.equal(readText(path.join(copyRoot, hooksFile)), MCP_ONLY);
+  fs.writeFileSync(path.join(copyRoot, hooksFile), '{"mcpServers":{"a":{"command":"edited"}}}\n');
+  syncCopy(plugin, ids, holder, true);
+  assert.equal(readText(path.join(plugin.dir, hooksFile)), '{"mcpServers":{"a":{"command":"edited"}}}\n');
+
+  // a hook file that exists only in the copy: kept and sent without hooks, deleted with them
+  const other = setup(t);
+  const otherHolder = path.join(other.root, 'filtered', 'local');
+  const built = syncCopy(other.plugin, ['p/skills/a'], otherHolder, true);
+  const created = path.join(built.copyRoot, hooksFile);
+  writeFile(built.copyRoot, hooksFile, MCP_ONLY);
+  syncCopy(other.plugin, ['p/skills/a'], otherHolder, true);
+  assert.equal(readText(path.join(other.plugin.dir, hooksFile)), MCP_ONLY);
+  assert.ok(fs.existsSync(created));
+  fs.rmSync(path.join(other.plugin.dir, hooksFile));
+  fs.rmSync(created);
+  writeFile(built.copyRoot, hooksFile, JSON.stringify({ hooks: HOOK_TABLE }));
+  syncCopy(other.plugin, ['p/skills/a'], otherHolder, true);
+  assert.ok(!fs.existsSync(created));
+  assert.ok(!fs.existsSync(path.join(other.plugin.dir, hooksFile)));
+});
+
+test('unsentEdits lists the edited, added and deleted files of a copy, sorted, without its conflicts', (t) => {
+  const f = managedCopy(t, (dir) => writeFile(dir, 'mcp.json', MCP_SOURCE));
+  assert.deepEqual(unsentEdits(f.holder), []);
+  f.sync(f.ids.filter((id) => id !== 'p/mcp/b'));
+  assert.deepEqual(unsentEdits(f.holder), [], 'a generated file is no edit');
+  fs.writeFileSync(f.cp(SKILL_A), 'edit');
+  writeFile(f.copyRoot, 'notes/new.md', 'new');
+  fs.rmSync(f.cp('rules/x.mdc'));
+  assert.deepEqual(unsentEdits(f.holder), [
+    { rel: 'notes/new.md', copy: f.cp('notes/new.md') },
+    { rel: 'rules/x.mdc', copy: f.cp('rules/x.mdc') },
+    { rel: SKILL_A, copy: f.cp(SKILL_A) },
+  ]);
+  fs.writeFileSync(f.src('rules/y.mdc'), 'source');
+  fs.writeFileSync(f.cp('rules/y.mdc'), 'copy');
+  assert.deepEqual(f.sync(f.ids.filter((id) => id !== 'p/mcp/b')).conflicts.map((c) => c.rel), ['rules/y.mdc']);
+  assert.deepEqual(unsentEdits(f.holder), [], 'the others reached the repository, the conflict is not listed');
+  fs.rmSync(path.join(f.holder, RECORD));
+  fs.writeFileSync(f.cp(SKILL_A), 'edit again');
+  assert.deepEqual(unsentEdits(f.holder), []);
+  assert.deepEqual(unsentEdits(path.join(f.root, 'nothing')), []);
+});
+
+test('unsentEdits throws when the plugin folder can not be read', (t) => {
+  const f = managedCopy(t);
+  fs.rmSync(f.copyRoot, { recursive: true });
+  assert.throws(() => unsentEdits(f.holder), /the plugin folder can't be read/);
 });
 
 test('flushPartialEntries flushes the entries of a repository under one lock and isolates their errors', () => {

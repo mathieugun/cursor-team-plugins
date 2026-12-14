@@ -117,6 +117,44 @@ test('a damaged or deleted record blocks no window', (t) => {
   assert.ok(running.apply('clone', unticked));
 });
 
+test('adoptAll takes the ticks of every repository a window observed, whatever happens to one of them', (t) => {
+  const { open } = states(t);
+  const a = open();
+  const b = open();
+  for (const key of ['one', 'two']) {
+    a.observe(key);
+    b.observe(key);
+    b.apply(key, enabled);
+    b.adopt(key);
+    assert.ok(b.apply(key, unticked));
+  }
+  assert.equal(a.apply('one', enabled), null);
+  assert.equal(a.apply('two', enabled), null);
+  assert.deepEqual(a.adoptAll(), []);
+  assert.ok(a.apply('one', enabled));
+  assert.ok(a.apply('two', enabled));
+
+  // one unreadable record: reported, and the other repository is adopted all the same
+  for (const key of ['one', 'two']) {
+    b.adopt(key);
+    assert.ok(b.apply(key, unticked));
+  }
+  assert.equal(a.apply('one', enabled), null);
+  assert.equal(a.apply('two', enabled), null);
+  const read = fs.readFileSync;
+  const mocked = t.mock.method(fs, 'readFileSync', (file, ...rest) => {
+    if (String(file).endsWith(`${path.sep}one.json`)) {
+      throw Object.assign(new Error('read failed'), { code: 'EIO' });
+    }
+    return read(file, ...rest);
+  });
+  const failures = a.adoptAll();
+  mocked.mock.restore();
+  assert.deepEqual(failures.map((x) => [x.key, x.err.code]), [['one', 'EIO']]);
+  assert.equal(a.apply('one', enabled), null);
+  assert.ok(a.apply('two', enabled));
+});
+
 test('keepsCopy keeps a plugin running only when its copy could not be updated safely', () => {
   const locked = ['EBUSY', 'EPERM', 'EACCES'];
   const base = { entry: { ids: ['a', 'b'] }, old: { ids: ['a', 'b'] }, running: false, fresh: false, code: null, lockedCodes: locked };
