@@ -113,8 +113,9 @@ module.exports = {
     await must(t.git(['push', 'origin', 'HEAD'], work), 'push');
 
     t.step('Sync now installs it and pauses what runs the changed code');
-    await vscode.commands.executeCommand('workbench.view.extension.teamPlugins');
-    await t.waitFor(() => hook.viewVisible(), 'the view to open');
+    await vscode.commands.executeCommand('teamPlugins.openView');
+    assert.equal(hook.viewVisible(), true);
+    assert.deepEqual(hook.logLines().filter((l) => /left the Team Plugins view blank/.test(l)), []);
     await t.idle();
     const rowIds = () => {
       const ids = [];

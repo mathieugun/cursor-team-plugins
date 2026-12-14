@@ -255,6 +255,11 @@
         "icon": "$(output)"
       },
       {
+        "command": "teamPlugins.openView",
+        "title": "Open view",
+        "category": "Team Plugins"
+      },
+      {
         "command": "teamPlugins.checkGit",
         "title": "Check git",
         "category": "Team Plugins"
@@ -819,7 +824,7 @@
           {
             "id": "pickPlugins",
             "title": "Pick your plugins",
-            "description": "Tick the plugins you want in the Team Plugins view: the agent uses them in every project, in new chats. Expand a plugin to pick single skills, rules, commands, agents or MCP servers.\n[Open the Team Plugins view](command:workbench.view.extension.teamPlugins)",
+            "description": "Tick the plugins you want in the Team Plugins view: the agent uses them in every project, in new chats. Expand a plugin to pick single skills, rules, commands, agents or MCP servers.\n[Open the Team Plugins view](command:teamPlugins.openView)",
             "media": { "markdown": "resources/walkthrough-plugins.md" },
             "completionEvents": ["onSettingChanged:teamPlugins.enabled"]
           },

@@ -1190,6 +1190,11 @@ code a commit holds (`codeOf`: it writes the tree to `<storage>/incoming/<random
 
 ## Known limits (details)
 
+- After a reload Cursor can leave the Team Plugins view blank (see `docs/code-shape.md`). The status bar item, the
+  notifications, the walkthrough and the commands that open the view repair it; the view's icon and Cursor's own
+  **View: Show Team Plugins** can't: the extension isn't told about them. Not repaired either when the view was moved to
+  the other side bar than the Explorer's: the detour through the Explorer then changes nothing there
+  (from Cursor's code, not tested).
 - Marketplace entries whose source is not a folder of the repository (GitHub or URL sources) are skipped.
 - Custom component paths declared in `plugin.json` are read for hooks, `skills` and `rules` as Cursor reads them
   (`skills` and `rules` get ids `<plugin>/skills/<path>` and `<plugin>/rules/<path>`, a declared root skill gets
