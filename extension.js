@@ -836,103 +836,58 @@ function touchFiltered(holders) {
 const recordFileOf = (d) => pausing.recordFile(storage, d.normalized);
 const codeCacheOf = (d) => path.join(storage, 'code', path.basename(recordFileOf(d)));
 
-// The commit of what headOf read ('' for an empty repository).
-function commitOf(checkout) {
-  const m = /(?:^|\s)([0-9a-f]{40,64})$/.exec(String(checkout || ''));
-  return m ? m[1] : '';
-}
-
-// The user's email in a clone ('' when git has none), lower case, as the update summary reads it.
-async function selfOf(run, dir) {
-  const r = await run(['var', 'GIT_AUTHOR_IDENT'], dir);
-  return r.code === 0 ? updates.parseIdent(r.stdout) : '';
-}
-
 // The code of a commit of d's repository (in `dir`, a clone of it): the cache file, else git.
-function codeAt(d, commit, run, dir = d.dir) {
-  return codeVersions.readCode({
-    file: codeCacheOf(d),
-    commit,
-    compute: async () =>
-      (await codeVersions.codeOf({ run, repoDir: dir, rev: commit, workRoot: path.join(storage, 'incoming') })).code,
-  });
-}
+const codeAt = (d, commit, run, dir = d.dir) => pausing.codeAt({
+  run, repoDir: dir, commit, cacheFile: codeCacheOf(d), workRoot: path.join(storage, 'incoming'),
+});
 
 // The record of a repository that has none on this machine: everything of every clone of it is accepted. A record that
 // appeared meanwhile wins. Returns the record the file holds.
 async function writeBaseline(d, run) {
   const { pluginsRoot } = paths();
-  const dirs = new Set([d.dir]);
-  for (const dir of [d.globalDir, ...(d.otherClones || [])]) {
-    if (dir) {
-      dirs.add(dir);
-    }
-  }
+  const dirs = [d.dir, d.globalDir, ...(d.otherClones || [])];
   for (const c of readExistingClones(pluginsRoot)) {
     if (normalizeUrl(c.origin) === d.normalized) {
-      dirs.add(path.join(pluginsRoot, 'repos', c.key));
+      dirs.push(path.join(pluginsRoot, 'repos', c.key));
     }
   }
-  const clones = [];
-  for (const dir of dirs) {
-    if (!fs.existsSync(path.join(dir, '.git'))) {
-      continue;
-    }
-    try {
-      const commit = commitOf(headOf(dir));
-      if (commit) {
-        clones.push({ cloneKey: path.basename(dir), commit, code: await codeAt(d, commit, run, dir) });
-      }
-    } catch (err) {
-      if (dir === d.dir) {
-        throw err;
-      }
-      log(`the code of ${dir} is left out of the baseline of ${labelOf(d)}: ${err.message}`);
-    }
-  }
-  const record = await pausing.updateRecord(recordFileOf(d), (current) => current || pausing.baselineRecord(clones));
-  log(`the versions of ${labelOf(d)} present now are accepted (${clones.length} clone(s) read)`);
+  const { record, count } = await pausing.writeBaseline({
+    dirs,
+    primaryDir: d.dir,
+    run,
+    cacheFile: codeCacheOf(d),
+    workRoot: path.join(storage, 'incoming'),
+    recordFile: recordFileOf(d),
+    onCloneError: (dir, err) => log(`the code of ${dir} is left out of the baseline of ${labelOf(d)}: ${err.message}`),
+  });
+  log(`the versions of ${labelOf(d)} present now are accepted (${count} clone(s) read)`);
   return record;
 }
 
-// Changes the record under its lock: fn(record) -> { record, changed }. It must exist. Returns what the file holds.
-function changeRecord(d, fn) {
-  return pausing.updateRecord(recordFileOf(d), (current) => {
-    if (!current) {
-      throw new Error('the record of accepted versions is missing');
-    }
-    const r = fn(current);
-    return r.changed ? r.record : undefined;
-  });
-}
-
 // lib/pausing.js pausedBeyondOwn for a clone of d, with the user's email there.
-const pausedBeyondOwn = (d, run, args) => pausing.pausedBeyondOwn({ ...args, run, repoDir: d.dir, selfOf: () => selfOf(run, d.dir) });
+const pausedBeyondOwn = (d, run, args) => pausing.pausedBeyondOwn({ ...args, run, repoDir: d.dir, selfOf: () => pausing.selfOf(run, d.dir) });
 
 // Reads the code of the commit a managed clone is on, the record of accepted versions (the baseline when it has none),
 // accepts what only the user's own commits brought and notes the clone's items. rawEff: the selection before pauses.
 // Throws when something can't be read: the apply then keeps the copies as they are.
 async function loadPauses(d, checkout, rawEff) {
   const s = stateOf(d.key);
-  const commit = commitOf(checkout);
-  if (!commit) {
-    s.code = null;
-    s.record = null;
-    return;
-  }
   const run = makeGit(gitPath());
-  const code = s.code && s.code.commit === commit ? s.code.code : await codeAt(d, commit, run);
-  const prefix = `${d.name}:`;
-  let record = pausing.readRecord(recordFileOf(d)) || (await writeBaseline(d, run));
-  const { trusted } = await pausedBeyondOwn(d, run, { code, record, eff: rawEff, prefix, revs: [commit] });
-  if (trusted.length > 0) {
-    record = await changeRecord(d, (current) => pausing.accepting(current, trusted));
-  }
-  if (!record.damaged && pausing.recordingItems(record, d.key, commit, code).changed) {
-    record = await changeRecord(d, (current) => pausing.recordingItems(current, d.key, commit, code));
-  }
-  s.code = { commit, code };
-  s.record = record;
+  const result = await pausing.loadPauses({
+    run,
+    repoDir: d.dir,
+    cloneKey: d.key,
+    checkout,
+    cacheFile: codeCacheOf(d),
+    workRoot: path.join(storage, 'incoming'),
+    recordFile: recordFileOf(d),
+    rawEff,
+    prefix: `${d.name}:`,
+    cachedCode: s.code,
+    writeBaseline: () => writeBaseline(d, run),
+  });
+  s.code = result.code ? { commit: result.commit, code: result.code } : null;
+  s.record = result.record;
 }
 
 // The selection with the pauses of every managed repository applied (what is registered and shown): { eff, raw, paused,
@@ -962,25 +917,24 @@ const slimPaused = (p) => ({ id: p.id, kind: p.kind, name: p.name, pluginName: p
 // The managed repository of a merged id.
 const managedOfId = (id) => descs.find((x) => isManaged(x) && isActive(x) && x.name === repoOfId(id));
 
-// Accepts the component keys in the record of d, with the items of the code the view shows. Nothing is accepted
-// without a call: not by a sync, an apply or a settings change.
-async function acceptKeys(d, keys) {
-  const s = stateOf(d.key);
-  if (keys.length === 0 || !s.code) {
-    return;
-  }
-  const { commit, code } = s.code;
-  s.record = await changeRecord(d, (current) => {
-    const accepted = pausing.accepting(current, keys);
-    const items = pausing.recordingItems(accepted.record, d.key, commit, code);
-    return { record: items.record, changed: accepted.changed || items.changed };
-  });
-}
-
 // The user ticked paused rows (ids of d's paused items and scripts): those, and nothing else, are accepted.
 async function acceptPaused(d, ids) {
+  const s = stateOf(d.key);
+  if (!s.code) {
+    return;
+  }
   const { paused } = effectiveSelection();
-  await acceptKeys(d, ids.flatMap((id) => (paused.get(id)?.components || []).map((c) => c.key)));
+  const record = await pausing.acceptPaused({
+    recordFile: recordFileOf(d),
+    cloneKey: d.key,
+    commit: s.code.commit,
+    code: s.code.code,
+    paused,
+    ids,
+  });
+  if (record) {
+    s.record = record;
+  }
 }
 
 // The user turns on what is not on now (the rows below `ids`): its current version is accepted, with the scripts that come
@@ -992,8 +946,18 @@ async function acceptTurnedOn(ids) {
     if (!isManaged(d) || !isActive(d) || !s.code || !s.record) {
       continue;
     }
-    const components = pausing.componentsToAccept({ code: s.code.code, eff: raw, prefix: `${d.name}:`, ids });
-    await acceptKeys(d, components.map((c) => c.key));
+    const record = await pausing.acceptTurnedOn({
+      recordFile: recordFileOf(d),
+      cloneKey: d.key,
+      commit: s.code.commit,
+      code: s.code.code,
+      rawEff: raw,
+      prefix: `${d.name}:`,
+      ids,
+    });
+    if (record) {
+      s.record = record;
+    }
   }
 }
 
@@ -1134,13 +1098,12 @@ function checkManagedPlan(plan, settings) {
   }
   if (
     !plan || plan.user !== settings.user || plan.project !== settings.project || !matchesCopyRepo(plan.d, settings.repos) ||
-    !managedCopyState.matches(plan.d.key, plan.revision, plan.user) || stateOf(plan.d.key).syncing || headOf(plan.d.dir) !== plan.checkout ||
-    copyState.catalogKey(readCatalog(plan.d.dir)) !== plan.catalog
+    !managedCopyState.matches(plan.d.key, plan.revision, plan.user) || stateOf(plan.d.key).syncing ||
+    copyState.catalogKey(readCatalog(plan.d.dir)) !== plan.catalog ||
+    !pausing.pauseStateMatches({
+      repoDir: plan.d.dir, checkout: plan.checkout, recordFile: recordFileOf(plan.d), acceptedRevision: plan.accepted,
+    })
   ) {
-    throw staleCopyError();
-  }
-  const record = pausing.readRecord(recordFileOf(plan.d));
-  if ((record ? record.revision : null) !== plan.accepted) {
     throw staleCopyError();
   }
 }
@@ -1212,13 +1175,12 @@ function prepareManagedCopies({ plan, entries, settings, desired, copies, previo
       const state = stateOf(d.key);
       if (
         !matchesCopyRepo(d, settings.repos) || state.syncing || state.syncs !== readAt.get(d.key) ||
-        headOf(d.dir) !== plan.checkout || copyState.catalogKey(readCatalog(d.dir)) !== plan.catalog
+        copyState.catalogKey(readCatalog(d.dir)) !== plan.catalog ||
+        // the pauses this apply decided by must still be the accepted versions (another window may have accepted more)
+        !pausing.pauseStateMatches({
+          repoDir: d.dir, checkout: plan.checkout, recordFile: recordFileOf(d), acceptedRevision: plan.accepted,
+        })
       ) {
-        throw staleCopyError();
-      }
-      // the pauses this apply decided by must still be the accepted versions (another window may have accepted more)
-      const record = pausing.readRecord(recordFileOf(d));
-      if ((record ? record.revision : null) !== plan.accepted) {
         throw staleCopyError();
       }
       plan.revision = managedCopyState.apply(d.key, plan.user);
