@@ -1,0 +1,96 @@
+# 71. OpenCode MCP servers, local clones and full desktop settings
+
+Needs 70-opencode-server-plugin.md first. Followed by 72-opencode-update-notices.md.
+
+## Goal
+
+Add MCP server conversion, variable expansion and MCP pausing to the OpenCode plugin, plus local clone support and the
+remaining desktop settings controls (update interval selector, repository detail polish) on top of the minimal settings page
+built in Request 70.
+
+## Specification
+
+### MCP server conversion, variable expansion and pausing
+
+- **Discovery & conversion** (`.mcp.json` / `mcp.json`, in memory only — never written back to the repository):
+  - Registered via `ctx.mcp.transform` (`editor.set` / `editor.remove` + `ctx.mcp.reload()`).
+  - Stdio (`command` + optional `args`, `env`, `cwd`) → `{ type: "local", command: [command, ...args], environment: env, ...(cwd ? { cwd } : {}) }`.
+  - Remote (`url` + optional `headers`) → `{ type: "remote", url, headers }`.
+  - `plugin.json`-declared `mcpServers` remain unsupported in v1 and stay listed under **Not loaded in OpenCode**.
+- **Variable expansion** (OpenCode 2.6.7 does not expand `{env:NAME}` on plugin-registered MCP servers, verified 2026-12-22):
+  - `resolved.json` stores the **unexpanded** server templates; expansion runs in memory at load time in each OpenCode
+    session (Desktop or CLI), using that process's environment.
+  - **Never** send expanded `headers` or `environment` values through `getState` RPC responses or to logs.
+  - Expand across `command`, `args`, `env` values, `cwd`, `url`, and `headers` values:
+    - `${CURSOR_PLUGIN_ROOT}` → the plugin's snapshot copy path (managed) or local clone path.
+    - `${env:VAR}` → `process.env[VAR] ?? ''`.
+    - `${VAR}` → `process.env[VAR]` when set, else kept literal.
+    - `${VAR:-default}` → `process.env[VAR]` if set and non-empty, else `default` (matching standard shell / `docs/development.md`
+      expectations; documented explicitly in `opencode/README.md`).
+  - Document in `opencode/README.md` that variables come from the environment of the process loading the plugin, so Desktop
+    (macOS LaunchServices) and a terminal CLI session may see different values / `PATH`.
+- **Collisions**:
+  - Existing user/project MCP servers (from `opencode.json` and `ctx.mcp.list()`) always win over team servers. Handle
+    OpenCode's config-vs-plugin registration order explicitly based on the pre-plan probe (checking `opencode.json` before
+    registering if the plugin runs before config loading, so a team server can never cause OpenCode to skip a personal one).
+  - Between two selected team MCP servers with the same name: deterministic order (repo → plugin → ID) wins, and the
+    skipped server is reported as a collision naming the winner.
+- **MCP server pausing & safe upgrade from Request 70**:
+  - Expand OpenCode's pausing `kinds` from `['script']` to `['mcp', 'script']` (still excluding `'hooks'` and `'declared'`).
+  - Because Request 70 baselined only `['script']` (Request 69), upgrading from 70 to 71 leaves MCP servers on already-ticked
+    plugins **unaccepted → paused** until the user explicitly reviews and accepts them, rather than silently starting them.
+  - A paused MCP server stays **unregistered** until accepted (never runs unaccepted code and never caches old server
+    credentials in `accepted/`).
+  - `getDiff` returns before/after server JSON (from last accepted commit to `HEAD`, or empty `before` if added) for
+    `ui.diffView` — raw/unexpanded JSON only.
+  - Accepting a paused server requires its own explicit accept/tick; ticking its parent plugin never silently accepts a
+    paused server.
+  - Document (and handle based on pre-plan probe) whether accepting a changed script restarts an already-running local MCP
+    server whose config did not change (e.g. remove+reload or inform user if OpenCode keeps the old process).
+
+### Local clones and remaining desktop settings controls
+
+- **Local clones (`localRepositories`)**:
+  - Add `localRepositories` array to `team-plugins.json` (absolute paths, replacing a managed repository of the same name
+    via `lib/repos.js`, never modified by Git, never paused).
+  - Sessions read active local clones directly from disk (never copied, never paused) alongside `resolved.json` for managed
+    repositories.
+  - Add `addLocalRepository` RPC handler and **Add local clone** button in `opencode/gui/init.js` using
+    `Workspace.PickDirectoryAsync`.
+- **Update interval & repository polish**:
+  - Add `setUpdateInterval` RPC handler (bounded by `lib/polling.js`) and update-interval `ui.select` in the settings page.
+  - Show branch, last-sync timestamp, and detailed redacted error/offline status per repository.
+  - Show MCP server rows, MCP collision badges, and paused MCP servers alongside paused scripts in the settings page.
+
+## Done when
+
+- Local stdio (including `cwd`) and remote HTTP MCP servers convert, expand `${CURSOR_PLUGIN_ROOT}` / `${env:VAR}` /
+  `${VAR}` / `${VAR:-default}` in memory without leaking secrets to `resolved.json`, `getState`, or logs, load and reload
+  live in OpenCode, pause on updates until accepted, and respect personal/project-wins collisions.
+- Upgrading a Request 70 state with an already-ticked plugin pauses its MCP servers until accepted (covered by unit test).
+- Local clones (`addLocalRepository` + `Workspace.PickDirectoryAsync`) and update-interval controls work end-to-end.
+- Verified live in OpenCode Desktop and CLI on macOS against `scripts/make-test-repo.js`: tick plugin, confirm local +
+  remote MCP servers connect, push an MCP server change, inspect the diff in `ui.diffView`, accept it, and confirm the new
+  server takes effect live while CLI honours the same pause/accept state.
+- `opencode/README.md`, `docs/development.md`, `docs/code-shape.md`, and `AGENTS.md` updated.
+
+## Evidence: spike and desktop trial (2026-12-22)
+
+Restored from the original OpenCode request, before the split. The general spike and desktop trial results are in
+70-opencode-server-plugin.md.
+
+MCP servers (OpenCode 2.6.7, verified 2026-12-22):
+
+- Local (stdio) and remote HTTP (`type: "remote"`, `{ url, headers }`) MCP servers both connected (`status: "connected"`)
+  and exposed tools end-to-end.
+- A server removed by an update went away without a restart, after `ctx.mcp.reload()`.
+- `{env:NAME}` is **not** expanded by OpenCode in plugin-registered MCP servers (verified on `command`, `environment`,
+  `url`, and `headers`), so the plugin must expand variables in memory at load time.
+- **MCP load order** (round-2 probe, 2026-12-22): `opencode.config.mcp` runs *before* user plugins, so `editor.get(name)`
+  inside `ctx.mcp.transform` already sees personal/project MCP servers from `opencode.json`. Without checking
+  `editor.get(name)`, a plugin's `editor.set(name, ...)` overwrites the user's server; checking `editor.get(name)` first
+  cleanly guarantees personal/project MCP servers always win.
+- **MCP reload on script edit** (round-2 probe, 2026-12-22): overwriting a script file on disk while keeping the same MCP
+  server name and `command` array and calling `ctx.mcp.reload()` does **not** restart the already-running stdio process.
+  After accepting a paused script, the plugin must either cycle the affected server (remove → reload → re-add → reload) or
+  inform the user that running servers using that script need a reconnect/restart.

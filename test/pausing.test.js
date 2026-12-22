@@ -590,3 +590,536 @@ test('message texts', () => {
   assert.equal(pausing.askedDue('2026-12-14T11:00:00Z', now), false);
   assert.equal(pausing.askedDue('2026-12-13T11:00:00Z', now), true);
 });
+
+// ---- kinds filtering ------------------------------------------------------------------------------------------------
+
+test('ALL_KINDS and pausedItems: kinds filter ignores omitted executable kinds', () => {
+  assert.deepEqual(pausing.ALL_KINDS, ['declared', 'mcp', 'hooks', 'script']);
+  const base = { ...BASE, declared: 1 };
+  const changed = codeFor({
+    servers: { lint: 2, tickets: 1, extra: 1 },
+    hooks: 2,
+    skills: { alpha: [2] },
+    shared: { 'scripts/x.sh': 2 },
+    declared: 2,
+    text: ['style.mdc'],
+  });
+  const record = baselineOf(codeFor(base));
+  const eff = rawAll(changed);
+
+  // scripts only: declared/mcp/hooks never pause and plugin is not paused as a whole
+  const scriptOnly = pausing.pausedItems({ code: changed, record, eff, prefix: PREFIX, kinds: ['script'] });
+  assert.deepEqual(ids(scriptOnly), ['tools/script/scripts/x.sh', 'tools/script/skills/alpha/s0.sh']);
+  assert.deepEqual([...scriptOnly.held.get(`${PREFIX}tools`)].sort(), ['scripts/x.sh', 'skills/alpha/s0.sh']);
+
+  // mcp + script (as a Set): hooks and declared never pause
+  const mcpScript = pausing.pausedItems({ code: changed, record, eff, prefix: PREFIX, kinds: new Set(['mcp', 'script']) });
+  assert.deepEqual(ids(mcpScript), ['tools/mcp/lint', 'tools/mcp/extra', 'tools/script/scripts/x.sh', 'tools/script/skills/alpha/s0.sh']);
+  assert.deepEqual([...mcpScript.held.get(`${PREFIX}tools`)].sort(), ['scripts/x.sh', 'skills/alpha/s0.sh']);
+
+  // mcp only: scripts produce neither paused nor held
+  const mcpOnly = pausing.pausedItems({ code: changed, record, eff, prefix: PREFIX, kinds: ['mcp'] });
+  assert.deepEqual(ids(mcpOnly), ['tools/mcp/lint', 'tools/mcp/extra']);
+  assert.equal(mcpOnly.held.size, 0);
+});
+
+test('componentsToAccept: respects kinds while still tracking turned-on skills and comesOn for scripts', () => {
+  const code = codeFor({ ...BASE, declared: 2, shared: { 'scripts/x.sh': 2 } });
+  const keys = (list) => list.map((c) => c.key).sort();
+
+  // turning on a skill from off with kinds: ['script'] accepts its scripts, not mcp/hooks/declared
+  const noSkill = rawAll(code, { off: [`${PREFIX}tools/skills/alpha`, `${PREFIX}tools/mcp/lint`] });
+  assert.deepEqual(
+    keys(pausing.componentsToAccept({ code, eff: noSkill, prefix: PREFIX, ids: [`${PREFIX}tools`], kinds: ['script'] })),
+    ['script:alpha0-1'],
+  );
+
+  // turning on a plugin from off with kinds: ['script'] accepts non-skill scripts and skill scripts when plugin ticked
+  const offPlugin = rawAll(code, { off: code.plugins[0].items.map((i) => PREFIX + i.id) });
+  assert.deepEqual(
+    keys(pausing.componentsToAccept({ code, eff: offPlugin, prefix: PREFIX, ids: [`${PREFIX}tools/mcp/lint`], kinds: ['script'] })),
+    ['script:scripts/x.sh-2'],
+  );
+  assert.deepEqual(
+    keys(pausing.componentsToAccept({ code, eff: offPlugin, prefix: PREFIX, ids: [`${PREFIX}tools/skills/alpha`], kinds: ['script'] })),
+    ['script:alpha0-1', 'script:scripts/x.sh-2'],
+  );
+  assert.deepEqual(
+    keys(pausing.componentsToAccept({ code, eff: offPlugin, prefix: PREFIX, ids: [`${PREFIX}tools`], kinds: ['mcp'] })),
+    ['server:lint-1', 'server:tickets-1'],
+  );
+  assert.deepEqual(
+    keys(pausing.componentsToAccept({ code, eff: offPlugin, prefix: PREFIX, ids: [`${PREFIX}tools`], kinds: ['declared'] })),
+    ['declared:2'],
+  );
+});
+
+test('70 -> 71 upgrade: baseline with script only leaves mcp servers paused as added when mcp is enabled', () => {
+  const code = codeFor({ ...BASE, declared: 1 });
+  const record = pausing.baselineRecord([{ cloneKey: 'c0', commit: 'c0', code }], NOW, ['script']);
+
+  // only script keys were baselined and recorded
+  assert.deepEqual(Object.keys(record.accepted).sort(), ['script:alpha0-1', 'script:scripts/x.sh-1']);
+  assert.deepEqual(Object.keys(record.items.c0).sort(), ['tools/scripts/x.sh', 'tools/skills/alpha/s0.sh']);
+
+  // acceptedItems and recordingItems respect kinds
+  assert.deepEqual(Object.keys(pausing.acceptedItems(code, record, 'c0', ['script'])).sort(), ['tools/scripts/x.sh', 'tools/skills/alpha/s0.sh']);
+  assert.deepEqual(pausing.acceptedItems(code, record, 'c0', ['mcp']), {});
+  assert.equal(pausing.recordingItems(record, 'c1', 'c1', code, ['mcp']).changed, false);
+
+  // evaluating with ['script'] pauses nothing
+  assert.equal(pausing.pausedItems({ code, record, eff: rawAll(code), prefix: PREFIX, kinds: ['script'] }).paused.size, 0);
+
+  // evaluating with ['mcp', 'script'] pauses MCP servers as 'added' while scripts stay unpaused
+  const upgraded = pausing.pausedItems({ code, record, eff: rawAll(code), prefix: PREFIX, kinds: ['mcp', 'script'] });
+  assert.deepEqual(ids(upgraded), ['tools/mcp/lint', 'tools/mcp/tickets']);
+  assert.equal(upgraded.paused.get(`${PREFIX}tools/mcp/lint`).reason, 'added');
+  assert.equal(upgraded.paused.get(`${PREFIX}tools/mcp/tickets`).reason, 'added');
+  assert.equal(upgraded.held.size, 0);
+});
+
+test('pausedBeyondOwn: respects kinds filter while still trusting own script commits', async (t) => {
+  const manifest = (v) => JSON.stringify({ name: 'tools', mcpServers: { a: { command: 'node', args: [v] } } });
+  const hooks = (v) => JSON.stringify({ version: 1, hooks: { stop: [{ command: `echo ${v}` }] } });
+  const root = repoWith(t, {
+    'tools/.cursor-plugin/plugin.json': manifest('1'),
+    'tools/hooks/hooks.json': hooks('1'),
+    'tools/scripts/x.sh': '1\n',
+  });
+  const base = commit(root, 'base', ALICE_ENV);
+  writeFile(root, 'tools/.cursor-plugin/plugin.json', manifest('2'));
+  writeFile(root, 'tools/hooks/hooks.json', hooks('2'));
+  commit(root, 'alice declared and hooks', ALICE_ENV);
+  writeFile(root, 'tools/scripts/x.sh', '2\n');
+  const head = commit(root, 'own script', ME_ENV);
+  const work = tmpDir();
+  t.after(() => rmDir(work));
+  const at = async (rev) => (await codeOf({ run, repoDir: root, rev, workRoot: work })).code;
+  const record = pausing.baselineRecord([{ cloneKey: 'c', commit: base, code: await at(base) }], NOW, ['script']);
+  const code = await at(head);
+
+  const r = await pausing.pausedBeyondOwn({
+    run, repoDir: root, revs: [head], selfOf: async () => SELF, code, record, eff: rawAll(code), prefix: PREFIX, kinds: ['script'],
+  });
+  assert.equal(r.paused.size, 0);
+  assert.equal(r.trusted.length, 1);
+  assert.ok(r.trusted[0].startsWith('script:'));
+});
+
+// ---- orchestration ------------------------------------------------------------------------------------------------
+
+test('commitOf: extracts 40-64 hex commit hashes and returns empty string otherwise', () => {
+  const sha1 = '0123456789abcdef0123456789abcdef01234567';
+  const sha256 = '0123456789abcdef'.repeat(4);
+  assert.equal(pausing.commitOf(`refs/heads/main ${sha1}`), sha1);
+  assert.equal(pausing.commitOf(sha1), sha1);
+  assert.equal(pausing.commitOf(`main\t${sha256}`), sha256);
+  assert.equal(pausing.commitOf(''), '');
+  assert.equal(pausing.commitOf(null), '');
+  assert.equal(pausing.commitOf('not-a-hash'), '');
+});
+
+test('selfOf: reads lower-cased git author email or empty string when unavailable', async (t) => {
+  const root = repoWith(t, { 'a.txt': 'x\n' });
+  git(['config', 'user.name', 'Me'], root);
+  git(['config', 'user.email', 'Me@Example.COM'], root);
+  assert.equal(await pausing.selfOf(run, root), 'me@example.com');
+
+  const failingRun = async () => ({ code: 128, stdout: '', stderr: 'no ident' });
+  assert.equal(await pausing.selfOf(failingRun, root), '');
+});
+
+test('codeAt: reads from git once and reuses cache file on subsequent call', async (t) => {
+  const root = repoWith(t, { 'tools/scripts/x.sh': 'v1\n' });
+  const head = commit(root, 'base', ALICE_ENV);
+  const storage = tmpDir();
+  t.after(() => rmDir(storage));
+  const cacheFile = path.join(storage, 'code', 'repo.json');
+  const workRoot = path.join(storage, 'incoming');
+
+  const first = await pausing.codeAt({ run, repoDir: root, commit: head, cacheFile, workRoot });
+  assert.equal(first.plugins[0].scripts.length, 1);
+
+  const neverRun = async () => {
+    throw new Error('git should not be called on cache hit');
+  };
+  const second = await pausing.codeAt({ run: neverRun, repoDir: root, commit: head, cacheFile, workRoot });
+  assert.deepEqual(second, first);
+});
+
+test('writeBaseline: single clone, multi-clone, first-writer-wins, error handling and kinds', async (t) => {
+  const storage = tmpDir();
+  t.after(() => rmDir(storage));
+  const primary = repoWith(t, {
+    'tools/scripts/x.sh': 'v1\n',
+    'tools/mcp.json': JSON.stringify({ mcpServers: { lint: { command: 'lint1' } } }),
+  });
+  const baseCommit = commit(primary, 'base', ALICE_ENV);
+
+  const secondary = path.join(storage, 'secondary');
+  git(['clone', '-q', primary, secondary], storage);
+  writeFile(secondary, 'tools/scripts/x.sh', 'v2\n');
+  const secCommit = commit(secondary, 'branch change', ALICE_ENV);
+
+  const missingDir = path.join(storage, 'does-not-exist');
+  const cacheFile = path.join(storage, 'code', 'repo.json');
+  const workRoot = path.join(storage, 'incoming');
+  const recFile = path.join(storage, 'accepted', 'repo.json');
+
+  // multi-clone with kinds: ['script'] and primaryDir added even if absent from dirs
+  const heads = new Map([[primary, `refs/heads/main ${baseCommit}`], [secondary, `refs/heads/main ${secCommit}`]]);
+  const first = await pausing.writeBaseline({
+    dirs: [secondary, secondary, missingDir],
+    primaryDir: primary,
+    run,
+    cacheFile,
+    workRoot,
+    recordFile: recFile,
+    kinds: ['script'],
+    readHead: (dir) => heads.get(dir) || '',
+  });
+  assert.equal(first.count, 2);
+  assert.ok(first.record.items[path.basename(primary)]['tools/scripts/x.sh']);
+  assert.ok(first.record.items[path.basename(secondary)]['tools/scripts/x.sh']);
+  assert.equal(first.record.items[path.basename(primary)]['tools/mcp.json#lint'], undefined);
+
+  // first-writer-wins: calling writeBaseline again keeps the existing record
+  const second = await pausing.writeBaseline({
+    dirs: [primary],
+    primaryDir: primary,
+    run,
+    cacheFile,
+    workRoot,
+    recordFile: recFile,
+    readHead: () => `refs/heads/main ${baseCommit}`,
+  });
+  assert.equal(second.record.revision, first.record.revision);
+
+  // non-primary error is reported via onCloneError and tolerated
+  const errors = [];
+  const recFile2 = path.join(storage, 'accepted', 'repo2.json');
+  const res = await pausing.writeBaseline({
+    dirs: [primary, secondary],
+    primaryDir: primary,
+    run,
+    cacheFile,
+    workRoot,
+    recordFile: recFile2,
+    readHead: (dir) => {
+      if (dir === secondary) {
+        throw new Error('bad secondary');
+      }
+      return `refs/heads/main ${baseCommit}`;
+    },
+    onCloneError: (dir, err) => errors.push({ dir, message: err.message }),
+  });
+  assert.equal(res.count, 1);
+  assert.deepEqual(errors, [{ dir: secondary, message: 'bad secondary' }]);
+
+  // primary error is thrown
+  const recFile3 = path.join(storage, 'accepted', 'repo3.json');
+  await assert.rejects(
+    () => pausing.writeBaseline({
+      dirs: [primary],
+      primaryDir: primary,
+      run,
+      cacheFile,
+      workRoot,
+      recordFile: recFile3,
+      readHead: () => {
+        throw new Error('bad primary');
+      },
+    }),
+    /bad primary/,
+  );
+});
+
+test('changeRecord: throws when record is missing and writes only when changed is true', async (t) => {
+  const storage = tmpDir();
+  t.after(() => rmDir(storage));
+  const recFile = path.join(storage, 'accepted', 'missing.json');
+
+  await assert.rejects(
+    () => pausing.changeRecord(recFile, (r) => ({ record: r, changed: true })),
+    /record of accepted versions is missing/,
+  );
+
+  const base = baselineOf(codeFor(BASE));
+  pausing.writeRecord(recFile, base);
+  const unchanged = await pausing.changeRecord(recFile, (r) => ({ record: { ...r, revision: 'should-not-write' }, changed: false }));
+  assert.equal(unchanged.revision, base.revision);
+  assert.equal(pausing.readRecord(recFile).revision, base.revision);
+
+  const changed = await pausing.changeRecord(recFile, (r) => pausing.accepting(r, ['server:lint-2'], NOW));
+  assert.notEqual(changed.revision, base.revision);
+  assert.equal(pausing.readRecord(recFile).revision, changed.revision);
+});
+
+test('loadPauses: empty checkout, baseline, cachedCode reuse, own-commit auto-trust, teammate pause, damaged record and kinds', async (t) => {
+  const root = repoWith(t, {
+    'tools/scripts/x.sh': 'v1\n',
+    'tools/mcp.json': JSON.stringify({ mcpServers: { lint: { command: 'lint1' } } }),
+  });
+  const baseCommit = commit(root, 'base', ALICE_ENV);
+  const storage = tmpDir();
+  t.after(() => rmDir(storage));
+  const cacheFile = path.join(storage, 'code', 'repo.json');
+  const workRoot = path.join(storage, 'incoming');
+  const recFile = path.join(storage, 'accepted', 'repo.json');
+  const cloneKey = path.basename(root);
+
+  const allOn = (code) => rawAll(code);
+
+  // empty checkout
+  const empty = await pausing.loadPauses({
+    run, repoDir: root, cloneKey, checkout: '', cacheFile, workRoot, recordFile: recFile, rawEff: new Map(), prefix: PREFIX,
+  });
+  assert.deepEqual(empty, { commit: '', code: null, record: null });
+
+  // first run creates baseline and records items (using custom writeBaseline hook)
+  const baseCode = (await codeOf({ run, repoDir: root, rev: baseCommit, workRoot })).code;
+  let baselineCalls = 0;
+  const first = await pausing.loadPauses({
+    run,
+    repoDir: root,
+    cloneKey,
+    checkout: `refs/heads/main ${baseCommit}`,
+    cacheFile,
+    workRoot,
+    recordFile: recFile,
+    rawEff: allOn(baseCode),
+    prefix: PREFIX,
+    selfOf: async () => SELF,
+    kinds: ['script'],
+    writeBaseline: async () => {
+      baselineCalls++;
+      return (await pausing.writeBaseline({
+        dirs: [root], primaryDir: root, run, cacheFile, workRoot, recordFile: recFile, kinds: ['script'],
+        readHead: () => `refs/heads/main ${baseCommit}`,
+      })).record;
+    },
+  });
+  assert.equal(baselineCalls, 1);
+  assert.equal(first.commit, baseCommit);
+  assert.ok(first.record.items[cloneKey]['tools/scripts/x.sh']);
+  assert.equal(first.record.items[cloneKey]['tools/mcp.json#lint'], undefined);
+
+  // subsequent run reuses cachedCode for matching commit
+  const cachedMarker = first.code;
+  const reused = await pausing.loadPauses({
+    run,
+    repoDir: root,
+    cloneKey,
+    checkout: `refs/heads/main ${baseCommit}`,
+    cacheFile,
+    workRoot,
+    recordFile: recFile,
+    rawEff: allOn(cachedMarker),
+    prefix: PREFIX,
+    selfOf: async () => SELF,
+    kinds: ['script'],
+    cachedCode: { commit: baseCommit, code: cachedMarker },
+  });
+  assert.equal(reused.code, cachedMarker);
+
+  // own commit is auto-trusted and written to record
+  writeFile(root, 'tools/scripts/x.sh', 'mine\n');
+  const mineCommit = commit(root, 'own script', ME_ENV);
+  const mineCode = (await codeOf({ run, repoDir: root, rev: mineCommit, workRoot })).code;
+  const afterMine = await pausing.loadPauses({
+    run,
+    repoDir: root,
+    cloneKey,
+    checkout: `refs/heads/main ${mineCommit}`,
+    cacheFile,
+    workRoot,
+    recordFile: recFile,
+    rawEff: allOn(mineCode),
+    prefix: PREFIX,
+    selfOf: async () => SELF,
+    kinds: ['script'],
+  });
+  assert.notEqual(afterMine.record.revision, first.record.revision);
+  assert.equal(afterMine.record.items[cloneKey]['tools/scripts/x.sh'].commit, mineCommit);
+
+  // teammate commit pauses new/changed script without accepting it
+  writeFile(root, 'tools/scripts/x.sh', 'alice\n');
+  const aliceCommit = commit(root, 'alice script', ALICE_ENV);
+  const aliceCode = (await codeOf({ run, repoDir: root, rev: aliceCommit, workRoot })).code;
+  const afterAlice = await pausing.loadPauses({
+    run,
+    repoDir: root,
+    cloneKey,
+    checkout: `refs/heads/main ${aliceCommit}`,
+    cacheFile,
+    workRoot,
+    recordFile: recFile,
+    rawEff: allOn(aliceCode),
+    prefix: PREFIX,
+    selfOf: async () => SELF,
+    kinds: ['script'],
+  });
+  assert.equal(afterAlice.record.revision, afterMine.record.revision);
+  assert.equal(pausing.pausedItems({ code: aliceCode, record: afterAlice.record, eff: allOn(aliceCode), prefix: PREFIX, kinds: ['script'] }).paused.size, 1);
+
+  // damaged record does not crash recordingItems and pauses everything until accepted
+  fs.writeFileSync(recFile, '{broken');
+  const damaged = await pausing.loadPauses({
+    run,
+    repoDir: root,
+    cloneKey,
+    checkout: `refs/heads/main ${aliceCommit}`,
+    cacheFile,
+    workRoot,
+    recordFile: recFile,
+    rawEff: allOn(aliceCode),
+    prefix: PREFIX,
+    selfOf: async () => '',
+    kinds: ['script'],
+  });
+  assert.equal(damaged.record.damaged, true);
+  assert.equal(pausing.pausedItems({ code: aliceCode, record: damaged.record, eff: allOn(aliceCode), prefix: PREFIX, kinds: ['script'] }).paused.size, 1);
+});
+
+test('acceptKeys, acceptPaused and acceptTurnedOn update record under lock and respect kinds', async (t) => {
+  const storage = tmpDir();
+  t.after(() => rmDir(storage));
+  const recFile = path.join(storage, 'accepted', 'repo.json');
+  const base = codeFor(BASE);
+  const updated = codeFor({ ...BASE, servers: { lint: 2, tickets: 2 }, hooks: 2 });
+  pausing.writeRecord(recFile, pausing.baselineRecord([{ cloneKey: 'c0', commit: 'c0', code: base }], NOW));
+
+  // empty keys or missing code: no-op returning null
+  assert.equal(await pausing.acceptKeys({ recordFile: recFile, cloneKey: 'c0', commit: 'c1', code: updated, keys: [] }), null);
+  assert.equal(await pausing.acceptKeys({ recordFile: recFile, cloneKey: 'c0', commit: 'c1', code: null, keys: ['server:lint-2'] }), null);
+
+  // acceptPaused accepts only named ID, leaving sibling paused
+  const { paused } = pausing.pausedItems({ code: updated, record: pausing.readRecord(recFile), eff: rawAll(updated), prefix: PREFIX });
+  const rec1 = await pausing.acceptPaused({
+    recordFile: recFile, cloneKey: 'c0', commit: 'c1', code: updated, paused, ids: [`${PREFIX}tools/mcp/lint`],
+  });
+  assert.ok(rec1.accepted['server:lint-2']);
+  assert.equal(rec1.accepted['server:tickets-2'], undefined);
+  assert.equal(rec1.items.c0['tools/mcp.json#lint'].commit, 'c1');
+
+  // acceptTurnedOn accepts only newly turned-on items honouring kinds, never already-paused siblings
+  const effWithOffSkill = rawAll(updated, { off: [`${PREFIX}tools/skills/alpha`] });
+  const rec2 = await pausing.acceptTurnedOn({
+    recordFile: recFile,
+    cloneKey: 'c0',
+    commit: 'c1',
+    code: codeFor({ ...BASE, servers: { lint: 2, tickets: 2 }, hooks: 2, skills: { alpha: [2] } }),
+    rawEff: effWithOffSkill,
+    prefix: PREFIX,
+    ids: [`${PREFIX}tools`],
+    kinds: ['script'],
+  });
+  assert.ok(rec2.accepted['script:alpha0-2']);
+  assert.equal(rec2.accepted['server:tickets-2'], undefined);
+  assert.equal(rec2.accepted['hooks:2'], undefined);
+});
+
+test('pauseStateMatches: checks checkout and record revision and propagates non-ENOENT errors', (t) => {
+  const storage = tmpDir();
+  t.after(() => rmDir(storage));
+  const recFile = path.join(storage, 'accepted', 'repo.json');
+  const checkout = 'refs/heads/main 0123456789abcdef0123456789abcdef01234567';
+
+  // missing record matches null acceptedRevision
+  assert.equal(pausing.pauseStateMatches({
+    repoDir: storage, checkout, recordFile: recFile, acceptedRevision: null, readHead: () => checkout,
+  }), true);
+  assert.equal(pausing.pauseStateMatches({
+    repoDir: storage, checkout, recordFile: recFile, acceptedRevision: 'rev1', readHead: () => checkout,
+  }), false);
+
+  // existing record matches its revision only
+  const record = baselineOf(codeFor(BASE));
+  pausing.writeRecord(recFile, record);
+  assert.equal(pausing.pauseStateMatches({
+    repoDir: storage, checkout, recordFile: recFile, acceptedRevision: record.revision, readHead: () => checkout,
+  }), true);
+  assert.equal(pausing.pauseStateMatches({
+    repoDir: storage, checkout, recordFile: recFile, acceptedRevision: 'other', readHead: () => checkout,
+  }), false);
+  assert.equal(pausing.pauseStateMatches({
+    repoDir: storage, checkout, recordFile: recFile, acceptedRevision: null, readHead: () => checkout,
+  }), false);
+
+  // moved checkout returns false without reading record
+  const dirRecord = path.join(storage, 'accepted', 'dir-record.json');
+  fs.mkdirSync(dirRecord, { recursive: true });
+  assert.equal(pausing.pauseStateMatches({
+    repoDir: storage, checkout, recordFile: dirRecord, acceptedRevision: record.revision, readHead: () => 'moved',
+  }), false);
+
+  // non-ENOENT read error propagates when checkout matches
+  assert.throws(
+    () => pausing.pauseStateMatches({
+      repoDir: storage, checkout, recordFile: dirRecord, acceptedRevision: record.revision, readHead: () => checkout,
+    }),
+    (err) => err.code === 'EISDIR' || err.code === 'EPERM' || err.code === 'EACCES',
+  );
+});
+
+test('one-shot kinds iterables are normalized once across baselineRecord, pausedBeyondOwn, loadPauses and acceptTurnedOn', async (t) => {
+  // baselineRecord across two clones must accept and record items for both clones
+  const c0 = codeFor({ ...BASE, shared: { 'scripts/x.sh': 1 } });
+  const c1 = codeFor({ ...BASE, shared: { 'scripts/x.sh': 2 } });
+  const baseRec = pausing.baselineRecord(
+    [{ cloneKey: 'c0', commit: 'c0', code: c0 }, { cloneKey: 'c1', commit: 'c1', code: c1 }],
+    NOW,
+    ['script'].values(),
+  );
+  assert.ok(baseRec.accepted['script:scripts/x.sh-1']);
+  assert.ok(baseRec.accepted['script:scripts/x.sh-2']);
+  assert.ok(baseRec.items.c0['tools/scripts/x.sh']);
+  assert.ok(baseRec.items.c1['tools/scripts/x.sh']);
+
+  // pausedBeyondOwn and loadPauses with one-shot iterator: trusting own script must keep teammate script paused
+  const root = repoWith(t, { 'tools/scripts/a.sh': 'a1\n', 'tools/scripts/b.sh': 'b1\n' });
+  const baseCommit = commit(root, 'base', ALICE_ENV);
+  writeFile(root, 'tools/scripts/a.sh', 'a2\n');
+  commit(root, 'alice script', ALICE_ENV);
+  writeFile(root, 'tools/scripts/b.sh', 'b2\n');
+  const head = commit(root, 'own script', ME_ENV);
+  const storage = tmpDir();
+  t.after(() => rmDir(storage));
+  const workRoot = path.join(storage, 'incoming');
+  const cacheFile = path.join(storage, 'code', 'repo.json');
+  const recFile = path.join(storage, 'accepted', 'repo.json');
+  const at = async (rev) => (await codeOf({ run, repoDir: root, rev, workRoot })).code;
+  const record = pausing.baselineRecord([{ cloneKey: 'c', commit: baseCommit, code: await at(baseCommit) }], NOW, ['script'].values());
+  const headCode = await at(head);
+
+  const beyond = await pausing.pausedBeyondOwn({
+    run, repoDir: root, revs: [head], selfOf: async () => SELF, code: headCode, record, eff: rawAll(headCode), prefix: PREFIX,
+    kinds: ['script'].values(),
+  });
+  assert.equal(beyond.trusted.length, 1);
+  assert.deepEqual([...beyond.paused.keys()], [`${PREFIX}tools/script/scripts/a.sh`]);
+
+  pausing.writeRecord(recFile, record);
+  const loaded = await pausing.loadPauses({
+    run, repoDir: root, cloneKey: 'c', checkout: `refs/heads/main ${head}`, cacheFile, workRoot, recordFile: recFile,
+    rawEff: rawAll(headCode), prefix: PREFIX, selfOf: async () => SELF, kinds: ['script'].values(),
+  });
+  assert.ok(loaded.record.items.c['tools/scripts/b.sh']);
+  assert.equal(loaded.record.items.c['tools/scripts/b.sh'].commit, head);
+  assert.deepEqual(
+    [...pausing.pausedItems({ code: headCode, record: loaded.record, eff: rawAll(headCode), prefix: PREFIX, kinds: ['script'].values() }).paused.keys()],
+    [`${PREFIX}tools/script/scripts/a.sh`],
+  );
+
+  // acceptTurnedOn with one-shot iterator accepts and records items for the turned-on skill
+  const recFile2 = path.join(storage, 'accepted', 'repo2.json');
+  const code2 = codeFor({ ...BASE, skills: { alpha: [2] } });
+  pausing.writeRecord(recFile2, pausing.baselineRecord([{ cloneKey: 'c', commit: 'c0', code: codeFor(BASE) }], NOW, ['script'].values()));
+  const updated = await pausing.acceptTurnedOn({
+    recordFile: recFile2, cloneKey: 'c', commit: 'c1', code: code2,
+    rawEff: rawAll(code2, { off: [`${PREFIX}tools/skills/alpha`] }),
+    prefix: PREFIX, ids: [`${PREFIX}tools/skills/alpha`], kinds: ['script'].values(),
+  });
+  assert.ok(updated.accepted['script:alpha0-2']);
+  assert.equal(updated.items.c['tools/skills/alpha/s0.sh'].commit, 'c1');
+});
