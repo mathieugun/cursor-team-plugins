@@ -32,6 +32,9 @@ function pluginDirOf(mgr, key, plugin) {
   return path.join(mgr.paths.snapshotsDir, key, id, snapshotsLib.pluginFolder(plugin));
 }
 
+// Git for Windows checks text files out with CRLF, and a snapshot has the bytes of the clone.
+const readLf = (file) => fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
+
 test('manager end-to-end: add, script-only baseline, selection, pause, diff, accept, invalid config, remove, CLI load', async (t) => {
   const root = tmpDir();
   t.after(() => rmDir(root));
@@ -136,7 +139,7 @@ test('manager end-to-end: add, script-only baseline, selection, pause, diff, acc
   assert.equal(afterAccept.pausedScripts[0].rel, 'scripts/new-tool.sh');
   const newDir = pluginDirOf(mgr, added.key, 'review');
   assert.equal(fs.readFileSync(path.join(oldDir, 'scripts/check.sh'), 'utf8'), '#!/bin/sh\necho v1\n');
-  assert.equal(fs.readFileSync(path.join(newDir, 'scripts/check.sh'), 'utf8'), '#!/bin/sh\necho v2-unaccepted\n');
+  assert.equal(readLf(path.join(newDir, 'scripts/check.sh')), '#!/bin/sh\necho v2-unaccepted\n');
   assert.equal(fs.existsSync(path.join(newDir, 'scripts/new-tool.sh')), false);
 
   // 7. Verify CLI read-only load path via opencode/index.js setup().
@@ -407,7 +410,7 @@ test('acceptPaused rejects stale approval when script changes after diff was ope
     () => mgr.acceptPaused({ ids: [diffV2.id], expectedKeys: { [diffV2.id]: diffV2.componentKey } }),
     (err) => err.code === 'stale',
   );
-  const script = () => fs.readFileSync(path.join(pluginDirOf(mgr, added.key, 'review'), 'scripts/check.sh'), 'utf8');
+  const script = () => readLf(path.join(pluginDirOf(mgr, added.key, 'review'), 'scripts/check.sh'));
   assert.equal(script(), '#!/bin/sh\necho v1\n');
 
   // Re-opening diff sees v3, and approving with v3's key succeeds.
@@ -778,7 +781,7 @@ async function makeManager(t, files = {}) {
   const { key } = await mgr.addRepository({ url: remote });
   await mgr.toggleItem({ id: 'team-test:review', checked: true });
   const clone = path.join(mgr.paths.reposDir, key);
-  const read = (plugin, rel) => fs.readFileSync(path.join(pluginDirOf(mgr, key, plugin), rel), 'utf8');
+  const read = (plugin, rel) => readLf(path.join(pluginDirOf(mgr, key, plugin), rel));
   return { root, work, push, changes, options, mgr, key, clone, read };
 }
 
