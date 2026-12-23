@@ -1,15 +1,15 @@
-# 73. OpenCode: one manager for all open projects
+# 74. OpenCode: one manager for all open projects
 
 Needs 71-opencode-one-calculation.md, whose test with two open projects decides whether this is worth doing. Comes after
-72-convert-to-opencode.md and before 74-opencode-mcp-and-desktop.md, which adds more state to the manager.
+73-convert-to-opencode.md and before 75-opencode-mcp-and-desktop.md, which adds more state to the manager.
 
-It is suggestion B of 11-opencode-architecture.md, agreed for later on 2026-12-23.
+Numbered 73 for part of 2026-12-23. It is suggestion B of 11-opencode-architecture.md, agreed for later on 2026-12-23.
 
 ## Problem
 
 OpenCode loads the plugin once per open project, all in one process. Each project makes its own manager, with its own queue,
 statuses and cache. In the reviews of request 70, a project kept showing an old status because it didn't know what another had
-done. That was fixed by reading the shared files, but the cause is still there. Requests 72 and 74 add states and running servers,
+done. That was fixed by reading the shared files, but the cause is still there. Requests 73 and 75 add states and running servers,
 so more that can differ from one project to another.
 
 ## Decide first

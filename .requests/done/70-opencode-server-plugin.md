@@ -1,7 +1,7 @@
 # 70. OpenCode plugin: core sync, loading, script pausing and minimal desktop settings page
 
-Needs 69-shared-pausing-lib.md first. Followed by 71-opencode-one-calculation.md, 72-convert-to-opencode.md,
-73-opencode-shared-manager.md, 74-opencode-mcp-and-desktop.md and 75-opencode-update-notices.md.
+Needs 69-shared-pausing-lib.md first. Followed by 71-opencode-one-calculation.md, 72-opencode-tree-view.md, 73-convert-to-opencode.md,
+74-opencode-shared-manager.md, 75-opencode-mcp-and-desktop.md and 76-opencode-update-notices.md.
 
 From the user (2026-12-22):
 
@@ -17,7 +17,7 @@ From the user (2026-12-22):
 2. **OpenCode CLI sessions only load the active setup** configured in the Desktop GUI: no sync at startup or on a timer in
    CLI, no git calls or pause calculations in CLI, and GUI changes take effect in CLI on its next start.
 3. **Minimal desktop settings page lands in Request 70** (together with the server plugin and RPC) so Request 70 is usable
-   and testable end-to-end on its own. MCP servers, local clones, and remaining settings controls follow in Request 74.
+   and testable end-to-end on its own. MCP servers, local clones, and remaining settings controls follow in Request 75.
 4. **Package, ID, and release trigger**: npm package name `@mathieugun/opencode-team-plugins` (`publishConfig.access = "public"`),
    OpenCode plugin & RPC ID `team-plugins`, release commit subject `Release: opencode-v<version>` with tag `opencode-v<version>`.
 5. **Invalid `team-plugins.json` handling**: keep the last valid `resolved.json` active (so running sessions and CLI never lose
@@ -25,8 +25,8 @@ From the user (2026-12-22):
    (`addRepository`, `removeRepository`, `toggleItem`) until the user fixes the file.
 6. **Removing a repository**: immediately delete its managed clone (`repos/<key>/`) and snapshots and republish
    `resolved.json`, while keeping its `enabled`/`excluded` IDs in `team-plugins.json` (matching Cursor, in case it is re-added).
-7. **Nothing is translated when OpenCode loads a plugin** (2026-12-23, see 72-convert-to-opencode.md). Skills, commands and
-   `alwaysApply` rules load from Cursor's own files. Agents don't load: they are listed as "Not converted" until request 72
+7. **Nothing is translated when OpenCode loads a plugin** (2026-12-23, see 73-convert-to-opencode.md). Skills, commands and
+   `alwaysApply` rules load from Cursor's own files. Agents don't load: they are listed as "Not converted" until request 73
    adds OpenCode versions of them.
 
 ## Specification
@@ -76,7 +76,7 @@ lives outside the plugin folder, following OpenCode's own XDG paths across OSes 
   - `enabled` / `excluded`: same ID grammar as Cursor (`<repo>:<plugin>`, `<repo>:<plugin>/skills/<name>`, `/rules/<file>`,
     `/commands/<file>`, `/agents/<file>`), using `lib/selection.js`, `followRenames`, and `rememberNames`.
     - `lib/selection.js` operates on the full catalog so ticking individual supported items never auto-promotes to whole-plugin
-      `<repo>:<plugin>` (preserving the Request 70 → 74 guarantee that MCP servers on individually-ticked plugins stay off, while
+      `<repo>:<plugin>` (preserving the Request 70 → 75 guarantee that MCP servers on individually-ticked plugins stay off, while
       MCP servers on whole-plugin ticks start paused).
     - In Desktop Settings, a plugin's checkbox reflects its supported items (checked when all supported items are enabled,
       indeterminate when some are enabled, unchecked when none are); clicking an unchecked or indeterminate plugin checkbox
@@ -127,7 +127,7 @@ lives outside the plugin folder, following OpenCode's own XDG paths across OSes 
   - **The rule to keep**: neither Desktop nor CLI may ever expose a changed or added script in a snapshot before the user
     accepts it. An uncommitted edit in a clone is the user's own work and is copied, as in Cursor (request 60); a paused
     script takes nothing from the clone, edited or not.
-  - First clone baselines `kinds: ['script']` only (so when Request 74 adds `'mcp'`, MCP servers on already-ticked plugins
+  - First clone baselines `kinds: ['script']` only (so when Request 75 adds `'mcp'`, MCP servers on already-ticked plugins
     will start paused rather than auto-running).
   - User's own commits (by git author email) never pause; turning on an off item via GUI accepts its current version via
     `acceptTurnedOn`; a paused script only resumes when explicitly accepted. Hooks and `plugin.json`-declared `mcpServers`
@@ -143,8 +143,8 @@ Nothing is converted. The frontmatter is read for the name and description, and 
 | **Rule with `alwaysApply: true`** (`child.context?.apply === 'always'`) | Yes | Frontmatter stripped (non-empty body, no error `problems`); injected via `ctx.session.hook("context", async (input) => { input.system.push({ type: "text", text }); })` (must push `{ type: "text", text }` objects; plain strings are ignored). Updates/removals take effect on the next turn. |
 | **Other rules** (`globs`, `description`-only, manual) | No | Listed per plugin under **Not loaded in OpenCode** with reason. |
 | **Command** (`commands/*.md\|mdc\|markdown\|txt`) | Yes | Registered via `ctx.command.transform` (`add({ name, description, execute })`; `/` allowed; note `command.transform` receives `{ add }` only). Frontmatter stripped; `execute(invocation)` expands `$ARGUMENTS` and `$1`, `$2`, … (appending `\n\n<args>` if neither placeholder is present and arguments were passed), **never** executes `` !`cmd` `` (leaves literal and records a warning if present), and submits the prompt via `ctx.session.prompt({ ...invocation.prompt, sessionID: invocation.sessionID, text, delivery: invocation.delivery })` (return value is discarded by OpenCode). |
-| **Agent** (`agents/*.md\|mdc\|markdown`) | Not yet (Request 72) | Listed under **Not loaded in OpenCode** as "Not converted". |
-| **MCP servers** (`.mcp.json` / `mcp.json`) | Not yet (Request 74) | Listed under **Not loaded in OpenCode** until Request 74 adds MCP support. |
+| **Agent** (`agents/*.md\|mdc\|markdown`) | Not yet (Request 73) | Listed under **Not loaded in OpenCode** as "Not converted". |
+| **MCP servers** (`.mcp.json` / `mcp.json`) | Not yet (Request 75) | Listed under **Not loaded in OpenCode** until Request 75 adds MCP support. |
 | **Hooks** | No | Listed per plugin under **Not loaded in OpenCode**. |
 | **`plugin.json`-declared `commands`, `agents`, `mcpServers`** | No | Not selectable in `lib/catalog.js`; listed per plugin under **Not loaded in OpenCode**. |
 
@@ -216,10 +216,10 @@ All business logic stays in the server part; `opencode/gui/` is a thin presentat
 
 ## Not in this request
 
-- Agents, and the OpenCode versions of them (72-convert-to-opencode.md).
-- MCP server loading, env expansion & MCP pausing (74-opencode-mcp-and-desktop.md).
-- Local clones (`localRepositories` / `PickDirectoryAsync`) and update-interval UI controls (74-opencode-mcp-and-desktop.md).
-- Update marks and notices (75-opencode-update-notices.md).
+- Agents, and the OpenCode versions of them (73-convert-to-opencode.md).
+- MCP server loading, env expansion & MCP pausing (75-opencode-mcp-and-desktop.md).
+- Local clones (`localRepositories` / `PickDirectoryAsync`) and update-interval UI controls (75-opencode-mcp-and-desktop.md).
+- Update marks and notices (76-opencode-update-notices.md).
 - CLI helper / in-session management commands (explicitly excluded).
 - Authoring (editing, committing, pushing, branching), hooks, non-`alwaysApply` rules, per-project overrides, presets,
   invite links.
@@ -253,7 +253,7 @@ All business logic stays in the server part; `opencode/gui/` is a thin presentat
 
 ## Evidence: spike and desktop trial (2026-12-22)
 
-Restored from the original OpenCode request, before the split. The MCP results are in 74-opencode-mcp-and-desktop.md.
+Restored from the original OpenCode request, before the split. The MCP results are in 75-opencode-mcp-and-desktop.md.
 
 Throwaway plugin outside the repository, on macOS, with the CLI bundled in the OpenCode desktop app (2.6.7, Bun 1.4.4 inside),
 its own home folder and port, the test team repository, and a fake local model that recorded what it was sent. Nothing found

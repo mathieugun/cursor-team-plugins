@@ -1,7 +1,7 @@
 # 71. OpenCode: one calculation of what is active, and the missing real-app tests
 
-Needs 70-opencode-server-plugin.md, which is done. Followed by 72-convert-to-opencode.md, which adds states that the two
-calculations below would both have to know.
+Needs 70-opencode-server-plugin.md, which is done. Followed by 72-opencode-tree-view.md, which redraws the settings
+page from the one calculation below, then by 73-convert-to-opencode.md, which adds states that both would have to know.
 
 From the user (2026-12-23, after the merge of request 70):
 
@@ -41,7 +41,7 @@ the option, Cursor's behaviour doesn't change.
 With no window and in a sandbox, as in `scripts/opencode-live-test.js`:
 
 1. **Two projects open at once.** Tick, sync and accept in one; the other shows the same state and loads the same items, without a
-   reload by hand. Note what it costs today (repeated work, late or stale statuses): 73-opencode-shared-manager.md is decided on it.
+   reload by hand. Note what it costs today (repeated work, late or stale statuses): 74-opencode-shared-manager.md is decided on it.
 2. **A real command-line session** that loads what was published: its skills and commands are there, with a fake model on this
    machine and no network. In the same session, an `alwaysApply` rule reaches the request to the model, and a command gets its
    arguments.
@@ -59,7 +59,7 @@ With no window and in a sandbox, as in `scripts/opencode-live-test.js`:
 
 ## Not in this request
 
-- One manager for all open projects (73-opencode-shared-manager.md).
+- One manager for all open projects (74-opencode-shared-manager.md).
 - An update that arrives while the changes of a script are shown: a unit test covers it.
 - One function for all timers (E in 11-opencode-architecture.md): when a sixth timer is needed.
 

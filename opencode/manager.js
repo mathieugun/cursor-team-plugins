@@ -27,7 +27,7 @@ const pathsLib = require('./paths');
 const resolved = require('./resolved');
 const snapshots = require('./snapshots');
 
-// Request 70 baselines and pauses scripts only so Request 74 can add 'mcp' cleanly.
+// Request 70 baselines and pauses scripts only so Request 75 can add 'mcp' cleanly.
 const OPENCODE_PAUSING_KINDS = Object.freeze(['script']);
 const MAX_REBUILD_ATTEMPTS = 3;
 

@@ -1,6 +1,6 @@
-# 75. OpenCode update marks and notices
+# 76. OpenCode update marks and notices
 
-Needs 74-opencode-mcp-and-desktop.md first. Numbered 72 until 2026-12-23.
+Needs 75-opencode-mcp-and-desktop.md first. Numbered 72 until 2026-12-23, then 75 for part of that day.
 
 ## Goal
 
@@ -34,10 +34,10 @@ arrive — without ever accepting paused items by viewing or marking updates see
     `noticeRevision`.
 - Add `markSeen` RPC method (`{ repoKey?, ids? }` — omitting arguments marks all unread updates as seen).
 - In `opencode/gui/init.js`:
-  - Show **New** and **Updated** `ui.badge` marks on plugins and items (paused badge takes visual precedence, matching
-    Cursor's rule in `60-review-executable-updates.md`).
-  - Show an update summary banner at the top of the settings page when unread updates exist, with a **Mark all seen**
-    button.
+  - Show **New** and **Updated** as the coloured letter at the end of the rows of 72-opencode-tree-view.md, on plugins and
+    items, in the settings page and the side panel (**P** wins, matching Cursor's rule in `60-review-executable-updates.md`).
+  - Show an update summary banner above the tree, in the settings page and the side panel, when unread updates exist,
+    with a **Mark all seen** button.
   - **Multi-window toast coordination**: track the last toasted `noticeRevision` in shared `Store` (or show the toast only
     in the window that initiated the sync / the currently focused window, verified against the Desktop multi-window model
     from the pre-plan probe) so opening N projects never fires N duplicate toasts/notifications. Use `Toast.Info` (or
