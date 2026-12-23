@@ -1,5 +1,19 @@
 # 74. OpenCode: one manager for all open projects
 
+**Closed without being done (2026-12-23).** The only wrong state that the test of request 71 found is a sync status that the
+settings page can't show, and nothing costs much: the projects show a change within 20 ms of each other, and one tick reloads each
+once. A shared manager would change working code where it is delicate (a project closed while another syncs, two versions of the
+plugin in one process) for no visible gain. No later request needs it: the servers of request 75 are run by OpenCode, and each
+project registers its own.
+
+Reopen it if:
+
+- the settings page starts to show the status of the project on screen;
+- a real bug comes from projects that disagree;
+- request 75 turns out to need state shared between projects.
+
+What follows is the request as it was.
+
 Needs 71-opencode-one-calculation.md, whose test with two open projects decides whether this is worth doing. Comes after
 73-convert-to-opencode.md and before 75-opencode-mcp-and-desktop.md, which adds more state to the manager.
 

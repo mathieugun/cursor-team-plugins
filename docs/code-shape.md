@@ -636,6 +636,8 @@
     comes from the shared list, and a script stops being paused before it is published. The one difference is
     during a sync: the project that syncs says "syncing", the others keep the last result ("ok") until it ends. The settings page
     doesn't show it, as it names no project and always asks the app's own location (the home folder, not the project on screen).
+    That is why each project keeps its own manager: sharing one would only fix that status, and it would have to outlive the
+    project that made it and never serve two versions of the plugin (74-opencode-shared-manager.md, closed).
   - A plugin's RPC isn't there at once in a project that was just opened: the first calls answer `rpc.unavailable`.
   - Command line (2.6.7, probed 2026-12-23): `opencode-cli run` sends `/name` to the model as plain text, it runs no command. The
     API does (`POST /api/session/<id>/command`, `{ name, text }`), and `run --server` takes the password in `OPENCODE_PASSWORD`. A

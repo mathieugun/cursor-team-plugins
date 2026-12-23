@@ -1,6 +1,7 @@
 # 75. OpenCode MCP servers
 
-Needs 73-convert-to-opencode.md first, and comes after 74-opencode-shared-manager.md. Followed by 76-opencode-update-notices.md.
+Needs 73-convert-to-opencode.md first. 74-opencode-shared-manager.md was closed without being done: reopen it if the servers need
+state shared between open projects. Followed by 76-opencode-update-notices.md.
 Numbered 71 until 2026-12-23, then 74 for part of that day: earlier commits and 69-shared-pausing-lib.md use that number.
 Local clones and the update interval left it on 2026-12-23, for 78-opencode-local-clones.md: the file keeps its name.
 

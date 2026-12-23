@@ -1,7 +1,7 @@
 # 73. Convert to OpenCode
 
 Comes after 78-opencode-local-clones.md, which lets someone try a converted file in OpenCode before pushing it, and before
-74-opencode-shared-manager.md and 75-opencode-mcp-and-desktop.md, whose MCP servers use the files this command writes. Numbered 72
+75-opencode-mcp-and-desktop.md, whose MCP servers use the files this command writes. Numbered 72
 for part of 2026-12-23.
 
 From the user (2026-12-23, after the review of request 70):

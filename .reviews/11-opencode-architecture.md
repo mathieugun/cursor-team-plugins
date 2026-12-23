@@ -6,7 +6,7 @@ Mac: opening the settings page computes its state in 1.3 ms, a publication with 
 | | Suggestion | My advice | When |
 | --- | --- | --- | --- |
 | A | One calculation of what is active | Yes | 71-opencode-one-calculation.md |
-| B | One manager for all open projects | Later | 74-opencode-shared-manager.md, decided on the test of request 71 |
+| B | One manager for all open projects | Not now | declined on the test of request 71: 74-opencode-shared-manager.md says why |
 | C | One selection function for Cursor and OpenCode | Yes, small | 71-opencode-one-calculation.md |
 | D | A new folder for each snapshot | Yes | done in request 70 |
 | E | All timers decided in one function | Not now | when a sixth timer is needed |
@@ -70,7 +70,7 @@ the agent part back. Removing it would be work for nothing.
 ## Decided since
 
 A and C are in 71-opencode-one-calculation.md, with the first three tests below and the command with arguments. B is
-74-opencode-shared-manager.md, decided on the two-project test. For 73-convert-to-opencode.md, a change of an agent's permissions is
+declined after the two-project test: 74-opencode-shared-manager.md says why, and when to reopen it. For 73-convert-to-opencode.md, a change of an agent's permissions is
 paused unless it is clearly the same or stricter (proposed, to confirm in its plan). E stays an idea, and F is declined.
 
 Section A is older than the last fixes of request 70: the publication now reads the finished snapshot, not the clone. Request 71 says
