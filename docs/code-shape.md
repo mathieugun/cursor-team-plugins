@@ -293,7 +293,7 @@
   it). The launcher uses the real path of the temp folder, as Cursor logs `/private/var/...` for `/var/...`.
   Open: `pausing` fails on that Mac every time, with `--visible` too, so the copy isn't the cause. A `treeView.reveal` still
   pending when the view refreshes fails with "Cannot resolve tree item": the changed rows open at the next try, about 0.5 s
-  later, but **Show** in the notification doesn't try again (76-show-during-refresh.md).
+  later, but **Show** in the notification doesn't try again (77-show-during-refresh.md).
 - git runs through `spawn`, not `execFile` (which ignores `detached`): on Linux/macOS git gets its own process group
   and a stop kills the group; killing git alone leaves `git-remote-http`/`ssh` holding the stderr pipe and the command
   never ends.
@@ -531,7 +531,7 @@
   - `ctx.command.transform` receives `{ add }` only (no `editor.list`), so built-in command names are read via
     `ctx.command.list()` outside the transform. A command's `execute(invocation)` return value is discarded; it must
     call `await ctx.session.prompt({ ...invocation.prompt, sessionID: invocation.sessionID, text, delivery: invocation.delivery })`.
-  - Agents aren't registered: nothing is translated when OpenCode loads a plugin (requests 70 and 72). For request 72:
+  - Agents aren't registered: nothing is translated when OpenCode loads a plugin (requests 70 and 73). For request 73:
     `ctx.agent.transform` mutates `draft` in place inside `editor.update(id, draft => ...)`, with plural
     `draft.permissions` (`{ action, resource, effect }`). OpenCode appends user/project permissions after plugins, and
     `read * -> allow` needs the `.env` rules after it again (`*.env` and `*.env.*` ask, `*.env.example` allow).
@@ -617,4 +617,4 @@
     (`stillTicked`): the new catalog may no longer have an item that the kept snapshot still has.
   - `Dialog.PromptAsync` resolves with text when submitted (`''` when blank) and `null` or `undefined` when cancelled.
   - `opencode/manager.js` passes `kinds: ['script']` to `lib/pausing.js` and keeps `lib/selection.js` on the full
-    catalog so Request 70 → 74 can add `'mcp'` without auto-running existing MCP servers.
+    catalog so Request 70 → 75 can add `'mcp'` without auto-running existing MCP servers.

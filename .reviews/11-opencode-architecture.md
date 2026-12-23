@@ -6,11 +6,11 @@ Mac: opening the settings page computes its state in 1.3 ms, a publication with 
 | | Suggestion | My advice | When |
 | --- | --- | --- | --- |
 | A | One calculation of what is active | Yes | 71-opencode-one-calculation.md |
-| B | One manager for all open projects | Later | 73-opencode-shared-manager.md, decided on the test of request 71 |
+| B | One manager for all open projects | Later | 74-opencode-shared-manager.md, decided on the test of request 71 |
 | C | One selection function for Cursor and OpenCode | Yes, small | 71-opencode-one-calculation.md |
 | D | A new folder for each snapshot | Yes | done in request 70 |
 | E | All timers decided in one function | Not now | when a sixth timer is needed |
-| F | No scan of agents until request 72 | No | |
+| F | No scan of agents until request 73 | No | |
 
 ## A. One calculation of what is active
 
@@ -23,7 +23,7 @@ plugins, their items (kind, name, ticked or not, why not loaded) in the final or
 Publication keeps the items to load; the settings page shows everything. Name collisions stay where they are, because they depend
 on the project.
 
-**Why now.** Request 72 adds five states (converted, not converted, outdated, invalid, orphan) that both sides must agree on.
+**Why now.** Request 73 adds five states (converted, not converted, outdated, invalid, orphan) that both sides must agree on.
 Doing it first means adding them once.
 
 **Risk.** Low: nothing visible changes, and the existing tests cover both sides. The manager should lose about 150 lines (a guess).
@@ -62,15 +62,15 @@ Four of the timers are in `opencode/gui/app.js` (the interval, offline, failed s
 (an invalid file). They now share one retry, and each case has a test. One function returning "what next, and when" would read
 better, but it replaces code that works and can only be fully checked in the real app.
 
-## F. No scan of agents until request 72
+## F. No scan of agents until request 73
 
-The scan is useless today, as the review says. But the whole scan of a project's own items takes 0.24 ms here, and request 72 needs
+The scan is useless today, as the review says. But the whole scan of a project's own items takes 0.24 ms here, and request 73 needs
 the agent part back. Removing it would be work for nothing.
 
 ## Decided since
 
 A and C are in 71-opencode-one-calculation.md, with the first three tests below and the command with arguments. B is
-73-opencode-shared-manager.md, decided on the two-project test. For 72-convert-to-opencode.md, a change of an agent's permissions is
+74-opencode-shared-manager.md, decided on the two-project test. For 73-convert-to-opencode.md, a change of an agent's permissions is
 paused unless it is clearly the same or stricter (proposed, to confirm in its plan). E stays an idea, and F is declined.
 
 Section A is older than the last fixes of request 70: the publication now reads the finished snapshot, not the clone. Request 71 says

@@ -105,7 +105,7 @@ decides what to delete.
 - A failure in one repository keeps its previous publication. A failure of the manifest or of the list of
   snapshots stops the publication.
 - A new reader used by a publication reports the errors it tolerates with `noteReadError`. This applies to
-  the agents of request 72 and the MCP servers of request 74.
+  the agents of request 73 and the MCP servers of request 75.
 
 ## Cleanup and verification
 
@@ -132,5 +132,5 @@ Before accepting the design, verify the following cases.
 - Check a new Desktop chat and a fresh CLI process against the same publication. Test ongoing Cursor edits
   and conflict preservation whenever shared preparation logic changes.
 
-Carry this boundary into 72-convert-to-opencode.md for agent definitions and permissions, then
-74-opencode-mcp-and-desktop.md for MCP configuration. Keep expanded secrets in memory.
+Carry this boundary into 73-convert-to-opencode.md for agent definitions and permissions, then
+75-opencode-mcp-and-desktop.md for MCP configuration. Keep expanded secrets in memory.

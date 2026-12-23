@@ -1,7 +1,7 @@
 'use strict';
 
 // Pure item classification and command template expansion for OpenCode. Skills, commands and alwaysApply rules load from
-// Cursor's own files. Nothing is translated here: an agent needs an OpenCode version written by a person (request 72).
+// Cursor's own files. Nothing is translated here: an agent needs an OpenCode version written by a person (request 73).
 
 const fs = require('fs');
 const { frontmatterFieldFromLines, splitFrontmatter } = require('../lib/frontmatter');
@@ -114,7 +114,7 @@ function classifyChild(_plugin, child) {
     return {
       ...base,
       supported: false,
-      reason: 'MCP servers are not loaded in this version (planned for Request 74)',
+      reason: 'MCP servers are not loaded in this version (planned for Request 75)',
     };
   }
   if (child.kind === 'hooks') {

@@ -79,7 +79,7 @@ Nothing is translated from Cursor's syntax to OpenCode's, and nothing is written
 | Other rules (`globs`, `description`-only, manual) | No | Listed under **Not loaded in OpenCode**. |
 | Command (`commands/*.md\|mdc\|markdown\|txt`) | Yes | Expands `$ARGUMENTS` and `$1..$N` (single-pass); appends args when no placeholder is present. Quotes group words; a backslash is kept, as in `C:\docs\a.md`, except before a quote or a space (`my\ file`). `` !`cmd` `` stays literal and is never executed. |
 | Agent (`agents/*.md\|mdc\|markdown`) | Not yet | Cursor's agent syntax differs from OpenCode's. Listed under **Not loaded in OpenCode** as "Not converted". |
-| MCP servers (`.mcp.json` / `mcp.json`) | Not yet | Planned for Request 74; listed under **Not loaded in OpenCode**. |
+| MCP servers (`.mcp.json` / `mcp.json`) | Not yet | Planned for Request 75; listed under **Not loaded in OpenCode**. |
 | Hooks & `plugin.json`-declared `commands`/`agents`/`mcpServers` | No | Listed under **Not loaded in OpenCode**. |
 
 ## Script pausing
