@@ -1150,6 +1150,83 @@ test('an item isn\'t taken for that of another repository with the same name', a
   assert.deepEqual(await item('review-pr'), [true, true, true]);
 });
 
+test('an item hidden by one that only a previous snapshot still holds says which', async (t) => {
+  const { root, mgr, clone, options } = await makeManager(t);
+  const other = makeTestRepo(path.join(root, 'other.git'), { name: 'other' });
+  await mgr.addRepository({ url: other });
+  await mgr.toggleItem({ id: 'other:review', checked: true });
+  const { handlers, handle } = await openProject(t, path.join(root, 'project'), options);
+  const hidden = async () => {
+    const plugin = (await handlers.getState({}, {})).plugins.find((p) => p.id === 'other:review');
+    const { published, loaded, collision } = plugin.items.find((i) => i.name === 'review-pr');
+    return [published, loaded, collision?.winner];
+  };
+  const winner = 'team-test:review/commands/review-pr.md';
+  assert.deepEqual(await hidden(), [true, false, winner]);
+
+  const { prepareSnapshot } = snapshotsLib;
+  t.after(() => {
+    snapshotsLib.prepareSnapshot = prepareSnapshot;
+  });
+  snapshotsLib.prepareSnapshot = async () => {
+    throw new Error('EACCES');
+  };
+  fs.rmSync(path.join(clone, 'review/commands/review-pr.md'));
+  await mgr.rebuildAndPublish();
+  await handle.reload();
+  assert.ok(idsOf(mgr).includes(winner));
+  assert.deepEqual(await hidden(), [true, false, winner]);
+
+  snapshotsLib.prepareSnapshot = prepareSnapshot;
+  await mgr.rebuildAndPublish();
+  await handle.reload();
+  assert.deepEqual(await hidden(), [true, true, undefined]);
+});
+
+test('a command that links to a paused script waits for it to be accepted', async (t) => {
+  if (process.platform === 'win32') {
+    t.skip('no executable bit');
+    return;
+  }
+  const { work, push, mgr } = await makeManager(t);
+  writeFile(work, 'review/scripts/linked.md', '---\ndescription: d\n---\nbody\n');
+  fs.chmodSync(path.join(work, 'review/scripts/linked.md'), 0o755);
+  fs.symlinkSync('../scripts/linked.md', path.join(work, 'review/commands/linked.md'));
+  push({});
+  await mgr.syncNow();
+  const linked = async () => {
+    const { published, held } = (await mgr.getState()).plugins.flatMap((p) => p.items).find((i) => i.name === 'linked');
+    return [published, held];
+  };
+  assert.deepEqual(await linked(), [false, true]);
+  await mgr.acceptPaused({ ids: (await mgr.getState()).pausedScripts.map((s) => s.id) });
+  assert.deepEqual(await linked(), [true, false]);
+});
+
+test('a command that links to a script of an unticked skill says which skill to tick', async (t) => {
+  if (process.platform === 'win32') {
+    t.skip('no executable bit');
+    return;
+  }
+  const { work, push, mgr } = await makeManager(t);
+  const skill = 'team-test:review/skills/code-review';
+  const script = 'review/skills/code-review/linked.md';
+  await mgr.toggleItem({ id: skill, checked: false });
+  writeFile(work, script, '---\ndescription: d\n---\nbody\n');
+  fs.chmodSync(path.join(work, script), 0o755);
+  fs.symlinkSync('../skills/code-review/linked.md', path.join(work, 'review/commands/linked.md'));
+  push({});
+  await mgr.syncNow();
+  const linked = async () => {
+    const state = await mgr.getState();
+    const { published, held, heldSkill } = state.plugins.flatMap((p) => p.items).find((i) => i.name === 'linked');
+    return [state.pausedScripts.length, published, held, heldSkill];
+  };
+  assert.deepEqual(await linked(), [0, false, true, 'code-review']);
+  await mgr.toggleItem({ id: skill, checked: true }); // what the tooltip says to do: ticking accepts
+  assert.deepEqual(await linked(), [0, true, false, undefined]);
+});
+
 test('what is ticked, what is published and what a project loaded are told apart', async (t) => {
   const { root, mgr, clone, options } = await makeManager(t);
   writeFile(clone, 'review/rules/always.mdc', '---\nalwaysApply: true\n---\nAlways\n');
@@ -1390,7 +1467,10 @@ test('the published list describes the files of the snapshot, not those of the c
   }
   push({ [command('changed')]: text('new') });
   await mgr.syncNow();
-  assert.deepEqual((await mgr.getState()).pausedScripts.map((s) => s.rel).sort(), ['commands/added.md', 'commands/changed.md']);
+  const state = await mgr.getState();
+  assert.deepEqual(state.pausedScripts.map((s) => s.rel).sort(), ['commands/added.md', 'commands/changed.md']);
+  const commands = state.plugins.find((p) => p.name === 'review').items.filter((i) => i.kind === 'command');
+  assert.deepEqual(commands.map((i) => [i.name, i.published, i.held]), [['added', false, true], ['changed', true, true], ['review-pr', true, false]]);
 
   const { active, failed } = loadAll(mgr, root);
   assert.deepEqual(failed, []);

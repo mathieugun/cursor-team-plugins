@@ -557,7 +557,8 @@ function createManager({
 
   // Each item says three things that can differ: `selected`, what the user ticked; `published`, whether the current generation
   // holds it; `loaded`, whether the asking project gave it to OpenCode (loadedItems: { repoKey, id }).
-  async function getState({ projectDir = '', builtins = {}, failedRepos = [], loadedItems = [] } = {}) {
+  // `shadowedItems`: what that project found published but left out because of its name ({ repoKey, id, collision }).
+  async function getState({ projectDir = '', builtins = {}, failedRepos = [], loadedItems = [], shadowedItems = null } = {}) {
     const manifest = resolved.readResolved(paths.resolvedFile);
     const cfgRes = config.readConfig(configFile);
     if (!cfgRes.ok) {
@@ -572,7 +573,7 @@ function createManager({
       };
     }
 
-    const { descs, activeEntries, merged, rawEff, readErrors, checkouts } = await loadCatalogsAndSelection(cfgRes);
+    const { descs, activeEntries, merged, user, rawEff, readErrors, checkouts } = await loadCatalogsAndSelection(cfgRes);
     const pauseByRepo = await evaluatePauses({ activeEntries, merged, rawEff, readErrors, checkouts });
     const local = collisions.discoverLocalItems({ projectDir, env, home, platform });
 
@@ -596,6 +597,13 @@ function createManager({
     };
     const published = currentIds(manifest.items);
     const loaded = currentIds(loadedItems);
+    const shadowed = new Map((shadowedItems || []).flatMap((item) => [...currentIds([item])].map((id) => [id, item.collision])));
+    // Why a published item isn't loaded is what the project found in the snapshots: the winner can be gone from the clones, or
+    // not be published yet. For the others, what is ticked in the clones tells what is coming.
+    const collisionOf = ({ id, selected }) => {
+      const left = shadowedItems && selected && published.has(id) && !loaded.has(id);
+      return (left ? shadowed : collisionMap).get(id) || null;
+    };
     // also for an item that can't be loaded any more: its previous version may still be published and loaded
     const statesOf = ({ id, selected }) => ({ selected, published: published.has(id), loaded: loaded.has(id) });
 
@@ -657,6 +665,31 @@ function createManager({
 
     const plugins = effectives.map(({ plugin, items: all }) => {
       const eff = rawEff.get(plugin.name);
+      const pluginPaused = pausedByPlugin.get(plugin.name) || [];
+      // The item's own file is a script that isn't accepted (an executable command), found as the snapshots do: accepting it is
+      // what publishes it. A script of an unticked skill is held without being listed as paused: `heldSkill` names that skill.
+      const repoPause = pauseByRepo.get(plugin.repoKey);
+      const heldLookup = snapshots.buildHeldLookup(repoPause?.held.get(plugin.name), caseInsensitive(plugin.dir));
+      const relIn = (dir, file) => path.relative(dir, file).split(path.sep).join('/');
+      const heldOf = (item) => {
+        if (!heldLookup) {
+          return { held: false };
+        }
+        let realRel = '';
+        try {
+          realRel = relIn(fs.realpathSync(plugin.dir), fs.realpathSync(item.file));
+        } catch {
+          // gone since the catalog was read
+        }
+        const rel = heldLookup(relIn(plugin.dir, item.file), realRel);
+        if (rel === null || pluginPaused.some((s) => s.rel === rel)) {
+          return { held: rel !== null };
+        }
+        const pluginPath = updates.pluginPath(plugin, activeEntries.find(({ desc }) => desc.key === plugin.repoKey).desc.dir);
+        const file = pluginPath ? `${pluginPath}/${rel}` : rel;
+        const skill = repoPause.code.plugins.flatMap((p) => p.scripts).find((s) => s.file === file)?.skill;
+        return { held: true, ...(skill ? { heldSkill: path.posix.basename(skill) } : {}) };
+      };
       const items = all.filter((item) => item.supported).map((item) => ({
         id: item.id,
         kind: item.kind,
@@ -664,7 +697,8 @@ function createManager({
         openCodeName: item.openCodeName,
         description: item.description,
         ...statesOf(item),
-        collision: collisionMap.get(item.id) || null,
+        ...heldOf(item),
+        collision: collisionOf(item),
         warnings: item.warnings,
       }));
       const unsupported = all.filter((item) => !item.supported).map((item) => ({
@@ -675,9 +709,10 @@ function createManager({
         ...(item.state ? { state: item.state } : {}),
         reason: item.reason,
       }));
-      const pluginPaused = pausedByPlugin.get(plugin.name) || [];
-      const checked = items.length > 0 ? items.every((i) => i.selected) : Boolean(eff && eff.active);
-      const indeterminate = !checked && items.some((i) => i.selected);
+      // What the user chose, not what adds up: items ticked one by one never make a ticked plugin.
+      const whole = user.enabled.includes(plugin.name);
+      const checked = whole && plugin.children.every((c) => eff.included.has(c.id));
+      const indeterminate = !checked && (whole || eff.included.size > 0);
       const collisionCount = items.filter((i) => i.collision !== null).length;
       return {
         id: plugin.name,
@@ -686,6 +721,7 @@ function createManager({
         description: plugin.description || '',
         repoKey: plugin.repoKey,
         repoName: plugin.repo,
+        whole,
         checked,
         indeterminate,
         pausedCount: pluginPaused.length,

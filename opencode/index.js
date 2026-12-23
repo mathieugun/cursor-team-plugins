@@ -300,6 +300,7 @@ async function setup(ctx, options = {}) {
         builtins,
         failedRepos: state.failed,
         loadedItems: [...given.skills, ...given.commands, ...refsOf(state.active.rules)], // a rule is read at each message
+        shadowedItems: state.shadowed,
       }),
     });
     for (const method of ['getState', 'syncNow']) {

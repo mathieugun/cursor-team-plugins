@@ -97,3 +97,15 @@ background. Found on the way:
 - A `ui.badge` in a column stretches over the whole width: that is the grey bar of today's page.
 - From the type file: `revealOnHover` needs `hoverGroup` on the row, and only `ui.frame`, not `ui.row` or `ui.box`, has
   `onContextMenu`, with the pointer's position.
+
+## Result (2026-12-23)
+
+- **Real app** (OpenCode 2.6.7, macOS): `scripts/opencode-live-test.js` has four new steps (dash, folding and keyboard, right-click menu
+  and hover button, panel in a session and a narrow window). Light and dark themes were looked at, down to a panel 300 points wide.
+- **The panel shows its own project**: it asks for the state of its session's folder, so that "not loaded in this project" is about the
+  project beside it. The settings page still asks the app's own location.
+- **Found on the way**: the panel of a project that was just opened first gets "RPC is unavailable". It now waits up to 10 seconds
+  instead of showing an error.
+- **Choices**: buttons are icons with a name and a tooltip, or they wouldn't fit in a narrow panel. A plugin with a paused script is
+  unfolded once. The separate list of paused scripts is gone: the repository says how many there are.
+- **OpenCode's icons were enough**: there is no `icons/` folder.

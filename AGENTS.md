@@ -126,7 +126,7 @@ only the current version, with no history). Internals, platform notes, detailed 
 - `opencode/`: standalone OpenCode plugin (`@mathieugun/opencode-team-plugins`, plain CommonJS, zero dependencies, shares
   `../lib/` directly): `package.json`, `index.js`, `paths.js`, `config.js`, `convert.js`, `collisions.js`,
   `effective.js` (what is active, for the publication and `getState`), `snapshots.js`, `resolved.js`, `manager.js` (`kinds: ['script']`), `rpc.js`, `README.md`, and self-contained Desktop GUI
-  `gui/` (`plugin.toml`, `app.js`, `init.js`).
+  `gui/` (`plugin.toml`, `app.js`, `init.js`, `tree.js`: the rows of the settings page and the side panel).
 - `scripts/package-opencode.js`: zero-dependency POSIX tar + gzip builder/verifier for
   `dist/opencode-team-plugins-<version>.tgz` (`package/opencode/` and `package/lib/` side by side).
 - `.github/workflows/release-opencode.yml`: called by `checks.yml` for `Release: opencode-v<version>` commits on `main`;

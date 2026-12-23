@@ -1,0 +1,187 @@
+'use strict';
+
+// The rows of the tree that the settings page and the side panel show, as plain data. init.js draws them.
+
+const KIND_ICONS = {
+  skill: 'post-skill',
+  rule: 'checklist',
+  command: 'console',
+  agent: 'models',
+  mcp: 'mcp',
+  hooks: 'link',
+  commands: 'console',
+  agents: 'models',
+  mcpServers: 'mcp',
+};
+
+const KIND_NAMES = {
+  mcp: 'MCP server',
+  mcpServers: 'MCP servers',
+};
+
+const STATUS_TEXT = {
+  ok: 'up to date',
+  syncing: 'syncing…',
+  error: 'error',
+  offline: 'offline',
+  idle: 'not synced yet',
+};
+
+const kindName = (kind) => KIND_NAMES[kind] || kind;
+const lines = (...parts) => parts.filter(Boolean).join('\n');
+const joined = (...parts) => parts.filter(Boolean).join(' · ');
+
+// Why an item isn't loaded, in a few words. The tooltip has the whole reason.
+function shortReason(item) {
+  if (item.state) {
+    return item.state.toLowerCase();
+  }
+  if (['mcp', 'mcpServers', 'hooks', 'commands', 'agents'].includes(item.kind)) {
+    return 'not supported';
+  }
+  return item.kind === 'rule' && /alwaysApply/.test(item.reason) ? 'not always applied' : 'not loaded';
+}
+
+// What differs between the tick and what runs, as { text, why }; null when nothing does.
+function difference(item, repo) {
+  if (!item.selected) {
+    return item.loaded
+      ? { text: 'still loaded', why: 'Unticked, but still loaded until the plugins are published again.' }
+      : null;
+  }
+  if (!item.published && item.held) {
+    return {
+      text: 'script to accept',
+      why: item.heldSkill
+        ? `Not published yet: its file is a script of the unticked skill ${item.heldSkill}. Ticking that skill accepts it.`
+        : 'Not published yet: its file is a paused script. Accept it first.',
+    };
+  }
+  if (!item.published) {
+    return { text: 'not published yet', why: `Not published yet: ${repo.error || 'it comes with the next sync.'}` };
+  }
+  if (item.collision) {
+    const { winner } = item.collision; // of a loaded item, worked out from what is ticked: the winner may not be published yet
+    return {
+      text: 'name already used',
+      why: item.loaded ? `Still loaded, until ${winner} takes its name.` : `Not loaded in this project: ${winner} has the same name.`,
+    };
+  }
+  return item.loaded ? null : { text: 'not loaded in this project', why: 'Not loaded in this project: its last reload failed. Sync now tries again.' };
+}
+
+function pluginBox(plugin) {
+  if (!plugin.indeterminate) {
+    return { id: plugin.id, checked: Boolean(plugin.checked), indeterminate: false, help: '' };
+  }
+  return {
+    id: plugin.id,
+    checked: false,
+    indeterminate: true,
+    help: `${plugin.whole ? 'New items of this plugin will come on by themselves.' : 'New items of this plugin will not come on by themselves.'} Click to choose the whole plugin.`,
+  };
+}
+
+function itemRow(item, repo) {
+  const differs = difference(item, repo);
+  const warnings = item.warnings || [];
+  return {
+    key: `item:${item.id}`,
+    depth: 2,
+    box: { id: item.id, checked: Boolean(item.selected), indeterminate: false, help: '' },
+    icon: KIND_ICONS[item.kind],
+    name: item.name,
+    detail: joined(kindName(item.kind), differs?.text, item.collision && differs?.text !== 'name already used' && 'name already used', warnings.length > 0 && 'warning'),
+    tone: differs || item.collision || warnings.length > 0 ? 'warning' : '',
+    help: lines(item.description, differs?.why, item.collision && differs?.text !== 'name already used' && `${item.collision.winner} has the same name.`, ...warnings),
+    actions: [],
+  };
+}
+
+function unloadedRow(item) {
+  return {
+    key: `item:${item.id}`,
+    depth: 2,
+    icon: KIND_ICONS[item.kind] || 'file-document',
+    name: item.name,
+    detail: joined(kindName(item.kind), item.loaded ? 'its previous version is loaded' : shortReason(item)),
+    tone: 'faint',
+    help: lines(`${item.state ? `${item.state}. ` : ''}${item.reason}`, item.loaded && 'Its previous version is still loaded.'),
+    actions: [],
+  };
+}
+
+function scriptRow(script) {
+  return {
+    key: `script:${script.id}`,
+    depth: 2,
+    icon: 'code',
+    name: script.rel,
+    detail: 'script · paused',
+    tone: 'paused',
+    letter: 'P',
+    help: `${script.reason === 'added' ? 'Added' : 'Changed'} by an update: ${script.reason === 'added' ? 'it is left out' : 'the version accepted before is used'} until you accept it.`,
+    alwaysShowActions: true,
+    actions: [
+      { id: 'diff', title: 'Show changes', icon: 'eye', script },
+      { id: 'accept', title: 'Accept', icon: 'check', script },
+    ],
+  };
+}
+
+// state: the answer of getState. isOpen(key, byDefault): whether a row is unfolded. isSyncing(repository key): a sync that this
+// window started. Returns the rows to show, in order. A row with `open` folds; one with `error` has a line of text under it.
+function treeRows(state, { isOpen, isSyncing = () => false }) {
+  const rows = [];
+  for (const repo of state.repositories || []) {
+    const plugins = (state.plugins || []).filter((p) => p.repoKey === repo.key);
+    const paused = plugins.reduce((n, p) => n + (p.pausedScripts || []).length, 0);
+    const status = isSyncing(repo.key) ? 'syncing' : repo.status;
+    const repoRow = {
+      key: `repo:${repo.key}`,
+      depth: 0,
+      open: isOpen(`repo:${repo.key}`, true),
+      icon: 'folder',
+      name: repo.name,
+      detail: joined(STATUS_TEXT[status] || status || STATUS_TEXT.idle, repo.branch, paused > 0 && `${paused} paused`),
+      tone: status === 'error' ? 'danger' : '',
+      help: repo.url,
+      error: repo.error || '',
+      actions: [
+        { id: 'sync', title: 'Sync', icon: 'refresh', repo, disabled: status === 'syncing' },
+        { id: 'remove', title: 'Remove', icon: 'trash', repo, danger: true },
+      ],
+    };
+    rows.push(repoRow);
+    if (!repoRow.open) {
+      continue;
+    }
+    const nameOf = (plugin) => plugin.displayName || plugin.name;
+    for (const plugin of plugins) {
+      const sameName = plugins.some((p) => p !== plugin && nameOf(p) === nameOf(plugin));
+      const scripts = plugin.pausedScripts || [];
+      const items = plugin.items || [];
+      const key = `plugin:${plugin.id}`;
+      const row = {
+        key,
+        depth: 1,
+        open: isOpen(key, false),
+        box: pluginBox(plugin),
+        icon: 'cube',
+        name: nameOf(plugin),
+        detail: joined(sameName && plugin.name, plugin.indeterminate && `${items.filter((i) => i.selected).length}/${items.length}`),
+        tone: scripts.length > 0 ? 'paused' : '',
+        letter: scripts.length > 0 ? 'P' : '',
+        help: lines(plugin.id, plugin.description, scripts.length > 0 && `${scripts.length} paused ${scripts.length > 1 ? 'scripts' : 'script'}`),
+        actions: [],
+      };
+      rows.push(row);
+      if (row.open) {
+        rows.push(...scripts.map(scriptRow), ...items.map((i) => itemRow(i, repo)), ...(plugin.unsupported || []).map(unloadedRow));
+      }
+    }
+  }
+  return rows;
+}
+
+module.exports = { treeRows };

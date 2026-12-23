@@ -155,6 +155,8 @@ function loadActiveFromResolved({ resolvedFile, projectDir = '', builtins = {}, 
     failed: read.failed,
     active: resolved.active,
     collisions: resolved.collisions,
+    shadowed: read.items.filter(({ id }) => resolved.collisions.has(id))
+      .map(({ repoKey, id }) => ({ repoKey, id, collision: resolved.collisions.get(id) })),
     local,
   };
 }

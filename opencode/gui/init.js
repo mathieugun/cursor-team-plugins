@@ -3,9 +3,14 @@
 // OpenCode Desktop per-window UI half (contract 1.23).
 // Self-contained: never requires files outside opencode/gui/ so it runs cleanly inside Desktop's sandbox.
 
+const { treeRows } = require('./tree');
+
 const RPC_ID = 'team-plugins';
+const PANEL_ID = 'tree';
 const SETTINGS_PAGE_ID = 'team-plugins';
 const DIFF_DIALOG_ID = 'script-diff';
+const START_RETRY_MS = 500;
+const START_RETRIES = 20;
 
 function unwrapRpc(res) {
   if (!res) {
@@ -26,6 +31,7 @@ function createWindowController(ctx, ui) {
   const Diff = ctx.GetService('Diff');
   const Layout = ctx.GetService('Layout');
   const Toast = ctx.GetService('Toast');
+  const Menu = ctx.GetService('Menu');
   let Tabs = null;
   try {
     Tabs = ctx.GetService('Tabs');
@@ -33,14 +39,15 @@ function createWindowController(ctx, ui) {
     Tabs = null;
   }
 
-  let state = null;
-  let loadError = '';
-  let loading = false;
-  let syncing = false;
-  let loadedOnce = false;
-  const expandedPlugins = new Set();
+  // What each location says: '' is the app's own (the settings page), else a project's folder (the panel of its session). They
+  // differ in what the project loaded. A stale one is asked again when it is next drawn, so one that isn't on screen costs nothing.
+  const views = new Map(); // location -> { state, error, stale, loading, retries }
+  const folds = new Map(); // row key -> whether it is open, once that isn't the default any more; shared by both places
+  const syncing = new Set(); // keys of the repositories that this window syncs, '*' for all
   let settingsPage = null;
+  let panel = null;
   let activeDiff = null;
+  let disposed = false;
 
   function closeActiveDiff() {
     if (activeDiff && activeDiff.doc && typeof activeDiff.doc.Close === 'function') {
@@ -99,46 +106,107 @@ function createWindowController(ctx, ui) {
     }
   }
 
-  function refreshView() {
-    if (settingsPage && typeof settingsPage.Refresh === 'function') {
-      settingsPage.Refresh();
+  function refreshViews() {
+    for (const place of [settingsPage, panel]) {
+      if (place && typeof place.Refresh === 'function') {
+        place.Refresh();
+      }
     }
   }
 
-  async function loadState() {
-    loadedOnce = true;
-    loading = true;
-    loadError = '';
-    refreshView();
-    try {
-      state = await rpc('getState', {});
-    } catch (err) {
-      loadError = err && err.message ? err.message : String(err);
-    } finally {
-      loading = false;
-      refreshView();
+  function viewOf(location) {
+    if (!views.has(location)) {
+      views.set(location, { state: null, error: '', stale: true, loading: null, retries: 0 });
     }
-    return state;
+    return views.get(location);
   }
 
-  async function handleSyncNow() {
-    syncing = true;
-    refreshView();
+  function load(location) {
+    const view = viewOf(location);
+    if (view.loading) {
+      return view.loading; // `stale` may be set again meanwhile: the next drawing then asks once more
+    }
+    view.stale = false;
+    view.loading = (async () => {
+      try {
+        view.state = await rpc('getState', {}, location ? { directory: location } : undefined);
+        view.error = '';
+        for (const plugin of view.state?.plugins || []) {
+          const key = `plugin:${plugin.id}`;
+          if (plugin.pausedScripts?.length > 0 && !folds.has(key)) {
+            folds.set(key, true); // stays open once its scripts are accepted
+          }
+        }
+      } catch (err) {
+        view.error = err && err.message ? err.message : String(err);
+        if (view.state?.configError) {
+          view.state = null; // the file may be fixed by now: it must not block changes any more
+        }
+        // A project that was just opened has no plugin yet: its first answers say so. Ask again before showing an error.
+        if (!view.state && /RPC is unavailable/i.test(view.error) && view.retries < START_RETRIES) {
+          view.retries++;
+          view.error = '';
+          setTimeout(() => {
+            if (!disposed) {
+              view.stale = true;
+              refreshViews();
+            }
+          }, START_RETRY_MS);
+        }
+      } finally {
+        view.loading = null;
+        refreshViews();
+      }
+    })();
+    return view.loading;
+  }
+
+  function invalidate() {
+    for (const view of views.values()) {
+      view.stale = true;
+    }
+    refreshViews();
+  }
+
+  async function loadState(location = '') {
+    invalidate();
+    const view = viewOf(location);
+    do {
+      await load(location);
+    } while (view.stale);
+    return view.state;
+  }
+
+  // repo: one repository, else all of them.
+  async function handleSync(repo) {
+    const key = repo ? repo.key : '*';
+    if (syncing.has(key)) {
+      return;
+    }
+    syncing.add(key);
+    refreshViews();
     try {
-      await rpc('syncNow', {});
-      await loadState();
+      await rpc('syncNow', repo ? { repoKeys: [repo.key] } : {});
     } catch (err) {
       notifyError(err && err.message ? err.message : err);
     } finally {
-      syncing = false;
-      refreshView();
+      syncing.delete(key);
+      invalidate();
     }
   }
 
-  async function handleAddRepository() {
-    if (state && state.configError) {
+  // The panel exists only in a session: the one whose tab is in front, also while the settings cover it.
+  function openPanel() {
+    const tab = (Tabs?.List() || []).find((t) => t.active);
+    if (!tab?.sessionId) {
+      notifyError('Open a session first: the Team Plugins panel shows beside a chat.');
       return;
     }
+    Tabs.Focus(tab.id); // leaves the settings
+    Layout.OpenPanel(PANEL_ID, { sessionId: tab.sessionId });
+  }
+
+  async function handleAddRepository() {
     const url = await Dialog.PromptAsync({
       title: 'Add team repository',
       body: 'Git URL or absolute local bare repository path',
@@ -162,16 +230,13 @@ function createWindowController(ctx, ui) {
         branch: branch.trim(),
       });
       notifySuccess('Repository added');
-      await loadState();
+      invalidate();
     } catch (err) {
       notifyError(err && err.message ? err.message : err);
     }
   }
 
   async function handleRemoveRepository(repo) {
-    if (state && state.configError) {
-      return;
-    }
     const confirmed = await Dialog.ConfirmAsync({
       title: `Remove ${repo.name}?`,
       body: `Deletes the local clone and snapshots for ${repo.url}. Your enabled/excluded IDs are kept in team-plugins.json.`,
@@ -184,19 +249,16 @@ function createWindowController(ctx, ui) {
     try {
       await rpc('removeRepository', { key: repo.key });
       notifySuccess(`Removed ${repo.name}`);
-      await loadState();
+      invalidate();
     } catch (err) {
       notifyError(err && err.message ? err.message : err);
     }
   }
 
   async function handleToggleItem(id, checked) {
-    if (state && state.configError) {
-      return;
-    }
     try {
       await rpc('toggleItem', { id, checked: Boolean(checked) });
-      await loadState();
+      invalidate();
     } catch (err) {
       notifyError(err && err.message ? err.message : err);
     }
@@ -210,11 +272,11 @@ function createWindowController(ctx, ui) {
       }
       await rpc('acceptPaused', payload);
       notifySuccess('Accepted paused script');
-      await loadState();
+      invalidate();
       return true;
     } catch (err) {
       notifyError(err && err.message ? err.message : err);
-      await loadState();
+      invalidate();
       return false;
     }
   }
@@ -247,6 +309,13 @@ function createWindowController(ctx, ui) {
     title: 'Open Team Plugins settings',
     description: 'Manage team plugin repositories and selections',
     run: () => Layout.OpenSettings(SETTINGS_PAGE_ID),
+  });
+
+  ctx.AddCommand({
+    id: 'open-panel',
+    title: 'Open Team Plugins panel',
+    description: 'Show team plugins beside the chat',
+    run: openPanel,
   });
 
   ctx.AddDialog({
@@ -314,195 +383,165 @@ function createWindowController(ctx, ui) {
   });
 
   // Paths and git errors can be longer than the page. Text wraps only when told to, inside a box with a width.
-  function longText(text) {
-    return ui.text(text, { wrap: true, w: 'full' });
+  function longText(text, props) {
+    return ui.text(text, { wrap: true, w: 'full', ...props });
   }
 
-  function renderRepositories(configBlocked) {
-    const repos = state && Array.isArray(state.repositories) ? state.repositories : [];
-    if (repos.length === 0) {
-      return ui.text('No repositories configured yet.');
+  const ACTIONS = {
+    sync: ({ repo }) => handleSync(repo),
+    remove: ({ repo }) => handleRemoveRepository(repo),
+    diff: ({ script }) => handleShowDiff(script),
+    accept: ({ script }) => handleAcceptPaused([script.id], script.componentKey ? { [script.id]: script.componentKey } : undefined),
+  };
+
+  async function openMenu(row, { x, y }) {
+    const picked = await Menu.OpenAsync({
+      x,
+      y,
+      label: row.name,
+      items: row.actions.map((a) => ({ id: a.id, title: a.title, icon: a.icon, danger: a.danger, enabled: !a.disabled })),
+    });
+    const action = row.actions.find((a) => a.id === picked);
+    if (action) {
+      await ACTIONS[action.id](action);
     }
-    return ui.col(
-      { gap: 8 },
-      repos.map((repo) => {
-        const badges = [ui.badge({ text: repo.status || 'idle' })];
-        if (repo.branch) {
-          badges.push(ui.badge({ text: repo.branch }));
-        }
-        const details = [longText(`${repo.name} — ${repo.url}`), ...badges];
-        if (repo.error) {
-          details.push(longText(repo.error));
-        }
-        return ui.row({ w: 'full', gap: 8 }, [
-          ui.col({ gap: 4, grow: 1, minW: 0 }, details),
-          ui.button({
-            text: 'Remove',
-            disabled: configBlocked,
-            onPress: () => handleRemoveRepository(repo),
-          }),
-        ]);
-      }),
+  }
+
+  function setOpen(key, open) {
+    folds.set(key, open);
+    refreshViews();
+  }
+
+  const NAME_COLORS = { paused: 'status-warning', danger: 'text-strong', faint: 'text-weaker' };
+  const DETAIL_COLORS = { paused: 'status-warning', warning: 'status-warning', danger: 'status-danger', faint: 'text-weaker' };
+  const ICON_COLORS = { paused: 'status-warning', danger: 'status-danger', faint: 'icon-weaker' };
+
+  function drawRow(row) {
+    const foldable = row.open !== undefined;
+    const slot = (child) => ui.row({ w: 16, h: 16, center: true, shrink: false }, child ? [child] : []);
+    const children = [slot(foldable && ui.icon(row.open ? 'chevron-down' : 'chevron-right', { size: 14, color: 'icon-weak' }))];
+    if (row.depth > 0) {
+      children.push(slot(row.box && ui.checkbox({
+        key: `${row.key}:box`,
+        text: '',
+        label: row.name,
+        w: 16,
+        checked: row.box.checked,
+        indeterminate: row.box.indeterminate,
+        help: row.box.help || undefined,
+        onChange: () => handleToggleItem(row.box.id, !row.box.checked), // a dash chooses the whole plugin
+      })));
+    }
+    children.push(
+      slot(ui.icon(row.icon, { size: 16, color: ICON_COLORS[row.tone] || 'icon-base' })),
+      ui.text(row.name, { truncate: true, shrink: true, minW: 0, color: NAME_COLORS[row.tone] || 'text-strong' }),
+      ui.text(row.detail || '', { truncate: true, grow: 1, minW: row.detail ? 32 : 0, size: 12, color: DETAIL_COLORS[row.tone] || 'text-weak' }),
     );
+    if (row.actions.length > 0) {
+      children.push(ui.row({ gap: 2, shrink: false, revealOnHover: !row.alwaysShowActions }, row.actions.map((action) => ui.iconButton({
+        key: `${row.key}:${action.id}`,
+        icon: action.icon,
+        label: action.title,
+        help: action.title,
+        size: 'small',
+        disabled: Boolean(action.disabled),
+        onPress: () => ACTIONS[action.id](action),
+      }))));
+    }
+    if (row.letter) {
+      children.push(ui.text(row.letter, { w: 12, shrink: false, textAlign: 'center', weight: 'semibold', size: 12, color: 'status-warning' }));
+    }
+    const line = ui.frame({
+      key: row.key,
+      direction: 'row',
+      align: 'center',
+      gap: 6,
+      w: 'full',
+      minH: 28,
+      pl: 4 + row.depth * 18,
+      pr: 6,
+      radius: 6,
+      hover: 'surface-hover',
+      hoverGroup: true,
+      focusable: true,
+      role: foldable ? 'button' : 'listitem',
+      label: [row.name, row.detail, foldable && (row.open ? 'open' : 'folded')].filter(Boolean).join(', '),
+      help: [[row.name, row.detail].filter(Boolean).join(' · '), row.help].filter(Boolean).join('\n'), // a narrow panel shortens both
+      ...(foldable ? {
+        onPress: () => setOpen(row.key, !row.open),
+        keys: ['ArrowLeft', 'ArrowRight'],
+        onKey: (event) => setOpen(row.key, event.keyName === 'ArrowRight'),
+      } : {}),
+      ...(row.actions.length > 0 ? { onContextMenu: (event) => openMenu(row, event) } : {}),
+    }, children);
+    return row.error
+      ? ui.col({ key: `${row.key}:with-error`, w: 'full' }, [line, longText(row.error, { pl: 48, pr: 6, pb: 4, size: 12, color: 'status-danger' })])
+      : line;
   }
 
-  function renderPausedScriptRow(script) {
-    const label = `${script.repoName ? `${script.repoName} / ` : ''}${script.pluginName}: ${script.rel}`;
-    const expectedKeys = script.componentKey ? { [script.id]: script.componentKey } : undefined;
-    return ui.row({ gap: 8 }, [
-      ui.text(label),
-      ui.badge({ text: script.reason || 'changed' }),
-      ui.button({
-        text: 'Show changes',
-        onPress: () => handleShowDiff(script),
-      }),
-      ui.button({
-        text: 'Accept',
-        onPress: () => handleAcceptPaused([script.id], expectedKeys),
-      }),
-    ]);
+  function button(id, text, onPress, props) {
+    return ui.button({ key: id, text, size: 'small', onPress, ...props });
   }
 
-  function renderPluginRow(plugin, configBlocked) {
-    const open = expandedPlugins.has(plugin.id);
-    const body = [];
+  function drawActions(location) {
+    const blocked = Boolean(viewOf(location).state?.configError);
+    return [
+      button('sync-now', 'Sync now', () => handleSync(), { loading: syncing.has('*') }),
+      button('add-repository', 'Add repository', () => handleAddRepository(), { disabled: blocked }),
+    ];
+  }
 
-    for (const item of plugin.items || []) {
-      const badges = [ui.badge({ text: item.kind })];
-      if (item.collision) {
-        badges.push(ui.badge({ text: `collision: ${item.collision.winner}` }));
-      }
-      for (const warn of item.warnings || []) {
-        badges.push(ui.badge({ text: warn }));
-      }
-      body.push(
-        ui.row({ gap: 8 }, [
-          ui.checkbox({
-            text: item.name,
-            checked: Boolean(item.selected),
-            disabled: configBlocked,
-            onChange: (event) => handleToggleItem(item.id, event.checked),
-          }),
-          ...badges,
-        ]),
-      );
+  function drawTree(location) {
+    const view = viewOf(location);
+    if (view.stale && !view.loading) {
+      load(location);
     }
-
-    for (const script of plugin.pausedScripts || []) {
-      body.push(renderPausedScriptRow(script));
+    const { state, error } = view;
+    const children = [];
+    if (error) {
+      children.push(ui.row({ w: 'full', gap: 8 }, [
+        ui.col({ grow: 1, minW: 0 }, [longText(`Error: ${error}`, { color: 'status-danger' })]),
+        button('retry', 'Retry', () => loadState(location)),
+      ]));
     }
-
-    if (Array.isArray(plugin.unsupported) && plugin.unsupported.length > 0) {
-      body.push(ui.text('Not loaded in OpenCode'));
-      for (const u of plugin.unsupported) {
-        body.push(longText(`• ${u.name} (${u.kind}): ${u.state ? `${u.state}. ` : ''}${u.reason}`));
-      }
+    if (state?.configError) {
+      const { file, message } = state.configError;
+      children.push(longText(
+        `Invalid configuration in ${file}: ${message}. Active plugins stay loaded from the last sync until fixed.`,
+        { color: 'status-danger' },
+      ));
+    } else if (state) {
+      const rows = treeRows(state, {
+        isOpen: (key, byDefault) => folds.get(key) ?? byDefault,
+        isSyncing: (key) => syncing.has('*') || syncing.has(key),
+      });
+      children.push(rows.length > 0
+        ? ui.frame({ key: 'rows', direction: 'col', w: 'full', role: 'list', label: 'Team plugins', focusGroup: true }, rows.map(drawRow))
+        : ui.text('No repositories configured yet.', { color: 'text-weak' }));
+    } else if (!error) {
+      children.push(ui.text('Loading…', { color: 'text-weak' }));
     }
-
-    const badgeText =
-      plugin.pausedCount > 0
-        ? `${plugin.pausedCount} paused`
-        : plugin.collisionCount > 0
-          ? `${plugin.collisionCount} collision`
-          : undefined;
-
-    return ui.row({ w: 'full', gap: 8 }, [
-      ui.checkbox({
-        text: plugin.displayName || plugin.name,
-        checked: Boolean(plugin.checked),
-        indeterminate: Boolean(plugin.indeterminate),
-        disabled: configBlocked,
-        onChange: () => {
-          // Clicking unchecked or indeterminate enables whole plugin; clicking checked disables it.
-          handleToggleItem(plugin.id, !plugin.checked);
-        },
-      }),
-      ui.col({ grow: 1, minW: 0 }, [
-        ui.collapsible(
-          {
-            title: `${plugin.repoName}:${plugin.name}`,
-            open,
-            badge: badgeText,
-            onToggle: (event) => {
-              if (event && event.open) {
-                expandedPlugins.add(plugin.id);
-              } else {
-                expandedPlugins.delete(plugin.id);
-              }
-              refreshView();
-            },
-          },
-          body,
-        ),
-      ]),
-    ]);
+    return ui.col({ w: 'full', gap: 12 }, children);
   }
 
   settingsPage = ctx.AddSettingsPage({
     id: SETTINGS_PAGE_ID,
     title: 'Team Plugins',
-    description: 'Sync team plugin repositories and pick active skills, rules and commands.',
-    render() {
-      if (!loadedOnce && !loading) {
-        loadState();
-      }
-      const configBlocked = Boolean(state && state.configError);
-      const children = [
-        ui.row({ gap: 8 }, [
-          ui.button({
-            text: 'Sync now',
-            loading: syncing,
-            onPress: () => handleSyncNow(),
-          }),
-          ui.button({
-            text: 'Add repository',
-            disabled: configBlocked,
-            onPress: () => handleAddRepository(),
-          }),
-        ]),
-      ];
+    description: 'Team plugin repositories and what is active.',
+    icon: 'cube',
+    render: () => drawTree(''),
+    renderActions: () => ui.row({ gap: 8 }, [...drawActions(''), button('open-panel', 'Open as panel', openPanel)]),
+  });
 
-      if (loadError) {
-        children.push(
-          ui.row({ w: 'full', gap: 8 }, [
-            ui.col({ grow: 1, minW: 0 }, [longText(`Error: ${loadError}`)]),
-            ui.button({
-              text: 'Retry',
-              onPress: () => loadState(),
-            }),
-          ]),
-        );
-      }
-
-      if (state && state.configError) {
-        children.push(
-          longText(
-            `Invalid configuration in ${state.configError.file}: ${state.configError.message}. Active plugins stay loaded from the last sync until fixed.`,
-          ),
-        );
-      }
-
-      children.push(ui.text('Repositories'));
-      children.push(renderRepositories(configBlocked));
-
-      const paused = state && Array.isArray(state.pausedScripts) ? state.pausedScripts : [];
-      if (paused.length > 0) {
-        children.push(ui.text('Paused scripts'));
-        for (const script of paused) {
-          children.push(renderPausedScriptRow(script));
-        }
-      }
-
-      const plugins = state && Array.isArray(state.plugins) ? state.plugins : [];
-      if (plugins.length > 0) {
-        children.push(ui.text('Plugins'));
-        for (const plugin of plugins) {
-          children.push(renderPluginRow(plugin, configBlocked));
-        }
-      }
-
-      return ui.col({ w: 'full', gap: 12 }, children);
-    },
+  panel = ctx.AddPanel({
+    id: PANEL_ID,
+    title: 'Team Plugins',
+    description: 'Team plugin repositories and what is active',
+    icon: 'cube',
+    render: (_view, { directory = '' }) => ui.col({ w: 'full', h: 'full', scrollY: true, pad: 12, gap: 12 }, [
+      ui.row({ gap: 8, wrap: true }, drawActions(directory)),
+      drawTree(directory),
+    ]),
   });
 
   let eventSub = null;
@@ -515,21 +554,23 @@ function createWindowController(ctx, ui) {
         } catch (err) {
           console.warn('[team-plugins] reload failed:', err && err.message ? err.message : err);
         }
-        await loadState();
+        invalidate();
       });
     }
   }
 
   return {
     loadState,
-    handleSyncNow,
+    handleSync,
     handleAddRepository,
     handleRemoveRepository,
     handleToggleItem,
     handleAcceptPaused,
     handleShowDiff,
-    getState: () => state,
+    openPanel,
+    getState: () => viewOf('').state,
     dispose: () => {
+      disposed = true;
       closeActiveDiff();
       if (eventSub && typeof eventSub.Disconnect === 'function') {
         eventSub.Disconnect();

@@ -139,6 +139,25 @@ class Drive {
     await this.call('ui.click', { target: node.element, x: 4, y: 4 });
   }
 
+  press(key, modifiers) {
+    return this.call('ui.press', { key, ...(modifiers ? { modifiers } : {}) });
+  }
+
+  // key: the start of an element's `key` in the plugin's drawing. Gives its place and whether it has the focus.
+  element(key) {
+    return until(`the element ${key}`, async () => (await this.call('ui.state')).elements.find((e) => e.id.startsWith(key)));
+  }
+
+  // A real pointer over the middle of the element: hovers, or clicks with `button`. (`ui.click` and `ui.focus` press it.)
+  async pointer(key, button) {
+    const { x, y, width, height } = await this.element(key);
+    const at = { x: Math.round(x + width / 2), y: Math.round(y + height / 2) };
+    await this.call('ui.mouse', { action: 'move', ...at });
+    for (const action of button ? ['down', 'up'] : []) {
+      await this.call('ui.mouse', { action, button, ...at });
+    }
+  }
+
   async answer(title, text) {
     await until(`the prompt "${title}"`, async () => (await this.nodes()).some((n) => n.role === 'textbox' && n.label === title && n.focused));
     if (text) {
@@ -211,7 +230,7 @@ function client(address, password) {
 }
 
 // Everything the steps need. `drive` is set once the app runs.
-async function scenario({ step, note, drive, configFile, data, team, other, work, service, projects }) {
+async function scenario({ step, note, drive, root, configFile, data, team, other, work, service, projects }) {
   const api = (route) => service().get(route);
   const [first, second] = projects;
   const teamItems = async (directory) => {
@@ -281,14 +300,21 @@ async function scenario({ step, note, drive, configFile, data, team, other, work
     await delay(1500); // publishing and drawing
   };
 
-  await step('an invalid team-plugins.json is reported', async () => {
-    await drive.click('Enable');
+  const openSettings = async () => {
     await until('the settings open', async () => {
-      await drive.call('ui.press', { key: ',', modifiers: { super: true } });
+      await drive.press(',', { super: true });
       await delay(500);
-      return (await drive.nodes()).some((n) => n.role === 'tab' && n.label === 'Team Plugins');
+      return (await drive.nodes()).some((n) => n.role === 'tab' && n.label === 'About');
     });
     await drive.click('Team Plugins', { role: 'tab' });
+  };
+  const configured = () => JSON.parse(fs.readFileSync(configFile, 'utf8'));
+  const labels = async () => (await drive.nodes()).map((n) => n.label || '');
+  const gone = (label) => until(`"${label}" is gone`, async () => !(await labels()).includes(label));
+
+  await step('an invalid team-plugins.json is reported', async () => {
+    await drive.click('Enable');
+    await openSettings();
     await drive.see('Invalid configuration in');
     assert.equal(fs.existsSync(path.join(data, 'repos')), false);
   });
@@ -296,7 +322,7 @@ async function scenario({ step, note, drive, configFile, data, team, other, work
   await step('sync starts and the open page updates as soon as the file is fixed, without a click', async () => {
     fs.writeFileSync(configFile, JSON.stringify({ repositories: [team], updateIntervalMinutes: 60, enabled: [], excluded: [] }));
     await until('the repository is cloned', () => fs.existsSync(path.join(data, 'resolved.json')));
-    await drive.see(`team — ${team}`);
+    await drive.see('team, up to date, open');
   });
 
   await step('two projects are open', async () => {
@@ -308,18 +334,17 @@ async function scenario({ step, note, drive, configFile, data, team, other, work
   });
 
   await step('cancelling the branch prompt adds nothing, a blank branch adds the repository', async () => {
-    const configured = () => JSON.parse(fs.readFileSync(configFile, 'utf8')).repositories;
     await drive.click('Add repository');
     await drive.answer('Add team repository', other);
     await until('the branch prompt', async () => (await drive.nodes()).some((n) => n.role === 'textbox' && n.label === 'Branch (optional)'));
     await drive.click('Cancel');
     await delay(1500);
-    assert.deepEqual(configured(), [team]);
+    assert.deepEqual(configured().repositories, [team]);
     await drive.click('Add repository');
     await drive.answer('Add team repository', other);
     await drive.answer('Branch (optional)', '');
-    await drive.see(`other — ${other}`);
-    assert.deepEqual(configured(), [team, other]);
+    await drive.see('other, up to date, open');
+    assert.deepEqual(configured().repositories, [team, other]);
   });
 
   await step('a ticked plugin loads its skill and command; its agent is listed as not converted', async () => {
@@ -332,8 +357,70 @@ async function scenario({ step, note, drive, configFile, data, team, other, work
     const agents = (await api('/api/agent')).map((a) => a.id || a.name);
     assert.ok(agents.includes('build'), 'the list of agents is read');
     assert.ok(!agents.includes('reviewer'));
-    await drive.click('team:review');
-    await drive.see('reviewer (agent): Not converted.');
+    await drive.click('Review (test), folded');
+    await drive.see('reviewer, agent · not converted');
+  });
+
+  await step('a plugin with an item left out has a dash, and a click on it chooses the whole plugin', async () => {
+    await drive.click('security-check', { role: 'checkbox' });
+    await drive.see('Review (test), 4/5, open');
+    assert.deepEqual([configured().enabled, configured().excluded], [['team:review'], ['team:review/skills/security-check']]);
+    await drive.click('Review (test)', { role: 'checkbox' });
+    await drive.see('Review (test), open');
+    assert.deepEqual([configured().enabled, configured().excluded], [['team:review'], []]);
+  });
+
+  await step('rows fold with the pointer and the keyboard, and stay so when the settings are closed and opened again', async () => {
+    const focused = (key) => until(`the focus on ${key}`, async () => (await drive.element(key)).focused);
+    await drive.pointer('repo:team', 'left');
+    await drive.see('team, up to date, folded');
+    await drive.press('escape');
+    await gone('team, up to date, folded');
+    await openSettings();
+    await drive.see('team, up to date, folded');
+    await drive.pointer('repo:team', 'left');
+    await focused('repo:team');
+    await drive.press('left');
+    await drive.see('team, up to date, folded');
+    await drive.press('right');
+    await drive.see('team, up to date, open');
+    await drive.press('down');
+    await focused('plugin:team:docs');
+    await drive.press('tab');
+    await focused('plugin:team:docs:box');
+    await drive.press('space');
+    await until('Docs is ticked', () => configured().enabled.includes('team:docs'));
+    await delay(300); // drawn again: a second press unticks only what shows as ticked
+    await focused('plugin:team:docs:box');
+    await drive.press('space');
+    await until('Docs is unticked', () => !configured().enabled.includes('team:docs'));
+  });
+
+  await step('a repository is removed from its right-click menu, and synced with its button', async () => {
+    const menuItems = async () => (await drive.nodes()).filter((n) => n.role === 'menuitem').map((n) => [n.label, n.element]);
+    await drive.pointer('repo:other', 'right');
+    // Its elements are replaced once it is in place: a click on the first ones only closes it.
+    let last = [];
+    await until('the menu', async () => {
+      const before = last;
+      last = await menuItems();
+      return last.length > 0 && isDeepStrictEqual(last, before);
+    });
+    assert.deepEqual(last.map(([label]) => label), ['Sync', 'Remove']);
+    await drive.click('Remove', { role: 'menuitem' });
+    await drive.see('Remove other?');
+    await drive.click('Remove');
+    await gone('other, up to date, open');
+    assert.deepEqual(configured().repositories, [team]);
+    await drive.click('Add repository');
+    await drive.answer('Add team repository', other);
+    await drive.answer('Branch (optional)', '');
+    await drive.see('other, up to date, open');
+    const synced = () => JSON.parse(fs.readFileSync(path.join(data, 'state', fs.readdirSync(path.join(data, 'state')).find((n) => n.startsWith('other') && n.endsWith('.json'))), 'utf8')).at;
+    const before = synced();
+    await drive.pointer('repo:other');
+    await drive.click('Sync'); // the only one shown: the pointer is on this row
+    await until('other is synced', () => synced() !== before);
   });
 
   await step('what is ticked in one place is ticked and loaded in every project', async () => {
@@ -376,7 +463,8 @@ async function scenario({ step, note, drive, configFile, data, team, other, work
       ({ state, loaded }) => state.pausedScripts.length === 1 && loaded.text.some((text) => text.includes('UPDATED BODY')),
       syncNow,
     )}`);
-    await drive.see('Paused scripts');
+    await drive.see('scripts/check.sh, script · paused');
+    await drive.see('team, up to date · 1 paused, open');
     assert.equal(script(), 'echo 1\n');
     await drive.click('Show changes');
     const dialogOpen = async () => (await drive.nodes()).some((n) => n.role === 'button' && n.label === 'Close');
@@ -387,6 +475,29 @@ async function scenario({ step, note, drive, configFile, data, team, other, work
     note(`accepted: ${await timed((one) => one.state.pausedScripts.length === 0 && accepted(one), () => drive.click('Accept'))}`);
     assert.equal(script(), 'echo 2\n');
     await until('the changes close', async () => !(await dialogOpen()));
+  });
+
+  await step('the panel needs a session, opens beside it, and shows what is changed in the settings', async () => {
+    await drive.click('Open as panel');
+    await drive.see('Open a session first');
+    await service().post('/api/session', { title: 'Panel test', location: { directory: first } });
+    await drive.press('escape');
+    await drive.click('Home');
+    await drive.click('Panel test');
+    await openSettings();
+    await drive.click('Open as panel');
+    await until('the panel', async () => (await drive.nodes()).some((n) => n.role === 'complementary') && (await drive.element('repo:team')));
+    await drive.see('Review (test), open'); // unfolded in the settings
+    await drive.click('security-check', { role: 'checkbox' });
+    await drive.see('Review (test), 4/5, open');
+    await drive.call('ui.resize', { cols: 800, rows: 1400 });
+    await until('a narrow panel', async () => (await drive.element('repo:team')).width < 400);
+    await drive.screenshot(path.join(root, 'panel.png'));
+    await drive.call('ui.resize', { cols: 1280, rows: 1400 });
+    await openSettings();
+    await drive.see('Review (test), 4/5, open');
+    await drive.click('Review (test)', { role: 'checkbox' });
+    await drive.see('Review (test), open');
   });
 
   await step('what a project says while another one syncs', async () => {
@@ -614,7 +725,7 @@ async function main(argv) {
     };
     const note = (text) => console.log(`     ${text}`);
     const data = path.join(home, '.local', 'share', 'opencode', 'team-plugins');
-    await scenario({ step, note, drive, configFile, data, team, other, work, service, projects: [project, secondProject] });
+    await scenario({ step, note, drive, root, configFile, data, team, other, work, service, projects: [project, secondProject] });
 
     await drive.screenshot(path.join(root, 'end.png'));
     drive.socket.close();

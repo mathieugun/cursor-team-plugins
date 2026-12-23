@@ -426,6 +426,7 @@ module.exports = {
   gitBlobOid,
   isAcceptedScriptBytes,
   listSourceFiles,
+  buildHeldLookup,
   readGitBuffer,
   readAcceptedScriptBlob,
   prepareSnapshot,

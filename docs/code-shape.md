@@ -642,6 +642,29 @@
   - Command line (2.6.7, probed 2026-12-23): `opencode-cli run` sends `/name` to the model as plain text, it runs no command. The
     API does (`POST /api/session/<id>/command`, `{ name, text }`), and `run --server` takes the password in `OPENCODE_PASSWORD`. A
     request names its project with `?location[directory]=`. An `@ai-sdk/openai-compatible` provider on `localhost` needs no network.
+  - The tree (`opencode/gui/tree.js`, drawn by `init.js`; OpenCode 2.6.7, request 72, 2026-12-23):
+    - A plugin's box shows the choice in `team-plugins.json` (`whole`, `checked` and `indeterminate` in `getState`), never what its
+      items add up to: with every item ticked one by one, future items stay off. "2/3" counts the items that can load, but a
+      left-out item that can't load makes a dash too.
+    - Only `loaded` says what runs: a published item can be shadowed by the project's own. Why a published item isn't
+      loaded comes from the project's own load (`shadowed`): the winner can be in a previous snapshot only. Any other collision is
+      worked out from what is ticked in the clones, so a loaded item can have one, while the winner isn't published. `held`: the
+      item's own file, links followed as the snapshots do, is a script that isn't accepted, and no sync
+      publishes it before it is. In an unticked skill such a script isn't listed as paused: `heldSkill`.
+    - No action is refused in the window because of `configError`: one place can hold an old answer. The server refuses, with a message.
+    - The panel asks `getState` for its session's folder and the settings page for the app's own location, as `loaded` and name
+      collisions differ. Each location's answer is only marked stale when something changes, and read again when it is
+      drawn: a panel that isn't on screen costs nothing, and a change that comes during a read isn't lost.
+    - The panel of a project that was just opened gets `rpc.unavailable` first: it asks again every 500 ms, 20 times, before it
+      shows an error.
+    - A plugin with a paused script is unfolded once, so that it is seen without a click, and stays open after **Accept**.
+    - `Tabs.List()` still says which tab is active while the settings cover it. `Tabs.Focus` leaves the settings, and
+      `Layout.OpenPanel` then works; on an unsent chat there is no `sessionId` and nothing would open.
+    - Only `ui.frame` has `onContextMenu`, `keys` and `focusGroup`. With `focusGroup`, Up and Down go from row to row, and Tab goes
+      to the checkbox and the buttons, also those that `revealOnHover` hides. `ui.checkbox` keeps the room of an empty `text`:
+      it has a width of 16.
+    - In the automation interface, `ui.focus` presses the element, `ui.state` gives places and the focus, `ui.mouse` is the one that
+      hovers and right-clicks, and a menu's elements are replaced a moment after it opens: a click on the first ones only closes it.
   - `Dialog.PromptAsync` resolves with text when submitted (`''` when blank) and `null` or `undefined` when cancelled.
   - `opencode/manager.js` passes `kinds: ['script']` to `lib/pausing.js` and keeps `lib/selection.js` on the full
     catalog so Request 70 → 75 can add `'mcp'` without auto-running existing MCP servers.

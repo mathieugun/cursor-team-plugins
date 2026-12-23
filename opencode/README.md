@@ -21,8 +21,7 @@ Or unpack the tarball into `~/.config/opencode/plugins/team-plugins/` and enable
 ## Desktop vs CLI
 
 - **OpenCode Desktop** is the only place to add/remove repositories, trigger syncs, tick/untick plugins or items,
-  inspect diffs for paused scripts, and accept paused scripts (**Settings → Team Plugins** or the **Open Team Plugins
-  settings** command).
+  inspect diffs for paused scripts, and accept paused scripts: see **The tree** below.
 - **OpenCode CLI** only reads the active setup from `resolved.json` and the snapshots at startup. It never runs
   git, syncs, locks, or pause calculations. Changes made in Desktop take effect on the next CLI start.
 - **A repository whose files can't be read** is skipped and the others load. Desktop shows it in the settings page. OpenCode
@@ -31,6 +30,23 @@ Or unpack the tarball into `~/.config/opencode/plugins/team-plugins/` and enable
   `opencode.json`/`opencode.jsonc`, global config, managed config) always win over team plugin items. A CLI session may
   skip an item shown active in Desktop if that project defines a local item with the same name. Between two selected
   team items of the same kind and name, deterministic order wins (repository order, then plugin name, then item ID).
+
+## The tree
+
+![Team Plugins beside a chat](https://raw.githubusercontent.com/mathieugun/cursor-team-plugins/main/docs/media/opencode-panel.png)
+
+**Settings → Team Plugins** (command **Open Team Plugins settings**) and a panel beside a chat (**Open as panel**, or the command
+**Open Team Plugins panel**) show the same tree: repositories, their plugins, and the items of each. The panel needs an open session.
+
+- **A plugin's checkbox** is ticked when you chose the whole plugin: its future items come on by themselves. A dash means that
+  you left some items out, or ticked items one by one; its tooltip says whether new items will come on. Click a dash to choose the
+  whole plugin.
+- **P**, in the warning color: an update changed a script, which is paused. **Show changes** and **Accept** are on its row.
+- **Faint rows** aren't loaded in OpenCode. The tooltip says why.
+- A row also says when what you ticked isn't what runs: not published yet, or not loaded in this project.
+- **Sync** and **Remove** show when the pointer is on a repository, and in its right-click menu.
+- **Keyboard**: Up and Down move between rows, Left and Right fold them, Tab goes to the checkbox and the buttons of a row, and
+  Space presses them.
 
 ## Configuration
 
@@ -63,7 +79,7 @@ would ask again after each update; allow the snapshots once instead, with the fu
 { "permission": { "external_directory": { "*": "ask", "/Users/me/.local/share/opencode/team-plugins/snapshots/*": "allow" } } }
 ```
 
-If `team-plugins.json` contains invalid JSON, the last valid `resolved.json` stays active, Settings displays the
+If `team-plugins.json` contains invalid JSON, the last valid `resolved.json` stays active, the tree's place shows the
 place of the error (line and column) and the config path, and config-mutating actions (**Add repository**, **Remove**, checkboxes) are blocked until the file is
 fixed. OpenCode Desktop then syncs at once. Removing a repository deletes its clone and snapshots immediately while keeping its `enabled`/`excluded`
 IDs in `team-plugins.json`.
@@ -76,11 +92,11 @@ Nothing is translated from Cursor's syntax to OpenCode's, and nothing is written
 | --- | --- | --- |
 | Skill (`skills/<name>/SKILL.md` or declared `skills`) | Yes | Registered from the snapshot with frontmatter-stripped body; supporting files preserved minus paused scripts. |
 | Rule with `alwaysApply: true` | Yes | Injected as `{ type: "text", text }` via the session context hook; updates apply on the next turn. |
-| Other rules (`globs`, `description`-only, manual) | No | Listed under **Not loaded in OpenCode**. |
+| Other rules (`globs`, `description`-only, manual) | No | Shown as a faint row. |
 | Command (`commands/*.md\|mdc\|markdown\|txt`) | Yes | Expands `$ARGUMENTS` and `$1..$N` (single-pass); appends args when no placeholder is present. Quotes group words; a backslash is kept, as in `C:\docs\a.md`, except before a quote or a space (`my\ file`). `` !`cmd` `` stays literal and is never executed. |
-| Agent (`agents/*.md\|mdc\|markdown`) | Not yet | Cursor's agent syntax differs from OpenCode's. Listed under **Not loaded in OpenCode** as "Not converted". |
-| MCP servers (`.mcp.json` / `mcp.json`) | Not yet | Planned for Request 75; listed under **Not loaded in OpenCode**. |
-| Hooks & `plugin.json`-declared `commands`/`agents`/`mcpServers` | No | Listed under **Not loaded in OpenCode**. |
+| Agent (`agents/*.md\|mdc\|markdown`) | Not yet | Cursor's agent syntax differs from OpenCode's. Shown as a faint row, "not converted". |
+| MCP servers (`.mcp.json` / `mcp.json`) | Not yet | Shown as a faint row. |
+| Hooks & `plugin.json`-declared `commands`/`agents`/`mcpServers` | No | Shown as a faint row. |
 
 ## Script pausing
 

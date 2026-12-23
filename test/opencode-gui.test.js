@@ -2,8 +2,14 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
 const appMod = require('../opencode/gui/app');
 const initMod = require('../opencode/gui/init');
+const { treeRows } = require('../opencode/gui/tree');
+const managerLib = require('../opencode/manager');
+const { makeTestRepo } = require('../scripts/make-test-repo');
+const { tmpDir, rmDir } = require('./helpers');
 
 function makeEvent() {
   const listeners = new Set();
@@ -29,13 +35,71 @@ function makeMockUi() {
       assert.equal(typeof content, 'string', 'ui.text first argument must be a string (contract 1.23)');
       return node('text', { ...(props || {}), content });
     },
+    frame: (props, children) => node('frame', props, children),
+    icon: (name, props) => node('icon', { ...(props || {}), name }),
+    iconButton: (props) => node('iconButton', props),
     button: (props) => node('button', props),
     checkbox: (props) => node('checkbox', props),
-    badge: (props) => node('badge', props),
-    collapsible: (props, children) => node('collapsible', props, children),
     diffView: (props) => node('diffView', props),
   };
 }
+
+// Every node of a drawing, in order.
+function allNodes(tree) {
+  return [tree, ...tree.children.filter(Boolean).flatMap(allNodes)];
+}
+
+const byKey = (tree, key) => allNodes(tree).find((n) => n.props.key === key);
+const rowLabels = (tree) => byKey(tree, 'rows').children.map((n) => (n.type === 'frame' ? n : n.children[0]).props.label);
+const settled = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+// A window of OpenCode around the controller. rpc(method, input, options): the server's answer. Returns what was registered and
+// what the window was asked to do.
+function openWindow(rpc, { tabs = [], menuAnswer = null, stateChanged = makeEvent() } = {}) {
+  const win = { commands: {}, toasts: [], opened: [], menus: [], calls: [], stateChanged, menuAnswer };
+  const services = {
+    Server: {
+      OnEvent: () => stateChanged,
+      RpcAsync: async (_id, method, input, options) => {
+        win.calls.push({ method, input, location: options?.directory || '' });
+        return { json: { output: await rpc(method, input, options) } };
+      },
+    },
+    Dialog: { ConfirmAsync: async () => true, PromptAsync: async () => null, Open: () => {}, Close: () => {} },
+    Diff: {},
+    Layout: { OpenSettings: () => {}, OpenPanel: (id, options) => win.opened.push({ id, ...options }) },
+    Menu: {
+      OpenAsync: async (spec) => {
+        win.menus.push(spec);
+        return win.menuAnswer;
+      },
+    },
+    Tabs: { List: () => tabs, Focus: (id) => win.opened.push({ focused: id }) },
+    Toast: { Error: (text) => win.toasts.push(text), Success: () => {} },
+  };
+  const place = (name) => (spec) => {
+    win[name] = spec;
+    return { Refresh: () => {} };
+  };
+  win.ctrl = initMod.createWindowController({
+    GetService: (name) => services[name],
+    AddCommand: (cmd) => {
+      win.commands[cmd.id] = cmd;
+    },
+    AddDialog: () => {},
+    AddSettingsPage: place('page'),
+    AddPanel: place('panel'),
+  }, makeMockUi());
+  win.settings = () => win.page.render();
+  win.side = (directory) => win.panel.render({}, { directory });
+  return win;
+}
+
+const item = (name, more) => ({
+  id: `team:p/skills/${name}`, kind: 'skill', name, description: '', selected: true, published: true, loaded: true, collision: null, warnings: [], ...more,
+});
+const plugin = (more) => ({ id: 'team:p', name: 'p', displayName: 'P', repoKey: 'r1', checked: true, indeterminate: false, whole: true, items: [], pausedScripts: [], unsupported: [], ...more });
+const repository = (more) => ({ key: 'r1', name: 'team', url: 'https://example.com/team.git', branch: '', status: 'ok', error: '', ...more });
 
 test('app.js triggers startup sync, schedules periodic timer and reacts to stateChanged', async () => {
   const stateChanged = makeEvent();
@@ -103,7 +167,7 @@ test('init.js registers settings page, command, dialog and drives RPC actions', 
   const openedDialogs = [];
   const closedDialogs = [];
   let settingsPage = null;
-  let registeredCmd = null;
+  const commands = {};
   let diffDialog = null;
   let openedSettingsId = null;
   let branchAnswer = 'main';
@@ -128,6 +192,7 @@ test('init.js registers settings page, command, dialog and drives RPC actions', 
         id: 'team:review',
         name: 'review',
         displayName: 'Review',
+        repoKey: 'r1',
         repoName: 'team',
         checked: false,
         indeterminate: true,
@@ -219,12 +284,16 @@ test('init.js registers settings page, command, dialog and drives RPC actions', 
       if (name === 'Toast') {
         return { Error: () => {}, Success: () => {} };
       }
+      if (name === 'Menu') {
+        return {};
+      }
       if (name === 'Tabs') {
         return { List: () => [{ id: 't1', directory: '/proj/alpha' }, { id: 't2', directory: '/proj/beta' }] };
       }
       throw new Error(`Unexpected service ${name}`);
     },
-    AddCommand: (cmd) => { registeredCmd = cmd; },
+    AddCommand: (cmd) => { commands[cmd.id] = cmd; },
+    AddPanel: () => ({ Refresh: () => {} }),
     AddDialog: (dlg) => { diffDialog = dlg; },
     AddSettingsPage: (page) => {
       settingsPage = { ...page, Refresh: () => {} };
@@ -235,17 +304,17 @@ test('init.js registers settings page, command, dialog and drives RPC actions', 
   const ui = makeMockUi();
   const ctrl = initMod.createWindowController(ctx, ui);
 
-  assert.equal(registeredCmd.id, 'open-settings');
-  registeredCmd.run();
+  commands['open-settings'].run();
   assert.equal(openedSettingsId, 'team-plugins');
 
   await ctrl.loadState();
   const tree = settingsPage.render();
   assert.equal(tree.type, 'col');
-  // Paused script row must identify repository name (P3).
-  const serializedTree = JSON.stringify(tree);
-  assert.ok(serializedTree.includes('team / review: scripts/a.sh'));
-  assert.ok(serializedTree.includes('reviewer (agent): Not converted. no OpenCode version'));
+  // The script is under its plugin and its repository, open without a click; the dialog names all three.
+  assert.deepEqual(rowLabels(tree).slice(0, 4), [
+    'team, up to date · main · 1 paused, open', 'Review, 1/1, open', 'scripts/a.sh, script · paused', 'code-review, skill · not published yet',
+  ]);
+  assert.ok(rowLabels(tree).includes('reviewer, agent · not converted'));
 
   // Verify diff dialog renders ui.diffView with full-height layout, cached DiffDocument, repo title, and bound Accept key.
   await ctrl.handleShowDiff(sampleState.pausedScripts[0]);
@@ -271,7 +340,7 @@ test('init.js registers settings page, command, dialog and drives RPC actions', 
   });
   assert.equal(diffNode.props.diff.closed, true);
 
-  await ctrl.handleSyncNow();
+  await ctrl.handleSync();
   // Cancelling the branch prompt (null or undefined) adds nothing; a blank answer follows the default branch.
   const addCalls = () => rpcCalls.filter((c) => c.method === 'addRepository').map((c) => c.input.branch);
   for (const answer of [null, undefined]) {
@@ -332,6 +401,9 @@ test('init.js stops automatic retries after initial getState failure (P2)', asyn
       if (name === 'Toast') {
         return { Error: () => {}, Success: () => {} };
       }
+      if (name === 'Menu') {
+        return {};
+      }
       if (name === 'Tabs') {
         return { List: () => [] };
       }
@@ -339,6 +411,7 @@ test('init.js stops automatic retries after initial getState failure (P2)', asyn
     },
     AddCommand: () => {},
     AddDialog: () => {},
+    AddPanel: () => ({ Refresh: () => {} }),
     AddSettingsPage: (page) => {
       settingsPage = {
         ...page,
@@ -509,39 +582,303 @@ test('app.js starts the timer after the first repository is added, without an ev
   ctrl.dispose();
 });
 
-test('init.js wraps long messages on the settings page', async () => {
-  let page = null;
+test('init.js wraps long errors, and keeps a long reason in the tooltip', async () => {
   const long = 'x'.repeat(300);
+  const answer = {
+    repositories: [repository({ status: 'error', error: `git failed: ${long}` })],
+    plugins: [plugin({ unsupported: [{ id: 'a', name: 'a', kind: 'agent', reason: long }] })],
+  };
+  const win = openWindow(async () => answer);
+  await win.ctrl.loadState();
+  byKey(win.settings(), 'plugin:team:p').props.onPress();
+  const wrapped = () => allNodes(win.settings()).filter((n) => n.type === 'text' && n.props.content.includes(long)).map((n) => n.props);
+  assert.deepEqual(wrapped().map((p) => [p.wrap, p.w, p.color]), [[true, 'full', 'status-danger']], 'the error, under its row');
+  assert.ok(byKey(win.settings(), 'item:a').props.help.includes(long));
+
+  answer.configError = { file: `/${long}`, message: 'bad JSON' };
+  await win.ctrl.loadState();
+  assert.deepEqual(wrapped().map((p) => [p.wrap, p.w]), [[true, 'full']]);
+  const add = byKey(win.page.renderActions(), 'add-repository');
+  assert.equal(add.props.disabled, true, 'a broken team-plugins.json blocks changes');
+  win.ctrl.dispose();
+});
+
+test('the rows: repository, plugin, paused scripts, items, then what is not loaded', () => {
   const state = {
-    configError: { file: `/${long}`, message: 'bad JSON' },
-    repositories: [{ key: 'r1', name: 'team', url: `/${long}.git`, status: 'error', error: `git failed: ${long}` }],
-    plugins: [{ id: 'team:p', name: 'p', repoName: 'team', items: [], unsupported: [{ name: 'a', kind: 'agent', reason: long }] }],
+    repositories: [repository({ branch: 'main' }), repository({ key: 'r2', name: 'other', status: 'error', error: 'no access' })],
+    plugins: [
+      plugin({
+        pausedScripts: [{ id: 's', rel: 'scripts/a.sh', reason: 'added' }],
+        items: [item('one', { description: 'First.' })],
+        unsupported: [
+          { id: 'ag', kind: 'agent', name: 'reviewer', state: 'Not converted', reason: 'Needs an OpenCode version' },
+          { id: 'm', kind: 'mcp', name: 'lint', reason: 'MCP servers are not loaded' },
+          { id: 'ru', kind: 'rule', name: 'style', reason: 'Manual rules (only alwaysApply: true rules load)' },
+          { id: 'old', kind: 'rule', name: 'was', reason: 'Manual rules (only alwaysApply: true rules load)', selected: true, loaded: true },
+          { id: 'here', kind: 'rule', name: 'shadowed', reason: 'Manual rules (only alwaysApply: true rules load)', selected: true, published: true },
+        ],
+      }),
+      plugin({ id: 'other:q', displayName: 'Q', repoKey: 'r2' }),
+    ],
   };
-  const services = {
-    Server: { RpcAsync: async () => ({ json: { output: state } }) },
-    Layout: {}, Dialog: {}, Toast: {}, Diff: {}, Tabs: {},
-  };
-  const ctrl = initMod.createWindowController({
-    GetService: (name) => services[name],
-    AddCommand: () => {},
-    AddDialog: () => {},
-    AddSettingsPage: (def) => {
-      page = def;
-      return { Refresh: () => {} };
-    },
-  }, makeMockUi());
-  await ctrl.loadState();
-  const texts = [];
-  const walk = (n) => {
-    if (n.type === 'text' && n.props.content.includes(long)) {
-      texts.push(n.props);
+  const rows = treeRows(state, { isOpen: (key, byDefault) => byDefault || key === 'plugin:team:p' });
+  assert.deepEqual(rows.map((r) => [r.depth, r.name, r.detail, r.tone, r.letter || '', Boolean(r.box)]), [
+    [0, 'team', 'up to date · main · 1 paused', '', '', false],
+    [1, 'P', '', 'paused', 'P', true],
+    [2, 'scripts/a.sh', 'script · paused', 'paused', 'P', false],
+    [2, 'one', 'skill', '', '', true],
+    [2, 'reviewer', 'agent · not converted', 'faint', '', false],
+    [2, 'lint', 'MCP server · not supported', 'faint', '', false],
+    [2, 'style', 'rule · not always applied', 'faint', '', false],
+    [2, 'was', 'rule · its previous version is loaded', 'faint', '', false],
+    [2, 'shadowed', 'rule · not always applied', 'faint', '', false],
+    [0, 'other', 'error', 'danger', '', false],
+    [1, 'Q', '', '', '', true],
+  ]);
+  assert.equal(rows[0].help, 'https://example.com/team.git');
+  assert.equal(rows[3].help, 'First.');
+  assert.equal(rows[4].help, 'Not converted. Needs an OpenCode version');
+  assert.equal(rows[9].error, 'no access');
+  assert.deepEqual(rows.filter((r) => r.actions.length > 0).map((r) => [r.name, r.actions.map((a) => a.title)]), [
+    ['team', ['Sync', 'Remove']], ['scripts/a.sh', ['Show changes', 'Accept']], ['other', ['Sync', 'Remove']],
+  ]);
+  const folded = treeRows(state, { isOpen: () => false, isSyncing: (key) => key === 'r2' });
+  assert.deepEqual(folded.map((r) => r.detail), ['up to date · main · 1 paused', 'syncing…']);
+});
+
+test('a row says when what is ticked is not what runs', () => {
+  const cases = [
+    [{}, 'skill', /^$/],
+    [{ published: false, loaded: false }, 'skill · not published yet', /Not published yet: cannot fetch/],
+    [{ loaded: false, collision: { winner: 'other:p' } }, 'skill · name already used', /other:p has the same name/],
+    [{ collision: { winner: 'other:p' } }, 'skill · name already used', /^Still loaded, until other:p takes its name/],
+    [{ published: false, loaded: false, collision: { winner: 'other:p' } }, 'skill · not published yet · name already used', /cannot fetch\nother:p has the same name/],
+    [{ published: false, loaded: false, held: true }, 'skill · script to accept', /Accept it first/],
+    [{ published: false, loaded: false, held: true, heldSkill: 'lint' }, 'skill · script to accept', /unticked skill lint\. Ticking that skill accepts it/],
+    [{ held: true }, 'skill', /^$/],
+    [{ loaded: false }, 'skill · not loaded in this project', /reload failed/],
+    [{ selected: false }, 'skill · still loaded', /Unticked/],
+    [{ selected: false, loaded: false }, 'skill', /^$/],
+    [{ selected: false, published: false, loaded: false }, 'skill', /^$/],
+    [{ warnings: ['Shell syntax'] }, 'skill · warning', /^Shell syntax$/],
+  ];
+  for (const [more, detail, help] of cases) {
+    const state = { repositories: [repository({ error: 'cannot fetch' })], plugins: [plugin({ items: [item('one', more)] })] };
+    const row = treeRows(state, { isOpen: () => true }).at(-1);
+    assert.equal(row.detail, detail);
+    assert.match(row.help, help);
+    assert.equal(row.tone, detail === 'skill' ? '' : 'warning');
+  }
+});
+
+test('the checkbox of a plugin says what was chosen, and a click on it', async (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  const configFile = path.join(root, 'team-plugins.json');
+  const url = makeTestRepo(path.join(root, 'team.git'), { name: 'team' });
+  const write = (enabled, excluded) => fs.writeFileSync(configFile, JSON.stringify({ repositories: [url], enabled, excluded }));
+  write([], []);
+  const manager = managerLib.createManager({ configFile, dataDir: path.join(root, 'data'), home: path.join(root, 'home') });
+  await manager.syncNow();
+  const P = 'team:review';
+  const items = (await manager.getState()).plugins.find((p) => p.id === P).items.map((i) => i.id);
+  assert.equal(items.length, 3);
+  const cases = [
+    // chosen: enabled, excluded -> ticked, dash, detail, tooltip; then a click -> enabled, excluded
+    ['the whole plugin', [P], [], true, false, '', undefined, [], []],
+    ['the whole plugin, one left out', [P], [items[0]], false, true, '2/3', /will come on by themselves/, [P], []],
+    ['some items', [items[0]], [], false, true, '1/3', /will not come on by themselves/, [P], []],
+    ['every item, one by one', items, [], false, true, '3/3', /will not come on by themselves/, [P], []],
+    ['nothing', [], [], false, false, '', undefined, [P], []],
+  ];
+  for (const [what, enabled, excluded, checked, dash, detail, help, thenEnabled, thenExcluded] of cases) {
+    write(enabled, excluded);
+    const win = openWindow((method, input) => manager[method](input));
+    await win.ctrl.loadState();
+    const box = byKey(win.settings(), `plugin:${P}:box`).props;
+    assert.deepEqual([box.checked, box.indeterminate], [checked, dash], what);
+    assert.ok(help ? help.test(box.help) : box.help === undefined, `${what}: ${box.help}`);
+    assert.ok(rowLabels(win.settings()).includes(`Review (test)${detail ? `, ${detail}` : ''}, folded`), what);
+    await box.onChange({ checked: !box.checked });
+    const now = JSON.parse(fs.readFileSync(configFile, 'utf8'));
+    assert.deepEqual([now.enabled, now.excluded], [thenEnabled, thenExcluded], `click on: ${what}`);
+    win.ctrl.dispose();
+  }
+});
+
+test('a plugin with nothing that can load can be chosen for its future items', () => {
+  const state = { repositories: [repository()], plugins: [plugin({ checked: false, unsupported: [{ id: 'a', kind: 'agent', name: 'a', reason: 'x' }] })] };
+  assert.deepEqual(treeRows(state, { isOpen: () => true })[1].box, { id: 'team:p', checked: false, indeterminate: false, help: '' });
+});
+
+test('the settings page and the panel share folding, and the panel asks for its own project', async () => {
+  const win = openWindow(async (method, _input, options) => (method === 'getState'
+    ? { repositories: [repository()], plugins: [plugin({ items: [item('one', options ? { loaded: false } : {})] })] }
+    : {}));
+  assert.match(JSON.stringify(win.settings()), /Loading/);
+  win.side('/proj');
+  await settled();
+  assert.deepEqual(win.calls.map((c) => [c.method, c.location]), [['getState', ''], ['getState', '/proj']]);
+  assert.deepEqual(rowLabels(win.settings()), ['team, up to date, open', 'P, folded']);
+  const row = () => byKey(win.settings(), 'plugin:team:p').props;
+  row().onPress();
+  assert.deepEqual(rowLabels(win.settings()), ['team, up to date, open', 'P, open', 'one, skill']);
+  assert.deepEqual(rowLabels(win.side('/proj')), ['team, up to date, open', 'P, open', 'one, skill · not loaded in this project']);
+  row().onKey({ keyName: 'ArrowLeft' });
+  assert.equal(rowLabels(win.side('/proj')).length, 2);
+  row().onKey({ keyName: 'ArrowRight' });
+  assert.equal(rowLabels(win.side('/proj')).length, 3);
+
+  // A change is asked for again by the place that is drawn, once; the other one costs nothing.
+  win.calls.length = 0;
+  win.stateChanged.emit({ generation: 2 });
+  await settled();
+  win.side('/proj');
+  win.side('/proj');
+  await settled();
+  assert.deepEqual(win.calls.filter((c) => c.method === 'getState').map((c) => c.location), ['/proj']);
+  assert.equal(rowLabels(win.settings()).length, 3, 'still open after a redraw');
+  win.ctrl.dispose();
+});
+
+test('a change that comes while the state is read is read again', async () => {
+  let release;
+  let status = 'idle';
+  let held = true;
+  const win = openWindow(async (method) => {
+    const answer = { repositories: [repository({ status })], plugins: [] };
+    if (method === 'getState' && held) {
+      held = false;
+      await new Promise((resolve) => { release = resolve; });
     }
-    n.children.forEach(walk);
-  };
-  walk(page.render());
-  assert.equal(texts.length, 4, 'config error, repository, its error, item not loaded');
-  assert.ok(texts.every((p) => p.wrap && p.w === 'full'));
-  ctrl.dispose();
+    return answer;
+  });
+  win.settings();
+  await settled();
+  status = 'ok';
+  win.stateChanged.emit({ generation: 2 });
+  await settled();
+  release();
+  await settled();
+  win.settings(); // OpenCode draws again after a Refresh
+  await settled();
+  assert.deepEqual(rowLabels(win.settings()), ['team, up to date, open']);
+  win.ctrl.dispose();
+});
+
+test('the buttons of a row, its right-click menu, and the sync of one repository', async () => {
+  let finish;
+  const win = openWindow(async (method) => {
+    if (method === 'syncNow') {
+      await new Promise((resolve) => { finish = resolve; });
+    }
+    return { repositories: [repository()], plugins: [plugin({ pausedScripts: [{ id: 's', componentKey: 'k', rel: 'a.sh', reason: 'changed' }] })] };
+  });
+  await win.ctrl.loadState();
+  const tree = win.settings();
+  const shown = (key) => allNodes(tree).find((n) => n.type === 'row' && n.children.some((c) => c?.props.key === key)).props.revealOnHover;
+  assert.equal(shown('repo:r1:sync'), true);
+  assert.equal(shown('script:s:accept'), false, 'those of a paused script always show');
+  assert.equal(byKey(tree, 'repo:r1').props.hoverGroup, true);
+  assert.equal(byKey(tree, 'plugin:team:p').props.onContextMenu, undefined);
+
+  win.menuAnswer = 'accept';
+  await byKey(tree, 'script:s').props.onContextMenu({ x: 5, y: 6 });
+  assert.deepEqual([win.menus[0].x, win.menus[0].y, win.menus[0].items.map((i) => i.title)], [5, 6, ['Show changes', 'Accept']]);
+  assert.deepEqual(win.calls.find((c) => c.method === 'acceptPaused').input, { ids: ['s'], expectedKeys: { s: 'k' } });
+
+  await win.ctrl.loadState();
+  const syncing = byKey(win.settings(), 'repo:r1:sync').props.onPress();
+  assert.deepEqual(rowLabels(win.settings())[0], 'team, syncing… · 1 paused, open');
+  assert.equal(byKey(win.settings(), 'repo:r1:sync').props.disabled, true);
+  finish();
+  await syncing;
+  assert.deepEqual(win.calls.find((c) => c.method === 'syncNow').input, { repoKeys: ['r1'] });
+  await win.ctrl.loadState();
+  assert.equal(rowLabels(win.settings())[0], 'team, up to date · 1 paused, open');
+  win.ctrl.dispose();
+});
+
+test('the panel opens beside the session in front, and says that it needs one', () => {
+  for (const tabs of [[], [{ id: 'a', active: true }, { id: 'b', active: false, sessionId: 's2' }]]) {
+    const win = openWindow(async () => ({}), { tabs });
+    win.commands['open-panel'].run();
+    assert.deepEqual(win.opened, []);
+    assert.match(win.toasts[0], /Open a session first/);
+    win.ctrl.dispose();
+  }
+  const win = openWindow(async () => ({}), { tabs: [{ id: 'a', active: false, sessionId: 's1' }, { id: 'b', active: true, sessionId: 's2' }] });
+  byKey(win.page.renderActions(), 'open-panel').props.onPress();
+  assert.deepEqual(win.opened, [{ focused: 'b' }, { id: win.panel.id, sessionId: 's2' }]);
+  win.ctrl.dispose();
+});
+
+test('the panel of a project that was just opened waits for its plugin instead of showing an error', async () => {
+  let ready = false;
+  const win = openWindow(async () => {
+    if (!ready) {
+      throw new Error('RPC is unavailable: team-plugins');
+    }
+    return { repositories: [repository()], plugins: [] };
+  });
+  win.side('/new');
+  await settled();
+  const waiting = JSON.stringify(win.side('/new'));
+  assert.match(waiting, /Loading/);
+  assert.doesNotMatch(waiting, /unavailable/);
+  assert.equal(win.calls.length, 1, 'drawing again asks nothing');
+  ready = true;
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  win.side('/new');
+  await settled();
+  assert.deepEqual(rowLabels(win.side('/new')), ['team, up to date, open']);
+  win.ctrl.dispose();
+});
+
+test('two plugins shown with the same name can be told apart', () => {
+  const two = [plugin(), plugin({ id: 'team:q', name: 'q', indeterminate: true, items: [item('one')] }), plugin({ id: 'team:z', name: 'z', displayName: 'Z' })];
+  const rows = treeRows({ repositories: [repository()], plugins: two }, { isOpen: (_key, byDefault) => byDefault }).slice(1);
+  assert.deepEqual(rows.map((r) => [r.name, r.detail, r.help]), [['P', 'p', 'team:p'], ['P', 'q · 1/1', 'team:q'], ['Z', '', 'team:z']]);
+});
+
+test('a panel that cannot be read again does not block changes once team-plugins.json is fixed', async () => {
+  let broken = true;
+  const win = openWindow(async (method, _input, options) => {
+    if (method !== 'getState') {
+      return {};
+    }
+    if (broken) {
+      return { configError: { file: 'f', message: 'bad JSON' } };
+    }
+    if (options) {
+      throw new Error('no answer');
+    }
+    return { repositories: [repository()], plugins: [plugin()] };
+  });
+  win.settings();
+  win.side('/proj');
+  await settled();
+  broken = false;
+  win.stateChanged.emit({ generation: 2 });
+  await settled();
+  win.settings();
+  win.side('/proj');
+  await settled();
+  await byKey(win.settings(), 'plugin:team:p:box').props.onChange({ checked: false });
+  await win.ctrl.handleRemoveRepository(repository());
+  assert.deepEqual(win.calls.map((c) => c.method).filter((m) => /toggle|remove/.test(m)), ['toggleItem', 'removeRepository']);
+  const side = win.side('/proj');
+  assert.match(JSON.stringify(side), /no answer/);
+  assert.doesNotMatch(JSON.stringify(side), /Invalid configuration/);
+  assert.equal(byKey(side, 'add-repository').props.disabled, false);
+  win.ctrl.dispose();
+});
+
+test('an empty list says so', async () => {
+  const win = openWindow(async () => ({ repositories: [], plugins: [] }));
+  await win.ctrl.loadState();
+  assert.match(JSON.stringify(win.settings()), /No repositories configured yet/);
+  win.ctrl.dispose();
 });
 
 test('app.js sends a failed startup sync again after 5 minutes, whatever the interval', async () => {
