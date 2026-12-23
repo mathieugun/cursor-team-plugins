@@ -203,6 +203,24 @@ class ReleaseTest(unittest.TestCase):
             self.run_release()
         self.assertEqual(self.github_actions(), [])
 
+    def test_release_asset_env_is_supported_in_cli(self):
+        asset = self.work / 'opencode-team-plugins-0.1.0.tgz'
+        asset.write_bytes(b'tgz-data')
+        env = dict(self.env, RELEASE_TAG=TAG, RELEASE_ASSET=str(asset))
+        env.pop('VSIX', None)
+        proc = subprocess.run(
+            [os.environ.get('PYTHON', 'python3'), str(Path(__file__).with_name('release.py'))],
+            cwd=self.work,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        # Fails cleanly at origin/main check rather than KeyError: 'VSIX'.
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertNotIn("KeyError", proc.stderr)
+        self.assertNotIn("'VSIX'", proc.stderr)
+
 
 if __name__ == '__main__':
     unittest.main()

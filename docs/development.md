@@ -1329,3 +1329,27 @@ code a commit holds (`codeOf`: it writes the tree to `<storage>/incoming/<random
 - The publisher was `mg` before the first public release: `extension.js` warns while `mg.cursor-team-plugins` is
   installed (both would register the same plugins), stays inactive and offers to uninstall it; its storage is not
   migrated.
+
+## OpenCode plugin (`opencode/`)
+
+- Lives under `opencode/` with its own `opencode/package.json` (`@mathieugun/opencode-team-plugins`, version `0.1.0`,
+  plain CommonJS, zero dependencies). Requires shared modules via `../lib/...` directly (`lib/` is never duplicated).
+- `node scripts/opencode-live-test.js [--keep]` (macOS, about 15 s) runs the packed plugin in the real OpenCode Desktop
+  (`OPENCODE_APP`, else `/Applications/OpenCode.app`, only read) with no window: a copy with its own home folder, in a
+  sandbox without the window server, the Keychain, the internet or the user's OpenCode files. It covers an invalid
+  `team-plugins.json` and its recovery, adding a repository, loading, pausing and accepting a script, and an unreadable
+  clone. A failure keeps the run's folder (log, screenshot). Run one at a time: of two copies started together, one
+  didn't get its background service.
+- `opencode/gui/` (`plugin.toml`, `app.js`, `init.js`) is self-contained for OpenCode Desktop's sandbox (no `../../lib/`
+  requires). `app.js` runs once per Desktop process for startup and periodic syncs; `init.js` runs per window for
+  Settings, diff dialogs, and live reloads via `rpc.team-plugins.stateChanged`.
+- Build and verify the self-contained npm tarball:
+  `node scripts/package-opencode.js` (writes `dist/opencode-team-plugins-<version>.tgz` with `package/opencode/` and
+  `package/lib/` side by side) and `node scripts/package-opencode.js --verify <tgz>`.
+- Release from `main`: bump `version` in both `opencode/package.json` and `opencode/gui/plugin.toml`, commit with
+  subject `Release: opencode-v<version>`, tag `opencode-v<version>`, and push both refs atomically.
+  `.github/workflows/checks.yml` calls `.github/workflows/release-opencode.yml`, which verifies the tarball, creates the
+  GitHub release via `scripts/release.py` (`RELEASE_ASSET`), and publishes to npm when `NPM_TOKEN` is set.
+- Runtime paths follow XDG defaults and can be overridden for tests or live trials with
+  `OPENCODE_TEAM_PLUGINS_CONFIG` and `OPENCODE_TEAM_PLUGINS_DATA`.
+- Cursor's `scripts/package.js` packages nothing from `opencode/`.

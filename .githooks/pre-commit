@@ -11,4 +11,4 @@ biome = shutil.which("biome")
 if biome is None:
     sys.exit("pre-commit: biome is not on PATH (install: docs/development.md, JavaScript lint)")
 
-sys.exit(subprocess.call([biome, "lint", "--error-on-warnings", "extension.js", "lib", "scripts", "test"]))
+sys.exit(subprocess.call([biome, "lint", "--error-on-warnings", "extension.js", "lib", "opencode", "scripts", "test"]))

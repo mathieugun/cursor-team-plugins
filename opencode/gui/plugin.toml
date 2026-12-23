@@ -1,0 +1,8 @@
+id = "team-plugins"
+name = "Team Plugins"
+version = "0.1.0"
+contract = "1.23"
+description = "Sync Cursor team plugin repositories (skills, rules and commands) in OpenCode."
+capabilities = ["server-rpc"]
+app = "app.js"
+entry = "init.js"

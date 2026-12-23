@@ -41,7 +41,7 @@ only the current version, with no history). Internals, platform notes, detailed 
   (`holderName`, `legacyHolderName`, `resolveHolderDir`, `copyRootOf`, `syncCopy`, `markCopySynced`, `resolveConflict`, `conflictVersions`, `readCopyConflicts`, `unsentEdits`, `gcFiltered`, `isTempBuildName`, `hashCache`, `syncCopyLocked`, `createCopyRetry`, `flushPartialEntries`, `flushBlockMessage`: managed plugin copies and partial local or draft copies kept
   in sync both ways), `copyState` (`createCopyState` (`adoptAll`), `selectionKey`, `keepsCopy`, `catalogKey`: managed copy selection revisions and checks across windows),
   `reconcile` (`UNRESOLVED`, `decideFile`, `decideLeftOut`, `decideGenerated`, `pendingProjectionEdit`: copy decisions over
-  hashes), `fsUtil` (`removeTree`, `caseInsensitive`, `writeFileAtomic`), `lock` (`acquireLock`, `releaseLock`,
+  hashes), `fsUtil` (`removeTree`, `caseInsensitive`, `renameOver`, `writeFileAtomic`), `lock` (`acquireLock`, `releaseLock`,
   `withLock`, `withLockSync`, `withLockRetry`: generic interprocess locks), `git` (`makeGit`, `cleanProgress`, `cleanGitEnv`), `refresh` (`syncAndApply` batches completed
   syncs), `checkout` (`verifyCheckout`, `readCommit`, `captureCheckout`, `validateCheckout` for managed checkouts, `headOf`),
   `sync` (managed clone: `syncManaged`, `prepareDiscard`, `localChanges`, `checkConflicts`, `gitVersionOf`, `parseStatusZ`,
@@ -54,8 +54,9 @@ only the current version, with no history). Internals, platform notes, detailed 
   `pullRequestPage`: the hosting service's new pull request page of a pushed branch), `cursorApi`,
   `registrar`, `remoteErrors` (`classify`, `remoteHost`, `describeRemote`, `remoteResult`, `projectBranchResult`, `withoutCredentials`, `redactUrls`,
   `redactingUi`: classified git failures with a message and the actions to offer, and the credentials of URLs removed
-  from settings, the log, messages and notifications), `gitUrl` (`TRANSPORT`, `parseScp`, `parseGitUrl`: the parts of a
-  Git URL, no dependency; which URLs are accepted stays each caller's rule), `names` (`nameError`, `serverNameError`, `NAME_RULE`,
+  from settings, the log, messages and notifications), `strictRead` (`noteReadError`,
+  `readStrictly`: a failed read is an error for a publication, not a missing file), `gitUrl` (`TRANSPORT`, `parseScp`,
+  `parseGitUrl`: the parts of a Git URL, no dependency; which URLs are accepted stays each caller's rule), `names` (`nameError`, `serverNameError`, `NAME_RULE`,
   `SERVER_RULE`: the name rules, no dependency), `authoring` (scaffolds and drafts: `nameError`, `serverNameError` (from `names`), `yamlScalar`,
   `itemFile`, `createItem`, `splitCommandLine`, `mcpEntry`, `addMcpServer`, `topLevelNameError`, `pluginLocation`,
   `destinationError`, `pluginDirError`, `createPlugin`, `movePlugin`, `renameIds`, `declaredPathsError`, `clashError`, `publishFile`, `publishError`, `repoRelative`), `jsonc` (`tokens`, `addMember`,
@@ -88,7 +89,8 @@ only the current version, with no history). Internals, platform notes, detailed 
   `GIT_*` variable, takes test file names or paths and Node's `--flag=value` flags; first removes `team-plugins-*` temp folders over an hour old), `zip.js` + `package.js` (VSIX writer), `make-test-repo.js` (bare test team
   repository for live tests, from `test/fixtures/team-repo`; `--name` gives a copy another repository name, `--presets` gives it sample `teamPresets`),
   `make-demo.js` (seeds a sample `acme` repo and `acme-web` workspace for README screenshots/GIFs; `push-update` pushes a commit by Alice),
-  `live-test.js` (isolated-Cursor scenario runner, each worker's Cursor runs scenarios one after another, parallel workers with `--jobs`, root `%TEMP%\tp-live`), `win_desktop_run.py` (stdlib Python, hidden Win32 desktop launcher for `live-test.js`, not packaged), `mac-background-app.js` (its macOS counterpart: `findMacCursor`, `appOf`, `backgroundCopy`, a copy of Cursor that can't take the focus), `live_check.py`
+  `live-test.js` (isolated-Cursor scenario runner, each worker's Cursor runs scenarios one after another, parallel workers with `--jobs`, root `%TEMP%\tp-live`), `win_desktop_run.py` (stdlib Python, hidden Win32 desktop launcher for `live-test.js`, not packaged), `mac-background-app.js` (its macOS counterpart: `findMacCursor`, `appOf`, `backgroundCopy`, a copy of Cursor that can't take the focus), `opencode-live-test.js` (the OpenCode plugin in the real OpenCode Desktop, macOS, sandboxed copy with no window),
+  `live_check.py`
   (hand live tests in the user's Cursor: logs since an install or reload, installed files against the working tree,
   install, settings backup and restore; local or over SSH; `test`: the suite here and on a Linux host at once, before
   a merge; stdlib Python, not packaged), `live_check_test.py` (stdlib `unittest` of `live_check.py`'s archive check,
@@ -120,7 +122,15 @@ only the current version, with no history). Internals, platform notes, detailed 
   and a plugin leaving the catalog.
   `manual-remote-checks.md` is the short hand checklist for what these can't cover (the real ssh and
   credential manager, a protected branch on a real server).
-- `biome.json`: read-only JavaScript correctness checks for `extension.js`, `lib/`, `scripts/` and `test/`.
+- `biome.json`: read-only JavaScript correctness checks for `extension.js`, `lib/`, `opencode/`, `scripts/` and `test/`.
+- `opencode/`: standalone OpenCode plugin (`@mathieugun/opencode-team-plugins`, plain CommonJS, zero dependencies, shares
+  `../lib/` directly): `package.json`, `index.js`, `paths.js`, `config.js`, `convert.js`, `collisions.js`,
+  `snapshots.js`, `resolved.js`, `manager.js` (`kinds: ['script']`), `rpc.js`, `README.md`, and self-contained Desktop GUI
+  `gui/` (`plugin.toml`, `app.js`, `init.js`).
+- `scripts/package-opencode.js`: zero-dependency POSIX tar + gzip builder/verifier for
+  `dist/opencode-team-plugins-<version>.tgz` (`package/opencode/` and `package/lib/` side by side).
+- `.github/workflows/release-opencode.yml`: called by `checks.yml` for `Release: opencode-v<version>` commits on `main`;
+  verifies the tarball, publishes via `scripts/release.py` (`RELEASE_ASSET`), and runs `npm publish` when `NPM_TOKEN` is set.
 - `.githooks/pre-commit`: Python, the same Biome lint as CI before each commit (LF line endings: `.gitattributes`).
 - `.claude/settings.json` and `.claude/hooks/lint.py`: Claude Code `Stop` and `SubagentStop` hooks that run the
   pre-commit hook, so an agent fixes the lint before it finishes (not `PostToolUse`: half-written code would be flagged).
@@ -133,13 +143,15 @@ only the current version, with no history). Internals, platform notes, detailed 
   `done/`, ideas not picked yet in `ideas.md` (the `/implement` skill's layout; not packaged).
 - `.reviews/`: code and architecture reviews with findings still open (`NN-<name>.md`, numbered apart from requests),
   moved to `done/` once every finding is fixed, kept as an idea or declined (not packaged).
-- Requests, plans and reviews name each other by file name only (no folder, no link) and code by its path from the
+- `.design/`: active design discussions and decisions (`NN-<name>.md`, numbered independently), moved to `done/`
+  when implemented, superseded or declined (not packaged).
+- Requests, plans, reviews and designs name each other by file name only (no folder, no link) and code by its path from the
   repository root, as plain text, so a move to `done/` breaks nothing. Older documents are not updated.
 
 ## Commands
 
 The pre-commit hook (`.githooks/pre-commit`, enabled once per clone with `git config core.hooksPath .githooks`) and
-CI run `biome lint --error-on-warnings extension.js lib scripts test` with standalone Biome 2.6.9 on `PATH` (see
+CI run `biome lint --error-on-warnings extension.js lib opencode scripts test` with standalone Biome 2.6.9 on `PATH` (see
 `docs/development.md`): a warning fails it.
 
 Node 24 is on `PATH` (24.22.1, the version inside Cursor 3.31's runtime; CI uses 24). From the repository root:
@@ -148,8 +160,10 @@ Node 24 is on `PATH` (24.22.1, the version inside Cursor 3.31's runtime; CI uses
 node --check extension.js
 node scripts/test.js [name | path ...] [--node-test-flag=value ...]
 node scripts/package.js
+node scripts/package-opencode.js [--verify <tgz>]
 node scripts/make-test-repo.js <target.git> [--name <marketplace name>] [--presets]
 node scripts/live-test.js [scenario ...] [--jobs <n>] [--timeout <seconds>] [--visible]
+node scripts/opencode-live-test.js [--keep]
 python scripts/live_check_test.py
 python scripts/check_vsix_test.py
 python scripts/release_test.py

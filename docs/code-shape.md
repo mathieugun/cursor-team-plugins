@@ -527,3 +527,94 @@
 - Polling intervals (`lib/polling.js`) clamp enabled delays to `[5, 10080]` minutes (well below Node's 32-bit
   `2147483647` ms signed timer limit) to prevent `TimeoutOverflowWarning` 1 ms hot loops, and setting `0` cancels both
   the periodic interval and any pending offline retry timer.
+- OpenCode 2.6.7 plugin contracts (`opencode/`, verified by probes 2026-12-22):
+  - `ctx.command.transform` receives `{ add }` only (no `editor.list`), so built-in command names are read via
+    `ctx.command.list()` outside the transform. A command's `execute(invocation)` return value is discarded; it must
+    call `await ctx.session.prompt({ ...invocation.prompt, sessionID: invocation.sessionID, text, delivery: invocation.delivery })`.
+  - Agents aren't registered: nothing is translated when OpenCode loads a plugin (requests 70 and 73). For request 73:
+    `ctx.agent.transform` mutates `draft` in place inside `editor.update(id, draft => ...)`, with plural
+    `draft.permissions` (`{ action, resource, effect }`). OpenCode appends user/project permissions after plugins, and
+    `read * -> allow` needs the `.env` rules after it again (`*.env` and `*.env.*` ask, `*.env.example` allow).
+  - `ctx.session.hook('context', ...)` pushes `{ type: 'text', text }` objects into `input.system`; plain strings are
+    ignored.
+  - `opencode.config.{agent,command,skill}` run after user plugins, so `editor.list()` inside transforms contains
+    built-ins only; `opencode/collisions.js` scans OpenCode's discovery paths (project ancestors, global XDG/compat
+    dirs, managed dir) at load time.
+  - `ctx.rpc.register` validates every method `input`, `output`, `errors[type]`, and `events[name].schema` using
+    Standard Schema (`'~standard' in schema`), collapses undeclared error types to `rpc.internal`, and `rpcCtx.error(code, message)`
+    returns an `RpcError` instance rather than throwing: `opencode/rpc.js` attaches a zero-dependency Standard Schema
+    pass-through (`ANY_SCHEMA`), declares `errors` as a `{ [type]: schema }` map (`validation`, `config_invalid`,
+    `not_found`, `git_error`, `busy`), wraps events as `{ schema }`, and throws `rpcCtx.error(code, message)`.
+  - Desktop GUI splits lifecycle into `app.js` (`plugin.defineApp`, once per Desktop process, owns startup/periodic sync
+    timers) and `init.js` (`plugin.defineWindow`, once per window, Settings page/diff dialog/SSE reload). Both live
+    self-contained under `opencode/gui/` with all mutable data outside the plugin folder so syncs never trigger
+    re-approval. In `AddDialog` (`size: 'large'`), the body `ui.col` must set `w: 'full', h: 'full'` and `ui.diffView`
+    must set `grow: 1, minH: 0, w: 'full'` plus `file` (with `Diff.FromFiles` created once per open and closed on
+    dismiss), otherwise the diff viewport collapses empty.
+  - OpenCode Desktop without a window (2.6.7, macOS 27.3, 2026-12-23, `scripts/opencode-live-test.js`): it is a native app, so
+    the background-only copy used for Cursor isn't enough: a native process can call `setActivationPolicy(.regular)`, and a
+    probe that did took the focus in spite of `LSBackgroundOnly`. With `OPENCODE_DRIVE=<name>` the app draws off screen and
+    runs without the window server, so `sandbox-exec` can refuse it (`com.apple.windowserver*`): no window is possible.
+    It reads `$XDG_STATE_HOME/opencode-drive/instances/<name>.json` (`endpoints.ui`, `viewport`, `display`) and serves
+    JSON-RPC over a WebSocket: `simulation.handshake`, `ui.snapshot`, `ui.click` (needs `target`, `x` and `y`), `ui.type`,
+    `ui.press` (Command is `{ super: true }`), `ui.captureImage`. An error about the parameters has a null `id`. While a
+    dialog is open, `ui.snapshot` lists only the dialog. The interface isn't documented: an update may change it.
+  - `ctx.rpc.register`, `ctx.skill.transform`, `ctx.command.transform` and `ctx.session.hook` return Promises, all awaited:
+    without it, `events` of the first one is undefined and `stateChanged` is never sent, and a registration that fails goes
+    unseen. Events sent from a timer work too.
+  - Server events reach windows (`init.js`) but never `app.js`, whatever the options of `Server.OnEvent` (`server: 'local'`,
+    `'*'`, `allServers`, an empty prefix; probed 2026-12-23 in the sandboxed copy). So the sync after a fixed
+    `team-plugins.json` starts in `opencode/index.js`. `app.js` asks for the state every 5 minutes while it has
+    no timer, or the first repository added wouldn't be synced again until a restart. `app.js` also has no `globalThis`.
+  - Settings page: `ui.text` doesn't wrap by itself, whatever the type file says: it needs `wrap: true` and a box with a
+    width (`w: 'full'`; in a row, a column with `grow: 1, minW: 0`), or a long path runs off the page.
+  - Because OpenCode loads one server plugin instance per project directory in the same server process, RPC calls from
+    Desktop Settings hit only one location; `opencode/index.js` registers every instance in a `globalThis` `Symbol.for`
+    registry to fan out `reload(true)` across all active project instances sharing `dataDir` (emitting `command.updated` /
+    `skill.updated` for every open tab without `/reload`), and `opencode/gui/init.js` also reloads
+    open `Tabs.List()` directories on `rpc.team-plugins.stateChanged`. The event follows every publication (a sync status
+    or a paused script may have changed), but the generation, and so any reload, moves only when the items or a
+    snapshot did. An instance counts a generation as loaded (`applied` in `opencode/index.js`) only when
+    OpenCode has reloaded both skills and commands, and stays registered when that fails, so its next reload tries again.
+  - Each version of a repository's ticked plugins has its own folder (`opencode/snapshots.js`,
+    `snapshots/<repository key>/<id>/`), never written to once published, and replacing `resolved.json` is the whole
+    publication. Files changed in place, even with an undo, let a CLI session, which takes no lock, read a new text through
+    the old list: a rule made manual went to the model at every message. A failure or a kill before that step leaves only a
+    folder that nothing names, removed by the next publication. Losing power is not covered: nothing is flushed to disk.
+  - A snapshot is compared with its expected content at every publication, not trusted by its id: an agent or a script can
+    write to it. One that differs is replaced, never repaired in place.
+  - A replaced snapshot stays 7 days (`retired` in `resolved.json`), and the latest one of a repository always: a chat, and
+    every new chat of a running CLI process, keeps the skill paths it was given. A removed repository leaves none.
+  - `loadActiveFromResolved` reads the list and all files again when one can't be read, as its snapshot may just have been
+    removed. If that doesn't help it skips that whole repository and loads the others. Desktop shows it in the settings page.
+    A CLI session writes `load-errors.log`: a server plugin has no way to show a message, and what it prints goes nowhere
+    (OpenCode 2.6.7, probed 2026-12-23).
+  - A new snapshot folder can bring a permission prompt back: "always allow" is saved for one folder and one project. Only
+    for users whose own rule asks about `external_directory`, as the default allows everything, and a rule added by a plugin
+    comes before theirs and loses (OpenCode 2.6.7's CLI, probed 2026-12-23 with a fake model). The README gives the rule.
+  - What `resolved.json` says of an item is read from the finished snapshot, never from the clone: a paused file (a command
+    with the executable bit counts as a script) isn't there, or is the version accepted before. One such item listed from
+    the clone made sessions skip its whole repository. HEAD is read before the catalog, as another project's instance can
+    sync the clone at any moment.
+  - The catalog readers take a file they can't read for a missing one: right for a view, but a publication would drop that
+    item from every session without an error. It reads the clone, the finished snapshot, `resolved.json` and the list of
+    snapshots with `readStrictly` (`lib/strictRead.js`), which tries again, then throws: the repository keeps its previous
+    snapshot, or nothing is published. Outside it `noteReadError` does nothing, so Cursor's behaviour is unchanged.
+  - A damaged `resolved.json` keeps every snapshot, 7 more days. Cleanup enters no link.
+  - A source folder or file that can't be read stops its repository's build: treated as empty, it made the snapshot lose its
+    accepted files. So does a plugin folder that is a link, even to another folder of the repository: git lists the scripts
+    under their real path, pausing looks for them under the link and finds none.
+  - Pauses are decided on the commit, snapshots are built from the working tree: `withTreeNames` matches their plugins by folder,
+    or a rename that isn't committed would copy a script that is still paused.
+  - Why a repository keeps its previous snapshot is published in `resolved.json` (`errors`), and a sync result in the state file
+    wins over an instance's own older one: each project has its own instance, and any of them may do the work.
+  - `opencode/config.js` finds the place of a JSON error itself: the message of `JSON.parse` quotes the text around the error,
+    which can be part of a password in a URL.
+  - `opencode/snapshots.js` copies uncommitted edits of a clone, scripts included: they are the user's own work, never paused,
+    as in Cursor (request 60). A held script takes nothing from the clone.
+  - A clone that can't be read (`evaluatePauses`, `readErrors`), or that is gone although it has published items, keeps its
+    previous items and snapshot; only its row shows the error. Which of them stay is decided from the user's list alone
+    (`stillTicked`): the new catalog may no longer have an item that the kept snapshot still has.
+  - `Dialog.PromptAsync` resolves with text when submitted (`''` when blank) and `null` or `undefined` when cancelled.
+  - `opencode/manager.js` passes `kinds: ['script']` to `lib/pausing.js` and keeps `lib/selection.js` on the full
+    catalog so Request 70 → 71 can add `'mcp'` without auto-running existing MCP servers.

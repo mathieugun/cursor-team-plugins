@@ -118,6 +118,7 @@ def publish_tag(tag, vsix, run=subprocess.run):
 
 if __name__ == '__main__':
     try:
-        publish_tag(os.environ['RELEASE_TAG'], Path(os.environ['VSIX']))
+        asset = Path(os.environ.get('RELEASE_ASSET') or os.environ['VSIX'])
+        publish_tag(os.environ['RELEASE_TAG'], asset)
     except (KeyError, OSError, ReleaseError, subprocess.CalledProcessError) as error:
         sys.exit(f'Release failed: {error}')

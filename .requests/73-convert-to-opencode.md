@@ -79,9 +79,9 @@ repositories, local clones and drafts. On a plugin it converts everything that n
 
 | State | When | In OpenCode |
 | --- | --- | --- |
-| Converted | the source hash matches | loads |
+| Converted | the source hash matches | an agent loads; a server loads from request 71 on |
 | Not converted | there is no OpenCode version | doesn't load, listed with the reason |
-| Outdated | the Cursor source changed since the conversion | **still loads** the version that is there, flagged |
+| Outdated | the Cursor source changed since the conversion | the version that is there is **still used**, flagged |
 | Invalid | the OpenCode version doesn't parse or misses something required | doesn't load, listed with the error |
 | Orphan | the Cursor item no longer exists | doesn't load, flagged |
 
@@ -108,8 +108,10 @@ repositories, local clones and drafts. On a plugin it converts everything that n
 
 - **70**: remove the conversion of agents (`READONLY_AGENT_PERMISSIONS` and the agent part of `opencode/convert.js`). Until this
   request is done, agents are listed as "Not converted".
-- **71**: load servers from `opencode/mcp.json` in place of its conversion in memory. Expanding variables when a session loads
-  stays in 71: it depends on each user's environment and must never be written to the repository.
+- **71**: everything that happens when a server runs. This request writes `opencode/mcp.json`, checks it and lets the team review
+  it; until 71 is done, a converted server is listed as "Converted, not loaded yet". 71 loads the servers from that file in place
+  of its conversion in memory, pauses them and expands their variables: that depends on each user's environment and must never be
+  written to the repository.
 
 ## Checked (2026-12-23, Cursor 3.35.19 on macOS)
 
@@ -139,7 +141,8 @@ repositories, local clones and drafts. On a plugin it converts everything that n
 ## Done when
 
 - Converting `review` of the test team repository writes its agent and its two servers. Both are reviewed in **Local changes**,
-  committed, and load in OpenCode with the permissions of the file.
+  committed. The agent loads in OpenCode with the permissions of the file. The servers are valid files with the structure request
+  71 lists, shown with their state in OpenCode's settings page; nothing starts them yet.
 - Tests cover: each kind converted; a second run that writes nothing; a hand edit kept and replaced; every state in the table, line
   endings included; two agents giving the same file; rename with its undo; an orphan deleted; a server whose secrets stay variables.
 - A plugin without `opencode/` looks the same in Cursor as before, and a Cursor window with a converted plugin runs each agent and
