@@ -488,8 +488,8 @@ def begin_stop(proc):
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         os.killpg(proc.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
+    except (ProcessLookupError, PermissionError):
+        pass  # already killed: until its leader is waited for, macOS refuses the signal (EPERM) where Linux accepts it
     return None
 
 
