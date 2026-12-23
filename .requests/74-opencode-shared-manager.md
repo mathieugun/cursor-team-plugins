@@ -16,6 +16,12 @@ so more that can differ from one project to another.
 
 If the test shows a wrong state, this request moves up, right after 71-opencode-one-calculation.md.
 
+**What it showed (2026-12-23)**: every project says the same and has loaded the same less than 80 ms after a tick or an accept, and
+less than 300 ms after a sync (local repository), counted from the start of the action. The projects show the change within 20 ms of
+each other, and one tick reloads each project once: no cost that matters. One status is stale: while a project syncs, the others say "ok"
+instead of "syncing", until it ends. The settings page doesn't show it, as it always asks the app's own location, never the
+project on screen. So by the rule above this request comes next, unless a status that nobody can see isn't worth it: to decide.
+
 Read what the two-project test of request 71 showed. If it shows no wrong state and no cost that matters, close this request and
 write why in `docs/code-shape.md`. Speed alone is not a reason: a publication with nothing to do took 2.9 ms (test repository, Mac).
 

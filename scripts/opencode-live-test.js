@@ -10,12 +10,15 @@
 // (docs/code-shape.md). The sandbox also refuses the Keychain, the internet and the user's own OpenCode files.
 // The app is driven through its own automation interface ("Drive", OPENCODE_DRIVE): the elements on screen, clicks,
 // keys and screenshots over a local WebSocket. --keep leaves the run's folder, with a screenshot of the end.
+// Then the app is stopped, and its command-line program loads what was published, with a fake model on this machine.
 
 const assert = require('node:assert/strict');
 const fs = require('fs');
+const http = require('http');
 const net = require('net');
 const os = require('os');
 const path = require('path');
+const { isDeepStrictEqual } = require('util');
 const { spawn, spawnSync } = require('child_process');
 const { makeTestRepo } = require('./make-test-repo');
 const { buildTarball } = require('./package-opencode');
@@ -183,8 +186,87 @@ function commitAndPush(work, files, message) {
   run('git', ['push', '-q'], { cwd: work });
 }
 
+// Requests to an OpenCode server. directory: the project, else the server's own.
+function client(address, password) {
+  const authorization = `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}`;
+  const url = (route, directory) => `${address}${route}${directory ? `?${new URLSearchParams({ 'location[directory]': directory })}` : ''}`;
+  const send = async (route, { directory, body } = {}) => {
+    const res = await fetch(url(route, directory), {
+      headers: { authorization, ...(body ? { 'content-type': 'application/json' } : {}) },
+      ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
+      signal: AbortSignal.timeout(CALL_MS),
+    });
+    const text = await res.text();
+    if (!res.ok) {
+      throw new Error(`${route}: ${res.status} ${text}`);
+    }
+    return text ? JSON.parse(text) : null;
+  };
+  return {
+    get: async (route, directory) => (await send(route, { directory })).data,
+    post: (route, body, directory) => send(route, { body, directory }),
+    events: (signal) => fetch(url('/api/event'), { headers: { authorization }, signal }),
+    rpc: async (method, directory, input = {}) => (await send(`/api/rpc/team-plugins/${method}`, { directory, body: { input } })).output,
+  };
+}
+
 // Everything the steps need. `drive` is set once the app runs.
-async function scenario({ step, drive, configFile, data, team, other, work, api }) {
+async function scenario({ step, note, drive, configFile, data, team, other, work, service, projects }) {
+  const api = (route) => service().get(route);
+  const [first, second] = projects;
+  const teamItems = async (directory) => {
+    const names = async (route) => (await service().get(route, directory)).map((i) => i.name)
+      .filter((n) => ['code-review', 'security-check', 'write-readme', 'review-pr', 'explain'].includes(n)).sort();
+    const skill = (await service().get('/api/skill', directory)).filter((s) => s.name === 'code-review');
+    return { skills: await names('/api/skill'), commands: await names('/api/command'),
+      text: skill.map((s) => s.content), files: skill.map((s) => s.path) };
+  };
+  // The settings page's own location (the home folder, as no project is on screen) and both projects say the same and loaded
+  // the same; nothing here reloads one.
+  const locations = [undefined, ...projects];
+  const look = async (dir) => ({ state: await service().rpc('getState', dir), loaded: await teamItems(dir) });
+  // For `timed`: whether a location has loaded a snapshot newer than the one published now. Its state can't tell: the
+  // generation is read from the shared list, and a script is accepted before it is published.
+  const newSnapshot = () => {
+    const file = () => resolved().items.find((i) => i.name === 'code-review').file;
+    const before = file();
+    return ({ loaded }) => {
+      const now = file();
+      return now !== before && isDeepStrictEqual(loaded.files, [now]);
+    };
+  };
+  const allAgree = async () => {
+    const from = Date.now();
+    for (;;) {
+      const all = await Promise.all(locations.map(look));
+      const differs = all.find((one) => !isDeepStrictEqual(one, all[0]));
+      if (!differs) {
+        break;
+      }
+      if (Date.now() - from > 5000) {
+        assert.deepEqual(differs, all[0]);
+      }
+      await delay(50);
+    }
+  };
+  // Does `action` and looks at the three locations from its very start, until each one shows its result and all agree.
+  // shows(what `look` gives): whether the result is there. Returns the times since the start of the action.
+  const timed = async (shows, action) => {
+    const from = Date.now();
+    const acting = action();
+    const seen = Promise.all(locations.map(async (dir) => {
+      while (!shows(await look(dir))) {
+        assert.ok(Date.now() - from < WAIT_MS, `the result never came in ${dir || 'the page\'s location'}`);
+        await delay(20);
+      }
+      return Date.now() - from;
+    })).then(async (times) => {
+      await allAgree();
+      return { times, agreed: Date.now() - from };
+    });
+    const [{ times, agreed }] = await Promise.all([seen, acting]);
+    return `first location after ${Math.min(...times)} ms, last after ${Math.max(...times)} ms, all agree after ${agreed} ms`;
+  };
   const resolved = () => JSON.parse(fs.readFileSync(path.join(data, 'resolved.json'), 'utf8'));
   const clone = (name) => path.join(data, 'repos', fs.readdirSync(path.join(data, 'repos')).find((n) => n.includes(name)));
   const script = () => {
@@ -217,6 +299,14 @@ async function scenario({ step, drive, configFile, data, team, other, work, api 
     await drive.see(`team — ${team}`);
   });
 
+  await step('two projects are open', async () => {
+    for (const dir of projects) {
+      await until(`the plugin runs in ${path.basename(dir)}`, () => service().rpc('getState', dir).catch(() => null));
+      assert.deepEqual((await teamItems(dir)).skills, []);
+    }
+    await allAgree();
+  });
+
   await step('cancelling the branch prompt adds nothing, a blank branch adds the repository', async () => {
     const configured = () => JSON.parse(fs.readFileSync(configFile, 'utf8')).repositories;
     await drive.click('Add repository');
@@ -233,14 +323,41 @@ async function scenario({ step, drive, configFile, data, team, other, work, api 
   });
 
   await step('a ticked plugin loads its skill and command; its agent is listed as not converted', async () => {
-    await drive.click('Review (test)', { role: 'checkbox' });
-    await until('OpenCode has the skill', () => api('/api/skill').some((s) => s.name === 'code-review'));
-    assert.ok(api('/api/command').some((c) => c.name === 'review-pr'));
-    const agents = api('/api/agent').map((a) => a.id || a.name);
+    note(`ticked in the page: ${await timed(
+      ({ loaded }) => loaded.skills.includes('code-review') && loaded.commands.includes('review-pr'),
+      () => drive.click('Review (test)', { role: 'checkbox' }),
+    )}`);
+    assert.ok((await api('/api/skill')).some((s) => s.name === 'code-review'));
+    assert.ok((await api('/api/command')).some((c) => c.name === 'review-pr'));
+    const agents = (await api('/api/agent')).map((a) => a.id || a.name);
     assert.ok(agents.includes('build'), 'the list of agents is read');
     assert.ok(!agents.includes('reviewer'));
     await drive.click('team:review');
     await drive.see('reviewer (agent): Not converted.');
+  });
+
+  await step('what is ticked in one place is ticked and loaded in every project', async () => {
+    await allAgree();
+    assert.deepEqual((await teamItems(second)).skills, ['code-review', 'security-check']);
+    assert.deepEqual((await teamItems(second)).commands, ['explain', 'review-pr']);
+    const items = (await service().rpc('getState', second)).plugins.flatMap((p) => p.items);
+    assert.equal(items.filter((i) => i.selected).length, 5);
+    assert.ok(items.every((i) => i.published === i.selected && i.loaded === i.selected), JSON.stringify(items));
+    const reloads = await countReloads(service(), async () => {
+      note(`ticked in the second: ${await timed(
+        ({ loaded }) => loaded.skills.includes('write-readme'),
+        () => service().rpc('toggleItem', second, { id: 'other:docs', checked: true }),
+      )}`);
+    });
+    note(`one tick: skills reloaded ${reloads} times, with three locations open`);
+    assert.deepEqual((await teamItems(first)).skills, ['code-review', 'security-check', 'write-readme']);
+    // The app doesn't say which boxes are ticked, but the page can only untick what it shows as ticked.
+    await delay(700);
+    note(`unticked in the page: ${await timed(
+      ({ loaded }) => !loaded.skills.includes('write-readme'),
+      () => drive.click('Docs (test)', { role: 'checkbox', index: 1 }),
+    )}`);
+    assert.ok(!JSON.parse(fs.readFileSync(configFile, 'utf8')).enabled.includes('other:docs'));
   });
 
   await step('a sync that brings nothing reloads nothing', async () => {
@@ -255,18 +372,39 @@ async function scenario({ step, drive, configFile, data, team, other, work, api 
       'review/scripts/check.sh': 'echo 2\n',
       'review/skills/code-review/SKILL.md': '---\nname: code-review\ndescription: Updated.\n---\nUPDATED BODY\n',
     }, 'change a script and a skill');
-    await syncNow();
+    note(`synced: ${await timed(
+      ({ state, loaded }) => state.pausedScripts.length === 1 && loaded.text.some((text) => text.includes('UPDATED BODY')),
+      syncNow,
+    )}`);
     await drive.see('Paused scripts');
     assert.equal(script(), 'echo 1\n');
-    await until('OpenCode has the new text', () => api('/api/skill').some((s) => s.name === 'code-review' && s.content.includes('UPDATED BODY')));
     await drive.click('Show changes');
     const dialogOpen = async () => (await drive.nodes()).some((n) => n.role === 'button' && n.label === 'Close');
     await until('the changes open', dialogOpen); // while it is open, only its elements are listed
     await drive.see('Removed, line 1: echo 1');
     await drive.see('Added, line 1: echo 2');
-    await drive.click('Accept');
-    await until('the new version is in the copy', () => script() === 'echo 2\n');
+    const accepted = newSnapshot();
+    note(`accepted: ${await timed((one) => one.state.pausedScripts.length === 0 && accepted(one), () => drive.click('Accept'))}`);
+    assert.equal(script(), 'echo 2\n');
     await until('the changes close', async () => !(await dialogOpen()));
+  });
+
+  await step('what a project says while another one syncs', async () => {
+    const statusIn = async (dir) => (await service().rpc('getState', dir)).repositories.find((r) => r.name === 'team').status;
+    run('git', ['config', 'remote.origin.uploadpack', 'sleep 2; git-upload-pack'], { cwd: clone('team') });
+    commitAndPush(work, { 'review/skills/code-review/more.md': 'more\n' }, 'add a file');
+    const synced = newSnapshot();
+    note(`synced in the first, with a fetch slowed by 2 s: ${await timed(
+      (one) => synced(one) && one.state.repositories.every((r) => r.status === 'ok'),
+      async () => {
+        const syncing = service().rpc('syncNow', first);
+        await delay(1000);
+        note(`during it: first "${await statusIn(first)}", second "${await statusIn(second)}"`);
+        await syncing;
+      },
+    )}`);
+    run('git', ['config', '--unset', 'remote.origin.uploadpack'], { cwd: clone('team') });
+    assert.equal(await statusIn(second), 'ok');
   });
 
   await step('an unreadable clone shows its error and the other repository keeps working', async () => {
@@ -274,7 +412,7 @@ async function scenario({ step, drive, configFile, data, team, other, work, api 
     const head = fs.readFileSync(headFile, 'utf8');
     fs.writeFileSync(headFile, `${'1'.repeat(40)}\n`);
     await drive.click('Docs (test)', { role: 'checkbox' });
-    await until('the skill of the good repository', () => api('/api/skill').some((s) => s.name === 'write-readme'));
+    await until('the skill of the good repository', async () => (await api('/api/skill')).some((s) => s.name === 'write-readme'));
     await drive.see('Cannot read this repository\'s clone');
     fs.writeFileSync(headFile, head);
   });
@@ -283,7 +421,130 @@ async function scenario({ step, drive, configFile, data, team, other, work, api 
     fs.writeFileSync(path.join(clone('team'), 'review', 'scripts', 'check.sh'), 'echo mine\n');
     await syncNow();
     await until('the edit is in the copy', () => script() === 'echo mine\n');
+    // for the command-line sessions: something from each repository
+    await service().rpc('toggleItem', first, { id: 'team:docs', checked: false });
+    await service().rpc('toggleItem', first, { id: 'other:docs', checked: true });
+    await allAgree();
   });
+}
+
+// How often OpenCode said that a project's skills changed while `change` ran.
+async function countReloads(server, change) {
+  let count = 0;
+  const stop = new AbortController();
+  const res = await server.events(stop.signal);
+  const reading = (async () => {
+    let text = '';
+    for await (const chunk of res.body.pipeThrough(new TextDecoderStream())) {
+      text += chunk;
+      const lines = text.split('\n');
+      text = lines.pop();
+      for (const line of lines.filter((l) => l.startsWith('data:'))) {
+        count += JSON.parse(line.slice(5)).type === 'skill.updated' ? 1 : 0;
+      }
+    }
+  })().catch(() => {}); // stopped below
+  await change();
+  await delay(700);
+  stop.abort();
+  await reading;
+  return count;
+}
+
+// A model on this machine: it answers "OK" and keeps every request.
+async function fakeModel() {
+  const requests = [];
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (chunk) => { body += chunk; });
+    req.on('end', () => {
+      requests.push(JSON.parse(body));
+      const part = (delta, reason = null) => `data: ${JSON.stringify({
+        id: 'x', object: 'chat.completion.chunk', created: 1, model: 'fake', choices: [{ index: 0, delta, finish_reason: reason }],
+      })}\n\n`;
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.end(`${part({ role: 'assistant', content: 'OK' })}${part({}, 'stop')}data: [DONE]\n\n`);
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return { requests, url: `http://127.0.0.1:${server.address().port}/v1`, close: () => server.close() };
+}
+
+// The app is stopped: its command-line program loads what it published. start(args, env): runs that program.
+async function commandLineScenario({ step, start, data, configDir, project }) {
+  const model = await fakeModel();
+  fs.writeFileSync(path.join(configDir, 'opencode.json'), JSON.stringify({
+    provider: { fake: { name: 'Fake', npm: '@ai-sdk/openai-compatible', options: { baseURL: model.url, apiKey: 'x' }, models: { fake: { name: 'Fake', limit: { context: 100000, output: 1000 } } } } },
+  }));
+  // The server that every command-line session has, on a port of ours so that the test can ask it too.
+  const serve = async (use) => {
+    const child = start(['serve', '--port', String(await freePort())]);
+    try {
+      const [, address] = await until('the server starts', () => /listening on (\S+)/.exec(child.output()));
+      const [, password] = await until('its password', () => /server password (\S+)/.exec(child.output()));
+      const server = client(address, password);
+      await until('the plugin runs', () => server.rpc('reload', project).catch(() => null));
+      const names = async (route) => (await server.get(route, project)).map((i) => i.name);
+      await use({ server, address, password, skills: await names('/api/skill'), commands: await names('/api/command') });
+    } finally {
+      child.kill();
+    }
+  };
+  const errorsFile = path.join(data, 'load-errors.log');
+  const listed = () => fs.readFileSync(path.join(data, 'resolved.json'), 'utf8');
+  const published = listed();
+  try {
+    await step('a command-line session has the published skills and commands; the model gets the rule and a command\'s arguments', async () => {
+      await serve(async ({ server, address, password, skills, commands }) => {
+        for (const name of ['code-review', 'security-check', 'write-readme']) {
+          assert.ok(skills.includes(name), `${name} is in ${skills}`);
+        }
+        assert.ok(commands.includes('review-pr') && commands.includes('explain'), commands.join());
+        const session = start(['run', '--server', address, '--model', 'fake/fake', '--format', 'json', 'hello there'], { OPENCODE_PASSWORD: password });
+        await until('the session ends', () => session.ended());
+        const [, sessionId] = /"sessionID":"([^"]+)"/.exec(session.output()) || assert.fail(session.output());
+        const textOf = (request) => JSON.stringify(request.messages);
+        const asked = (text) => model.requests.find((r) => r.tools?.length > 0 && textOf(r).includes(text));
+        const hello = asked('hello there');
+        assert.ok(hello, 'the message reached the model');
+        assert.ok(textOf(hello).includes('ALWAYS RULE TEXT'), 'the rule reached the model');
+        assert.ok(textOf(hello).includes('code-review'), 'the model knows the skill');
+        await server.post(`/api/session/${sessionId}/command`, { name: 'explain', text: 'one "two three"' }); // as the terminal does
+        const command = await until('the command reaches the model', () => asked('EXPLAIN'));
+        assert.equal(command.messages.at(-1).role, 'user');
+        assert.ok(JSON.stringify(command.messages.at(-1).content).includes(JSON.stringify('EXPLAIN first=one all=one "two three"').slice(1, -1)));
+        assert.ok(textOf(command).includes('hello there'), 'it is the same session');
+      });
+      assert.equal(fs.existsSync(errorsFile), false);
+    });
+
+    await step('a repository that can\'t be read: a command-line session loads the others and load-errors.log names it', async () => {
+      const { file } = JSON.parse(published).items.find((i) => i.repoName === 'other' && i.name === 'write-readme');
+      fs.chmodSync(file, 0);
+      try {
+        await serve(async ({ skills, commands }) => {
+          assert.ok(skills.includes('code-review') && commands.includes('explain'));
+          assert.ok(!skills.includes('write-readme'));
+        });
+      } finally {
+        fs.chmodSync(file, 0o644);
+      }
+      assert.match(fs.readFileSync(errorsFile, 'utf8'), /^other: not loaded, /m);
+      assert.equal(listed(), published, 'a command-line session publishes nothing');
+    });
+  } finally {
+    model.close();
+  }
+}
+
+// Every process whose command names this run's folder is ours: the app's background service outlives it.
+function stopAll(root) {
+  for (const line of run('/bin/ps', ['-axo', 'pid=,command=']).split('\n')) {
+    const [, pid, command] = /^\s*(\d+) (.*)$/.exec(line) || [];
+    if (command?.startsWith(root)) {
+      process.kill(Number(pid), 'SIGKILL');
+    }
+  }
 }
 
 async function main(argv) {
@@ -298,6 +559,7 @@ async function main(argv) {
   const stateDir = path.join(home, '.local', 'state');
   const profile = path.join(root, 'sandbox.sb');
   const project = path.join(root, 'project');
+  const secondProject = path.join(root, 'second-project');
   const logFile = path.join(root, 'app.log');
   const env = {
     PATH: process.env.PATH, HOME: home, CFFIXED_USER_HOME: home, TMPDIR: `${root}/`, LANG: 'en_US.UTF-8',
@@ -316,7 +578,7 @@ async function main(argv) {
   try {
     const port = await freePort();
     const manifest = path.join(stateDir, 'opencode-drive', 'instances', 'live.json');
-    for (const dir of [configDir, path.dirname(manifest), project]) {
+    for (const dir of [configDir, path.dirname(manifest), project, secondProject]) {
       fs.mkdirSync(dir, { recursive: true });
     }
     fs.writeFileSync(manifest, JSON.stringify({
@@ -328,7 +590,11 @@ async function main(argv) {
     const other = makeTestRepo(path.join(root, 'other.git'), { name: 'other' });
     const work = path.join(root, 'work');
     run('git', ['clone', '-q', team, work]);
-    commitAndPush(work, { 'review/scripts/check.sh': 'echo 1\n' }, 'add a script');
+    commitAndPush(work, {
+      'review/scripts/check.sh': 'echo 1\n',
+      'review/rules/always.mdc': '---\nalwaysApply: true\n---\nALWAYS RULE TEXT\n',
+      'review/commands/explain.md': '---\ndescription: Explain.\n---\nEXPLAIN first=$1 all=$ARGUMENTS\n',
+    }, 'add a script, a rule and a command');
     installPlugin(root, configDir);
     const bundle = prepareApp(root);
 
@@ -337,34 +603,51 @@ async function main(argv) {
       cwd: project, env, stdio: ['ignore', log, log],
     });
     drive = await Drive.open(port);
-    const api = (route) => {
-      const service = JSON.parse(fs.readFileSync(path.join(stateDir, 'opencode', 'service.json'), 'utf8'));
-      const auth = Buffer.from(`opencode:${service.password}`).toString('base64');
-      const body = JSON.parse(run('/usr/bin/curl', ['-sf', '-H', `Authorization: Basic ${auth}`, `${service.url}${route}`]));
-      return body.data;
+    const service = () => {
+      const { url, password } = JSON.parse(fs.readFileSync(path.join(stateDir, 'opencode', 'service.json'), 'utf8'));
+      return client(url, password);
     };
     const step = async (name, fn) => {
       const from = Date.now();
       await fn();
       console.log(`ok   ${name} (${((Date.now() - from) / 1000).toFixed(1)} s)`);
     };
+    const note = (text) => console.log(`     ${text}`);
     const data = path.join(home, '.local', 'share', 'opencode', 'team-plugins');
-    await scenario({ step, drive, configFile, data, team, other, work, api });
+    await scenario({ step, note, drive, configFile, data, team, other, work, service, projects: [project, secondProject] });
+
+    await drive.screenshot(path.join(root, 'end.png'));
+    drive.socket.close();
+    drive = null;
+    app.kill('SIGKILL');
+    stopAll(root);
+    const start = (args, more = {}) => {
+      const { OPENCODE_DRIVE: _drive, ...rest } = env;
+      const child = spawn('/usr/bin/sandbox-exec', ['-f', profile, path.join(bundle, 'Contents', 'Resources', 'opencode-cli'), ...args], {
+        cwd: project, env: { ...rest, ...more }, stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let output = '';
+      for (const stream of [child.stdout, child.stderr]) {
+        stream.on('data', (chunk) => {
+          output += chunk;
+          fs.appendFileSync(logFile, chunk);
+        });
+      }
+      return { output: () => output, ended: () => child.exitCode !== null, kill: () => child.kill('SIGKILL') };
+    };
+    await commandLineScenario({ step, start, data, configDir, project });
   } catch (err) {
     failed = err;
   }
   if (drive) {
     await drive.screenshot(path.join(root, 'end.png')).catch(() => {});
+    if (failed) {
+      await drive.nodes().then((nodes) => fs.writeFileSync(path.join(root, 'end.json'), JSON.stringify(nodes, null, 1))).catch(() => {});
+    }
     drive.socket.close();
   }
   app?.kill('SIGKILL');
-  // the app's background service outlives it: every process whose command names this run's folder is ours
-  for (const line of run('/bin/ps', ['-axo', 'pid=,command=']).split('\n')) {
-    const [, pid, command] = /^\s*(\d+) (.*)$/.exec(line) || [];
-    if (command?.startsWith(root)) {
-      process.kill(Number(pid), 'SIGKILL');
-    }
-  }
+  stopAll(root);
   if (failed) {
     console.error(`FAIL ${failed.stack}\nThe app's log, a screenshot (end.png) and its data are in ${root}`);
     process.exitCode = 1;

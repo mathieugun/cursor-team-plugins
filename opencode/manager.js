@@ -22,7 +22,7 @@ const updates = require('../lib/updates');
 const { readStrictly } = require('../lib/strictRead');
 const collisions = require('./collisions');
 const config = require('./config');
-const convert = require('./convert');
+const effective = require('./effective');
 const pathsLib = require('./paths');
 const resolved = require('./resolved');
 const snapshots = require('./snapshots');
@@ -121,30 +121,6 @@ function statusFromSyncResult(result) {
     return 'error';
   }
   return 'ok';
-}
-
-function uniqSorted(list) {
-  return [...new Set(list)].sort();
-}
-
-// Like selection.toggle, except ticking individual child items of an off plugin NEVER auto-promotes
-// to a whole-plugin selection (<repo>:<plugin>), even when every current child is supported and ticked.
-function toggleOpenCodeSelection(mergedCatalog, user, id, checked) {
-  const ownerPlugin = mergedCatalog.plugins.find((p) => p.name === id || p.children.some((c) => c.id === id));
-  if (!ownerPlugin || ownerPlugin.name === id) {
-    return selection.toggle(mergedCatalog, user, id, checked);
-  }
-  const enabled = new Set(user.enabled || []);
-  const excluded = new Set(user.excluded || []);
-  if (enabled.has(ownerPlugin.name)) {
-    return selection.toggle(mergedCatalog, user, id, checked);
-  }
-  if (checked) {
-    enabled.add(id);
-  } else {
-    enabled.delete(id);
-  }
-  return { enabled: uniqSorted(enabled), excluded: uniqSorted(excluded) };
 }
 
 // Whether the user still wants a published item, from their list alone: its catalog may not list it any more, or be
@@ -399,55 +375,26 @@ function createManager({
     return pauseByRepo;
   }
 
-  // The items of a plugin that OpenCode can load, as its folder in a snapshot has them: a paused file is missing there, or is
-  // the version accepted before.
-  function supportedInSnapshot(plugin, snapshotDir) {
-    const inSnapshot = catalog.readPlugin(snapshotDir, { fallbackName: plugin.pluginName });
-    return convert
-      .classifyPlugin(inSnapshot)
-      .supported.map((item) => ({ ...item, id: plugin.name + item.child.id.slice(inSnapshot.name.length) }));
+  // A plugin as its folder in a snapshot has it: a paused file is missing there, or is the version accepted before.
+  function pluginInSnapshot(plugin, snapshotDir) {
+    const { name, children, customPaths } = catalog.readPlugin(snapshotDir, { fallbackName: plugin.pluginName });
+    return { ...plugin, customPaths, children: children.map((c) => ({ ...c, id: plugin.name + c.id.slice(name.length) })) };
   }
 
-  function buildCandidateItems(activeEntries, merged, rawEff, supportedByPlugin) {
-    const repoIndexByKey = new Map();
-    activeEntries.forEach(({ desc }, idx) => repoIndexByKey.set(desc.key, idx));
-    const items = [];
-    for (const plugin of merged.plugins) {
-      const eff = rawEff.get(plugin.name);
-      if (!eff || !eff.active) {
-        continue;
-      }
-      const repoIndex = repoIndexByKey.get(plugin.repoKey) ?? 0;
-      for (const { id, child, info } of supportedByPlugin.get(plugin.name) || []) {
-        if (!eff.included.has(id)) {
-          continue;
-        }
-        items.push({
-          repoIndex,
-          id,
-          repoKey: plugin.repoKey,
-          repoName: plugin.repo,
-          pluginId: plugin.name,
-          pluginName: plugin.pluginName,
-          kind: info.kind,
-          name: info.name,
-          openCodeName: info.openCodeName,
-          description: info.description,
-          file: child.file,
-          ...(info.warnings.length > 0 ? { warnings: info.warnings } : {}),
-        });
-      }
-    }
-    items.sort((a, b) => {
-      if (a.repoIndex !== b.repoIndex) {
-        return a.repoIndex - b.repoIndex;
-      }
-      if (a.pluginName !== b.pluginName) {
-        return a.pluginName < b.pluginName ? -1 : 1;
-      }
-      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
-    });
-    return items.map(({ repoIndex: _idx, ...item }) => item);
+  function publishedItems({ plugin, items }) {
+    return effective.itemsToLoad(items).map((item) => ({
+      id: item.id,
+      repoKey: plugin.repoKey,
+      repoName: plugin.repo,
+      pluginId: plugin.name,
+      pluginName: plugin.pluginName,
+      kind: item.kind,
+      name: item.name,
+      openCodeName: item.openCodeName,
+      description: item.description,
+      file: item.file,
+      ...(item.warnings.length > 0 ? { warnings: item.warnings } : {}),
+    }));
   }
 
   async function rebuildAndPublishUnlocked() {
@@ -472,7 +419,7 @@ function createManager({
       }
       const { descs, activeEntries, merged, user, rawEff, readErrors, checkouts } = await loadCatalogsAndSelection(cfgRes);
       const pauseByRepo = await evaluatePauses({ activeEntries, merged, rawEff, readErrors, checkouts, manifest: prevManifest });
-      const supportedByPlugin = new Map(); // plugin id -> its items in the snapshot of its repository
+      const itemsByRepo = new Map(); // repository key -> its items to publish, in order
       const current = {}; // repository key -> the id of its snapshot
       const unverifiableRepos = new Set();
       const errors = {}; // published with the items, so that every project's instance shows them
@@ -530,11 +477,12 @@ function createManager({
           keepPrevious(desc, `Cannot copy its plugins${locked?.message ? `: ${locked.message}` : ''}`);
           continue;
         }
-        let supported;
+        const inSnapshot = (p) => pluginInSnapshot(p, path.join(repoSnapshotsDir, locked.id, snapshots.pluginFolder(p.pluginName)));
         try {
-          supported = readStrictly(() =>
-            plugins.map((p) =>
-              supportedInSnapshot(p, path.join(repoSnapshotsDir, locked.id, snapshots.pluginFolder(p.pluginName))),
+          itemsByRepo.set(
+            desc.key,
+            readStrictly(() =>
+              effective.effectivePlugins({ plugins: plugins.map(inSnapshot), selection: rawEff }).flatMap(publishedItems),
             ),
           );
         } catch (err) {
@@ -542,9 +490,6 @@ function createManager({
           continue;
         }
         current[desc.key] = locked.id;
-        plugins.forEach((plugin, i) => {
-          supportedByPlugin.set(plugin.name, supported[i]);
-        });
       }
 
       if (stale) {
@@ -566,29 +511,15 @@ function createManager({
         continue;
       }
 
-      let items = buildCandidateItems(activeEntries, merged, rawEff, supportedByPlugin);
-      if (unverifiableRepos.size > 0) {
-        // An item unticked since then goes; one that the catalog no longer lists stays.
-        const preserved = prevManifest.items.filter(
-          (item) => item && unverifiableRepos.has(item.repoKey) && stillTicked(merged, user, item),
-        );
-        for (const { repoKey } of preserved) {
-          current[repoKey] = prevManifest.snapshots?.[repoKey];
+      // An item unticked since then goes; one that the catalog no longer lists stays.
+      for (const key of unverifiableRepos) {
+        const preserved = prevManifest.items.filter((item) => item?.repoKey === key && stillTicked(merged, user, item));
+        if (preserved.length > 0) {
+          itemsByRepo.set(key, preserved);
+          current[key] = prevManifest.snapshots?.[key];
         }
-        const repoIndexByKey = new Map();
-        activeEntries.forEach(({ desc }, idx) => repoIndexByKey.set(desc.key, idx));
-        items = [...items, ...preserved].sort((a, b) => {
-          const ai = repoIndexByKey.get(a.repoKey) ?? Number.MAX_SAFE_INTEGER;
-          const bi = repoIndexByKey.get(b.repoKey) ?? Number.MAX_SAFE_INTEGER;
-          if (ai !== bi) {
-            return ai - bi;
-          }
-          if (a.pluginName !== b.pluginName) {
-            return a.pluginName < b.pluginName ? -1 : 1;
-          }
-          return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
-        });
       }
+      const items = activeEntries.flatMap(({ desc }) => itemsByRepo.get(desc.key) || []);
 
       const configured = new Set(descs.map((d) => d.key));
       const retired = snapshots.retiredSnapshots({
@@ -624,7 +555,9 @@ function createManager({
     return locked.value;
   }
 
-  async function getState({ projectDir = '', builtins = {}, failedRepos = [] } = {}) {
+  // Each item says three things that can differ: `selected`, what the user ticked; `published`, whether the current generation
+  // holds it; `loaded`, whether the asking project gave it to OpenCode (loadedItems: { repoKey, id }).
+  async function getState({ projectDir = '', builtins = {}, failedRepos = [], loadedItems = [] } = {}) {
     const manifest = resolved.readResolved(paths.resolvedFile);
     const cfgRes = config.readConfig(configFile);
     if (!cfgRes.ok) {
@@ -643,43 +576,28 @@ function createManager({
     const pauseByRepo = await evaluatePauses({ activeEntries, merged, rawEff, readErrors, checkouts });
     const local = collisions.discoverLocalItems({ projectDir, env, home, platform });
 
-    const repoIndexByKey = new Map();
-    activeEntries.forEach(({ desc }, idx) => repoIndexByKey.set(desc.key, idx));
-
-    const classifiedByPlugin = new Map();
-    const candidateItems = [];
-    for (const plugin of merged.plugins) {
-      const eff = rawEff.get(plugin.name);
-      const classified = convert.classifyPlugin(plugin);
-      classifiedByPlugin.set(plugin.name, classified);
-      if (!eff || !eff.active) {
-        continue;
-      }
-      const repoIndex = repoIndexByKey.get(plugin.repoKey) ?? 0;
-      for (const { child, info } of classified.supported) {
-        if (!eff.included.has(child.id)) {
-          continue;
-        }
-        candidateItems.push({
-          repoIndex,
-          id: child.id,
-          pluginName: plugin.pluginName,
-          kind: info.kind,
-          name: info.name,
-          openCodeName: info.openCodeName,
-        });
-      }
-    }
-    candidateItems.sort((a, b) => {
-      if (a.repoIndex !== b.repoIndex) {
-        return a.repoIndex - b.repoIndex;
-      }
-      if (a.pluginName !== b.pluginName) {
-        return a.pluginName < b.pluginName ? -1 : 1;
-      }
-      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+    const effectives = activeEntries.flatMap(({ desc }) =>
+      effective.effectivePlugins({ plugins: merged.plugins.filter((p) => p.repoKey === desc.key), selection: rawEff }),
+    );
+    const { collisions: collisionMap } = collisions.resolveCollisions({
+      items: effectives.flatMap(({ items }) => effective.itemsToLoad(items)),
+      builtins,
+      local,
     });
-    const { collisions: collisionMap } = collisions.resolveCollisions({ items: candidateItems, builtins, local });
+    // The ids that items published or loaded earlier have now. An id starts with the name of its repository, which can change
+    // or go to another repository: only `repoKey` says whose item it is. Renames are followed for the unknown ids alone, as
+    // each one goes through the whole catalog.
+    const nameOf = new Map(activeEntries.map(({ desc }) => [desc.key, desc.name]));
+    const known = new Set(effectives.flatMap(({ items }) => items.map((item) => item.id)));
+    const currentIds = (items) => {
+      const ids = items.filter((item) => typeof item?.id === 'string' && nameOf.has(item.repoKey))
+        .map(({ id, repoKey }) => `${nameOf.get(repoKey)}${id.slice(id.indexOf(':'))}`);
+      return new Set([...ids.filter((id) => known.has(id)), ...repos.normalizeIds(merged, ids.filter((id) => !known.has(id)))]);
+    };
+    const published = currentIds(manifest.items);
+    const loaded = currentIds(loadedItems);
+    // also for an item that can't be loaded any more: its previous version may still be published and loaded
+    const statesOf = ({ id, selected }) => ({ selected, published: published.has(id), loaded: loaded.has(id) });
 
     const pluginCountsByRepo = new Map();
     for (const plugin of merged.plugins) {
@@ -737,22 +655,29 @@ function createManager({
       }
     }
 
-    const plugins = merged.plugins.map((plugin) => {
+    const plugins = effectives.map(({ plugin, items: all }) => {
       const eff = rawEff.get(plugin.name);
-      const classified = classifiedByPlugin.get(plugin.name);
-      const items = classified.supported.map(({ child, info }) => ({
-        id: child.id,
-        kind: info.kind,
-        name: info.name,
-        openCodeName: info.openCodeName,
-        description: info.description,
-        checked: Boolean(eff && eff.included.has(child.id)),
-        collision: collisionMap.get(child.id) || null,
-        warnings: info.warnings,
+      const items = all.filter((item) => item.supported).map((item) => ({
+        id: item.id,
+        kind: item.kind,
+        name: item.name,
+        openCodeName: item.openCodeName,
+        description: item.description,
+        ...statesOf(item),
+        collision: collisionMap.get(item.id) || null,
+        warnings: item.warnings,
+      }));
+      const unsupported = all.filter((item) => !item.supported).map((item) => ({
+        id: item.id,
+        kind: item.kind,
+        name: item.name,
+        ...statesOf(item),
+        ...(item.state ? { state: item.state } : {}),
+        reason: item.reason,
       }));
       const pluginPaused = pausedByPlugin.get(plugin.name) || [];
-      const checked = items.length > 0 ? items.every((i) => i.checked) : Boolean(eff && eff.active);
-      const indeterminate = !checked && items.some((i) => i.checked);
+      const checked = items.length > 0 ? items.every((i) => i.selected) : Boolean(eff && eff.active);
+      const indeterminate = !checked && items.some((i) => i.selected);
       const collisionCount = items.filter((i) => i.collision !== null).length;
       return {
         id: plugin.name,
@@ -767,7 +692,7 @@ function createManager({
         collisionCount,
         items,
         pausedScripts: pluginPaused,
-        unsupported: classified.unsupported,
+        unsupported,
       };
     });
 
@@ -1009,7 +934,7 @@ function createManager({
           enabled: repos.normalizeIds(merged, cfg.enabled),
           excluded: repos.normalizeIds(merged, cfg.excluded),
         };
-        const nextUser = toggleOpenCodeSelection(merged, curUser, itemId, wantChecked);
+        const nextUser = selection.toggle(merged, curUser, itemId, wantChecked, { promote: false });
         return { ...cfg, enabled: nextUser.enabled, excluded: nextUser.excluded };
       });
 
@@ -1150,6 +1075,5 @@ function createManager({
 
 module.exports = {
   OPENCODE_PAUSING_KINDS,
-  toggleOpenCodeSelection,
   createManager,
 };

@@ -379,7 +379,7 @@ function createWindowController(ctx, ui) {
         ui.row({ gap: 8 }, [
           ui.checkbox({
             text: item.name,
-            checked: Boolean(item.checked),
+            checked: Boolean(item.selected),
             disabled: configBlocked,
             onChange: (event) => handleToggleItem(item.id, event.checked),
           }),

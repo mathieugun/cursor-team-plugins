@@ -579,8 +579,8 @@ test('ticking the sole supported child of a plugin does not auto-promote to whol
 
   const st1 = await mgr.getState();
   const docsAfter = st1.plugins.find((p) => p.name === 'docs');
-  assert.equal(docsAfter.items.find((i) => i.name === 'write-readme').checked, true);
-  assert.equal(docsAfter.items.find((i) => i.name === 'new-doc').checked, false);
+  assert.equal(docsAfter.items.find((i) => i.name === 'write-readme').selected, true);
+  assert.equal(docsAfter.items.find((i) => i.name === 'new-doc').selected, false);
 });
 
 test('removeRepository acquires checkout lock before modifying team-plugins.json (P2)', async (t) => {
@@ -1054,6 +1054,148 @@ test('a sync by another project during a publication never mixes two versions', 
   assert.equal(published(), 'code-review');
   await mgr.rebuildAndPublish();
   assert.equal(published(), 'later-name');
+});
+
+test('the settings page ticks what the publication holds, in the same order', async (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  const mgr = managerLib.createManager({
+    configFile: path.join(root, 'team-plugins.json'), dataDir: path.join(root, 'data'), home: path.join(root, 'home'),
+  });
+  // the order of the configuration, not of the names
+  for (const name of ['zeta', 'alpha']) {
+    const bare = makeTestRepo(path.join(root, `${name}.git`), { name });
+    const work = path.join(root, name);
+    git(['clone', '-q', bare, work], root);
+    writeFile(work, 'review/rules/always.mdc', '---\nalwaysApply: true\n---\nAlways\n');
+    commitAs(work, 'Alice', 'alice@example.com', 'add a rule');
+    git(['push', '-q', 'origin', 'main'], work);
+    await mgr.addRepository({ url: bare });
+  }
+  const compare = async () => {
+    const { plugins, pausedScripts } = await mgr.getState();
+    assert.deepEqual(pausedScripts, []);
+    const items = plugins.flatMap((p) => p.items);
+    const published = resolvedLib.readResolved(mgr.paths.resolvedFile).items;
+    const same = (list) => list.map(({ id, kind, name, openCodeName, description }) => ({ id, kind, name, openCodeName, description }));
+    assert.deepEqual(same(items.filter((i) => i.selected)), same(published));
+    assert.deepEqual(items.filter((i) => i.published), items.filter((i) => i.selected));
+    return published.map((i) => i.id);
+  };
+  assert.deepEqual(await compare(), []);
+  for (const id of ['alpha:review', 'zeta:docs', 'zeta:review']) {
+    await mgr.toggleItem({ id, checked: true });
+  }
+  await mgr.toggleItem({ id: 'alpha:review/skills/code-review', checked: false });
+  const ids = await compare();
+  assert.deepEqual([...new Set(ids.map((id) => id.split('/')[0]))], ['zeta:docs', 'zeta:review', 'alpha:review']);
+  assert.ok(ids.includes('zeta:review/skills/code-review') && !ids.includes('alpha:review/skills/code-review'));
+});
+
+// The plugin in a project of an OpenCode whose reload of commands fails while `fake.failing` is true.
+// item: what getState says of an item: [selected, published, loaded].
+async function openProject(t, directory, options) {
+  const fake = { failing: false };
+  const transforms = {};
+  const part = (name) => ({
+    list: async () => [],
+    transform: async (fn) => {
+      transforms[name] = () => fn({ add: () => {}, list: () => [] });
+      await transforms[name]();
+    },
+    reload: async () => {
+      if (fake.failing && name === 'command') {
+        throw new Error('not now');
+      }
+      await transforms[name]();
+    },
+  });
+  let handlers = null;
+  const handle = await opencodePlugin.setup(
+    {
+      directory, skill: part('skill'), command: part('command'),
+      rpc: { register: async (_def, h) => { handlers = h; return { dispose: () => {}, events: { emit: async () => {} } }; } },
+    },
+    { ...options, managedDir: path.join(options.dataDir, '..', 'managed') },
+  );
+  t.after(() => handle.dispose());
+  const item = async (name) => {
+    const found = (await handlers.getState({}, {})).plugins.flatMap((p) => p.items).find((i) => i.name === name);
+    return [found.selected, found.published, found.loaded];
+  };
+  return { fake, handlers, handle, item };
+}
+
+test('an item isn\'t taken for that of another repository with the same name', async (t) => {
+  const { root, options, key } = await makeManager(t);
+  const other = makeTestRepo(path.join(root, 'other.git')); // the same name and ids: hidden by the first
+  const { fake, handlers, handle, item } = await openProject(t, path.join(root, 'project'), options);
+  await handlers.addRepository({ url: other }, {});
+  assert.deepEqual(await item('code-review'), [true, true, true]);
+  const config = fs.readFileSync(options.configFile, 'utf8');
+
+  // the second comes first in the file, and nothing is published since
+  const parsed = JSON.parse(config);
+  fs.writeFileSync(options.configFile, JSON.stringify({ ...parsed, repositories: parsed.repositories.toReversed() }));
+  assert.deepEqual(await item('code-review'), [true, false, false]);
+  fs.writeFileSync(options.configFile, config);
+
+  // the first goes away, and OpenCode keeps its commands
+  fake.failing = true;
+  await handlers.removeRepository({ key }, {});
+  assert.deepEqual(await item('code-review'), [true, true, true]);
+  assert.deepEqual(await item('review-pr'), [true, true, false]);
+  fake.failing = false;
+  await handle.reload();
+  assert.deepEqual(await item('review-pr'), [true, true, true]);
+});
+
+test('what is ticked, what is published and what a project loaded are told apart', async (t) => {
+  const { root, mgr, clone, options } = await makeManager(t);
+  writeFile(clone, 'review/rules/always.mdc', '---\nalwaysApply: true\n---\nAlways\n');
+  await mgr.rebuildAndPublish();
+  const project = path.join(root, 'project');
+  writeFile(project, '.opencode/command/review-pr.md', 'Mine\n');
+  const { fake, handlers, handle, item } = await openProject(t, project, options);
+  assert.deepEqual(await item('code-review'), [true, true, true]);
+  assert.deepEqual(await item('write-readme'), [false, false, false]);
+  assert.deepEqual(await item('review-pr'), [true, true, false], 'the project has its own');
+
+  // published, but OpenCode couldn't take the new command
+  fake.failing = true;
+  writeFile(clone, 'review/commands/more.md', 'More\n');
+  await handlers.syncNow({}, {});
+  assert.deepEqual(await item('more'), [true, true, false]);
+  fake.failing = false;
+  await handle.reload();
+  assert.deepEqual(await item('more'), [true, true, true]);
+
+  // ticked, but its repository can't be read any more
+  const { prepareSnapshot } = snapshotsLib;
+  t.after(() => {
+    snapshotsLib.prepareSnapshot = prepareSnapshot;
+  });
+  snapshotsLib.prepareSnapshot = async () => {
+    throw new Error('EACCES');
+  };
+  await mgr.toggleItem({ id: 'team-test:docs', checked: true });
+  assert.deepEqual(await item('write-readme'), [true, false, false]);
+  // nor can its new version, where a rule is no longer always applied: the old one still runs
+  writeFile(clone, 'review/rules/always.mdc', '---\nalwaysApply: false\n---\nAlways\n');
+  await mgr.rebuildAndPublish();
+  const unsupported = async (kind) => {
+    const found = (await handlers.getState({}, {})).plugins.flatMap((p) => p.unsupported).find((i) => i.kind === kind);
+    assert.ok(found.reason);
+    return [found.selected, found.published, found.loaded];
+  };
+  assert.deepEqual(await unsupported('rule'), [true, true, true]);
+  assert.deepEqual(await unsupported('agent'), [true, false, false]);
+  // what is published still has the ids from before a rename
+  const marketplace = path.join(clone, '.cursor-plugin', 'marketplace.json');
+  fs.writeFileSync(marketplace, JSON.stringify({ ...JSON.parse(fs.readFileSync(marketplace, 'utf8')), name: 'renamed' }));
+  await mgr.rebuildAndPublish();
+  assert.ok((await handlers.getState({}, {})).plugins.every((p) => p.id.startsWith('renamed:')));
+  assert.deepEqual(await item('code-review'), [true, true, true]);
 });
 
 test('a repository that keeps its previous version keeps the items its update removes, not the unticked ones', async (t) => {

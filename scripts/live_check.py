@@ -277,7 +277,8 @@ def safe_extract(archive, dest):
                 why = "the archive itself"
             if why:
                 raise ValueError(f"unexpected entry in the remote archive ({why}): {m.name}")
-        tar.extractall(dest)
+        # Python 3.14 filters by default, and 3.12 and 3.13 warn when nothing is said. Older ones may not know the argument.
+        tar.extractall(dest, **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))
 
 
 def fetch_remote(host, ext_id, dest):

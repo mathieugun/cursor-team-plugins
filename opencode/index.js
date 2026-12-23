@@ -121,6 +121,10 @@ async function setup(ctx, options = {}) {
     reported = text;
   }
 
+  // What OpenCode was last given, as { repoKey, id }: a reload can fail for one of the two, which then keeps what it had.
+  const given = { skills: [], commands: [] };
+  const refsOf = (items) => items.map(({ repoKey, id }) => ({ repoKey, id }));
+
   refreshLocalState();
   let applied = loadedGeneration(); // the generation OpenCode's skills and commands were last loaded from
 
@@ -248,6 +252,7 @@ async function setup(ctx, options = {}) {
           path: path.resolve(skill.file),
         });
       }
+      given.skills = refsOf(state.active.skills);
     });
   }
 
@@ -271,6 +276,7 @@ async function setup(ctx, options = {}) {
           },
         });
       }
+      given.commands = refsOf(state.active.commands);
     });
   }
 
@@ -289,7 +295,12 @@ async function setup(ctx, options = {}) {
     const handlers = rpcLib.createRpcHandlers({
       getManager,
       reload,
-      getContextInfo: () => ({ projectDir, builtins, failedRepos: state.failed }),
+      getContextInfo: () => ({
+        projectDir,
+        builtins,
+        failedRepos: state.failed,
+        loadedItems: [...given.skills, ...given.commands, ...refsOf(state.active.rules)], // a rule is read at each message
+      }),
     });
     for (const method of ['getState', 'syncNow']) {
       const handler = handlers[method];

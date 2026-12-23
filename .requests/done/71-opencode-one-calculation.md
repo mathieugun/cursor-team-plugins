@@ -81,3 +81,20 @@ With no window and in a sandbox, as in `scripts/opencode-live-test.js`:
 - CI passes on Windows and Linux with the new `setup-node`, and its log has neither warning, or this file says why one stays. The
   release workflows only run at a release: their change is checked by reading, and said so.
 - `docs/code-shape.md`, `docs/development.md` and `AGENTS.md` (under 24,000 bytes) are updated.
+
+## Result (2026-12-23)
+
+- **Before and after**: the real-app tests passed three times in a row on the code of request 70, then three times on this one.
+- **Two projects**: all projects say the same and have loaded the same less than 80 ms after a tick or an accept, and less than
+  300 ms after a sync (local repository), counted from the start of the action, in three runs. They show the change within 20 ms of
+  each other, and one tick reloads each of them once. No repeated work was seen. **One stale status**: while one project syncs, the others still say
+  "ok". The settings page can't show it today, as it always asks the app's own location. 74-opencode-shared-manager.md has this.
+- **Visible change**: the items of a plugin are listed in the order of the publication (commands, rules, skills), not skills first.
+- **After a review**: an item that OpenCode can't load has `selected`, `published` and `loaded` too, as its previous version may
+  still run. The times above replace a first "40 ms", which was counted from after the action and other checks;
+  a project counts as up to date once its skills come from the new snapshot. Published and loaded items are matched within their own
+  repository, as two can share a name and ids.
+- **`setup-node` v7**: v5's files load Node's `punycode`, v7.2.0's don't, so DEP0040 should be gone. Not seen in a CI log yet: it
+  needs a push. Read in v7's files: `NODE_AUTH_TOKEN` is only passed on when it is set and is only used with `registry-url`, which
+  no workflow here has, so the npm publication's own token isn't touched. The two release workflows are checked by reading only.
+- **`extractall`**: `filter="data"` where `tarfile` has it. The Mac's Python 3.9.6 hasn't, so only CI runs that branch.
