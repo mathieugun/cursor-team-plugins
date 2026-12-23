@@ -181,12 +181,15 @@ holds one commit when it is merged: fold follow-up fixes and doc edits into it (
 `git reset --soft <base>` and commit again) while the branch is unpushed. Exception: a change with no code that
 belongs to no feature (a review, a batch of new requests, an idea, a project rule) is one commit directly on `main`.
 Never rewrite a pushed commit.
-When it is ready, merge it into `main` locally (`git merge --no-ff`): one maintainer, so no pull request.
+When it is ready, squash it into `main` locally (`git merge --squash <branch>`, then `git commit -C <branch>` to keep its
+message): one maintainer, so no pull request. `main` gets exactly one commit per branch and no merge commit; branches built on
+one another are squashed in order, each after the one before.
 Before the merge, the suite passes on Windows and on Linux: `python scripts/live_check.py test --host <ssh host>` runs
 it on this machine and on a Linux host at once, on the working tree, and fails if either run fails; the lint runs in
 the pre-commit hook. The branch is not pushed: CI on `main` only confirms. When CI fails where both runs passed, find
 out why the environments differ before changing anything on `main`.
-Get the user's explicit approval before any push, including a release push. Delete the branch after the push succeeds.
+Get the user's explicit approval before any push, including a release push. Delete the branch after the push succeeds
+(`git branch -D`: Git doesn't see a squashed branch as merged, so check first that its changes are in `main`).
 
 Release from `main` after the merge. Bump `version`, commit with subject `Release: v<version>`, create
 `git tag v<version>`, and push both refs with `git push --atomic origin refs/heads/main refs/tags/v<version>`.
