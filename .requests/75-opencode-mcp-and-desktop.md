@@ -1,12 +1,13 @@
-# 75. OpenCode MCP servers, local clones and full desktop settings
+# 75. OpenCode MCP servers
 
 Needs 73-convert-to-opencode.md first, and comes after 74-opencode-shared-manager.md. Followed by 76-opencode-update-notices.md.
 Numbered 71 until 2026-12-23, then 74 for part of that day: earlier commits and 69-shared-pausing-lib.md use that number.
+Local clones and the update interval left it on 2026-12-23, for 78-opencode-local-clones.md: the file keeps its name.
 
 ## Goal
 
-Load the MCP servers of `<plugin>/opencode/mcp.json`, with variable expansion and MCP pausing, in the OpenCode plugin, plus local clone support and the
-remaining desktop settings controls (update interval selector, repository detail polish) on top of the tree of request 72.
+Load the MCP servers of `<plugin>/opencode/mcp.json`, with variable expansion and MCP pausing, in the OpenCode
+plugin, and show them in the tree of request 72.
 
 ## Specification
 
@@ -55,20 +56,10 @@ remaining desktop settings controls (update interval selector, repository detail
   - Document (and handle based on pre-plan probe) whether accepting a changed script restarts an already-running local MCP
     server whose config did not change (e.g. remove+reload or inform user if OpenCode keeps the old process).
 
-### Local clones and remaining desktop settings controls
+### In the tree
 
-- **Local clones (`localRepositories`)**:
-  - Add `localRepositories` array to `team-plugins.json` (absolute paths, replacing a managed repository of the same name
-    via `lib/repos.js`, never modified by Git, never paused).
-  - Sessions read active local clones directly from disk (never copied, never paused) alongside `resolved.json` for managed
-    repositories.
-  - Add `addLocalRepository` RPC handler and **Add local clone** button in `opencode/gui/init.js` using
-    `Workspace.PickDirectoryAsync`.
-- **Update interval & repository polish**:
-  - Add `setUpdateInterval` RPC handler (bounded by `lib/polling.js`) and update-interval `ui.select` in the settings page,
-    above the tree of 72-opencode-tree-view.md.
-  - Show the last-sync time and an offline status on the repository's row. Request 72 already shows its branch and its error.
-  - Show MCP servers, their name collisions and the paused ones as rows of the same tree, so also in the side panel.
+- MCP servers, their name collisions and the paused ones are rows of the tree of 72-opencode-tree-view.md, so also in the side
+  panel.
 
 ## Done when
 
@@ -76,7 +67,7 @@ remaining desktop settings controls (update interval selector, repository detail
   `${VAR}` / `${VAR:-default}` in memory without leaking secrets to `resolved.json`, `getState`, or logs, load and reload
   live in OpenCode, pause on updates until accepted, and respect personal/project-wins collisions.
 - Upgrading a Request 70 state with an already-ticked plugin pauses its MCP servers until accepted (covered by unit test).
-- Local clones (`addLocalRepository` + `Workspace.PickDirectoryAsync`) and update-interval controls work end-to-end.
+- The servers of a local clone (78-opencode-local-clones.md) load without being paused, as in Cursor.
 - Verified live in OpenCode Desktop and CLI on macOS against `scripts/make-test-repo.js`: tick plugin, confirm local +
   remote MCP servers connect, push an MCP server change, inspect the diff in `ui.diffView`, accept it, and confirm the new
   server takes effect live while CLI honours the same pause/accept state.

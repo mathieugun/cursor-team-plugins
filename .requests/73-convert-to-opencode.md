@@ -1,7 +1,8 @@
 # 73. Convert to OpenCode
 
-Comes after 72-opencode-tree-view.md and before 74-opencode-shared-manager.md and 75-opencode-mcp-and-desktop.md, whose MCP
-servers use the files this command writes. Numbered 72 for part of 2026-12-23.
+Comes after 78-opencode-local-clones.md, which lets someone try a converted file in OpenCode before pushing it, and before
+74-opencode-shared-manager.md and 75-opencode-mcp-and-desktop.md, whose MCP servers use the files this command writes. Numbered 72
+for part of 2026-12-23.
 
 From the user (2026-12-23, after the review of request 70):
 
@@ -101,8 +102,12 @@ repositories, local clones and drafts. On a plugin it converts everything that n
 
 - A converted file is team content: a change by a teammate arrives with an update. An MCP server in `opencode/mcp.json` runs code, so
   request 75 must pause **that** entry, not the Cursor one. The component keys of `lib/codeVersions.js` don't read this file today.
-- Agent permissions aren't paused, in Cursor or in OpenCode. Proposed: a change of an agent's permissions is paused unless it is
-  clearly the same or stricter. To confirm in the plan.
+- **Any change of an agent's permissions is paused** until accepted (settled 2026-12-23), hand edits by a teammate included, even
+  one that looks stricter: judging what is stricter is where a mistake would hide, and accepting is one click. Only the spacing
+  doesn't count: the order does, because it can decide which rule applies. Until then the accepted version of the agent keeps
+  running, whole: a new text never runs with old permissions. A change of the text alone isn't paused, as for a skill. Agents
+  aren't paused in Cursor, and that doesn't change.
+- An agent that arrives in a plugin already ticked: its permissions were never accepted. The plan says whether it waits too.
 - An agent that can't be read is an error for the publication, not a missing one: `readStrictly` (`lib/strictRead.js`), as
   01-plugin-publication.md asks.
 
@@ -144,8 +149,9 @@ repositories, local clones and drafts. On a plugin it converts everything that n
 - Converting `review` of the test team repository writes its agent and its two servers. Both are reviewed in **Local changes**,
   committed. The agent loads in OpenCode with the permissions of the file. The servers are valid files with the structure request
   75 lists, shown with their state in OpenCode's settings page; nothing starts them yet.
-- Tests cover: each kind converted; a second run that writes nothing; a hand edit kept and replaced; every state in the table, line
-  endings included; two agents giving the same file; rename with its undo; an orphan deleted; a server whose secrets stay variables.
+- Tests cover: a permission change paused, then accepted; a text change that isn't; each kind converted; a second run that writes
+  nothing; a hand edit kept and replaced; every state in the table, line endings included; two agents giving the same file; rename
+  with its undo; an orphan deleted; a server whose secrets stay variables.
 - A plugin without `opencode/` looks the same in Cursor as before, and a Cursor window with a converted plugin runs each agent and
   server once (live scenario).
 - OpenCode translates nothing when it loads an agent.

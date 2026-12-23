@@ -14,6 +14,8 @@ so more that can differ from one project to another.
 
 ## Decide first
 
+If the test shows a wrong state, this request moves up, right after 71-opencode-one-calculation.md.
+
 Read what the two-project test of request 71 showed. If it shows no wrong state and no cost that matters, close this request and
 write why in `docs/code-shape.md`. Speed alone is not a reason: a publication with nothing to do took 2.9 ms (test repository, Mac).
 

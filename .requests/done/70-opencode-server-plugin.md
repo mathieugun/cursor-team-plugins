@@ -17,7 +17,7 @@ From the user (2026-12-22):
 2. **OpenCode CLI sessions only load the active setup** configured in the Desktop GUI: no sync at startup or on a timer in
    CLI, no git calls or pause calculations in CLI, and GUI changes take effect in CLI on its next start.
 3. **Minimal desktop settings page lands in Request 70** (together with the server plugin and RPC) so Request 70 is usable
-   and testable end-to-end on its own. MCP servers, local clones, and remaining settings controls follow in Request 75.
+   and testable end-to-end on its own. MCP servers follow in Request 75, local clones and remaining settings controls in Request 78.
 4. **Package, ID, and release trigger**: npm package name `@mathieugun/opencode-team-plugins` (`publishConfig.access = "public"`),
    OpenCode plugin & RPC ID `team-plugins`, release commit subject `Release: opencode-v<version>` with tag `opencode-v<version>`.
 5. **Invalid `team-plugins.json` handling**: keep the last valid `resolved.json` active (so running sessions and CLI never lose
@@ -218,7 +218,7 @@ All business logic stays in the server part; `opencode/gui/` is a thin presentat
 
 - Agents, and the OpenCode versions of them (73-convert-to-opencode.md).
 - MCP server loading, env expansion & MCP pausing (75-opencode-mcp-and-desktop.md).
-- Local clones (`localRepositories` / `PickDirectoryAsync`) and update-interval UI controls (75-opencode-mcp-and-desktop.md).
+- Local clones (`localRepositories` / `PickDirectoryAsync`) and update-interval UI controls (78-opencode-local-clones.md).
 - Update marks and notices (76-opencode-update-notices.md).
 - CLI helper / in-session management commands (explicitly excluded).
 - Authoring (editing, committing, pushing, branching), hooks, non-`alwaysApply` rules, per-project overrides, presets,

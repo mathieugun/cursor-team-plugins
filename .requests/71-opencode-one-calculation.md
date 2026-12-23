@@ -26,7 +26,13 @@ Two differences between the sides are wanted and must stay:
   snapshot, so that it never lists a file that isn't there. The function takes the plugins it is given and doesn't choose.
 - The publication reads with `readStrictly` (`lib/strictRead.js`): a failed read is an error there, not a missing item.
 
-Name collisions stay where they are: they depend on the project.
+Three things stay apart, by name, in the code and in what `getState` returns, as 01-plugin-publication.md asks:
+
+- **selected**: what the user ticked. The shared function gives it.
+- **published**: what the current generation holds. It can be behind the selection, when a repository can't be read.
+- **loaded**: what this project took from it. It depends on the project: a name collision, a reload that failed.
+
+The shared function knows nothing of the last one: name collisions stay where they are. 72-opencode-tree-view.md needs all three.
 
 ## One selection function
 
@@ -38,10 +44,13 @@ the option, Cursor's behaviour doesn't change.
 
 ## Tests in the real OpenCode app
 
+**Written first**, before any code moves, and run on today's code: their results are what the new code is compared with.
+
 With no window and in a sandbox, as in `scripts/opencode-live-test.js`:
 
 1. **Two projects open at once.** Tick, sync and accept in one; the other shows the same state and loads the same items, without a
    reload by hand. Note what it costs today (repeated work, late or stale statuses): 74-opencode-shared-manager.md is decided on it.
+   If it shows a wrong state, 74 comes right after this request.
 2. **A real command-line session** that loads what was published: its skills and commands are there, with a fake model on this
    machine and no network. In the same session, an `alwaysApply` rule reaches the request to the model, and a command gets its
    arguments.
@@ -68,7 +77,7 @@ With no window and in a sandbox, as in `scripts/opencode-live-test.js`:
 - The classification, the selection and the order each exist once, and `toggleOpenCodeSelection` is gone.
 - The existing tests pass without weaker checks. A test compares the two sides: with nothing paused, the ticked items of `getState`
   are those of the publication, in the same order.
-- The three real-app tests pass on macOS, several times in a row.
+- The three real-app tests pass on macOS, several times in a row, before and after the change.
 - CI passes on Windows and Linux with the new `setup-node`, and its log has neither warning, or this file says why one stays. The
   release workflows only run at a release: their change is checked by reading, and said so.
 - `docs/code-shape.md`, `docs/development.md` and `AGENTS.md` (under 24,000 bytes) are updated.
