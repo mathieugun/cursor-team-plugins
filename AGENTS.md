@@ -80,7 +80,7 @@ only the current version, with no history). Internals, platform notes, detailed 
   `urlError`: creating a team repository from existing items), `invite` (`isNetworkGitUrl`, `buildInviteLink`,
   `parseInviteUri`, `inviteTarget`, `findConfiguredRepo`, `alreadyConfiguredMessage`: `cursor://` invite links), `polling` (`normalizeIntervalMinutes`, `pollDelayMs`, `createPollingController`: bounded polling and offline retry timers), `treeWatcher` (`createTreeWatcher`: restarts a
   tree's watcher on Linux when a folder appears), `openView` (`createViewOpener`: opens the view, also when Cursor left
-  it blank), `sample` (`samplePaths`, `copyMissing`,
+  it blank), `revealRow` (`createRowRevealer`: selects a row also while the view refreshes), `sample` (`samplePaths`, `copyMissing`,
   `readmeToShow`: copies the bundled sample catalog and project, checking destination directories). `git` also has
   `cleanProgress`.
 - `resources/`: the icon, the walkthrough pages and `resources/sample/` (`catalog/`, `project/`: the bundled sample,

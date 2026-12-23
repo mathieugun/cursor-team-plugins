@@ -237,6 +237,21 @@
   (Cursor 3.33, live scenario `pausing`). It also returns `Expanded` for those rows: one drawn later starts open, and then
   Cursor fires no `onDidExpandElement`. `reveal` brings a hidden view up, so the rows wait until the view is visible.
   `_shown` remembers what was opened, so that the many refreshes don't reopen a row the user closed.
+- `treeView.reveal` of a row and a refresh of the view (Cursor 3.36.4, macOS 27.3, 2026-12-23, probes and Cursor's code;
+  request 77). `reveal` first waits for a pending refresh, which makes new node objects: with `getParent` looking the
+  parent up by object, the old node had none, Cursor took it for a root and it failed with "Cannot resolve tree item".
+  `PluginTree.getParent` goes by id. The same error can still come when more refreshes arrive while `reveal` waits (seen
+  once in `pausing`). A refresh 0 to 5 ms after the call often makes it resolve without an error and select nothing, and
+  the selection can arrive a moment after it resolves: **Show** and `revealRepo` go through
+  `lib/revealRow.js`, which checks the selection and calls again. During a refresh `treeView.selection` reads as empty,
+  then the old selection is back without an `onDidChangeSelection` (probed), so the selection alone proves nothing: a try
+  counts when the call didn't fail, the row is selected, and either Cursor reported it during the try or no refresh came.
+  Each `reveal` opens the view, so after the first try it stops once the view is hidden or the last selection reported is
+  another row: kept from the event, as a refresh would hide it (an event during a refresh can be empty too). Accepted
+  limit: with such an empty event and the selection still empty at the next try, a row the user selected is replaced.
+  Of two requests at once the newer wins: the older stops at its next try, and the row its call already made may still
+  select (Cursor can't cancel it) is not taken for the user's. **Show** also
+  checks that the item is still paused: until the view asks for its rows again, the old ones say so after a tick.
 - The view is opened through `openView` (`lib/openView.js`), never with `workbench.view.extension.teamPlugins` alone:
   after a reload Cursor can leave the side bar blank, without even the section headers (Cursor 3.34.14, 2026-12-14,
   request 68). Its side bar restores the last view before the extension's container is registered, logs `no composite
@@ -293,9 +308,6 @@
   `LSUIElement` (a forced activation still succeeds), changing the application type of the running process (it doesn't
   stick) and `--enable-smoke-test-driver --headless` (release builds drop the first flag, on purpose: don't work around
   it). The launcher uses the real path of the temp folder, as Cursor logs `/private/var/...` for `/var/...`.
-  Open: `pausing` fails on that Mac every time, with `--visible` too, so the copy isn't the cause. A `treeView.reveal` still
-  pending when the view refreshes fails with "Cannot resolve tree item": the changed rows open at the next try, about 0.5 s
-  later, but **Show** in the notification doesn't try again (77-show-during-refresh.md).
 - git runs through `spawn`, not `execFile` (which ignores `detached`): on Linux/macOS git gets its own process group
   and a stop kills the group; killing git alone leaves `git-remote-http`/`ssh` holding the stderr pipe and the command
   never ends.

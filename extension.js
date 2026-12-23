@@ -49,6 +49,7 @@ const {
 } = require('./lib/materialize');
 const polling = require('./lib/polling');
 const { createViewOpener } = require('./lib/openView');
+const { createRowRevealer } = require('./lib/revealRow');
 const { createTreeWatcher } = require('./lib/treeWatcher');
 const { syncAndApply } = require('./lib/refresh');
 const { makeGit } = require('./lib/git');
@@ -121,7 +122,8 @@ let ui = redactingUi(realUi);
 let testMode = false; // the extension runs under --extensionTestsPath (scripts/live-test.js)
 const testLog = []; // Test mode: the lines of the log, without their timestamp
 const testCalls = []; // Test mode: the dialogs shown, as recorded by the test `ui`
-const testReveals = []; // Test mode: tree node ids revealed by revealRepo
+const testReveals = []; // Test mode: tree node ids revealed by revealRepo and Show
+let testRefreshDuringReveal = false; // Test mode: the next reveal of revealRow is followed by a refresh
 const testToggles = []; // Test mode: `+<id>` / `-<id>` of the rows opened and closed in the view
 const pendingRevealRepos = new Set(); // normalized URLs confirmed via invite link, to reveal after first sync
 // normalized URL or folder -> { preset, synced, link? } for a repository added (or an invite link opened) from this
@@ -1056,21 +1058,19 @@ function askAboutUpdate(d, result) {
 // Opens the view and reveals the paused row `first` (an entry of lib/pausing.js pausedItems).
 async function showPausedRow(first) {
   await openView();
-  let node = treeProvider.findPaused(first.id);
-  if (!node) {
-    treeProvider.getChildren();
-    node = treeProvider.findPaused(first.id);
-  }
-  if (!node) {
-    return;
-  }
-  try {
-    await treeView.reveal(node, { select: true, focus: false, expand: true });
-    if (testMode) {
-      testReveals.push(node.id);
+  const id = await revealRow(() => {
+    if (!effectiveSelection().paused.has(first.id)) {
+      return undefined; // accepted meanwhile: the rows drawn before that still say paused
     }
-  } catch (err) {
-    log(`cannot reveal ${node.id}: ${err && err.message ? err.message : String(err)}`);
+    let node = treeProvider.findPaused(first.id);
+    if (!node) {
+      treeProvider.getChildren();
+      node = treeProvider.findPaused(first.id);
+    }
+    return node;
+  });
+  if (id && testMode) {
+    testReveals.push(id);
   }
 }
 
@@ -3046,7 +3046,8 @@ class PluginTree {
   constructor() {
     this._emitter = new vscode.EventEmitter();
     this.onDidChangeTreeData = this._emitter.event;
-    this._parents = new Map();
+    this._parents = new Map(); // by id: a refresh makes new nodes, and `reveal` may hold an old one
+    this.refreshes = 0;
     this._nodes = new Map();
     this._toShow = new Map(); // lib/treeModel.js rowsToShow of the current rows
     this._above = new Set(); // the ids of the rows above them
@@ -3055,6 +3056,7 @@ class PluginTree {
   }
 
   refresh() {
+    this.refreshes++;
     this._emitter.fire();
   }
 
@@ -3063,7 +3065,7 @@ class PluginTree {
   }
 
   getParent(node) {
-    return this._parents.get(node);
+    return this._parents.get(node.id);
   }
 
   findById(id) {
@@ -3081,7 +3083,7 @@ class PluginTree {
   _index(nodes, parent) {
     for (const n of nodes) {
       this._nodes.set(n.id, n);
-      this._parents.set(n, parent);
+      this._parents.set(n.id, parent);
       if (n.children && n.children.length) {
         this._index(n.children, n);
       }
@@ -3752,24 +3754,45 @@ const openView = createViewOpener({
   log: (line) => log(line),
 });
 
+// Selects a row also while the view refreshes. treeView is only there once activated.
+const revealRow = createRowRevealer({
+  view: {
+    get visible() {
+      return treeView.visible;
+    },
+    get selection() {
+      return treeView.selection;
+    },
+    onDidChangeSelection: (listener) => treeView.onDidChangeSelection(listener),
+    reveal: (node, options) => {
+      const revealed = treeView.reveal(node, options);
+      if (testRefreshDuringReveal) {
+        testRefreshDuringReveal = false;
+        setTimeout(() => treeProvider.refresh(), 0);
+      }
+      return revealed;
+    },
+  },
+  refreshes: () => treeProvider.refreshes,
+  log: (line) => log(line),
+});
+
 async function revealRepo(repoKey) {
   await openView();
   const id = `repo:${repoKey}`;
-  let node = treeProvider.findById(id);
-  if (!node) {
-    treeProvider.getChildren();
-    node = treeProvider.findById(id);
-  }
-  if (!node) {
-    return;
-  }
-  try {
-    await treeView.reveal(node, { select: true, focus: true, expand: true });
-    if (testMode) {
-      testReveals.push(node.id);
-    }
-  } catch (err) {
-    log(`cannot reveal ${node.id}: ${err && err.message ? err.message : String(err)}`);
+  const revealed = await revealRow(
+    () => {
+      let node = treeProvider.findById(id);
+      if (!node) {
+        treeProvider.getChildren();
+        node = treeProvider.findById(id);
+      }
+      return node;
+    },
+    { focus: true },
+  );
+  if (revealed && testMode) {
+    testReveals.push(revealed);
   }
 }
 
@@ -7993,6 +8016,10 @@ function testHook(context, uriHandler) {
     reveals: () => [...testReveals],
     toggles: () => [...testToggles],
     viewVisible: () => treeView.visible,
+    selection: () => treeView.selection.map((n) => n.id),
+    refreshDuringReveal: () => {
+      testRefreshDuringReveal = true;
+    },
     clearCalls: () => {
       testCalls.length = 0;
       testToggles.length = 0;

@@ -210,6 +210,8 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
     check after a settings change only when the window has focus).
   - The hook (`activate`'s return value in Test mode only): `calls`, `reveals` (tree node ids revealed by `revealRepo` and by
     **Show**), `toggles` (`+<id>` / `-<id>` of the rows opened and closed), `viewVisible`,
+    `selection` (the ids selected in the view), `refreshDuringReveal` (the next `reveal` of `lib/revealRow.js` is
+    followed by a refresh),
     `clearCalls`, `respond` (the scripted answers of
     the recorder that replaces `ui`, including `writeClipboard`), `handleUri` (delivers a URI string to the registered
     URI handler), `idle` (nothing in flight for 300 ms), `debounce` (`{ applyMs, copyMs }`: the watcher debounces,

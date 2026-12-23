@@ -1,6 +1,10 @@
 # 77. Show does nothing while the view refreshes
 
-It depends on no other request: it can be done at any time. Numbered 74 until 2026-12-23, then 76 for part of that day.
+It depends on no other request, and comes first: 76-opencode-update-notices.md and 78-opencode-local-clones.md need Cursor's live
+scenarios to pass. Numbered 74 until 2026-12-23, then 76 for part of that day.
+
+**Status.** Done on 2026-12-23, checked on macOS (live) and Linux (suite). Still to run on Windows: the suite, and `pausing` five times in a
+row. The question below about Cursor 3.35 on Windows is open too.
 
 Found on 2026-12-23 by the `pausing` live scenario, the first time the live tests ran on a Mac. From the user (2026-12-23):
 

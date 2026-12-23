@@ -53,6 +53,7 @@ module.exports = {
       );
 
       hook.clearCalls();
+      hook.refreshDuringReveal();
       await hook.handleUri(copied);
       const alreadyInfo = t.messages('showInformationMessage');
       assert.equal(alreadyInfo.length, 1, JSON.stringify(alreadyInfo));
@@ -60,6 +61,7 @@ module.exports = {
       assert.deepEqual(alreadyInfo[0].buttons, []);
       assert.equal(hook.reveals().length, 1, JSON.stringify(hook.reveals()));
       assert.ok(hook.reveals()[0].startsWith('repo:'), JSON.stringify(hook.reveals()));
+      await t.waitFor(() => hook.selection().join() === hook.reveals()[0], 'the repository to be selected');
       assert.equal(vscode.workspace.getConfiguration('teamPlugins').get('repositories').length, 1);
 
       t.step('copy invite link omits branch when following a non-default branch');

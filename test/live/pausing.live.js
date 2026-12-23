@@ -139,6 +139,8 @@ module.exports = {
       'acme:run/mcp/probe',
       'acme:text/hooks',
     ]);
+    // checked here: Collapse All below clears the selection
+    await t.waitFor(() => hook.selection().join() === `item:${FULL}/mcp/alpha`, 'Show to select the paused server');
     const alpha = row('mcp/alpha');
     assert.equal(alpha.checked, false);
     assert.ok(alpha.description.endsWith('Paused: changed by update'), alpha.description);
@@ -176,7 +178,7 @@ module.exports = {
     const above = [`plugin:${FULL}`, `folder:${FULL}:scripts`, `item:${FULL}/skills/check`, `folder:${FULL}/skills/check:scripts`, 'plugin:acme:run', 'plugin:acme:text'];
     const toggles = (sign) => hook.toggles().filter((x) => x.startsWith(sign)).map((x) => x.slice(1));
     assert.deepEqual(toggles('-'), []);
-    assert.ok(toggles('+').includes(`plugin:${FULL}`), JSON.stringify(hook.toggles()));
+    await t.waitFor(() => toggles('+').includes(`plugin:${FULL}`), 'the rows that changed to open');
     // a row first drawn after the update is drawn open, without an event: only an open row can close
     await vscode.commands.executeCommand('workbench.actions.treeView.teamPlugins.plugins.collapseAll');
     await t.waitFor(() => above.every((id) => toggles('-').includes(id)), 'the open rows to close');
@@ -309,10 +311,12 @@ module.exports = {
     await must(t.git(['push', 'origin', 'HEAD'], work), 'push');
     hook.clearCalls();
     hook.respond((c) => (/paused until you review/.test(c.message || '') ? 'Show' : undefined));
+    hook.refreshDuringReveal();
     await vscode.commands.executeCommand('teamPlugins.syncNow');
     await t.waitFor(() => hook.reveals().length > 0, 'Show to reveal the script');
     await t.idle();
     assert.deepEqual(hook.reveals(), [ADDED]);
+    await t.waitFor(() => hook.selection().join() === ADDED, 'the added script to be selected');
     await vscode.commands.executeCommand('workbench.actions.treeView.teamPlugins.plugins.collapseAll');
     await t.waitFor(() => [`plugin:${FULL}`, `folder:${FULL}:hooks`].every((id) => toggles('-').includes(id)), 'the rows above it to have been open');
     assert.equal(t.find(ADDED).description, 'Paused: added by update');
