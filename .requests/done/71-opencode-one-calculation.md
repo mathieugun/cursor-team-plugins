@@ -94,7 +94,8 @@ With no window and in a sandbox, as in `scripts/opencode-live-test.js`:
   still run. The times above replace a first "40 ms", which was counted from after the action and other checks;
   a project counts as up to date once its skills come from the new snapshot. Published and loaded items are matched within their own
   repository, as two can share a name and ids.
-- **`setup-node` v7**: v5's files load Node's `punycode`, v7.2.0's don't, so DEP0040 should be gone. Not seen in a CI log yet: it
-  needs a push. Read in v7's files: `NODE_AUTH_TOKEN` is only passed on when it is set and is only used with `registry-url`, which
+- **`setup-node` v7**: v5's files load Node's `punycode`, v7.2.0's don't, and DEP0040 is gone
+  from the CI log (Windows and Linux, 2026-12-23). Read in v7's files: `NODE_AUTH_TOKEN` is only passed on when it is set and is only used with `registry-url`, which
   no workflow here has, so the npm publication's own token isn't touched. The two release workflows are checked by reading only.
-- **`extractall`**: `filter="data"` where `tarfile` has it. The Mac's Python 3.9.6 hasn't, so only CI runs that branch.
+- **`extractall`**: `filter="data"` where `tarfile` has it. The Mac's Python 3.9.6 hasn't, so only CI runs that branch:
+  no warning in its log.
