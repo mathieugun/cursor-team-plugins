@@ -1,7 +1,7 @@
-# 73. Convert to OpenCode
+# 72. Convert to OpenCode
 
-Comes after 70-opencode-server-plugin.md and before 71-opencode-mcp-and-desktop.md, whose MCP servers use the files this
-command writes.
+Comes after 71-opencode-one-calculation.md and before 73-opencode-shared-manager.md and 74-opencode-mcp-and-desktop.md, whose MCP
+servers use the files this command writes. Numbered 73 until 2026-12-23.
 
 From the user (2026-12-23, after the review of request 70):
 
@@ -16,8 +16,8 @@ And, after comparing a separate branch with a folder on the same branch:
 
 ## Problem
 
-Request 70 translates Cursor agents into OpenCode agents in memory, each time they load, and request 71 plans the same for MCP
-servers. Nobody on the team sees the result. The plugin decides alone what `readonly: true` means as OpenCode permissions, and it
+At first, request 70 translated Cursor agents into OpenCode agents in memory, each time they loaded, and request 74 planned the
+same for MCP servers. Nobody on the team sees the result. The plugin decides alone what `readonly: true` means as OpenCode permissions, and it
 drops `model`. A team can't correct a translation or use a setting that only OpenCode has.
 
 ## Decisions (settled 2026-12-23)
@@ -72,14 +72,14 @@ repositories, local clones and drafts. On a plugin it converts everything that n
 - **`readonly: true`** becomes explicit permissions in the file: everything denied, then reading and searching allowed, with
   `.env` files still asking. Access outside the project is `ask`, not `allow` as in request 70. The team can change it, and the
   change is visible in a diff.
-- **MCP server**: `command`, `args`, `env` and `cwd`, or `url` and `headers`, in OpenCode's structure, as request 71 lists them.
+- **MCP server**: `command`, `args`, `env` and `cwd`, or `url` and `headers`, in OpenCode's structure, as request 74 lists them.
   Variables keep their names, and **a value is never expanded into the file**.
 
 ### States
 
 | State | When | In OpenCode |
 | --- | --- | --- |
-| Converted | the source hash matches | an agent loads; a server loads from request 71 on |
+| Converted | the source hash matches | an agent loads; a server loads from request 74 on |
 | Not converted | there is no OpenCode version | doesn't load, listed with the reason |
 | Outdated | the Cursor source changed since the conversion | the version that is there is **still used**, flagged |
 | Invalid | the OpenCode version doesn't parse or misses something required | doesn't load, listed with the error |
@@ -100,16 +100,17 @@ repositories, local clones and drafts. On a plugin it converts everything that n
 ## Security
 
 - A converted file is team content: a change by a teammate arrives with an update. An MCP server in `opencode/mcp.json` runs code, so
-  request 71 must pause **that** entry, not the Cursor one. The component keys of `lib/codeVersions.js` don't read this file today.
-- Agent permissions aren't paused, in Cursor or in OpenCode. Decide in the plan whether a change that gives an agent more access
-  should be.
+  request 74 must pause **that** entry, not the Cursor one. The component keys of `lib/codeVersions.js` don't read this file today.
+- Agent permissions aren't paused, in Cursor or in OpenCode. Proposed: a change of an agent's permissions is paused unless it is
+  clearly the same or stricter. To confirm in the plan.
+- An agent that can't be read is an error for the publication, not a missing one: `readStrictly` (`lib/strictRead.js`), as
+  01-plugin-publication.md asks.
 
 ## What this changes in other requests
 
-- **70**: remove the conversion of agents (`READONLY_AGENT_PERMISSIONS` and the agent part of `opencode/convert.js`). Until this
-  request is done, agents are listed as "Not converted".
-- **71**: everything that happens when a server runs. This request writes `opencode/mcp.json`, checks it and lets the team review
-  it; until 71 is done, a converted server is listed as "Converted, not loaded yet". 71 loads the servers from that file in place
+- **70** (done): it no longer converts agents. Until this request is done, they are listed as "Not converted".
+- **74**: everything that happens when a server runs. This request writes `opencode/mcp.json`, checks it and lets the team review
+  it; until 74 is done, a converted server is listed as "Converted, not loaded yet". 74 loads the servers from that file in place
   of its conversion in memory, pauses them and expands their variables: that depends on each user's environment and must never be
   written to the repository.
 
@@ -142,7 +143,7 @@ repositories, local clones and drafts. On a plugin it converts everything that n
 
 - Converting `review` of the test team repository writes its agent and its two servers. Both are reviewed in **Local changes**,
   committed. The agent loads in OpenCode with the permissions of the file. The servers are valid files with the structure request
-  71 lists, shown with their state in OpenCode's settings page; nothing starts them yet.
+  74 lists, shown with their state in OpenCode's settings page; nothing starts them yet.
 - Tests cover: each kind converted; a second run that writes nothing; a hand edit kept and replaced; every state in the table, line
   endings included; two agents giving the same file; rename with its undo; an orphan deleted; a server whose secrets stay variables.
 - A plugin without `opencode/` looks the same in Cursor as before, and a Cursor window with a converted plugin runs each agent and

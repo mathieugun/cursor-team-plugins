@@ -1,4 +1,6 @@
-# 74. Show does nothing while the view refreshes
+# 76. Show does nothing while the view refreshes
+
+It depends on no other request: it can be done at any time. Numbered 74 until 2026-12-23.
 
 Found on 2026-12-23 by the `pausing` live scenario, the first time the live tests ran on a Mac. From the user (2026-12-23):
 

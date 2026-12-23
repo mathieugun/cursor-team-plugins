@@ -3,11 +3,11 @@
 ## Context
 
 Request: `70-opencode-server-plugin.md` (follows `69-shared-pausing-lib.md`, merged to `main` at `2d6ed23`; precedes
-`71-opencode-mcp-and-desktop.md` and `72-opencode-update-notices.md`).
+`74-opencode-mcp-and-desktop.md` and `75-opencode-update-notices.md`).
 Branch: `request/70-opencode-server-plugin` from `main`.
 Cursor's root `package.json` stays `1.1.0` and `scripts/package.js` remains untouched.
 
-Changed on 2026-12-23 (73-convert-to-opencode.md): nothing is translated when OpenCode loads a plugin, so agents are no longer
+Changed on 2026-12-23 (72-convert-to-opencode.md): nothing is translated when OpenCode loads a plugin, so agents are no longer
 registered. They are listed as "Not converted".
 
 Settled decisions:
@@ -220,7 +220,7 @@ Pure item classification, conversion, and command template expansion:
       - Else if `body.trim() === ''` → unsupported (`Empty command body`).
       - Else supported, `openCodeName = child.name`; if `SHELL_BANG_RE.test(body)` add warning.
     - `agent`: unsupported, `state: 'Not converted'`, whatever the file holds.
-    - `mcp`: unsupported (`MCP servers are not loaded in this version (planned for Request 71)`).
+    - `mcp`: unsupported (`MCP servers are not loaded in this version (planned for Request 74)`).
     - `hooks`: unsupported (`Cursor hooks are not loaded in OpenCode`).
 - `classifyPlugin(plugin)`:
   - Classifies all `plugin.children` into `{ supported, unsupported }`.
@@ -456,7 +456,7 @@ All run automatically by `node scripts/test.js` on Ubuntu, macOS, and Windows:
    - `gcCopies` removes stale holders and preserves active ones.
 5. **`test/opencode-manager.test.js`**:
    - End-to-end against local bare git fixtures (`scripts/make-test-repo.js` / `test/helpers.js`):
-     - `addRepository` clones, baselines `kinds: ['script']` only (verifying Request 70 → 71 invariant: MCP servers are NOT in `accepted`!), rejects duplicate/invalid URLs, redacts credentials in `getState`.
+     - `addRepository` clones, baselines `kinds: ['script']` only (verifying Request 70 → 74 invariant: MCP servers are NOT in `accepted`!), rejects duplicate/invalid URLs, redacts credentials in `getState`.
      - `toggleItem`: ticking plugin enables whole plugin; ticking individual supported item does NOT auto-promote to whole-plugin `<repo>:<plugin>`; ticking a plugin while a script is paused NEVER accepts the paused script.
      - Push a text edit + a script edit + a new script by another author → `syncNow` updates text in copy + `resolved.json`, keeps old script in copy, omits new script, lists both in `pausedScripts`; `getDiff` returns exact `before`/`after`; `acceptPaused` accepts only specified ID, updates copy + `resolved.json`.
      - Own commits auto-trust scripts without pausing.

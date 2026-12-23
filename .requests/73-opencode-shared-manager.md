@@ -1,0 +1,41 @@
+# 73. OpenCode: one manager for all open projects
+
+Needs 71-opencode-one-calculation.md, whose test with two open projects decides whether this is worth doing. Comes after
+72-convert-to-opencode.md and before 74-opencode-mcp-and-desktop.md, which adds more state to the manager.
+
+It is suggestion B of 11-opencode-architecture.md, agreed for later on 2026-12-23.
+
+## Problem
+
+OpenCode loads the plugin once per open project, all in one process. Each project makes its own manager, with its own queue,
+statuses and cache. In the reviews of request 70, a project kept showing an old status because it didn't know what another had
+done. That was fixed by reading the shared files, but the cause is still there. Requests 72 and 74 add states and running servers,
+so more that can differ from one project to another.
+
+## Decide first
+
+Read what the two-project test of request 71 showed. If it shows no wrong state and no cost that matters, close this request and
+write why in `docs/code-shape.md`. Speed alone is not a reason: a publication with nothing to do took 2.9 ms (test repository, Mac).
+
+## What should happen
+
+- One manager per data folder in the process, next to the list of open projects that `opencode/index.js` already keeps: one queue,
+  one set of statuses, one cache. A change tells every project directly.
+- Each project keeps only what is its own: its name collisions, the skills and commands it loaded, and what it failed to load.
+- **The locks stay**: a second OpenCode process is possible.
+- **It outlives the project that created it.** Closing that project stops nothing for the others; closing the last one stops it.
+- **Two versions of the plugin in one process never share one**: each version keeps its own.
+- A command-line session still creates no manager and runs no git.
+
+## Not in this request
+
+- Any change of what a project loads or of what the settings page shows.
+- One manager across processes.
+
+## Done when
+
+- Tests cover: two projects sharing one manager, the first one closed before the second, the last one closed, and two versions of
+  the plugin side by side.
+- The two-project test of request 71 still passes in the real app, with one project closed while the other syncs added to it.
+- `docs/code-shape.md` and `AGENTS.md` (under 24,000 bytes) are updated.
+- Or the request is closed with the reason, as above.

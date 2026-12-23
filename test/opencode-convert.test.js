@@ -110,5 +110,5 @@ test('classifyPlugin flags shell bang commands and MCP servers', (t) => {
 
   assert.equal(unsupported.length, 1);
   assert.equal(unsupported[0].kind, 'mcp');
-  assert.match(unsupported[0].reason, /Request 71/);
+  assert.match(unsupported[0].reason, /Request 74/);
 });
