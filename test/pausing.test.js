@@ -1017,6 +1017,68 @@ test('acceptKeys, acceptPaused and acceptTurnedOn update record under lock and r
   assert.ok(rec2.accepted['script:alpha0-2']);
   assert.equal(rec2.accepted['server:tickets-2'], undefined);
   assert.equal(rec2.accepted['hooks:2'], undefined);
+
+  // with every kind: the server, hook group and script already on and paused stay paused
+  const recFile2 = path.join(storage, 'accepted', 'siblings.json');
+  pausing.writeRecord(recFile2, pausing.baselineRecord([{ cloneKey: 'c0', commit: 'c0', code: base }], NOW));
+  const siblings = codeFor({ ...BASE, servers: { lint: 1, tickets: 2 }, hooks: 2, skills: { alpha: [2] }, shared: { 'scripts/x.sh': 2 } });
+  const rec3 = await pausing.acceptTurnedOn({
+    recordFile: recFile2, cloneKey: 'c0', commit: 'c1', code: siblings,
+    rawEff: rawAll(siblings, { off: [`${PREFIX}tools/skills/alpha`] }), prefix: PREFIX, ids: [`${PREFIX}tools`],
+  });
+  assert.ok(rec3.accepted['script:alpha0-2']);
+  assert.deepEqual(ids(decide(siblings, rec3)), ['tools/mcp/tickets', 'tools/hooks', 'tools/script/scripts/x.sh']);
+});
+
+test('loadPauses: the built-in baseline respects kinds and accepts the given checkout, not a commit that landed since', async (t) => {
+  const root = repoWith(t, {
+    'tools/scripts/x.sh': 'v1\n',
+    'tools/mcp.json': JSON.stringify({ mcpServers: { lint: { command: 'lint1' } } }),
+  });
+  const seen = commit(root, 'base', ALICE_ENV);
+  writeFile(root, 'tools/scripts/x.sh', 'v2\n');
+  const landed = commit(root, 'alice script', ALICE_ENV);
+  const storage = tmpDir();
+  t.after(() => rmDir(storage));
+  const workRoot = path.join(storage, 'incoming');
+  const code = (await codeOf({ run, repoDir: root, rev: landed, workRoot })).code;
+  const load = (rev) => pausing.loadPauses({
+    run, repoDir: root, cloneKey: path.basename(root), checkout: `refs/heads/main ${rev}`, workRoot, prefix: PREFIX,
+    cacheFile: path.join(storage, 'code', 'repo.json'), recordFile: path.join(storage, 'accepted', 'repo.json'),
+    rawEff: rawAll(code), selfOf: async () => SELF, kinds: ['script'],
+  });
+  const first = await load(seen);
+  const accepted = Object.keys(first.record.accepted);
+  assert.equal(accepted.length, 1);
+  assert.ok(accepted[0].startsWith('script:'));
+  const { record } = await load(landed);
+  const paused = pausing.pausedItems({ code, record, eff: rawAll(code), prefix: PREFIX, kinds: ['mcp', 'script'] });
+  assert.deepEqual(ids(paused), ['tools/mcp/lint', 'tools/script/scripts/x.sh']);
+});
+
+test('loadPauses: an empty checkout gives the record of the file, which pauseStateMatches accepts', async (t) => {
+  const storage = tmpDir();
+  t.after(() => rmDir(storage));
+  const recordFile = path.join(storage, 'accepted', 'repo.json');
+  const base = baselineOf(codeFor(BASE));
+  pausing.writeRecord(recordFile, base);
+  const checkout = 'refs/heads/main';
+  const { code, record } = await pausing.loadPauses({ repoDir: storage, checkout, recordFile });
+  assert.equal(code, null);
+  assert.equal(record.revision, base.revision);
+  assert.equal(pausing.pauseStateMatches({
+    repoDir: storage, checkout, recordFile, acceptedRevision: record.revision, readHead: () => checkout,
+  }), true);
+});
+
+test('kinds: an unknown kind throws instead of pausing nothing', () => {
+  const code = codeFor(BASE);
+  for (const kinds of ['script', ['scripts'], new Set(['mcp', 'hook'])]) {
+    assert.throws(
+      () => pausing.pausedItems({ code, record: null, eff: rawAll(code), prefix: PREFIX, kinds }),
+      /unknown kind of code to pause/,
+    );
+  }
 });
 
 test('pauseStateMatches: checks checkout and record revision and propagates non-ENOENT errors', (t) => {

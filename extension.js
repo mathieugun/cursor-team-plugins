@@ -842,8 +842,8 @@ const codeAt = (d, commit, run, dir = d.dir) => pausing.codeAt({
 });
 
 // The record of a repository that has none on this machine: everything of every clone of it is accepted. A record that
-// appeared meanwhile wins. Returns the record the file holds.
-async function writeBaseline(d, run) {
+// appeared meanwhile wins. checkout: what headOf read in d.dir, when the caller has it. Returns the record the file holds.
+async function writeBaseline(d, run, checkout) {
   const { pluginsRoot } = paths();
   const dirs = [d.dir, d.globalDir, ...(d.otherClones || [])];
   for (const c of readExistingClones(pluginsRoot)) {
@@ -854,6 +854,7 @@ async function writeBaseline(d, run) {
   const { record, count } = await pausing.writeBaseline({
     dirs,
     primaryDir: d.dir,
+    checkout,
     run,
     cacheFile: codeCacheOf(d),
     workRoot: path.join(storage, 'incoming'),
@@ -884,7 +885,7 @@ async function loadPauses(d, checkout, rawEff) {
     rawEff,
     prefix: `${d.name}:`,
     cachedCode: s.code,
-    writeBaseline: () => writeBaseline(d, run),
+    writeBaseline: () => writeBaseline(d, run, checkout),
   });
   s.code = result.code ? { commit: result.commit, code: result.code } : null;
   s.record = result.record;

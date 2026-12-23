@@ -1,0 +1,69 @@
+# Called by Checks after an OpenCode release commit passes on Windows and Ubuntu.
+name: Release OpenCode
+
+on:
+  workflow_call:
+    secrets:
+      NPM_TOKEN:
+        required: false
+
+jobs:
+  release-opencode:
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    env:
+      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24.22.1'
+
+      - name: Check the release commit matches opencode/package.json and plugin.toml
+        id: version
+        run: |
+          version="$(node -p "require('./opencode/package.json').version")"
+          toml_version="$(node -e "const m = /^version\\s*=\\s*\"([^\"]+)\"/m.exec(require('fs').readFileSync('opencode/gui/plugin.toml','utf8')); console.log(m ? m[1] : '');")"
+          if [ "$version" != "$toml_version" ]; then
+            echo "::error::opencode/gui/plugin.toml version ($toml_version) does not match opencode/package.json ($version)"
+            exit 1
+          fi
+          tag="opencode-v$version"
+          if [ "$(git log -1 --format=%s)" != "Release: $tag" ]; then
+            echo "::error::Expected the release commit subject to be 'Release: $tag'"
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Package OpenCode plugin tarball
+        id: package
+        run: echo "tgz=$(node scripts/package-opencode.js)" >> "$GITHUB_OUTPUT"
+
+      - name: Verify OpenCode plugin tarball
+        env:
+          TGZ: ${{ steps.package.outputs.tgz }}
+        run: node scripts/package-opencode.js --verify "$TGZ"
+
+      - name: Verify the tag and prepare the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+          RELEASE_ASSET: ${{ steps.package.outputs.tgz }}
+        run: python3 scripts/release.py
+
+      - name: Publish to npm
+        if: env.NPM_TOKEN != ''
+        env:
+          TGZ: ${{ steps.package.outputs.tgz }}
+        run: |
+          npm config set //registry.npmjs.org/:_authToken "${NPM_TOKEN}"
+          npm publish "$TGZ" --access public
+
+      - name: npm token missing
+        if: env.NPM_TOKEN == ''
+        run: |
+          echo "::warning::NPM_TOKEN is not set: the tarball is on the GitHub release only, not on npm"
