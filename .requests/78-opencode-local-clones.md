@@ -19,7 +19,8 @@ pushing it to the team. The other way is to push first, or to edit the clone tha
 - **Add local clone** (`addLocalRepository`), next to **Add repository**, asks for the folder with `Workspace.PickDirectoryAsync`.
   **Remove** only forgets the path, and says so: the folder stays.
 - In the tree, the repository's detail says "local clone", as in Cursor.
-- The path is the user's own: it stays in their configuration file and is never sent anywhere.
+- The path is the user's own: it is kept in their configuration file and in `resolved.json`, both on their machine, and never sent
+  anywhere.
 
 **The user's folder is never at risk.** `opencode/manager.js` was written for managed repositories only: `removeRepository` deletes the
 folder of the repository it finds, and `syncNow` runs Git in every one. Once local clones are in the same list, syncing, deleting a
@@ -63,7 +64,8 @@ The server part sends the window the delay between syncs, so `opencode/gui/app.j
 - **What each project may read**: OpenCode asks before reading outside the project, and `opencode/README.md` gives a rule for the
   snapshots folder. A clone is elsewhere.
 - **Storage safety**. A checkout can overlap the plugin's storage even with no links in its Git tree. Protect the
-  user's folder against Git operations and cleanup, including through a linked storage directory.
+  user's folder against Git operations and cleanup. The storage folder itself may be a link (`~/.local/share/opencode` on another
+  disk): compare real paths. Links that someone makes inside the storage aren't handled.
 
 ## Done when
 

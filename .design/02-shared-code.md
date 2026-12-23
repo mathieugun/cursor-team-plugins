@@ -81,7 +81,7 @@ any time after 77. The shared repository check in 03-team-repository-symlinks.md
 
 | Request | Move to `lib/` first | Why there |
 | --- | --- | --- |
-| 79-refuse-team-symlinks.md | One check for links in team repositories | Both hosts need the same decision before they read, copy or publish team content. Outside plugins keep their own rules |
+| 79-refuse-team-symlinks.md | One check for links in team plugins | Both hosts need the same decision before they read, copy or publish team content. Outside plugins keep their own rules |
 | 78-opencode-local-clones.md | Listing the clones, remembering names, the steps from settings to selection, the state of a repository | `opencode/manager.js` calls `listRepos` in four places, each with `localRepositories: []`. One place to change instead of four, and "local clone" and "offline" already have their text in `repoStatus` |
 | 73-convert-to-opencode.md | Nothing: its states are already planned in `lib/` | Conversion and the reading of converted files belong there too |
 | 75-opencode-mcp-and-desktop.md | Finding the accepted version for a diff | Servers add a second kind of diff to `getDiff` |

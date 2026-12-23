@@ -1,42 +1,63 @@
-# 79. Refuse symbolic links in team repositories
+# 79. Refuse symbolic links in team plugins
 
-Implements 03-team-repository-symlinks.md for Cursor and OpenCode. Comes before 78-opencode-local-clones.md,
-which uses the same check when reading a local clone in place.
+Implements 03-team-repository-symlinks.md for Cursor and OpenCode. Comes before 78-opencode-local-clones.md, which uses the same check
+when it reads a local clone in place.
+
+It should leave **less code than before**: most of the work is removing what follows links today.
 
 ## What should happen
 
-- Reject a team repository containing a Git symlink, including internal links and links outside a ticked plugin.
-  Also reject symlinks and Windows junctions encountered in working-tree plugin content, including untracked files.
-  Show the repository and relative path, with advice to replace the link with ordinary content.
-- Check before reading through a link, registering a plugin, copying files in either direction or publishing them.
-  Keep the selection and pending edits. A failure in one repository leaves the others usable. Follow the recovery
-  rule in 03-team-repository-symlinks.md.
-- Refuse to push a tree containing a link. Allow the maintainer to remove the link, commit the repair and sync again.
-  A link in an older commit must not block a repaired tree.
-- Keep personal and project discovery, independently installed plugins and drafts working as today. Check what
-  enters a team repository through Share, Move or Create team repository.
+- A link in a plugin of a team repository is an error of that repository, with its path and what to do: replace the link with ordinary
+  files. 03-team-repository-symlinks.md says where links are looked for and which folders are skipped.
+- Its catalog is still read, and what was active stays active: "When there is a link" in 03-team-repository-symlinks.md. No new state, and
+  no special case for an upgrade.
+- **Commit and push**, Share, Move, Create team repository and the conversion of 73-convert-to-opencode.md refuse to put a link in a team
+  plugin. A link in an older commit doesn't matter.
+- Personal and project items and plugins installed in another way keep their behaviour.
 
-## Shared code
+## The check
 
-Put the rule in `lib/` and its tests in `test/`. As in 02-shared-code.md, both hosts use the same decision.
-Keep the team check separate from readers
-also used for outside plugins. Review `lib/catalog.js`, `lib/materialize.js`, `lib/codeVersions.js` and
-`opencode/snapshots.js` together. Existing tests deliberately follow some links.
+One module in `lib/`, with two functions:
 
-Check Git mode `120000` in the tree being consumed or pushed, including when `core.symlinks=false`. Inspect
-working-tree entries without following links. A failed check must surface an error. Recheck when the checkout
-or files change. Keep read-only sessions free of Git calls. The plan must say what can be verified from disk
-alone for local folders without Git metadata and for checkouts that materialize links as text.
+- the links on disk, by `lstat`, without following any. Enough for a session, which makes no Git call;
+- the links in a commit, from `git ls-tree`, for a managed repository and before a push. It is the only one that sees a link written as
+  a text file. For a local clone on a machine without links, that case shows only when pushing.
+
+A check that can't be done is an error too. Where they are called:
+
+- after the catalog is read, before anything is copied, loaded or published;
+- in `syncCopy` and `resolveConflict` (`lib/materialize.js`), before they write. Both can run later with a plugin read earlier, for managed
+  repositories, local clones and drafts alike, and a folder replaced by a link since then would send the write elsewhere;
+- before a push;
+- never in `pauseCheck` (`extension.js`) or `lib/codeVersions.js`, so that a repair can arrive.
+
+## What goes away
+
+- `lib/materialize.js`: `listFiles` stops following links on the repository's side, as it already does on the copy's side.
+  `outsideActions`, `outsideFolders` and what uses them go (`matchesDeclaredFile` has another use). A link met in a skipped folder is
+  left out.
+- `opencode/snapshots.js` and `opencode/manager.js`: `realRel`, the second name in `buildHeldLookup`, and the check of linked plugin
+  folders.
+- The tests of those behaviours, and their paragraphs in `docs/development.md` and `docs/code-shape.md`.
+- `lib/catalog.js` also reads plugins from outside the team (`lib/outside.js`), so its link handling stays.
+
+The plan checks each one for another use before removing it.
 
 ## Done when
 
-- Both hosts reject a tracked internal link, an external link, a broken link and a linked plugin directory.
-  Tests include a Git link checked out as text, an untracked link introduced after loading, a junction on Windows,
-  a linked manifest and a script reached by a link. No target is read through the link or modified.
-- Tests cover an existing checkout on upgrade, a refused update, a refused push, repair, an unaffected second
-  repository and outstanding edits in a Cursor copy. A shared `scripts/` helper works with either skill selected.
-- Tests preserve the existing behaviour of links outside team repositories. Request 78 covers OpenCode's new
-  local-clone reader in Desktop and the CLI.
-- If 76-opencode-update-notices.md landed first, test its seen record and notices across rejection and repair.
-- Update `README.md`, `opencode/README.md`, `docs/development.md` and `docs/code-shape.md` with the compatibility
-  change, check boundaries and migration example. Run the suite and both hosts' live scenarios.
+- In both hosts, each of these is an error that names the path: a tracked link inside the plugin, one to the outside, a broken one, a
+  linked plugin folder, a linked manifest, an untracked link added after loading, and a junction on Windows. The targets are untouched.
+- A tracked link checked out as text is an error in a managed repository and refuses a push.
+- No error for: `CLAUDE.md` linked to `AGENTS.md` at the root of a repository with plugins in folders, `node_modules/.bin`, `.venv`, `venv`.
+- A linked `rules/.name.mdc` and a linked `.mcp.json` are errors too.
+- A plugin folder replaced by a link after loading: an edit in its copy and a resolved conflict write nothing through it, for a managed
+  repository, a local clone and a draft.
+- A repository that has a link when the extension is upgraded, with no record of accepted versions yet, receives the commit that removes it.
+- A local clone with a link still replaces the managed repository of the same name.
+- With a link in an update, the previous copies and snapshot stay active, an edit in a Cursor copy is kept, and a second repository is
+  updated. After the repair, everything is up to date without any action.
+- A shared `scripts/` helper works with either skill ticked.
+- Links outside team repositories behave as before (existing tests).
+- `lib/materialize.js` and `opencode/snapshots.js` are shorter.
+- `README.md`, `opencode/README.md`, `docs/development.md` and `docs/code-shape.md` are updated. The suite and both hosts' live scenarios
+  pass.
