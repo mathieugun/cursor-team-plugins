@@ -1,0 +1,149 @@
+# 73. Convert to OpenCode
+
+Comes after 70-opencode-server-plugin.md and before 71-opencode-mcp-and-desktop.md, whose MCP servers use the files this
+command writes.
+
+From the user (2026-12-23, after the review of request 70):
+
+> I don t think we should try to convert things on the fly, a better way to handle this would be to have an opencode branch
+> in the repo with opencode specific synthax, the extension could propose a one way `convert to opencode` that would make the
+> change, the user can review it and create its branch from it. Script with invalid stuff would be flagued in the UI as invalid
+> (we already have that in cursor)
+
+And, after comparing a separate branch with a folder on the same branch:
+
+> same-branch folder, I like your idea, write the request for the convert command
+
+## Problem
+
+Request 70 translates Cursor agents into OpenCode agents in memory, each time they load, and request 71 plans the same for MCP
+servers. Nobody on the team sees the result. The plugin decides alone what `readonly: true` means as OpenCode permissions, and it
+drops `model`. A team can't correct a translation or use a setting that only OpenCode has.
+
+## Decisions (settled 2026-12-23)
+
+1. **Conversion is explicit and one way**, from Cursor to OpenCode. It writes files that the user reviews and commits. Nothing is
+   translated when OpenCode loads a plugin.
+2. **The OpenCode files are in a folder of the plugin, on the same branch.** A separate branch would need every fix of a shared
+   skill merged into it, and would fall behind without anyone noticing.
+3. **Only what differs is duplicated**: agents and MCP servers. Skills, commands and `alwaysApply` rules keep one source and load as
+   in request 70.
+
+## What should happen
+
+### The files
+
+In each plugin:
+
+```
+review/
+  agents/reviewer.md             Cursor's agent, unchanged
+  mcp.json                       Cursor's servers, unchanged
+  opencode/
+    agents/reviewer.md           the same agent for OpenCode
+    mcp.json                     the same servers for OpenCode
+    converted.json               what each one was converted from
+```
+
+- An agent keeps its path below `agents/`, always with the extension `.md`. Two Cursor agents that would give the same file
+  (`a.md` and `a.mdc`) are an error naming both; neither is written.
+- The content is OpenCode's own syntax, so that the team can edit it with OpenCode's documentation at hand.
+- `converted.json` holds, per item, a hash of the Cursor source and a hash of the OpenCode version last written. Hashes ignore line
+  endings, and for a server the order and spacing of the JSON (`canonical` in `lib/codeVersions.js`). No date and no user name, so
+  that converting again without a change writes nothing.
+- An item keeps one ID, the one it has in Cursor. The selection doesn't change.
+
+### The command
+
+**Convert to OpenCode** in the Cursor extension, on the right-click menu of a plugin, an agent and an MCP server, for managed
+repositories, local clones and drafts. On a plugin it converts everything that needs it.
+
+- It writes the files as ordinary uncommitted changes, shown in **Local changes**. The user reviews them there, then uses **Commit
+  and push** or **Push to a new branch…** as for any edit. The command never commits.
+- A message then says what was converted, what was left alone and what could not be converted, with **Show changes**.
+- **It never overwrites a hand edit without asking.** When the OpenCode version differs from the one last written, the command
+  shows both and asks: keep it, or replace it. Keeping it marks it as up to date with the current Cursor source.
+- **Mark as up to date** does that without converting, for someone who has carried the change over by hand.
+- What has no equivalent is not dropped silently: the message names it (a Cursor `model`, for example).
+
+### What a conversion writes
+
+- **Agent**: the body, the description, `mode: subagent` and the name. Cursor's `model` is left out.
+- **`readonly: true`** becomes explicit permissions in the file: everything denied, then reading and searching allowed, with
+  `.env` files still asking. Access outside the project is `ask`, not `allow` as in request 70. The team can change it, and the
+  change is visible in a diff.
+- **MCP server**: `command`, `args`, `env` and `cwd`, or `url` and `headers`, in OpenCode's structure, as request 71 lists them.
+  Variables keep their names, and **a value is never expanded into the file**.
+
+### States
+
+| State | When | In OpenCode |
+| --- | --- | --- |
+| Converted | the source hash matches | loads |
+| Not converted | there is no OpenCode version | doesn't load, listed with the reason |
+| Outdated | the Cursor source changed since the conversion | **still loads** the version that is there, flagged |
+| Invalid | the OpenCode version doesn't parse or misses something required | doesn't load, listed with the error |
+| Orphan | the Cursor item no longer exists | doesn't load, flagged |
+
+- **In OpenCode's settings page**, every state but the first shows on the item's row.
+- **In Cursor**, they show the way existing problems do (row, tooltip, Problems panel, the check before a push). An invalid file is
+  an error; the others are warnings. A plugin with no `opencode/` folder shows none of them: a team that only uses Cursor must see
+  nothing new.
+- Both tools decide the state with the same code in `lib/`.
+
+### Renaming and deleting
+
+- **Rename** on an agent or a server also renames its OpenCode version and its entry in `converted.json`, and undoes them together
+  if it fails.
+- Deleting the Cursor item leaves an orphan. The command offers to delete orphans, after confirmation.
+
+## Security
+
+- A converted file is team content: a change by a teammate arrives with an update. An MCP server in `opencode/mcp.json` runs code, so
+  request 71 must pause **that** entry, not the Cursor one. The component keys of `lib/codeVersions.js` don't read this file today.
+- Agent permissions aren't paused, in Cursor or in OpenCode. Decide in the plan whether a change that gives an agent more access
+  should be.
+
+## What this changes in other requests
+
+- **70**: remove the conversion of agents (`READONLY_AGENT_PERMISSIONS` and the agent part of `opencode/convert.js`). Until this
+  request is done, agents are listed as "Not converted".
+- **71**: load servers from `opencode/mcp.json` in place of its conversion in memory. Expanding variables when a session loads
+  stays in 71: it depends on each user's environment and must never be written to the repository.
+
+## Checked (2026-12-23, Cursor 3.35.19 on macOS)
+
+- **Cursor ignores `<plugin>/opencode/`.** In an isolated Cursor, the servers of two plugins' `mcp.json` started and those of their
+  `opencode/mcp.json` did not. For agents this comes from reading Cursor's loader (`cursor-agent-exec/dist/main.js`): it only looks
+  in the plugin's own `agents/`, unless `plugin.json` declares another path. Neither gave a row in the view.
+- **Partial copies hold the whole `opencode/` folder**, the versions of unticked items included. Harmless, as Cursor doesn't read it.
+
+## To check before the plan
+
+- **Edits in a copy**: an edit of an `opencode/` file in the copy given to Cursor must reach the clone like any other, without
+  a conflict.
+- **OpenCode's agent file format** in 2.6.x: the exact frontmatter keys for permissions, mode and name, and whether an unknown key is
+  an error.
+- **OpenCode's default for access outside the project**, and whether a read-only agent with `ask` can open the supporting files of a
+  skill, whose copy is outside the project, without a prompt each time.
+- **Declared `agents` and `mcpServers`** in `plugin.json` are not selectable today. Leave them out unless it turns out to be free.
+
+## Not in this request
+
+- Converting from OpenCode to Cursor, or keeping the two in step automatically.
+- Items that exist only in OpenCode.
+- Hooks, and rules without `alwaysApply: true`.
+- A command in OpenCode's settings page: conversion is authoring, and authoring is in the Cursor extension.
+- Converting in CI or from a command line.
+
+## Done when
+
+- Converting `review` of the test team repository writes its agent and its two servers. Both are reviewed in **Local changes**,
+  committed, and load in OpenCode with the permissions of the file.
+- Tests cover: each kind converted; a second run that writes nothing; a hand edit kept and replaced; every state in the table, line
+  endings included; two agents giving the same file; rename with its undo; an orphan deleted; a server whose secrets stay variables.
+- A plugin without `opencode/` looks the same in Cursor as before, and a Cursor window with a converted plugin runs each agent and
+  server once (live scenario).
+- OpenCode translates nothing when it loads an agent.
+- `README.md`, `opencode/README.md`, `docs/development.md`, `docs/code-shape.md` and `AGENTS.md` (under 24,000 bytes) are updated.
+- The suite passes on Windows and Linux, and the lint passes.
