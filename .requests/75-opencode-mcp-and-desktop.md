@@ -1,7 +1,7 @@
 # 75. OpenCode MCP servers
 
 Needs 73-convert-to-opencode.md first. 74-opencode-shared-manager.md was closed without being done: reopen it if the servers need
-state shared between open projects. Followed by 76-opencode-update-notices.md.
+state shared between open projects. 76-opencode-update-notices.md can be done before or after it.
 Numbered 71 until 2026-12-23, then 74 for part of that day: earlier commits and 69-shared-pausing-lib.md use that number.
 Local clones and the update interval left it on 2026-12-23, for 78-opencode-local-clones.md: the file keeps its name.
 
@@ -61,6 +61,8 @@ plugin, and show them in the tree of request 72.
 
 - MCP servers, their name collisions and the paused ones are rows of the tree of 72-opencode-tree-view.md, so also in the side
   panel.
+- If 76-opencode-update-notices.md is done first, this request adds the marks of servers: they follow `opencode/mcp.json`, not
+  Cursor's file, and the servers already there are recorded as seen. 76 has the details.
 
 ## Done when
 
@@ -72,6 +74,7 @@ plugin, and show them in the tree of request 72.
 - Verified live in OpenCode Desktop and CLI on macOS against `scripts/make-test-repo.js`: tick plugin, confirm local +
   remote MCP servers connect, push an MCP server change, inspect the diff in `ui.diffView`, accept it, and confirm the new
   server takes effect live while CLI honours the same pause/accept state.
+- If 76 is done: a change only in `opencode/mcp.json` is marked, a change only in Cursor's file isn't (tests).
 - `opencode/README.md`, `docs/development.md`, `docs/code-shape.md`, and `AGENTS.md` updated.
 
 ## Evidence: spike and desktop trial (2026-12-22)

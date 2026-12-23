@@ -111,6 +111,11 @@ repositories, local clones and drafts. On a plugin it converts everything that n
 - An agent that can't be read is an error for the publication, not a missing one: `readStrictly` (`lib/strictRead.js`), as
   01-plugin-publication.md asks.
 
+## Update marks
+
+If 76-opencode-update-notices.md is done first, this request adds the marks of agents: they follow `opencode/agents/`, not Cursor's
+file, and the agents already there are recorded as seen, so that they aren't all marked as new. 76 has the details.
+
 ## What this changes in other requests
 
 - **70** (done): it no longer converts agents. Until this request is done, they are listed as "Not converted".
@@ -156,4 +161,5 @@ repositories, local clones and drafts. On a plugin it converts everything that n
   server once (live scenario).
 - OpenCode translates nothing when it loads an agent.
 - `README.md`, `opencode/README.md`, `docs/development.md`, `docs/code-shape.md` and `AGENTS.md` (under 24,000 bytes) are updated.
+- If 76 is done: a change only in `opencode/agents/` is marked, a change only in the Cursor agent isn't (tests).
 - The suite passes on Windows and Linux, and the lint passes.
