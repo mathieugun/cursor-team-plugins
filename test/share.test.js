@@ -275,7 +275,20 @@ test('shareItem refuses a folder that is a link to outside the repository', (t) 
   fs.symlinkSync(path.join(root, 'outside'), path.join(dir, 'rules'), 'junction');
   const src = writeFile(root, 'project/.cursor/rules/a.mdc', 'x');
   assert.deepEqual(shareItem(shareKind(src), dir, 'a', repo), {
-    error: 'p/rules/a.mdc leads outside the repository through a link',
+    error: 'p/rules is a symbolic link: nothing is written through one',
   });
   assert.deepEqual(fs.readdirSync(path.join(root, 'outside')), []);
+});
+
+test('shareItem refuses a folder that is a link to another plugin of the repository', (t) => {
+  const root = fixture(t);
+  const repo = path.join(root, 'repo');
+  makePlugin(repo, 'a', { rules: ['kept.mdc'] });
+  makePlugin(repo, 'b');
+  fs.symlinkSync(path.join(repo, 'a', 'rules'), path.join(repo, 'b', 'rules'), 'junction');
+  const src = writeFile(root, 'project/.cursor/rules/r.mdc', 'x');
+  assert.deepEqual(shareItem(shareKind(src), path.join(repo, 'b'), 'r', repo), {
+    error: 'b/rules is a symbolic link: nothing is written through one',
+  });
+  assert.deepEqual(fs.readdirSync(path.join(repo, 'a', 'rules')), ['kept.mdc']);
 });

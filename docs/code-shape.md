@@ -28,16 +28,8 @@
 - Partial copies pick the most specific owner of a path (a declared rule can live in a skill folder, a skill in
   another's). A file shared by a declared rule and an MCP file stays in the copy when either is ticked (filtering out
   unchecked MCP servers when only the rule is ticked; keeping the file intact when an MCP server is ticked, without
-  rewriting `plugin.json`). Under declared `skills`/`rules`, `listFiles` skips files reached through links leaving the
-  plugin folder only when Cursor's declared scan would load them, so unrelated repo-internal links (such as `scripts/`)
-  stay copied.
-- Default `commands/` and `agents/` discovery follows in-plugin links and retains every logical path for selection.
-  The partial copy turns links into real files, so its source scan skips supported command and agent paths that go
-  outside the plugin even when the target is inside the repository. Otherwise Cursor could load a copied file for
-  which the source catalog had no row. Support files under the same links still follow the usual copy rules.
-  The scan tracks outside directory links even when they have no action files yet, so a new action created in a copy
-  stays there. If a link takes a previously synced action outside the plugin, an edited copy keeps its last synced
-  hash and any pending conflict. Conflict resolution waits until the source path is back inside the plugin.
+  rewriting `plugin.json`).
+- Default `commands/` and `agents/` discovery retains every logical path for selection.
 - The update summary reads each plugin's committed manifest at `HEAD` once in `readGitData` (keyed by catalog plugin
   folders, not arbitrary nested `plugin.json` files) to confirm committed discovery for declared `skills`/`rules`, detect
   manifest-only or parent-shadowed removals, and attribute those removals via `removalPaths` to the manifest or parent
@@ -163,8 +155,50 @@
 - The README is the extension's details page, which opens only `http`, `https` and `mailto` links (`command` only for
   built-in extensions): a relative link to a file does nothing, so the README names files in plain text
   (`package.test.js` checks it).
-- Links (symlinks, junctions) in a plugin: `listFiles` follows them only inside the repository; a junction reads as
-  `isSymbolicLink()`, never `isDirectory()`.
+- Symbolic links in a team plugin are an error of its repository (`lib/teamLinks.js`, 03-team-repository-symlinks.md). A
+  junction reads as `isSymbolicLink()`, never `isDirectory()`.
+  - The catalog is still read, and neither the sync nor `pauseCheck` refuses a link. Without its catalog a local clone
+    would lose its name, and the managed repository it replaces would come back; a refused sync would block the commit
+    that removes the link.
+  - `readCatalog` returns `folders`, every plugin folder that `marketplace.json` names: a broken link is no plugin of the
+    catalog, and a link to another plugin is dropped as a duplicate name.
+  - While there is a link, a Cursor window keeps the last catalog it read without one (`clean`), or what the link hides
+    would look removed. A window opened after a plugin folder became a broken link has none: that plugin is off.
+  - The pauses stay those from before the link too, or a plugin that the new commit pauses as a whole would go off. Nothing
+    of that commit is copied, so nothing of it can run; it shows as paused after the repair. A window opened meanwhile
+    reads the pauses once, or what was paused before would show as active: such a plugin is off in that window.
+  - A copy's record holds what it was built with (`builtWith`). A link lasts for days, also over restarts, and a holder's
+    name doesn't change with the global ticks: only the record tells a new window that an item it still holds was unticked,
+    which takes its plugin off. A sync that adds an item notes it first, so the record never says less than the copy
+    holds. It is compared with the ticks before the pauses (`ticked`): an item that the new commit pauses isn't unticked.
+    The record of a copy made by 1.1.0 or earlier doesn't say it: a window then goes by its ticks when it opens
+    (`linkedSelection`). A missing or damaged record is not taken for such a one: the plugin is off until the repair.
+  - A check that can't be done (a folder that is locked, a git error) stops the copies like a link, but it has its own code
+    (`ELINKCHECK`): it is tried again soon. A plugin read in place that runs stays on, a new one waits for a check that
+    passes. It can also last (a folder without read permission), so an item unticked meanwhile takes its plugin off as with
+    a link.
+  - A window opened during a link keeps an entry for the copy of a plugin that is off: an edit in it, made before the
+    restart, would else be forgotten, and sent to another branch once the plugin is on again.
+  - The update marks, their baseline, the update notice and the notice of new pauses wait for the repair: the catalog and
+    the pauses in use are older than the clone's HEAD. For the same reason nothing new is written in the repository
+    (`refusedForLink`): it would not be in that catalog. The disk is looked at again under the lock (`withWriteLock`), as
+    a link can appear while a command asks its questions.
+  - OpenCode records the accepted versions of a new repository before it refuses it for a link. Else the commit that
+    removes the link would be the first one recorded, and the scripts it changes would be accepted unseen.
+  - Links *in* `node_modules`, `.venv` and the like are fine, not one with such a name: `scripts/venv` can be a linked file.
+  - An action (commit, discard, branch switch, merge) is refused only when a copy holds something not sent
+    (`checkLinkedCopy`): a link can stay for days, and a switch or a merge can be the way out. A file that the selection
+    leaves out, or in `__pycache__`, doesn't count. A file that a sync recorded always does: the new commit can rename an
+    MCP server, and the recorded selection then seems to leave its file out. A copy without a usable record is refused: nothing tells what it holds, and a
+    discard would record its edits as synced.
+  - With `core.symlinks=false`, git writes a link as a text file, and records an edit of that file as a link again. An
+    untouched one has the blob id of the link (`stillText`); another content is a repair under way, which only the check
+    of the pushed tree can refuse. That check takes the plugin folders from the pushed tree: a merge can list a folder
+    that holds a link although neither branch breaks the rule.
+    The commit is checked again before the push, as a commit hook can add a link.
+  - The check runs again in `syncCopy`, `conflictPaths` and `listSourceFiles`: a folder can become a link after its
+    catalog was read, and a write or a listing would follow it.
+  - `lib/catalog.js` still follows links, for the plugins from outside the team (`lib/outside.js`).
 - `fs.rmSync` fails with EPERM on git's read-only files with Cursor's runtime on Windows: use `fsUtil.removeTree`.
 - Copy hashes are cached per window (`hashCache`, by full path): the key holds size, mtime, ctime, birthtime and
   ino because a copy keeps the source's mtime and ctime on Windows; a file changed less than 2 s ago is never cached
@@ -618,8 +652,7 @@
     snapshot, or nothing is published. Outside it `noteReadError` does nothing, so Cursor's behaviour is unchanged.
   - A damaged `resolved.json` keeps every snapshot, 7 more days. Cleanup enters no link.
   - A source folder or file that can't be read stops its repository's build: treated as empty, it made the snapshot lose its
-    accepted files. So does a plugin folder that is a link, even to another folder of the repository: git lists the scripts
-    under their real path, pausing looks for them under the link and finds none.
+    accepted files.
   - Pauses are decided on the commit, snapshots are built from the working tree: `withTreeNames` matches their plugins by folder,
     or a rename that isn't committed would copy a script that is still paused.
   - Why a repository keeps its previous snapshot is published in `resolved.json` (`errors`), and a sync result in the state file
@@ -663,7 +696,7 @@
     - Only `loaded` says what runs: a published item can be shadowed by the project's own. Why a published item isn't
       loaded comes from the project's own load (`shadowed`): the winner can be in a previous snapshot only. Any other collision is
       worked out from what is ticked in the clones, so a loaded item can have one, while the winner isn't published. `held`: the
-      item's own file, links followed as the snapshots do, is a script that isn't accepted, and no sync
+      item's own file is a script that isn't accepted, and no sync
       publishes it before it is. In an unticked skill such a script isn't listed as paused: `heldSkill`.
     - No action is refused in the window because of `configError`: one place can hold an old answer. The server refuses, with a message.
     - The panel asks `getState` for its session's folder and the settings page for the app's own location, as `loaded` and name

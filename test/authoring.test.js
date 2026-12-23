@@ -378,7 +378,7 @@ test('pluginDirError', (t) => {
   junction(path.join(root, 'outside'), path.join(repo, 'plugins'));
   assert.equal(
     pluginDirError(repo, path.join(repo, 'plugins', 'new')),
-    'plugins/new leads outside the repository through a link',
+    'plugins is a symbolic link: nothing is written through one',
   );
 });
 
@@ -424,7 +424,7 @@ test('createPlugin refuses a pluginRoot that is a link to outside', (t) => {
   fs.mkdirSync(path.join(root, 'outside'));
   junction(path.join(root, 'outside'), path.join(repo, 'plugins'));
   assert.deepEqual(createPlugin(repo, { name: 'new' }), {
-    error: 'plugins/new leads outside the repository through a link (see metadata.pluginRoot in marketplace.json)',
+    error: 'plugins is a symbolic link: nothing is written through one (see metadata.pluginRoot in marketplace.json)',
   });
   assert.deepEqual(fs.readdirSync(path.join(root, 'outside')), []);
 });
@@ -465,7 +465,7 @@ test('destinationError', (t) => {
   junction(path.join(root, 'outside'), path.join(repo, 'commands'));
   assert.equal(
     destinationError(repo, path.join(repo, 'commands', 'new.md')),
-    'commands/new.md leads outside the repository through a link',
+    'commands is a symbolic link: nothing is written through one',
   );
   assert.equal(destinationError(repo, path.join(repo, '..', 'x')), '../x is outside the repository');
   // a link whose target is gone leads nowhere we can check
@@ -482,7 +482,7 @@ test('destinationError', (t) => {
   if (!broken) {
     return t.skip('the platform keeps no broken link');
   }
-  assert.equal(destinationError(repo, path.join(repo, 'gone', 'x')), 'gone/x leads outside the repository through a link');
+  assert.equal(destinationError(repo, path.join(repo, 'gone', 'x')), 'gone is a symbolic link: nothing is written through one');
 });
 
 test('createItem refuses a folder that is a link to outside the repository', (t) => {
@@ -492,7 +492,7 @@ test('createItem refuses a folder that is a link to outside the repository', (t)
   fs.mkdirSync(path.join(root, 'outside'));
   junction(path.join(root, 'outside'), path.join(repo, 'p', 'commands'));
   assert.deepEqual(createItem(path.join(repo, 'p'), 'command', 'new', 'Fixture', repo), {
-    error: 'p/commands/new.md leads outside the repository through a link',
+    error: 'p/commands is a symbolic link: nothing is written through one',
   });
   assert.deepEqual(fs.readdirSync(path.join(root, 'outside')), []);
 });
@@ -512,7 +512,7 @@ test('addMcpServer refuses an MCP file that is a link to outside the repository'
     throw err;
   }
   const r = addMcpServer(path.join(repo, 'p'), 'other', { command: 'x' }, repo);
-  assert.equal(r.error, 'p/mcp.json leads outside the repository through a link');
+  assert.equal(r.error, 'p/mcp.json is a symbolic link: nothing is written through one');
   assert.equal(readText(outside), before);
 });
 
@@ -530,7 +530,7 @@ test('createPlugin refuses a marketplace.json reached through a link to outside'
   const root = fixture(t);
   const { repo, outside, before } = linkedMarketplace(root);
   const r = createPlugin(repo, { name: 'new' });
-  assert.equal(r.error, '.cursor-plugin/marketplace.json leads outside the repository through a link');
+  assert.equal(r.error, '.cursor-plugin is a symbolic link: nothing is written through one');
   assert.equal(readText(outside), before);
   assert.equal(fs.existsSync(path.join(repo, 'new')), false);
 });
@@ -541,7 +541,7 @@ test('movePlugin refuses a marketplace.json reached through a link to outside', 
   const draft = path.join(root, 'drafts', 'd');
   makePlugin(path.dirname(draft), 'd', { name: 'd', skills: ['s'] });
   const r = movePlugin(draft, 'd', '', repo);
-  assert.equal(r.error, '.cursor-plugin/marketplace.json leads outside the repository through a link');
+  assert.equal(r.error, '.cursor-plugin is a symbolic link: nothing is written through one');
   assert.equal(readText(outside), before);
   assert.ok(fs.existsSync(path.join(draft, 'skills', 's', 'SKILL.md')));
   assert.equal(fs.existsSync(path.join(repo, 'd')), false);
@@ -837,4 +837,66 @@ test('movePlugin removes its copy and keeps the draft when the marketplace rewri
   assert.ok(fs.existsSync(path.join(src, 'skills', 's', 'SKILL.md')));
   assert.ok(fs.existsSync(path.join(src, '.cursor-plugin', 'plugin.json')));
   assert.deepEqual(tempNames(path.join(target, '.cursor-plugin')), []);
+});
+
+// A link that stays inside the repository is refused too: a write through it would land somewhere else.
+function draftOf(root) {
+  const draft = path.join(root, 'drafts', 'd');
+  writeFile(draft, '.cursor-plugin/plugin.json', JSON.stringify({ name: 'd' }));
+  writeFile(draft, 'rules/r.mdc', 'r');
+  return draft;
+}
+
+test('nothing is written through a link inside the repository', (t) => {
+  const root = fixture(t);
+  const repo = outsideRepo(root, 'linked');
+  makePlugin(repo, 'a', { name: 'a' });
+  makePlugin(repo, 'b', { name: 'b' });
+  fs.mkdirSync(path.join(repo, 'a', 'rules'));
+  fs.mkdirSync(path.join(repo, 'real'));
+  junction(path.join(repo, 'a', 'rules'), path.join(repo, 'b', 'rules'));
+  junction(path.join(repo, 'real'), path.join(repo, 'linked'));
+  const before = readText(repo, '.cursor-plugin', 'marketplace.json');
+  assert.deepEqual(createItem(path.join(repo, 'b'), 'rule', 'new', 'Fixture', repo), {
+    error: 'b/rules is a symbolic link: nothing is written through one',
+  });
+  const linked = 'linked is a symbolic link: nothing is written through one (see metadata.pluginRoot in marketplace.json)';
+  assert.deepEqual(createPlugin(repo, { name: 'new' }), { error: linked });
+  const draft = draftOf(root);
+  assert.deepEqual(movePlugin(draft, 'd', '', repo), { error: linked });
+  assert.ok(fs.existsSync(path.join(draft, 'rules', 'r.mdc')));
+  assert.deepEqual(fs.readdirSync(path.join(repo, 'a', 'rules')), []);
+  assert.deepEqual(fs.readdirSync(path.join(repo, 'real')), []);
+  assert.equal(readText(repo, '.cursor-plugin', 'marketplace.json'), before);
+});
+
+test('movePlugin does not move a draft with a link, which stays whole', (t) => {
+  const root = fixture(t);
+  const repo = path.join(root, 'repo');
+  fs.mkdirSync(repo);
+  const draft = draftOf(root);
+  writeFile(root, 'shared/x.md', 'x');
+  junction(path.join(root, 'shared'), path.join(draft, 'skills'));
+  assert.deepEqual(movePlugin(draft, 'd', '', repo), {
+    error: 'd/skills is a symbolic link. Replace it with an ordinary file.',
+  });
+  assert.equal(fs.existsSync(path.join(repo, 'd')), false);
+  assert.ok(fs.lstatSync(path.join(draft, 'skills')).isSymbolicLink());
+  assert.equal(readText(draft, 'rules', 'r.mdc'), 'r');
+});
+
+test('a repository reached through a link is written as usual, in either spelling', (t) => {
+  const root = fixture(t);
+  const repo = path.join(root, 'repo');
+  makePlugin(repo, 'p', { name: 'p' });
+  const alias = path.join(root, 'alias');
+  junction(repo, alias);
+  assert.equal(destinationError(alias, path.join(repo, 'p', 'rules', 'r.mdc')), '');
+  assert.equal(destinationError(repo, path.join(alias, 'p', 'rules', 'r.mdc')), '');
+  assert.equal(pluginDirError(alias, repo), 'the plugin folder would be the repository root');
+  assert.ok(!createItem(path.join(alias, 'p'), 'rule', 'new', 'Fixture', alias).error);
+  assert.ok(createPlugin(alias, { name: 'q' }).dir);
+  // a link inside that leads back to the repository does not pass for it
+  junction(repo, path.join(repo, 'loop'));
+  assert.equal(destinationError(alias, path.join(repo, 'loop', 'x')), 'loop is a symbolic link: nothing is written through one');
 });

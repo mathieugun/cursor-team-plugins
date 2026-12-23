@@ -1436,3 +1436,28 @@ test('readCatalog has no presets when the repository declares none, or has no fo
   assert.deepEqual(readCatalog(FIXTURE).presets, []);
   assert.deepEqual(readCatalog(path.join(require('os').tmpdir(), 'team-plugins-does-not-exist-xyz')).presets, []);
 });
+
+test('folders: every folder marketplace.json names inside the repository, also a missing or a duplicate one', (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  makePlugin(root, 'plugins/a', { name: 'a' });
+  makePlugin(root, 'plugins/copy', { name: 'a' });
+  writeFile(root, '.cursor-plugin/marketplace.json', JSON.stringify({
+    metadata: { pluginRoot: 'plugins' },
+    plugins: [{ source: './a' }, { source: 'copy' }, { source: 'gone' }, { source: '../../outside' }, { source: 'a' }],
+  }));
+  const cat = readCatalog(root);
+  assert.deepEqual(cat.folders, ['plugins/a', 'plugins/copy', 'plugins/gone']);
+  assert.deepEqual(cat.plugins.map((p) => p.name), ['a']);
+});
+
+test('folders: the scanned plugins, the root of a repository that is one, none without a repository', (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  makePlugin(root, 'a');
+  writeFile(root, 'docs/readme.md', 'no plugin');
+  assert.deepEqual(readCatalog(root).folders, ['a']);
+  writeFile(root, '.cursor-plugin/marketplace.json', JSON.stringify({ plugins: [{ name: 'self', source: '.' }] }));
+  assert.deepEqual(readCatalog(root).folders, ['']);
+  assert.deepEqual(readCatalog(path.join(root, 'missing')).folders, []);
+});

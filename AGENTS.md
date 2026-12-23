@@ -28,7 +28,7 @@ only the current version, with no history). Internals, platform notes, detailed 
   watchers). Not covered by the tests: check its syntax with the command below.
 - `lib/`: pure logic, never requires `vscode`, tested with node: `frontmatter` (`splitFrontmatter`, `stripComment`,
   `frontmatterFieldFromLines`, `frontmatterField`, `frontmatterDescription`), `catalog` (read one repository: `name`, `plugins`, `missing` (no folder yet),
-  `renamed` (the `renamed` record of `marketplace.json`), `presets` (its valid `teamPresets`, see `presets` below), `listPluginNames`, `readPlugin` (single plugin reader with `includeDeclared` and
+  `folders` (the plugin folders it names), `renamed` (the `renamed` record of `marketplace.json`), `presets` (its valid `teamPresets`, see `presets` below), `listPluginNames`, `readPlugin` (single plugin reader with `includeDeclared` and
   `budget`), `mcpServerNames`, `filterMcpJson`, `frontmatterField`, `inside`;
   `problems` on the catalog, its plugins and its items (see `checks`); declared `skills`/`rules` are read as Cursor does;
   its plugins carry `customPaths`, the kinds `plugin.json` declares, and `declaredPaths` for declared `skills`/`rules`;
@@ -41,8 +41,8 @@ only the current version, with no history). Internals, platform notes, detailed 
   `withProjectRepo`, `withoutProjectRepo`, `withProjectBranch`, `projectBranchOf`, `followsDefault`, `withBranch`), `hooks` (plugin hook configuration discovery, `normalizeDeclaredPath`,
   `matchesDeclaredComponent`, `manifestFromEntries`, `manifestOptions`, event validation and manifest filtering), `selection` (selection model, on the merged catalog, including `preserveBranchAliases`), `treeModel` (`isActive`, `isEmptyDrafts`, `buildTree`,
   `buildRepositoryTree`, `buildChangesNode`, `buildConflictsNode`, `repoStatus`, `buildRepoNode`, `buildMissingNodes`, `itemDecoration`, `rowsToShow`, `rowsNotShown`), `materialize`
-  (`holderName`, `legacyHolderName`, `resolveHolderDir`, `copyRootOf`, `syncCopy`, `markCopySynced`, `resolveConflict`, `conflictVersions`, `readCopyConflicts`, `unsentEdits`, `gcFiltered`, `isTempBuildName`, `hashCache`, `syncCopyLocked`, `createCopyRetry`, `flushPartialEntries`, `flushBlockMessage`: managed plugin copies and partial local or draft copies kept
-  in sync both ways), `copyState` (`createCopyState` (`adoptAll`), `selectionKey`, `keepsCopy`, `catalogKey`: managed copy selection revisions and checks across windows),
+  (`holderName`, `legacyHolderName`, `resolveHolderDir`, `copyRootOf`, `builtWith`, `syncCopy`, `markCopySynced`, `resolveConflict`, `conflictVersions`, `readCopyConflicts`, `unsentEdits`, `checkLinkedCopy`, `gcFiltered`, `isTempBuildName`, `hashCache`, `syncCopyLocked`, `createCopyRetry`, `flushPartialEntries`, `flushBlockMessage`: managed plugin copies and partial local or draft copies kept
+  in sync both ways), `copyState` (`createCopyState` (`adoptAll`), `selectionKey`, `nothingOff`, `keepsCopy`, `linkedSelection`, `catalogKey`: managed copy selection revisions and checks across windows),
   `reconcile` (`UNRESOLVED`, `decideFile`, `decideLeftOut`, `decideGenerated`, `pendingProjectionEdit`: copy decisions over
   hashes), `fsUtil` (`removeTree`, `caseInsensitive`, `renameOver`, `writeFileAtomic`), `lock` (`acquireLock`, `releaseLock`,
   `withLock`, `withLockSync`, `withLockRetry`: generic interprocess locks), `git` (`makeGit`, `cleanProgress`, `cleanGitEnv`), `refresh` (`syncAndApply` batches completed
@@ -76,7 +76,8 @@ only the current version, with no history). Internals, platform notes, detailed 
   `editableMarketplace`, `savePreset`, `removePreset`: the repository's presets, `teamPresets` in `marketplace.json`),
   `codeVersions` (`codeOf`, `keyAt`, `readCode`, `isScript`: the code a commit holds, keys from content only), `pausing` (`ALL_KINDS`, `recordFile`,
   `readRecord`, `updateRecord`, `baselineRecord`, `accepting`, `recordingItems`, `pausedItems`, `applyPauses` (`raw`, `held`), `componentsToAccept`, `trustOwn`, `pausedBeyondOwn`, `commitOf`, `selfOf`, `codeAt`, `writeBaseline`, `changeRecord`, `loadPauses`, `acceptKeys`, `acceptPaused`, `acceptTurnedOn`, `pauseStateMatches`, the message texts: what an
-  update changed that runs code stays paused until accepted; optional `kinds` filter defaults to `ALL_KINDS`), `gitCheck` (`checkGit`, `gitCheckMessage`: the Check git command's check and message), `context` (`itemContext`,
+  update changed that runs code stays paused until accepted; optional `kinds` filter defaults to `ALL_KINDS`), `teamLinks` (`SKIPPED`, `gitBlobOid`, `linkError`, `linkOnPath`, `linkOnDisk`, `linksInTree`, `inFolders`, `stillText`, `repoLink`:
+  symbolic links in team plugins, an error in both hosts), `gitCheck` (`checkGit`, `gitCheckMessage`: the Check git command's check and message), `context` (`itemContext`,
   `splitGlobs`, `formatTokens`, `costOf`, `costLines`, `selectionCost`, `statusLines`, `viewDescription`, `itemLine`: the
   context cost estimate), `newRepo` (`scan`, `previewMarkdown`, `redactServer`, `stillSame`, `buildRepository`,
   `checkEmptyRemote`, `initAndCommit`, `pushNew`, `remoteBranchState`, `repositoryEntry`, `originalsOf`, `removeServers`,
@@ -103,7 +104,7 @@ only the current version, with no history). Internals, platform notes, detailed 
   `release_test.py` (Git fixtures and GitHub stubs, run by CI on Ubuntu and Windows; not packaged), and `make_icon.py`
   (regenerates `resources/icon.png`: three stacked package boxes on a blue rounded square, drawn from no source image:
   `uv run --with pillow python scripts/make_icon.py`; not packaged). Nothing under `lib/` or `scripts/` may require `vscode`.
-- `test/`: one test file per module (`*.test.js`, `node:test`; `contribute` and `sync` are split in three each, their
+- `test/`: one test file per module (`*.test.js`, `node:test`; `contribute` is split in four and `sync` in three, their
   shared code in `contribute-helpers.js` and `sync-helpers.js`), `helpers.js` for fixtures (`copyFixture`: a git
   fixture built once per file and copied for each test), `test-runner.test.js` (tests of `scripts/test.js`). Tests use only local bare
   git repositories, no network. `fixtures/team-repo/` is the test team repository (plugins `review`: skills
@@ -117,6 +118,7 @@ only the current version, with no history). Internals, platform notes, detailed 
   `scripts/test.js`. `live-test.test.js` runs the launcher against a fake Cursor (`fixtures/live-fake/`).
   `pausing.live.js`, `pausing-ask.live.js` and `pausing-commands.live.js` check pausing, the question before an automatic
   update that would pause, and the commands that don't ask.
+  `links.live.js` checks a symbolic link in a plugin, pushed or made on disk, and its repair.
   `outside.live.js` checks the lazy view, opening, refresh, team marks and Share. `presets.live.js` checks presets
   (apply, save, remove, the invite link's preset and the picker after adding a repository); `open-git-server.js` serves
   a repository over http for it and for `invite-link.live.js`. `sample.live.js` checks the sample catalog and project

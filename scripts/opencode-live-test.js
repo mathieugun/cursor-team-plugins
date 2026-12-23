@@ -553,6 +553,26 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     fs.writeFileSync(headFile, head);
   });
 
+  await step('a pushed link keeps the text the skill had, and the repair brings the new one', async () => {
+    const skill = 'review/skills/code-review/SKILL.md';
+    const text = (body) => `---\nname: code-review\ndescription: Updated.\n---\n${body}\n`;
+    const link = path.join(work, 'review', 'commands', 'linked.md');
+    const team = async () => (await service().rpc('getState', first)).repositories.find((r) => r.name === 'team');
+    const loads = async (body) => (await teamItems(first)).text.some((t) => t.includes(body));
+    fs.symlinkSync('../scripts/check.sh', link);
+    commitAndPush(work, { [skill]: text('TEXT BEHIND A LINK') }, 'add a link');
+    await syncNow();
+    await until('the repository shows the link', async () => /linked\.md is a symbolic link/.test((await team()).error));
+    await drive.see('linked.md is a symbolic link');
+    assert.ok(await loads('UPDATED BODY'));
+    assert.ok(!(await loads('TEXT BEHIND A LINK')));
+    fs.rmSync(link);
+    commitAndPush(work, { [skill]: text('REPAIRED BODY') }, 'remove the link');
+    await syncNow();
+    await until('the new text', () => loads('REPAIRED BODY'));
+    assert.equal((await team()).error, '');
+  });
+
   await step('an uncommitted script in a clone is copied, as in Cursor', async () => {
     fs.writeFileSync(path.join(clone('team'), 'review', 'scripts', 'check.sh'), 'echo mine\n');
     await syncNow();

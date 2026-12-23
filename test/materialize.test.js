@@ -10,6 +10,7 @@ const {
   holderName,
   legacyHolderName,
   resolveHolderDir,
+  builtWith,
   copyRootOf,
   syncCopy,
   markCopySynced,
@@ -17,6 +18,7 @@ const {
   conflictVersions,
   readCopyConflicts,
   unsentEdits,
+  checkLinkedCopy,
   gcFiltered,
   isTempBuildName,
   hashCache,
@@ -671,7 +673,7 @@ function junction(target, link) {
   fs.symlinkSync(target, link, 'junction');
 }
 
-test('a partial copy selects nested actions by file and leaves out actions linked outside the plugin', (t) => {
+test('a partial copy selects nested actions by file', (t) => {
   const root = tmpDir();
   t.after(() => rmDir(root));
   const repo = path.join(root, 'repo');
@@ -683,9 +685,6 @@ test('a partial copy selects nested actions by file and leaves out actions linke
       'agents/tools/leave.mdc': 'leave agent',
     },
   });
-  writeFile(repo, 'shared/outside.markdown', 'outside action');
-  writeFile(repo, 'shared/readme.json', '{}');
-  junction(path.join(repo, 'shared'), path.join(repo, 'p', 'commands', 'external'));
   const [plugin] = readCatalog(repo).plugins;
   assert.equal(plugin.children.length, 4);
   const ids = plugin.children.filter((c) => c.name.endsWith('/keep')).map((c) => c.id);
@@ -694,64 +693,13 @@ test('a partial copy selects nested actions by file and leaves out actions linke
   const copied = (rel) => path.join(result.copyRoot, rel);
   assert.equal(fs.readFileSync(copied('commands/build/keep.markdown'), 'utf8'), 'keep command');
   assert.equal(fs.readFileSync(copied('agents/tools/keep.md'), 'utf8'), 'keep agent');
-  assert.equal(fs.readFileSync(copied('commands/external/readme.json'), 'utf8'), '{}');
-  for (const rel of ['commands/build/leave.txt', 'agents/tools/leave.mdc', 'commands/external/outside.markdown']) {
+  for (const rel of ['commands/build/leave.txt', 'agents/tools/leave.mdc']) {
     assert.ok(!fs.existsSync(copied(rel)), rel);
   }
-  assert.deepEqual(result.skipped, [{ rel: 'commands/external/outside.markdown', reason: 'link to a path outside the plugin folder' }]);
+  assert.deepEqual(result.skipped, []);
   fs.writeFileSync(copied('commands/build/keep.markdown'), 'edited command');
-  const fresh = 'commands/external/new/deep.md';
-  writeFile(result.copyRoot, fresh, 'new command');
-  for (let i = 0; i < 2; i++) {
-    const next = syncCopy(plugin, ids, holder);
-    assert.ok(next.skipped.some((s) => s.rel === fresh && s.reason.includes('outside the plugin folder')));
-    assert.equal(fs.readFileSync(copied(fresh), 'utf8'), 'new command');
-    assert.ok(!fs.existsSync(path.join(repo, 'shared/new')));
-  }
+  syncCopy(plugin, ids, holder);
   assert.equal(fs.readFileSync(path.join(plugin.dir, 'commands/build/keep.markdown'), 'utf8'), 'edited command');
-});
-
-test('a reused copy drops unchanged external actions and preserves edited files without syncing back', (t) => {
-  const root = tmpDir();
-  t.after(() => rmDir(root));
-  const repo = path.join(root, 'repo');
-  makePlugin(repo, 'p', {
-    skills: ['keep', 'leave'],
-    extra: { 'agents/tools/kept.md': 'kept', 'agents/tools/removed.md': 'removed' },
-  });
-  writeFile(repo, 'shared/kept.md', 'outside version');
-  writeFile(repo, 'shared/removed.md', 'outside version');
-  const [plugin] = readCatalog(repo).plugins;
-  const ids = plugin.children.filter((c) => c.name !== 'leave').map((c) => c.id);
-  const holder = path.join(root, 'filtered', holderName(plugin, ids));
-  const { copyRoot } = syncCopy(plugin, ids, holder);
-  fs.writeFileSync(path.join(copyRoot, 'agents/tools/kept.md'), 'edited in copy');
-  writeFile(plugin.dir, 'agents/tools/kept.md', 'edited in source');
-  const rel = 'agents/tools/kept.md';
-  assert.deepEqual(syncCopy(plugin, ids, holder).conflicts.map((c) => c.rel), [rel]);
-  const shown = conflictVersions(plugin, holder, rel);
-  const record = () => JSON.parse(fs.readFileSync(path.join(holder, '.team-plugins-sync.json'), 'utf8'));
-  const base = record().files[rel];
-  const tools = path.join(plugin.dir, 'agents', 'tools');
-  fs.renameSync(tools, path.join(root, 'old-tools'));
-  junction(path.join(repo, 'shared'), tools);
-  const result = syncCopy(readCatalog(repo).plugins[0], ids, holder);
-  assert.ok(!fs.existsSync(path.join(copyRoot, 'agents/tools/removed.md')));
-  assert.equal(fs.readFileSync(path.join(copyRoot, 'agents/tools/kept.md'), 'utf8'), 'edited in copy');
-  assert.equal(fs.readFileSync(path.join(repo, 'shared/kept.md'), 'utf8'), 'outside version');
-  assert.ok(result.skipped.some((s) => s.rel === 'agents/tools/kept.md' && s.reason.includes('outside the plugin folder')));
-  assert.deepEqual(record().conflicts, [rel]);
-  assert.equal(record().files[rel], base);
-  assert.throws(() => resolveConflict(plugin, holder, rel, 'copy', shown), /outside the plugin folder/);
-  unreadable(t, path.join(copyRoot, 'agents', 'tools'));
-  syncCopy(readCatalog(repo).plugins[0], ids, holder);
-  t.mock.restoreAll();
-  assert.deepEqual(record().conflicts, [rel]);
-  assert.equal(record().files[rel], base);
-  writeFile(copyRoot, rel, 'kept');
-  syncCopy(readCatalog(repo).plugins[0], ids, holder);
-  assert.ok(!fs.existsSync(path.join(copyRoot, rel)));
-  assert.deepEqual(record().conflicts, []);
 });
 
 test('conflict resolution refuses a dangling command link and preserves the copy and record', (t) => {
@@ -778,92 +726,141 @@ test('conflict resolution refuses a dangling command link and preserves the copy
     if (err.code === 'EPERM') return t.skip('file symlinks need privileges');
     throw err;
   }
-  assert.throws(() => conflictVersions(plugin, holder, rel), /outside the plugin folder/);
-  assert.throws(() => resolveConflict(plugin, holder, rel, 'copy', { ...shown, source: null }), /outside the plugin folder/);
+  assert.throws(() => conflictVersions(plugin, holder, rel), { code: 'ETEAMLINK' });
+  assert.throws(() => resolveConflict(plugin, holder, rel, 'copy', { ...shown, source: null }), { code: 'ETEAMLINK' });
   assert.ok(!fs.existsSync(target));
   assert.equal(fs.readFileSync(copy, 'utf8'), 'copy edit');
   assert.equal(fs.readFileSync(record, 'utf8'), before);
 });
 
-// setup() plus shared/l/SKILL.md at the repository root, outside the plugin, and p/skills/l linked to it
-function setupLinked(t) {
-  const f = setup(t);
-  const repo = path.join(f.root, 'repo');
-  writeFile(repo, 'shared/l/SKILL.md', '---\nname: l\ndescription: Skill l.\n---\nlinked\n');
-  junction(path.join(repo, 'shared', 'l'), path.join(repo, 'p', 'skills', 'l'));
-  f.repo = repo;
-  f.plugin = readCatalog(repo).plugins[0];
-  f.holder = path.join(f.root, 'filtered', holderName(f.plugin, IDS));
-  return f;
-}
-
 function holderFor(f, ids) {
   return path.join(f.root, 'filtered', holderName(f.plugin, ids));
 }
 
-test('a linked folder inside the repository is copied as its content', (t) => {
-  const f = setupLinked(t);
-  const ids = ['p/skills/a', 'p/skills/l'];
-  const holder = holderFor(f, ids);
-  const first = syncCopy(f.plugin, ids, holder);
-  const copyFile = path.join(first.copyRoot, 'skills', 'l', 'SKILL.md');
-  assert.ok(fs.existsSync(copyFile));
-  assert.equal(fs.lstatSync(path.join(first.copyRoot, 'skills', 'l')).isSymbolicLink(), false);
-  assert.deepEqual(first.skipped, []);
+for (const [what, make] of [
+  ['a folder inside the repository', (f) => junction(path.join(f.repo, 'shared', 'l'), path.join(f.plugin.dir, 'skills', 'l'))],
+  ['a folder outside the repository', (f) => junction(path.join(f.root, 'outside'), path.join(f.plugin.dir, 'assets'))],
+  ['nothing', (f) => junction(path.join(f.root, 'gone'), path.join(f.plugin.dir, 'gone'))],
+  ['its own folder', (f) => junction(f.plugin.dir, path.join(f.plugin.dir, 'hooks', 'loop'))],
+]) {
+  test(`a link to ${what} stops the copy, selected or not, before anything is written`, (t) => {
+    const f = setup(t);
+    f.repo = path.join(f.root, 'repo');
+    writeFile(f.repo, 'shared/l/SKILL.md', '---\nname: l\ndescription: Skill l.\n---\nlinked\n');
+    writeFile(f.root, 'outside/x.txt', 'outside');
+    make(f);
+    const holder = holderFor(f, IDS);
+    assert.throws(() => syncCopy(f.plugin, IDS, holder), { code: 'ETEAMLINK' });
+    assert.ok(!fs.existsSync(holder));
+    assert.equal(fs.readFileSync(path.join(f.root, 'outside', 'x.txt'), 'utf8'), 'outside');
+  });
+}
 
-  fs.writeFileSync(copyFile, 'edited in the copy');
-  let r = syncCopy(f.plugin, ids, holder);
-  assert.ok(r.actions.some((a) => a.action === 'toSource' && a.rel === 'skills/l/SKILL.md'));
-  assert.equal(fs.readFileSync(path.join(f.repo, 'shared', 'l', 'SKILL.md'), 'utf8'), 'edited in the copy');
+// A managed plugin, and one of a local clone or of the drafts (which read the same here)
+for (const managed of [true, false]) {
+  test(`a plugin folder replaced by a link after loading writes nothing through it (managed: ${managed})`, (t) => {
+    const f = setup(t);
+    f.plugin = { ...f.plugin, managed };
+    buildCopy(f);
+    fs.writeFileSync(f.src(SKILL_A), 'team edit');
+    fs.writeFileSync(f.cp(SKILL_A), 'agent edit');
+    assert.deepEqual(syncCopy(f.plugin, f.ids, f.holder).conflicts.map((c) => c.rel), [SKILL_A]);
+    const shown = conflictVersions(f.plugin, f.holder, SKILL_A);
+    fs.writeFileSync(f.cp('rules/x.mdc'), 'agent rule');
+    const moved = path.join(f.root, 'moved');
+    fs.renameSync(f.plugin.dir, moved);
+    junction(moved, f.plugin.dir);
+    const record = fs.readFileSync(path.join(f.holder, '.team-plugins-sync.json'), 'utf8');
+    const rule = fs.readFileSync(path.join(moved, 'rules', 'x.mdc'), 'utf8');
+    assert.throws(() => syncCopy(f.plugin, f.ids, f.holder), { code: 'ETEAMLINK' });
+    assert.throws(() => resolveConflict(f.plugin, f.holder, SKILL_A, 'copy', shown), { code: 'ETEAMLINK' });
+    assert.equal(fs.readFileSync(path.join(moved, SKILL_A), 'utf8'), 'team edit');
+    assert.equal(fs.readFileSync(path.join(moved, 'rules', 'x.mdc'), 'utf8'), rule);
+    assert.equal(fs.readFileSync(f.cp('rules/x.mdc'), 'utf8'), 'agent rule');
+    assert.equal(fs.readFileSync(path.join(f.holder, '.team-plugins-sync.json'), 'utf8'), record);
+  });
+}
 
-  fs.rmSync(copyFile);
-  r = syncCopy(f.plugin, ids, holder);
-  assert.ok(r.actions.some((a) => a.action === 'deletedInSource' && a.rel === 'skills/l/SKILL.md'));
-  assert.ok(!fs.existsSync(path.join(f.repo, 'shared', 'l', 'SKILL.md')));
-  assert.equal(fs.lstatSync(path.join(f.plugin.dir, 'skills', 'l')).isSymbolicLink(), true, 'the link survives');
+test('a repository folder reached through a link is copied as usual', (t) => {
+  const f = setup(t);
+  const reached = path.join(f.root, 'reached');
+  junction(path.join(f.root, 'repo'), reached);
+  const plugin = readCatalog(reached).plugins[0];
+  const r = syncCopy(plugin, IDS, holderFor(f, IDS));
+  assert.ok(fs.existsSync(path.join(r.copyRoot, SKILL_A)));
 });
 
-test('a link outside the repository is left out and reported', (t) => {
-  const f = setup(t);
-  const outside = writeFile(f.root, 'outside/x.txt', 'outside');
-  junction(path.join(f.root, 'outside'), path.join(f.plugin.dir, 'assets'));
-  const holder = holderFor(f, IDS);
-  const reason = 'link to a path outside the repository';
-  const first = syncCopy(f.plugin, IDS, holder);
-  assert.deepEqual(first.skipped, [{ rel: 'assets', reason }]);
-  assert.ok(!fs.existsSync(path.join(first.copyRoot, 'assets')));
-  const second = syncCopy(f.plugin, IDS, holder);
-  assert.deepEqual(second.skipped, [{ rel: 'assets', reason }]);
-  assert.ok(!second.actions.some((a) => a.rel.startsWith('assets')));
-  assert.equal(fs.readFileSync(outside, 'utf8'), 'outside');
+test('a linked repository blocks an action only for a copy with something not sent', (t) => {
+  const f = buildCopy(setup(t));
+  const link = { message: 'x is a symbolic link.' };
+  assert.deepEqual(checkLinkedCopy(f, link), { conflicts: [] });
+  fs.writeFileSync(f.src(SKILL_A), 'team edit');
+  fs.writeFileSync(f.cp(SKILL_A), 'agent edit');
+  syncCopy(f.plugin, f.ids, f.holder);
+  assert.deepEqual(checkLinkedCopy(f, link), { conflicts: [SKILL_A] });
+  fs.writeFileSync(f.cp('rules/x.mdc'), 'agent rule');
+  assert.throws(() => checkLinkedCopy(f, link), {
+    code: 'ETEAMLINK',
+    message: 'rules/x.mdc edited in the copy and not sent. x is a symbolic link.',
+  });
 });
 
-test('a broken link is left out', (t) => {
-  const f = setup(t);
-  writeFile(f.root, 'tmpdir/x.txt', 'x');
-  junction(path.join(f.root, 'tmpdir'), path.join(f.plugin.dir, 'gone'));
-  removeTree(path.join(f.root, 'tmpdir'));
-  const r = syncCopy(f.plugin, IDS, holderFor(f, IDS));
-  assert.deepEqual(r.skipped, [{ rel: 'gone', reason: 'broken link' }]);
-});
-
-test('a link loop is left out', (t) => {
-  const f = setup(t);
-  const loop = path.join(f.plugin.dir, 'hooks', 'loop');
-  junction(f.plugin.dir, loop);
-  try {
-    const r = syncCopy(f.plugin, IDS, holderFor(f, IDS));
-    assert.deepEqual(r.skipped, [{ rel: 'hooks/loop', reason: 'link loop' }]);
-    assert.ok(fs.existsSync(path.join(r.copyRoot, 'hooks', 'z.md')));
-  } finally {
-    // removes the link only (a junction on Windows, a symlink elsewhere): the cleanup of the temporary folder can't
-    // follow a loop
-    if (process.platform === 'win32') {
-      fs.rmdirSync(loop);
-    } else {
-      fs.unlinkSync(loop);
+test('a copy without a usable sync record blocks an action on a linked repository', (t) => {
+  const f = managedCopy(t);
+  const link = { message: 'x is a symbolic link.' };
+  const record = path.join(f.holder, RECORD);
+  const old = JSON.stringify({ syncedAt: Date.now(), files: [SKILL_A] });
+  for (const text of ['{', old, null]) {
+    fs.rmSync(record);
+    if (text !== null) {
+      fs.writeFileSync(record, text);
     }
+    assert.throws(() => checkLinkedCopy(f, link), { code: 'ETEAMLINK', message: /^the sync record of the copy is missing or damaged/ });
   }
+  fs.rmSync(f.copyRoot, { recursive: true });
+  assert.deepEqual(checkLinkedCopy(f, link), {}, 'no copy, nothing to lose');
+});
+
+test('a file that never reaches the repository does not block an action on a linked repository', (t) => {
+  const link = { message: 'x is a symbolic link.' };
+  const local = buildCopy(setup(t));
+  const managed = managedCopy(t);
+  managed.ids = managed.ids.filter((id) => id !== 'p/skills/b');
+  managed.sync(managed.ids);
+  for (const f of [local, managed]) {
+    writeFile(f.copyRoot, 'skills/b/SKILL.md', 'edited, then unticked');
+    writeFile(f.copyRoot, 'scripts/__pycache__/run.pyc', 'cache');
+    assert.deepEqual(checkLinkedCopy(f, link), { conflicts: [] });
+    writeFile(f.copyRoot, 'scripts/new.py', 'new');
+    assert.throws(() => checkLinkedCopy(f, link), { message: /^scripts\/new\.py edited in the copy/ });
+  }
+});
+
+test('an edit of a synced file blocks an action on a linked repository, also once its item has another id', (t) => {
+  const link = { message: 'x is a symbolic link.' };
+  const servers = (name, command) => JSON.stringify({ mcpServers: { [name]: { command } } });
+  const f = managedCopy(t, (dir) => writeFile(dir, 'mcp.json', servers('old', 'x')));
+  writeFile(f.plugin.dir, 'mcp.json', servers('renamed', 'x'));
+  const plugin = { ...readCatalog(f.plugin.repoDir).plugins[0], managed: true };
+  const entry = { ...f, plugin, ids: plugin.children.map((c) => c.id) };
+  assert.deepEqual(checkLinkedCopy(entry, link), { conflicts: [] });
+  fs.writeFileSync(f.cp('mcp.json'), servers('old', 'edited'));
+  assert.throws(() => checkLinkedCopy(entry, link), { code: 'ETEAMLINK', message: /^mcp\.json edited in the copy/ });
+  fs.rmSync(f.cp('mcp.json'));
+  assert.throws(() => checkLinkedCopy(entry, link), { code: 'ETEAMLINK', message: /^mcp\.json edited in the copy/ });
+});
+
+test('unsentEdits sees a change of the executable bit alone', { skip: process.platform === 'win32' && 'the executable bit is not synced on Windows' }, (t) => {
+  const f = managedCopy(t, (dir) => {
+    writeFile(dir, 'scripts/run.sh', 'run');
+    writeFile(dir, 'scripts/done.sh', 'done');
+    fs.chmodSync(path.join(dir, 'scripts', 'done.sh'), 0o755);
+  });
+  assert.deepEqual(unsentEdits(f.holder), []);
+  fs.chmodSync(f.cp('scripts/run.sh'), 0o755);
+  fs.chmodSync(f.cp('scripts/done.sh'), 0o644);
+  assert.deepEqual(unsentEdits(f.holder).map((e) => e.rel), ['scripts/done.sh', 'scripts/run.sh']);
+  assert.deepEqual(gcFiltered(f.filtered, [], -60000), [], 'such a holder holds work');
 });
 
 test('a link inside the copy is never synced', (t) => {
@@ -876,14 +873,6 @@ test('a link inside the copy is never synced', (t) => {
   assert.ok(r.skipped.some((s) => s.rel === 'extra' && s.reason === 'link in the partial copy'));
   assert.ok(!fs.existsSync(path.join(f.plugin.dir, 'extra')));
   assert.deepEqual(r.actions, []);
-});
-
-test('an unselected linked skill is not reported', (t) => {
-  const f = setupLinked(t);
-  const ids = ['p/skills/a'];
-  const r = syncCopy(f.plugin, ids, holderFor(f, ids));
-  assert.ok(!fs.existsSync(path.join(r.copyRoot, 'skills', 'l')));
-  assert.deepEqual(r.skipped, []);
 });
 
 const NOT_SELECTED = 'not in the selection: never copied to the repository';
@@ -1555,30 +1544,6 @@ test('the first copy leaves out two names that differ only in case when the copy
   }
 });
 
-test('an outside-linked command is blocked under the spelling recognized by the copy filesystem', (t) => {
-  const sensitive = caseSensitiveDir(t);
-  const plain = tmpDir();
-  t.after(() => rmDir(plain));
-  if (!sensitive || !caseInsensitive(plain)) {
-    return t.skip('needs a case-sensitive repository folder and a case-insensitive copy folder');
-  }
-  const repo = path.join(sensitive, 'repo');
-  makePlugin(repo, 'p', { skills: ['keep', 'leave'] });
-  writeFile(repo, 'shared/run.md', 'outside command');
-  writeFile(repo, 'shared/support.json', '{}');
-  fs.mkdirSync(path.join(repo, 'p', 'Commands'));
-  junction(path.join(repo, 'shared'), path.join(repo, 'p', 'Commands', 'ext'));
-  const [plugin] = readCatalog(repo).plugins;
-  const holder = path.join(plain, 'holder');
-  const ids = ['p/skills/keep'];
-  const { copyRoot } = syncCopy(plugin, ids, holder);
-  assert.equal(fs.readFileSync(path.join(copyRoot, 'commands/ext/support.json'), 'utf8'), '{}');
-  assert.ok(!fs.existsSync(path.join(copyRoot, 'commands/ext/run.md')));
-  writeFile(copyRoot, 'commands/ext/fresh.md', 'copy edit');
-  assert.ok(syncCopy(plugin, ids, holder).skipped.some((s) => /ext\/fresh\.md$/.test(s.rel)));
-  assert.ok(!fs.existsSync(path.join(repo, 'shared/fresh.md')));
-});
-
 test('a conflict below an unreadable folder stays in the record', (t) => {
   const f = setupCopy(t);
   makeConflict(f);
@@ -2094,94 +2059,6 @@ test('partial copy handles a declared rule that points to an MCP file in all sel
   const skillOnly = ['p/skills/a'];
   const c3 = syncCopy(plugin, skillOnly, path.join(root, 'filtered', holderName(plugin, skillOnly))).copyRoot;
   assert.ok(!fs.existsSync(path.join(c3, 'mcp.json')));
-});
-
-test('partial copy skips links escaping the plugin folder under declared paths', (t) => {
-  const root = tmpDir();
-  t.after(() => rmDir(root));
-  const repo = path.join(root, 'repo');
-  writeFile(repo, 'shared/leak.mdc', '# leaked\n');
-  makePlugin(repo, 'p', {
-    skills: ['a'],
-    extra: {
-      '.cursor-plugin/plugin.json': JSON.stringify({ name: 'p', rules: './custom-rules' }),
-      'custom-rules/ok.mdc': '# ok\n',
-    },
-  });
-  fs.symlinkSync(
-    path.join(repo, 'shared'),
-    path.join(repo, 'p', 'custom-rules', 'linked'),
-    process.platform === 'win32' ? 'junction' : 'dir',
-  );
-  const plugin = readCatalog(repo).plugins[0];
-  const ids = ['p/rules/custom-rules/ok.mdc'];
-  const holder = path.join(root, 'filtered', holderName(plugin, ids));
-  const r = syncCopy(plugin, ids, holder);
-  assert.ok(r.skipped.some((s) => s.rel === 'custom-rules/linked/leak.mdc' && s.reason.includes('outside the plugin folder')));
-  assert.ok(!fs.existsSync(path.join(r.copyRoot, 'custom-rules', 'linked', 'leak.mdc')));
-  const copyCat = readCatalog(path.dirname(r.copyRoot));
-  assert.deepEqual(
-    copyCat.plugins[0].children.map((c) => c.id),
-    ['p/rules/custom-rules/ok.mdc'],
-  );
-});
-
-test('partial copy skips refused declared links directly and along ancestor paths, while keeping unrelated links', (t) => {
-  const root = tmpDir();
-  t.after(() => rmDir(root));
-  const repo = path.join(root, 'repo');
-  writeFile(repo, 'shared/leak.mdc', '# leaked\n');
-  writeFile(repo, 'shared/sub/deep.mdc', '# deep\n');
-  writeFile(repo, 'shared-scripts/run.sh', '#!/bin/sh\necho ok\n');
-  for (const declared of ['./linked', './linked/sub']) {
-    const dirName = declared === './linked' ? 'p1' : 'p2';
-    makePlugin(repo, dirName, {
-      skills: ['a', 'b'],
-      extra: {
-        '.cursor-plugin/plugin.json': JSON.stringify({ name: dirName, rules: declared }),
-      },
-    });
-    fs.symlinkSync(
-      path.join(repo, 'shared'),
-      path.join(repo, dirName, 'linked'),
-      process.platform === 'win32' ? 'junction' : 'dir',
-    );
-    const plugin = readCatalog(repo).plugins.find((p) => p.name === dirName);
-    const ids = [`${dirName}/skills/a`];
-    const r = syncCopy(plugin, ids, path.join(root, 'filtered', holderName(plugin, ids)));
-    const expectedRel = declared === './linked' ? 'linked/leak.mdc' : 'linked/sub/deep.mdc';
-    assert.ok(r.skipped.some((s) => s.rel === expectedRel && s.reason.includes('outside the plugin folder')));
-    assert.ok(!fs.existsSync(path.join(r.copyRoot, ...expectedRel.split('/'))));
-    const copyCat = readCatalog(path.dirname(r.copyRoot));
-    assert.deepEqual(
-      copyCat.plugins[0].children.map((c) => c.id),
-      [`${dirName}/skills/a`],
-    );
-  }
-
-  // "rules": "." keeps non-rule files in repo-internal links (e.g. scripts/) while skipping .md/.mdc/.markdown
-  makePlugin(repo, 'p3', {
-    skills: ['a', 'b'],
-    extra: {
-      '.cursor-plugin/plugin.json': JSON.stringify({ name: 'p3', rules: '.' }),
-      'ok.mdc': '# ok\n',
-    },
-  });
-  fs.symlinkSync(
-    path.join(repo, 'shared-scripts'),
-    path.join(repo, 'p3', 'scripts'),
-    process.platform === 'win32' ? 'junction' : 'dir',
-  );
-  fs.symlinkSync(
-    path.join(repo, 'shared'),
-    path.join(repo, 'p3', 'extra'),
-    process.platform === 'win32' ? 'junction' : 'dir',
-  );
-  const p3 = readCatalog(repo).plugins.find((p) => p.name === 'p3');
-  const p3Ids = ['p3/rules/ok.mdc'];
-  const r3 = syncCopy(p3, p3Ids, path.join(root, 'filtered', holderName(p3, p3Ids)));
-  assert.ok(fs.existsSync(path.join(r3.copyRoot, 'scripts', 'run.sh')));
-  assert.ok(!fs.existsSync(path.join(r3.copyRoot, 'extra', 'leak.mdc')));
 });
 
 test('P1.1: folder collision allocates distinct holders and preserves unresolved conflicts', (t) => {
@@ -2860,6 +2737,67 @@ test('migration copies a locked holder under its new name and leaves the old one
   assert.equal(fs.readFileSync(path.join(plugin.dir, 'rules/x.mdc'), 'utf8'), 'pending rule edit');
 });
 
+test('a managed copy records what it was built with, and never less than it holds', (t) => {
+  const f = managedCopy(t, (dir) => writeFile(dir, 'skills/extra/SKILL.md', '---\nname: extra\ndescription: d\n---\nx'));
+  const all = [...f.ids].sort();
+  const extra = f.ids.find((id) => id.endsWith('/skills/extra'));
+  const less = all.filter((id) => id !== extra);
+  assert.deepEqual(builtWith(f.holder), { ids: all, hooksDisabled: false });
+  f.sync(less, true);
+  assert.deepEqual(builtWith(f.holder), { ids: less, hooksDisabled: true });
+  assert.equal(markCopySynced(f.holder), true);
+  assert.deepEqual(builtWith(f.holder), { ids: less, hooksDisabled: true });
+  assert.deepEqual(f.sync(less, true).actions, []);
+
+  // a sync that stops halfway: the item it was adding may be in the copy
+  const copy = fs.copyFileSync;
+  const mocked = t.mock.method(fs, 'copyFileSync', (from, to, ...rest) => {
+    copy(from, to, ...rest);
+    if (String(to).includes('extra')) {
+      throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
+    }
+  });
+  assert.throws(() => f.sync(all, false), /disk full/);
+  mocked.mock.restore();
+  assert.equal(fs.existsSync(f.cp('skills/extra/SKILL.md')), true);
+  assert.deepEqual(builtWith(f.holder), { ids: all, hooksDisabled: false });
+
+  f.sync(less, true);
+  assert.deepEqual(builtWith(f.holder), { ids: less, hooksDisabled: true });
+  const record = path.join(f.holder, RECORD);
+  const { selection, ...earlier } = JSON.parse(fs.readFileSync(record, 'utf8'));
+  assert.ok(selection);
+  fs.writeFileSync(record, JSON.stringify(earlier));
+  assert.equal(builtWith(f.holder), undefined, 'a record of an earlier version');
+  for (const text of ['{', JSON.stringify({ ...earlier, selection: {} }), JSON.stringify({ ...earlier, selection: null })]) {
+    fs.writeFileSync(record, text);
+    assert.equal(builtWith(f.holder), null, text);
+  }
+  assert.equal(builtWith(path.join(f.root, 'none')), null);
+});
+
+test('a sync replaces a damaged selection in the record and keeps its hashes and conflicts', (t) => {
+  for (const selection of [{}, null, 'x', { ids: null }, { ids: 'ab' }]) {
+    const f = managedCopy(t);
+    fs.writeFileSync(f.src(SKILL_A), 'team edit');
+    fs.writeFileSync(f.cp(SKILL_A), 'agent edit');
+    assert.deepEqual(f.sync().conflicts.map((c) => c.rel), [SKILL_A]);
+    const record = path.join(f.holder, RECORD);
+    const good = JSON.parse(fs.readFileSync(record, 'utf8'));
+    fs.writeFileSync(record, JSON.stringify({ ...good, selection }));
+    fs.writeFileSync(f.cp('rules/x.mdc'), 'agent rule');
+    const name = JSON.stringify(selection);
+    const r = f.sync();
+    assert.deepEqual(r.actions, [{ action: 'toSource', rel: 'rules/x.mdc' }], name);
+    assert.deepEqual(r.conflicts.map((c) => c.rel), [SKILL_A], name);
+    assert.equal(fs.readFileSync(f.src(SKILL_A), 'utf8'), 'team edit');
+    assert.equal(fs.readFileSync(f.cp(SKILL_A), 'utf8'), 'agent edit');
+    const now = JSON.parse(fs.readFileSync(record, 'utf8'));
+    assert.equal(now.files[SKILL_A], good.files[SKILL_A], name);
+    assert.deepEqual(now.selection, good.selection, name);
+  }
+});
+
 test('the executable bit goes both ways in a managed copy', { skip: process.platform === 'win32' && 'the executable bit is not synced on Windows' }, (t) => {
   const script = 'scripts/run.sh';
   const prepare = (dir) => writeFile(dir, script, '#!/bin/sh\n');
@@ -2914,19 +2852,6 @@ test('hooks that go off never stay behind a link in the copy', (t) => {
   fs.unlinkSync(f.cp('hooks'));
   f.sync(off);
   assert.ok(!fs.existsSync(f.cp('hooks/hooks.json')));
-});
-
-test('hooks that go off leave the copy when the repository now links them outside', (t) => {
-  const f = managedCopy(t, (dir) => writeFile(dir, 'hooks/hooks.json', HOOKS_SOURCE));
-  const off = f.ids.filter((id) => id !== 'p/hooks');
-  const outside = path.join(f.root, 'outside');
-  fs.renameSync(f.src('hooks'), outside);
-  junction(outside, f.src('hooks'));
-  f.sync();
-  assert.ok(fs.existsSync(f.cp('hooks/hooks.json')));
-  f.sync(off);
-  assert.ok(!fs.existsSync(f.cp('hooks/hooks.json')));
-  assert.equal(fs.readFileSync(path.join(outside, 'hooks.json'), 'utf8'), HOOKS_SOURCE);
 });
 
 test('a whole managed plugin that goes off keeps an unsent edit as a conflict', (t) => {
@@ -3439,4 +3364,27 @@ test('the executable bit alone is not carried for a held file', (t) => {
   const released = syncCopy(f.plugin, f.ids, f.holder, false, new Set());
   assert.deepEqual(released.actions, [{ action: 'toCopy', rel: 'scripts/x.sh' }]);
   assert.notEqual(fs.statSync(f.cp('scripts/x.sh')).mode & 0o111, 0);
+});
+
+test('a shared scripts/ helper is in the copy whichever skill is ticked', (t) => {
+  for (const skill of ['a', 'b']) {
+    const f = setup(t);
+    writeFile(f.plugin.dir, 'scripts/helper.sh', 'echo help\n');
+    const ids = [`p/skills/${skill}`];
+    const { copyRoot } = syncCopy(f.plugin, ids, path.join(f.root, 'filtered', holderName(f.plugin, ids)));
+    assert.equal(fs.readFileSync(path.join(copyRoot, 'scripts', 'helper.sh'), 'utf8'), 'echo help\n', skill);
+  }
+});
+
+test('a link in a folder the rule skips is left out, and nothing written in the copy goes through it', (t) => {
+  const f = setup(t);
+  writeFile(f.root, 'outside/kept.js', 'x');
+  writeFile(f.plugin.dir, 'node_modules/dep/index.js', 'dep');
+  junction(path.join(f.root, 'outside'), path.join(f.plugin.dir, 'node_modules', 'linked'));
+  buildCopy(f);
+  assert.equal(fs.existsSync(f.cp('node_modules/linked')), false);
+  assert.ok(f.first.skipped.some((s) => s.rel === 'node_modules/linked' && s.reason === 'symbolic link'));
+  writeFile(f.copyRoot, 'node_modules/linked/new.js', 'new');
+  syncCopy(f.plugin, f.ids, f.holder);
+  assert.deepEqual(fs.readdirSync(path.join(f.root, 'outside')), ['kept.js']);
 });

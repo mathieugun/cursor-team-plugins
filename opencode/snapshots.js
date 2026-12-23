@@ -8,16 +8,16 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { execFile } = require('child_process');
-const { inside } = require('../lib/catalog');
 const { caseInsensitive, removeTree } = require('../lib/fsUtil');
 const { cleanGitEnv } = require('../lib/git');
 const pausing = require('../lib/pausing');
 const repos = require('../lib/repos');
 const { noteReadError, readStrictly } = require('../lib/strictRead');
+const { SKIPPED, gitBlobOid, linkError, linkOnPath } = require('../lib/teamLinks');
 
 const MAX_BLOB_BUFFER = 16 * 1024 * 1024;
+const NOT_COPIED = new Set(['.git', 'node_modules', '__pycache__']);
 const KEEP_MS = 7 * 24 * 60 * 60 * 1000; // how long a replaced snapshot stays, for the sessions that know its paths
-const SKIP_DIRS = new Set(['.git', 'node_modules', '__pycache__']);
 
 function sha(algo, data) {
   return crypto.createHash(algo).update(data).digest('hex');
@@ -34,11 +34,6 @@ function newId() {
   return `${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
 }
 
-function gitBlobOid(buf, algo = 'sha1') {
-  const data = Buffer.isBuffer(buf) ? buf : Buffer.from(buf);
-  return sha(algo, Buffer.concat([Buffer.from(`blob ${data.length}\0`), data]));
-}
-
 function isAcceptedScriptBytes(buf, record) {
   if (!record || !record.accepted || typeof record.accepted !== 'object') {
     return false;
@@ -51,56 +46,39 @@ function isAcceptedScriptBytes(buf, record) {
   return Object.prototype.hasOwnProperty.call(record.accepted, sha256Key);
 }
 
-// A name that leads nowhere (a broken link, a link loop): there is nothing to copy. Any other error must stop the build,
-// or files that can't be read would look deleted.
-const LEADS_NOWHERE = new Set(['ENOENT', 'ENOTDIR', 'ELOOP']);
-
-// The files below a plugin's folder, links followed inside the plugin only: Map path -> { full, mode, realRel }. Throws when
-// a folder or a file can't be read, and when the plugin's folder is a link or is below one: git lists its scripts
-// under their real path, so they would never be paused.
+// The files below a plugin's folder: Map path -> { full, mode }. Throws when a folder or a file can't be read, and on a
+// symbolic link, also one created since the repository was checked. The plugin folder and those above it are looked at
+// first: listing a folder that became a link would follow it. A `venv` is left out only when it is a Python environment: a
+// skill can have that name. The repository rule doesn't look below one (lib/teamLinks.js): a link there is left out.
 function listSourceFiles(pluginDir, repoDir) {
-  const files = new Map();
-  const pluginRoot = fs.realpathSync(pluginDir);
-  if (pluginRoot !== path.join(fs.realpathSync(repoDir), path.relative(repoDir, pluginDir))) {
-    throw new Error(`the folder of plugin ${path.basename(pluginDir)} is a link, or is inside one`);
+  const above = linkOnPath(repoDir, pluginDir);
+  if (above !== null) {
+    throw linkError(above);
   }
-  const ancestors = new Set([pluginRoot]);
-  const walk = (dir, relDir) => {
-    const entries = fs.readdirSync(dir);
-    entries.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-    for (const name of entries) {
-      if (SKIP_DIRS.has(name)) {
-        continue;
-      }
-      const full = path.join(dir, name);
-      const rel = relDir ? `${relDir}/${name}` : name;
-      let real;
-      let stat;
-      try {
-        real = fs.realpathSync(full);
-        if (!inside(pluginRoot, real)) {
-          continue;
+  const files = new Map();
+  const walk = (dir, relDir, linksAllowed) => {
+    const entries = fs.readdirSync(dir, { withFileTypes: true });
+    entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const e of entries) {
+      const full = path.join(dir, e.name);
+      const rel = relDir ? `${relDir}/${e.name}` : e.name;
+      if (e.isSymbolicLink() && e.name !== '.git') {
+        if (!linksAllowed) {
+          throw linkError(path.relative(repoDir, full).split(path.sep).join('/'));
         }
-        stat = fs.statSync(real);
-      } catch (err) {
-        if (LEADS_NOWHERE.has(err.code)) {
-          continue;
+      } else if (NOT_COPIED.has(e.name)) {
+        // never copied
+      } else if (e.isDirectory()) {
+        const unchecked = SKIPPED.has(e.name);
+        if (!unchecked || !fs.existsSync(path.join(full, 'pyvenv.cfg'))) {
+          walk(full, rel, linksAllowed || unchecked);
         }
-        throw err;
-      }
-      if (stat.isDirectory()) {
-        if (!ancestors.has(real)) {
-          ancestors.add(real);
-          walk(full, rel);
-          ancestors.delete(real);
-        }
-      } else if (stat.isFile()) {
-        const realRel = path.relative(pluginRoot, real).split(path.sep).join('/');
-        files.set(rel, { full, mode: stat.mode, realRel });
+      } else if (e.isFile()) {
+        files.set(rel, { full, mode: fs.statSync(full).mode });
       }
     }
   };
-  walk(pluginDir, '');
+  walk(pluginDir, '', false);
   return files;
 }
 
@@ -232,27 +210,7 @@ function buildHeldLookup(held, foldCase) {
       byLower.set(rel.toLowerCase(), rel);
     }
   }
-  return (rel, realRel) => {
-    if (held.has(rel)) {
-      return rel;
-    }
-    if (realRel && held.has(realRel)) {
-      return realRel;
-    }
-    if (byLower) {
-      const mRel = byLower.get(rel.toLowerCase());
-      if (mRel) {
-        return mRel;
-      }
-      if (realRel) {
-        const mReal = byLower.get(realRel.toLowerCase());
-        if (mReal) {
-          return mReal;
-        }
-      }
-    }
-    return null;
-  };
+  return (rel) => (held.has(rel) ? rel : byLower?.get(rel.toLowerCase()) ?? null);
 }
 
 // The files a plugin gets, as { rel, bytes, exec }. An uncommitted edit in the clone is the user's own work and is copied
@@ -276,7 +234,7 @@ async function* wantedFiles({ gitPath, repoDir, plugin, currentDir, record, clon
     return blob && { bytes: blob.bytes, exec: blob.mode === '100755' };
   };
   for (const [rel, src] of listSourceFiles(plugin.dir, repoDir)) {
-    const heldKey = heldLookup ? heldLookup(rel, src.realRel) : null;
+    const heldKey = heldLookup ? heldLookup(rel) : null;
     const wanted = heldKey
       ? await acceptedVersion(rel, heldKey)
       : { bytes: fs.readFileSync(src.full), exec: (src.mode & 0o111) !== 0 };

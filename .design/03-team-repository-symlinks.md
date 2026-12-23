@@ -3,7 +3,7 @@
 **Decision (2026-12-23).** The plugins of a team repository are made of ordinary files and folders, in Cursor and OpenCode. A link in
 one of them is an error for its repository, even when it points inside the same plugin. The error names the repository and the path.
 
-**Status.** Decided, to do in 79-refuse-team-symlinks.md, before 78-opencode-local-clones.md adds local clones to OpenCode.
+**Status.** Done in 79-refuse-team-symlinks.md. 78-opencode-local-clones.md uses the same check for its local clones.
 
 The guide for every choice here is what is easiest to build and maintain: nobody uses links in a team repository today.
 
@@ -16,7 +16,8 @@ The guide for every choice here is what is easiest to build and maintain: nobody
 - **In Git**: a tracked link, broken or not (mode `120000`). The mode counts also where Git writes the link as a text file
   (`core.symlinks=false`, usual on Windows).
 - **On disk**: a link or a Windows junction, tracked or not. Folders named exactly `.git`, `node_modules`, `__pycache__`, `.venv` or `venv`
-  are skipped: `npm install` and Python environments make links there. Other names that start with a dot are checked, as the catalog
+  are skipped: `npm install` and Python environments make links there. Such a name that is
+  itself a link is an error, except `.git`. Other names that start with a dot are checked, as the catalog
   loads some of them (`.mcp.json`, `rules/.name.mdc`).
 - **Not covered**: personal and project skills and rules, and plugins installed in another way. Links there work as today.
 

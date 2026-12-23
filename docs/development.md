@@ -70,7 +70,7 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   first removes those in the temporary folder that are more than an hour old (`removeOldTempDirs`), so a suite running
   at the same time keeps its own. A copy's index holds stale stat data: porcelain commands refresh it, `git diff-files`/`diff-index` need
   `git update-index --refresh` first. `contribute` and `sync` are split into several files (`contribute-branch`,
-  `contribute-merge`, `sync-files`, `sync-server`, with `contribute-helpers.js` and `sync-helpers.js`) so `node --test`
+  `contribute-links`, `contribute-merge`, `sync-files`, `sync-server`, with `contribute-helpers.js` and `sync-helpers.js`) so `node --test`
   runs them in parallel: git process starts are about ten times slower on Windows, and the slowest file sets the
   suite's wall time. `scripts/test.js` runs at least 8 files at once (`--test-concurrency`, Node's default is one
   less than the cores). On a 4-vCPU hosted runner that is still faster: the Windows median was 82 s at 3, 77 s at 6
@@ -396,10 +396,7 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   had it at the last sync. A change of it alone goes from the copy when the copy's differs from the record and the
   repository's doesn't, else from the repository. Local and draft copies don't sync it.
 - Commands and agents are owned by their exact file paths below `commands/` and `agents/`. Each can be left out of
-  the copy without affecting siblings. A file that is active under a default folder but reached through a link leaving
-  the plugin is skipped on the source side. A reused copy drops such a file if it still matches the sync record and
-  preserves new actions and copy edits without writing through the link. An edited file retains its sync base and
-  any unresolved conflict until the path can sync again or the copy edit is reverted. MCP servers share a file (`.mcp.json`, `mcp.json`),
+  the copy without affecting siblings. MCP servers share a file (`.mcp.json`, `mcp.json`),
   so `readCatalog` records each plugin's `mcpFiles` (file name -> server names) and `mcpPlan` (in `lib/materialize.js`)
   tells what the selection does to each file: no server
   left out, the file is a normal two-way file; every server left out, the file is never copied (handled like an
@@ -461,8 +458,12 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   `.txt` for commands. The catalog skips `.git` and link cycles and follows links inside the plugin. The files are
   sorted by their path relative to the kind folder, which also gives the flat row and update name after stripping
   the extension. Distinct logical paths keep their own IDs so users can choose which files reach a partial copy.
-- Symlinks and junctions in a plugin are copied as their content when they point inside the repository; one that points
-  outside, is broken or loops is left out of the copy (see the log). A file created in a copy at the
+- A symlink or junction in a team plugin is an error of its repository: `lib/teamLinks.js` looks in the plugin folders,
+  on the way to them and at `marketplace.json`, on disk and in the commit of a managed clone (all the links of a commit are
+  kept in memory). `SKIPPED` names the folders where links are allowed (the folder itself can't be one); in a copy they are left out (see
+  the log). Nothing
+  is copied, published or pushed: `commitAndPush`, `createBranch` (when it carries changes) and `mergeDefault` check the
+  tree they push (`linkRefusal`). A file created in a copy at the
   path of an excluded skill or rule never syncs automatically to the repository.
 - Windows with the same project overrides share a managed copy. Every open window marks the copies it uses
   hourly. Unused holders are eligible for cleanup after a week, except those that hold a
@@ -638,13 +639,13 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   renamed (`renameIds`) before the next apply. Names follow Cursor's own rule for plugin names
   (`/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/`, at most 64 characters), used for skills, rules, commands and agents too.
   A plugin folder built from repository data (`metadata.pluginRoot`, a new name) is checked by
-  `authoring.pluginDirError` (catalog's `inside`, on real paths: a link is resolved through the deepest folder that
-  exists, so a folder not created yet is checked too) before any write: it must be inside the repository and never the
+  `authoring.pluginDirError` before any write: it must be inside the repository, with no link on the way, and never the
   repository root. New plugin, Move to a repository (through `placePlugin`, so the draft is never copied nor deleted
   when it fails) and Rename (the new folder) all use it. `authoring.destinationError` is the same check for any path
   that is written: the item file of New item, the MCP file of Add MCP server, the destination of Share, the
   marketplace file of New plugin, Move and the record of Rename, the files Rename of an item or a plugin changes
-  (a link leading outside, or a broken one, is refused before anything is written); `pluginDirError` uses it.
+  (any link between the repository folder and the file is refused before anything is written; the repository folder itself
+  can be reached through one); `pluginDirError` uses it.
   Existing files are rewritten through `authoring.publishFile`: Rename's files and its restores, the MCP file of
   Add MCP server, and the marketplace entry of New plugin and Move to a repository. It writes a temporary file beside
   the file and renames it over it, so a failed write leaves the old bytes. A failed Rename undoes its steps, latest
@@ -1254,6 +1255,12 @@ code a commit holds (`codeOf`: it writes the tree to `<storage>/incoming/<random
   keeps it, and it syncs when that copy is used again.
 - A symlink or junction created inside a copy is left out of the sync (see the log), never followed. In a managed copy,
   one that stands where an unticked item, a generated file or turned off hooks would be fails the sync.
+- Symbolic links in a team plugin: a window opened after an update that brings a link and removes an item turns the
+  item's plugin off until the repair, as it can't tell a removed item from an unticked one. A local clone gets the check on disk only, so a link that git wrote as a text file
+  shows once the commit reaches the managed clones. `inFolders` compares paths with their exact case: a text link is
+  missed when `marketplace.json` spells the plugin folder with another case than git. Other ticks on a partial copy of a
+  local clone turn that plugin off until the repair, and an edit waiting in the former copy stays there: cleanup keeps
+  it, and it syncs when that copy is used again.
 - Case is compared with JavaScript's `toLowerCase`: equal to NTFS for ASCII names, approximate for some other characters
   (two names NTFS treats as one may still read as two).
 - Windows git (`core.ignorecase`) does not record a case-only rename: a spelling carried into the clone is not pushed
@@ -1277,8 +1284,7 @@ code a commit holds (`codeOf`: it writes the tree to `<storage>/incoming/<random
   interval late.
 - Update summary: MCP servers in the same `mcp.json` / `.mcp.json` are attributed per server by walking touching
   commits; when history is truncated (older than the last 1000 commits) or unreadable, the server is treated as
-  uncertain and keeps its update mark rather than auto-marking seen. Content behind a symlinked skill folder is not
-  seen (git stores the link, not its target). A rename (recorded in `marketplace.json`) moves the record, but the
+  uncertain and keeps its update mark rather than auto-marking seen. A rename (recorded in `marketplace.json`) moves the record, but the
   renamed item usually shows as updated. An item whose last change is older than the last 1000 commits has no "Last
   changed by" line. A version that a force-push made unreachable (and git pruned) diffs against an empty left side. The
   notification shows only in the window that synced; the marks show in every window.

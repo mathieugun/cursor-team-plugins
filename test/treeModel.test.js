@@ -1569,3 +1569,25 @@ test('a plugin paused as a whole is marked and its items are unticked', () => {
   assert.equal(plain.paused, null);
   assert.equal(plain.checked, true);
 });
+
+test('a symbolic link is the state of its repository, whatever its kind, and keeps an empty drafts row', () => {
+  const link = new Error('review/x is a symbolic link. Replace it with an ordinary file.');
+  const expected = { text: `error: ${link.message}`, icon: 'warning', problem: true };
+  const state = { link, lastResult: { kind: 'updated' } };
+  for (const kind of ['managed', 'local', 'drafts']) {
+    assert.deepEqual(repoStatus({ kind, key: 'k', source: 's' }, state), expected, kind);
+  }
+  // an update that fails is said too: the repair may be on the server already
+  for (const [lastResult, text] of [
+    [{ kind: 'conflict' }, 'updates paused: conflict'],
+    [{ kind: 'error', message: 'access denied' }, 'error: access denied'],
+    [{ kind: 'offline' }, 'offline'],
+  ]) {
+    const status = repoStatus({ kind: 'managed', key: 'k', source: 's' }, { link, lastResult });
+    assert.deepEqual(status, { ...expected, text: `${expected.text} · ${text}` });
+  }
+  const drafts = { kind: 'drafts', key: 'd', name: 'drafts', source: 'drafts', dir: 'drafts' };
+  const rows = (s) => buildRepositoryTree({ descs: [drafts], states: new Map([['d', s]]) }).roots;
+  assert.deepEqual(rows({}), []);
+  assert.equal(rows(state)[0].description, `error: ${link.message}`);
+});

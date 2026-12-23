@@ -113,3 +113,9 @@ When an update changes or adds a script (by extension or executable bit) from an
 ## When a repository can't be read
 
 Its row shows the error, and the version it last loaded stays active. The other repositories keep syncing.
+
+A symbolic link in a plugin is such an error, as in the Cursor extension: a team plugin is made of ordinary files and
+folders. Replace the link in the repository. For a file that several skills use, keep it at the root of the plugin
+(`scripts/analyze.py`) and refer to it from each skill (`../../scripts/analyze.py`). If the message says that git records
+the file as a link, delete it and commit, then add an ordinary file. `node_modules`, `__pycache__`, `.venv` and `venv` may
+hold links: those aren't copied. Links outside the plugin folders don't matter.

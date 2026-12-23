@@ -18,6 +18,7 @@ const { redactUrls, withoutCredentials } = require('../lib/remoteErrors');
 const repos = require('../lib/repos');
 const selection = require('../lib/selection');
 const sync = require('../lib/sync');
+const teamLinks = require('../lib/teamLinks');
 const updates = require('../lib/updates');
 const { readStrictly } = require('../lib/strictRead');
 const collisions = require('./collisions');
@@ -163,6 +164,7 @@ function createManager({
 
   const repoStatusMap = new Map(); // what this instance knows: a sync that runs, or the result of its last one
   const cachedCodes = new Map();
+  const linksByCommit = new Map(); // commit -> every symbolic link it records (lib/teamLinks.js)
   let queue = Promise.resolve();
 
   function enqueue(fn) {
@@ -283,13 +285,20 @@ function createManager({
     return { descs: namedDescs, activeEntries, merged, user, rawEff, readErrors, checkouts };
   }
 
-  // The pauses of one repository. Throws when git or a file of the clone can't be read.
-  async function evaluateRepoPauses(desc, merged, rawEff, checkout) {
+  // The pauses of one repository. Throws when git or a file of the clone can't be read, and when a plugin of it holds a
+  // symbolic link: nothing new of it is published then. `folders`: its plugin folders, as its catalog says.
+  // The accepted versions of a new repository are recorded even with a link: else those of the commit that removes the
+  // link would be accepted instead, with the scripts it changes.
+  async function evaluateRepoPauses(desc, merged, rawEff, checkout, folders) {
     const recordFile = pausing.recordFile(paths.root, desc.normalized);
     const prefix = `${desc.name}:`;
     const cacheFile = path.join(paths.codeCacheDir, `${desc.key}.json`);
     const workRoot = paths.incomingDir;
     const commit = pausing.commitOf(checkout);
+    const link = await teamLinks.repoLink({ run, repoDir: desc.dir, folders, commit, cache: linksByCommit });
+    if (link && pausing.readRecord(recordFile)) {
+      throw link;
+    }
     let committed = cachedCodes.get(desc.key);
     if (commit && committed?.commit !== commit) {
       committed = { commit, code: await pausing.codeAt({ run, repoDir: desc.dir, commit, cacheFile, workRoot }) };
@@ -309,6 +318,9 @@ function createManager({
       kinds: OPENCODE_PAUSING_KINDS,
       cachedCode: commit ? { commit, code: withTreeNames(committed.code, plugins, desc.dir) } : null,
     });
+    if (link) {
+      throw link;
+    }
     const decided =
       loaded.code && loaded.record
         ? pausing.pausedItems({
@@ -342,7 +354,7 @@ function createManager({
     manifest = resolved.readResolved(paths.resolvedFile),
   }) {
     const pauseByRepo = new Map();
-    for (const { desc } of activeEntries) {
+    for (const { desc, catalog: disk } of activeEntries) {
       const unread = (error) => ({
         checkout: '',
         commit: '',
@@ -365,10 +377,12 @@ function createManager({
         pauseByRepo.set(desc.key, unread(error));
       } else {
         try {
-          pauseByRepo.set(desc.key, await evaluateRepoPauses(desc, merged, rawEff, checkouts.get(desc.key)));
+          const checkout = checkouts.get(desc.key);
+          pauseByRepo.set(desc.key, await evaluateRepoPauses(desc, merged, rawEff, checkout, disk.folders));
         } catch (err) {
           safeLog(`cannot read ${desc.name}: ${err.message}`);
-          pauseByRepo.set(desc.key, unread(`Cannot read this repository's clone: ${err.message}`));
+          const error = err.linkPath ? err.message : `Cannot read this repository's clone: ${err.message}`;
+          pauseByRepo.set(desc.key, unread(error));
         }
       }
     }
@@ -427,7 +441,7 @@ function createManager({
       const keepPrevious = (desc, reason) => {
         safeLog(`keeping the previous snapshot of ${desc.name}: ${reason}`);
         unverifiableRepos.add(desc.key);
-        errors[desc.key] = redactUrls(`${reason}. Its last loaded version stays active.`);
+        errors[desc.key] = redactUrls(`${reason.replace(/\.$/, '')}. Its last loaded version stays active.`);
       };
 
       for (const { desc } of activeEntries) {
@@ -675,13 +689,7 @@ function createManager({
         if (!heldLookup) {
           return { held: false };
         }
-        let realRel = '';
-        try {
-          realRel = relIn(fs.realpathSync(plugin.dir), fs.realpathSync(item.file));
-        } catch {
-          // gone since the catalog was read
-        }
-        const rel = heldLookup(relIn(plugin.dir, item.file), realRel);
+        const rel = heldLookup(relIn(plugin.dir, item.file));
         if (rel === null || pluginPaused.some((s) => s.rel === rel)) {
           return { held: rel !== null };
         }

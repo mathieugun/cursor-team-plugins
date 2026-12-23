@@ -304,7 +304,7 @@ test('a managed copy applies hook and MCP exclusions and restores the ordinary b
   assert.deepEqual(readHooks(copyRoot).events, ['sessionEnd']);
 });
 
-test('linked hook configs cannot become active in a copy and script rows stay in the plugin', (t) => {
+test('linked hook configs stop the copy and script rows stay in the plugin', (t) => {
   const f = fixture(t);
   const hookConfig = f.json('config/hooks.json', config('sessionEnd'));
   const outside = writeFile(f.root, 'outside/tool.py', '# outside the plugin\n');
@@ -326,8 +326,9 @@ test('linked hook configs cannot become active in a copy and script rows stay in
   assert.ok(plugin.hasHookConfig);
   assert.ok(!plugin.children.some((child) => child.kind === 'hooks'));
   assert.equal(plugin.scripts, undefined);
-  const copy = syncCopy(plugin, [SKILL], path.join(f.root, 'filtered', holderName(plugin, [SKILL]))).copyRoot;
-  assert.ok(!fs.existsSync(path.join(copy, DEFAULT)));
+  const holder = path.join(f.root, 'filtered', holderName(plugin, [SKILL]));
+  assert.throws(() => syncCopy(plugin, [SKILL], holder), { code: 'ETEAMLINK' });
+  assert.ok(!fs.existsSync(holder));
 });
 
 test('manifestOptions returns the chosen manifest and file, or candidate: false with none', (t) => {

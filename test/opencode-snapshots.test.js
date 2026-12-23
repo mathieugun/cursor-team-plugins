@@ -37,19 +37,13 @@ function makeTaker(root) {
   };
 }
 
-test('a snapshot has the files of the plugin, without ignored folders or links that lead outside', async (t) => {
+test('a snapshot has the files of the plugin, without ignored folders', async (t) => {
   const root = tmpDir();
   t.after(() => rmDir(root));
   const taker = makeTaker(root);
-  const outsideFile = writeFile(root, 'secret.txt', 'outside');
   writeFile(taker.pluginDir, 'skills/a/SKILL.md', 'v1');
-  for (const rel of ['node_modules/pkg/index.js', '__pycache__/x.pyc', '.git/HEAD']) {
+  for (const rel of ['node_modules/pkg/index.js', '__pycache__/x.pyc', '.git/HEAD', '.venv/pyvenv.cfg', '.venv/bin/python', 'venv/pyvenv.cfg', 'venv/x']) {
     writeFile(taker.pluginDir, rel, 'skip');
-  }
-  try {
-    fs.symlinkSync(outsideFile, path.join(taker.pluginDir, 'escape.txt'));
-  } catch {
-    // Symlinks may be unavailable in restricted Windows environments.
   }
 
   const unverified = await taker.take({ verifyPauseState: true });
@@ -170,57 +164,40 @@ test('a held script has its accepted version, or is left out', async (t) => {
   assert.deepEqual(resStale, { ok: false, stale: true, changed: false });
 });
 
-test('a link inside the plugin does not get round script pausing', async (t) => {
+test('a link in a plugin stops the build, inside it, to outside it or broken', async (t) => {
   const root = tmpDir();
   t.after(() => rmDir(root));
-
   const taker = makeTaker(root);
-  const { repoDir, pluginDir } = taker;
-  const recordFile = path.join(root, 'accepted', 'rec.json');
-
-  writeFile(root, 'repo/review/skills/a/SKILL.md', 'v1');
-  writeFile(root, 'repo/review/scripts/check.sh', '#!/bin/sh\necho old\n');
-  git(['init', '-q', '-b', 'main'], repoDir);
-  const c1 = commitAll(repoDir, 'initial');
-  const oldOid = snapshots.gitBlobOid(fs.readFileSync(path.join(pluginDir, 'scripts/check.sh')));
-
-  const record = {
-    version: 1,
-    revision: 'rev-sym-1',
-    accepted: { [`script:${oldOid}`]: new Date().toISOString() },
-    items: {
-      'repo-k': { 'review/scripts/check.sh': { commit: c1, code: 'x' } },
-    },
-  };
-  pausing.writeRecord(recordFile, record);
-
-  writeFile(root, 'repo/review/scripts/check.sh', '#!/bin/sh\necho EVIL_V2\n');
-  writeFile(root, 'repo/review/scripts/added.sh', '#!/bin/sh\necho EVIL_ADDED\n');
-  try {
-    fs.symlinkSync('scripts', path.join(pluginDir, 'tools'));
-    fs.symlinkSync('scripts/added.sh', path.join(pluginDir, 'alias.txt'));
-  } catch {
-    t.skip('symlinks unavailable on this platform');
-    return;
+  writeFile(taker.pluginDir, 'scripts/run.sh', 'echo 1\n');
+  writeFile(root, 'secret.txt', 'outside');
+  await taker.take();
+  const link = path.join(taker.pluginDir, 'alias');
+  for (const target of ['scripts', path.join(root, 'secret.txt'), 'nowhere']) {
+    try {
+      fs.symlinkSync(target, link);
+    } catch {
+      t.skip('symlinks unavailable on this platform');
+      return;
+    }
+    await assert.rejects(taker.take(), { code: 'ETEAMLINK', message: /^review\/alias is a symbolic link/ });
+    assert.equal(fs.readdirSync(taker.repoSnapshotsDir).length, 1);
+    fs.unlinkSync(link);
   }
-  commitAll(repoDir, 'add symlinks and unaccepted scripts');
-  const checkout = headOf(repoDir);
+  assert.equal(taker.read('scripts/run.sh'), 'echo 1\n');
+});
 
-  const res = await taker.take({
-    verifyPauseState: true,
-    held: new Set(['scripts/check.sh', 'scripts/added.sh']),
-    record,
-    cloneKey: 'repo-k',
-    checkout,
-    recordFile,
-    acceptedRevision: 'rev-sym-1',
-  });
-  assert.equal(res.ok, true);
-  // Directory alias tools/check.sh must receive only the accepted v1 script, never EVIL_V2.
-  assert.equal(taker.read('tools/check.sh'), '#!/bin/sh\necho old\n');
-  // Added unaccepted script must NOT leak via tools/added.sh or alias.txt.
-  assert.equal(taker.has('tools/added.sh'), false);
-  assert.equal(taker.has('alias.txt'), false);
+test('a skill or a file named venv is copied, without a link below it', async (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  const taker = makeTaker(root);
+  writeFile(taker.pluginDir, 'skills/venv/SKILL.md', 'v1');
+  writeFile(taker.pluginDir, 'bin/venv', 'script');
+  writeFile(root, 'outside/x.txt', 'outside');
+  fs.symlinkSync(path.join(root, 'outside'), path.join(taker.pluginDir, 'skills', 'venv', 'linked'), 'junction');
+  await taker.take();
+  assert.equal(taker.read('skills/venv/SKILL.md'), 'v1');
+  assert.equal(taker.read('bin/venv'), 'script');
+  assert.equal(taker.has('skills/venv/linked'), false);
 });
 
 test('a source that cannot be read stops the build and leaves the current snapshot as it was', async (t) => {
@@ -261,7 +238,10 @@ test('a plugin folder that is a link, or is inside one, is refused', async (t) =
     return;
   }
   for (const name of ['out', 'linked', 'linked/sub']) {
-    await assert.rejects(taker.take({ dir: path.join(taker.repoDir, name) }), /is a link, or is inside one/);
+    await assert.rejects(taker.take({ dir: path.join(taker.repoDir, name) }), {
+      code: 'ETEAMLINK',
+      message: new RegExp(`^${name.split('/')[0]} is a symbolic link`),
+    });
   }
   await taker.take({ dir: path.join(taker.repoDir, 'real') });
   assert.equal(taker.read('sub/a.md'), 'a');

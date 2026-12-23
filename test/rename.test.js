@@ -416,7 +416,7 @@ test('renameItem refuses an item whose folder is a link to outside the repositor
   assert.deepEqual(readCatalog(repo).plugins[0].children, []);
   const item = { pluginDir, pluginName: 'review', kind: 'command', name: 'old', file: path.join(pluginDir, 'commands', 'old.md') };
   const result = renameItem(item, 'new', { repoDir: repo, record: false });
-  assert.equal(result.error, 'review/commands/old.md leads outside the repository through a link');
+  assert.equal(result.error, 'review/commands is a symbolic link: nothing is written through one');
   assert.deepEqual(fs.readdirSync(path.join(root, 'outside', 'commands')), ['old.md']);
 });
 
@@ -425,9 +425,10 @@ test('renameItem rejects stale action paths outside the kind folder and shared d
   const pluginDir = path.join(root, 'review');
   makePlugin(root, 'review', { extra: { 'commands/real/run.txt': 'run', 'rules/old.md': 'rule' } });
   junction(path.join(pluginDir, 'commands', 'real'), path.join(pluginDir, 'commands', 'alias'));
-  for (const name of ['alias/run', 'real/run']) {
-    assert.match(renameItem(itemOf(root, 'command', name), 'new', { repoDir: root }).error, /another path.*directory link/);
-  }
+  assert.deepEqual(renameItem(itemOf(root, 'command', 'alias/run'), 'new', { repoDir: root }), {
+    error: 'review/commands/alias is a symbolic link: nothing is written through one',
+  });
+  assert.match(renameItem(itemOf(root, 'command', 'real/run'), 'new', { repoDir: root }).error, /another path.*directory link/);
   const stale = { ...itemOf(root, 'command', 'real/run'), file: path.join(pluginDir, 'rules', 'old.md') };
   assert.deepEqual(renameItem(stale, 'new', { repoDir: root }), { error: 'The command file must be inside commands/.' });
   for (const [kind, folder] of [['command', 'commands'], ['agent', 'agents']]) {
@@ -461,7 +462,7 @@ test('renameItem rejects a source link that returns inside the plugin when the d
   const file = path.join(pluginDir, 'commands', 'ext', 'run.md');
   const item = { pluginDir, pluginName: 'review', file, kind: 'command', name: 'ext/run' };
   assert.deepEqual(renameItem(item, 'new', { repoDir: root }), {
-    error: 'commands/ext/new.md leads outside the plugin folder through a link',
+    error: 'review/commands/ext is a symbolic link: nothing is written through one',
   });
   assert.deepEqual(fs.readdirSync(shared), ['run.md']);
   assert.equal(fs.readFileSync(file, 'utf8'), 'body');
@@ -484,7 +485,7 @@ test('renameItem refuses a skill whose SKILL.md is a link to outside the reposit
     throw err;
   }
   const result = renameItem(itemOf(repo, 'skill', 'old'), 'new', { repoDir: repo, record: false });
-  assert.equal(result.error, 'review/skills/old/SKILL.md leads outside the repository through a link');
+  assert.equal(result.error, 'review/skills/old/SKILL.md is a symbolic link: nothing is written through one');
   assert.equal(fs.readFileSync(outside, 'utf8'), before);
   assert.ok(has(repo, 'review/skills/old'));
   assert.ok(!has(repo, 'review/skills/new'));
@@ -499,7 +500,7 @@ test('renameItem refuses to record in a marketplace.json reached through a link 
   const outside = writeFile(root, 'outside/marketplace.json', before);
   junction(path.join(root, 'outside'), path.join(repo, '.cursor-plugin'));
   const result = renameItem(item, 'styling', { repoDir: repo, record: true });
-  assert.equal(result.error, '.cursor-plugin/marketplace.json leads outside the repository through a link');
+  assert.equal(result.error, '.cursor-plugin is a symbolic link: nothing is written through one');
   assert.equal(fs.readFileSync(outside, 'utf8'), before);
   assert.ok(has(repo, 'review/rules/style.mdc'));
 });
@@ -870,7 +871,7 @@ test('renamePlugin names both the manifest and the folder it could not put back'
   assert.equal(readJson(root, 'audit/.cursor-plugin/plugin.json').name, 'audit');
 });
 
-test('renameItem keeps a link to an MCP file inside the repository a link', (t) => {
+test('renameItem refuses an MCP file that is a link, also one to inside the repository', (t) => {
   const root = fixture(t);
   const pluginDir = path.join(root, 'review');
   makePlugin(root, 'review', {});
@@ -883,9 +884,9 @@ test('renameItem keeps a link to an MCP file inside the repository a link', (t) 
     throw err;
   }
   const item = { pluginDir, pluginName: 'review', kind: 'mcp', name: 'b', file: link };
-  assert.equal(renameItem(item, 'z', { repoDir: root, record: false }).id, 'review/mcp/z');
+  assert.deepEqual(renameItem(item, 'z', { repoDir: root, record: false }), { error: 'review/mcp.json is a symbolic link: nothing is written through one' });
   assert.ok(fs.lstatSync(link).isSymbolicLink());
-  assert.deepEqual(readJson(root, 'shared/mcp.json'), { mcpServers: { z: { command: 'x' } } });
+  assert.deepEqual(readJson(root, 'shared/mcp.json'), { mcpServers: { b: { command: 'x' } } });
   assert.ok(noTemp(path.join(root, 'shared')));
 });
 

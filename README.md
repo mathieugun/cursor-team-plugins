@@ -343,6 +343,21 @@ yours and never pause.
   project settings follow automatically on their next sync. If a write fails partway, Rename puts back what it
   changed, and the error names anything it could not put back.
 
+### Sharing a file between skills
+
+A team plugin is made of ordinary files and folders: symbolic links (and Windows junctions) aren't supported. Keep a
+helper that several skills use at the root of their plugin:
+
+```text
+review/
+  scripts/analyze.py
+  skills/code-review/SKILL.md
+  skills/security-review/SKILL.md
+```
+
+Both skills refer to `../../scripts/analyze.py`, and the file is there whichever one is ticked. Links that `npm` and
+Python make in `node_modules`, `.venv` and `venv` are fine, and so are links outside the plugin folders.
+
 ## Creating a team repository
 
 Don't have a team repository yet? Create an empty repository on your Git host (no initial commit), then run **Team
@@ -460,6 +475,8 @@ If access fails, the error notification offers **Open terminal** to run `git ls-
 | No access to, or repository not found | Check the URL in `teamPlugins.repositories` and verify access. |
 | Branch not found | Deleted after a merge, or misspelt: click **Switch to default branch**, or check `branch` in `teamPlugins.repositories`. |
 | No answer for 2 minutes | Git was waiting for a prompt: **Open terminal**, answer it, **Sync now**. |
+| ... is a symbolic link | A plugin of the repository holds a link. What was running stays active, and nothing is updated or pushed until an ordinary file replaces the link. If you edited a plugin meanwhile, the edit is sent after the repair. Creating, moving, sharing or renaming plugins and items there, and changing presets, wait for it too. |
+| git records ... as a symbolic link | The same link, which git wrote as a text file (usual on Windows). Editing it isn't enough: delete it and **Commit and push**, then add an ordinary file. |
 | The server refused the push | Protected branch or read-only: use **Open a pull request** (pushes to a new branch and follows it). Fork PRs are not supported. |
 
 ## Known limitations
@@ -482,6 +499,8 @@ If access fails, the error notification offers **Open terminal** to run `git ls-
   when its current code isn't accepted.
 - **Hooks & custom manifest paths**: hooks toggle as one group; custom `commands`, `agents` or `mcpServers` paths in
   `plugin.json` are not individually selectable; non-folder marketplace sources are skipped.
+- **Symbolic links** in a plugin stop its whole repository from updating. A plugin that runs directly from your own
+  local clone is off until the link is replaced.
 - **Drafts, renames & branches**: drafts are local-only and not backed up; renames don't rewrite references inside
   other files; two branches of one repository can't be followed at the same time.
 - **Create team repository**: scans open workspace roots' `.cursor/` folders, `~/.cursor` and picked folders (not

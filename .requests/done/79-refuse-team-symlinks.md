@@ -21,7 +21,8 @@ One module in `lib/`, with two functions:
 
 - the links on disk, by `lstat`, without following any. Enough for a session, which makes no Git call;
 - the links in a commit, from `git ls-tree`, for a managed repository and before a push. It is the only one that sees a link written as
-  a text file. For a local clone on a machine without links, that case shows only when pushing.
+  a text file. The extension never pushes a local clone, so there that case shows once
+  the commit reaches the managed clones.
 
 A check that can't be done is an error too. Where they are called:
 
@@ -34,7 +35,7 @@ A check that can't be done is an error too. Where they are called:
 ## What goes away
 
 - `lib/materialize.js`: `listFiles` stops following links on the repository's side, as it already does on the copy's side.
-  `outsideActions`, `outsideFolders` and what uses them go (`matchesDeclaredFile` has another use). A link met in a skipped folder is
+  `outsideActions`, `outsideFolders` and what uses them go, `matchesDeclaredFile` included. A link met in a skipped folder is
   left out.
 - `opencode/snapshots.js` and `opencode/manager.js`: `realRel`, the second name in `buildHeldLookup`, and the check of linked plugin
   folders.

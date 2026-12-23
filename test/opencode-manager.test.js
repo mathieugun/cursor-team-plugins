@@ -1183,39 +1183,124 @@ test('an item hidden by one that only a previous snapshot still holds says which
   assert.deepEqual(await hidden(), [true, true, undefined]);
 });
 
-test('a command that links to a paused script waits for it to be accepted', async (t) => {
-  if (process.platform === 'win32') {
-    t.skip('no executable bit');
-    return;
+test('a shared scripts/ helper is in the snapshot whichever skill is ticked', async (t) => {
+  const { mgr, read } = await makeManager(t);
+  for (const skill of ['code-review', 'security-check']) {
+    const id = `team-test:review/skills/${skill}`;
+    await mgr.toggleItem({ id, checked: false });
+    assert.equal(read('review', 'scripts/check.sh'), 'echo 1\n', skill);
+    await mgr.toggleItem({ id, checked: true });
   }
-  const { work, push, mgr } = await makeManager(t);
-  writeFile(work, 'review/scripts/linked.md', '---\ndescription: d\n---\nbody\n');
-  fs.chmodSync(path.join(work, 'review/scripts/linked.md'), 0o755);
-  fs.symlinkSync('../scripts/linked.md', path.join(work, 'review/commands/linked.md'));
-  push({});
-  await mgr.syncNow();
-  const linked = async () => {
-    const { published, held } = (await mgr.getState()).plugins.flatMap((p) => p.items).find((i) => i.name === 'linked');
-    return [published, held];
-  };
-  assert.deepEqual(await linked(), [false, true]);
-  await mgr.acceptPaused({ ids: (await mgr.getState()).pausedScripts.map((s) => s.id) });
-  assert.deepEqual(await linked(), [true, false]);
 });
 
-test('a command that links to a script of an unticked skill says which skill to tick', async (t) => {
+// Records a link in the team's repository as git does, on every platform, and pushes it.
+function pushLink(work, rel, target) {
+  writeFile(work, rel, target);
+  const oid = git(['hash-object', '-w', rel], work);
+  git(['update-index', '--add', '--cacheinfo', `120000,${oid},${rel}`], work);
+  git(['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'a link'], work);
+  git(['push', '-q', 'origin', 'main'], work);
+}
+
+test('a link keeps the previous snapshot of its repository until the repair, and no other repository', async (t) => {
+  const { root, work, push, mgr, key, read } = await makeManager(t);
+  const other = path.join(root, 'other-work');
+  const otherRemote = makeTestRepo(path.join(root, 'other.git'), { name: 'other' });
+  git(['clone', '-q', otherRemote, other], root);
+  const otherKey = (await mgr.addRepository({ url: otherRemote })).key;
+  await mgr.toggleItem({ id: 'other:review', checked: true });
+  const skill = 'skills/code-review/SKILL.md';
+  const before = read('review', skill);
+  const repoState = async (k) => (await mgr.getState()).repositories.find((r) => r.key === k);
+  const items = async () => (await mgr.getState()).plugins.flatMap((p) => p.items).filter((i) => i.published).map((i) => i.id);
+  const published = await items();
+
+  push({ [`review/${skill}`]: `${before}changed\n` });
+  pushLink(work, 'review/commands/linked.md', '../scripts/check.sh');
+  writeFile(other, `review/${skill}`, `${before}other\n`);
+  commitAs(other, 'Alice', 'alice@example.com', 'change');
+  git(['push', '-q', 'origin', 'main'], other);
+  await mgr.syncNow();
+
+  const broken = await repoState(key);
+  assert.equal(broken.status, 'error');
+  assert.match(broken.error, /^(review\/commands\/linked\.md is a symbolic link|git records review\/commands\/linked\.md as a)/);
+  assert.equal((await repoState(otherKey)).error, '');
+  assert.equal(read('review', skill), before);
+  assert.equal(readLf(path.join(pluginDirOf(mgr, otherKey, 'review'), skill)), `${before}other\n`);
+  assert.deepEqual((await items()).sort(), published.sort());
+  assert.match(resolvedLib.readResolved(mgr.paths.resolvedFile).errors[key], /ordinary file\. Its last loaded version stays active\.$/);
+
+  await mgr.toggleItem({ id: 'team-test:review/skills/code-review', checked: false });
+  assert.ok(!(await items()).includes('team-test:review/skills/code-review'), 'an unticked item still goes away');
+  await mgr.toggleItem({ id: 'team-test:review/skills/code-review', checked: true });
+
+  git(['rm', '-q', '--cached', 'review/commands/linked.md'], work);
+  fs.rmSync(path.join(work, 'review/commands/linked.md'));
+  push({});
+  await mgr.syncNow();
+  assert.equal((await repoState(key)).error, '');
+  assert.equal(read('review', skill), `${before}changed\n`);
+});
+
+test('a repository added with a link: a script changed by the repair waits to be accepted', async (t) => {
+  const { root, work, push, options, mgr } = await makeManager(t);
+  pushLink(work, 'review/commands/linked.md', '../scripts/check.sh');
+  const fresh = managerLib.createManager({
+    ...options, configFile: path.join(root, 'fresh.json'), dataDir: path.join(root, 'fresh'), onStateChanged() {},
+  });
+  const remote = (await mgr.getState()).repositories[0].url;
+  const { key } = await fresh.addRepository({ url: remote });
+  await fresh.toggleItem({ id: 'team-test:review', checked: true });
+  const repo = async () => (await fresh.getState()).repositories[0];
+  assert.match((await repo()).error, /linked\.md/);
+  assert.equal(resolvedLib.readResolved(fresh.paths.resolvedFile)?.snapshots[key], undefined, 'nothing is published');
+
+  git(['rm', '-q', '--cached', 'review/commands/linked.md'], work);
+  fs.rmSync(path.join(work, 'review/commands/linked.md'));
+  push({ 'review/scripts/check.sh': 'echo changed\n', 'review/scripts/new.sh': 'echo new\n' });
+  await fresh.syncNow();
+  assert.equal((await repo()).error, '');
+  const dir = path.join(pluginDirOf(fresh, key, 'review'), 'scripts');
+  assert.equal(readLf(path.join(dir, 'check.sh')), 'echo 1\n');
+  assert.equal(fs.existsSync(path.join(dir, 'new.sh')), false);
+});
+
+test('a plugin folder that becomes a link after the check publishes nothing from behind it', async (t) => {
+  const { root, mgr, clone, read } = await makeManager(t);
+  const skill = 'skills/code-review/SKILL.md';
+  const before = read('review', skill);
+  const outside = path.join(root, 'outside');
+  fs.cpSync(path.join(clone, 'review'), outside, { recursive: true });
+  writeFile(outside, skill, `${before}from outside\n`);
+  const { prepareSnapshot } = snapshotsLib;
+  t.after(() => {
+    snapshotsLib.prepareSnapshot = prepareSnapshot;
+  });
+  snapshotsLib.prepareSnapshot = async (args) => {
+    fs.renameSync(path.join(clone, 'review'), path.join(root, 'aside'));
+    fs.symlinkSync(outside, path.join(clone, 'review'), 'junction');
+    return prepareSnapshot(args);
+  };
+  await mgr.rebuildAndPublish();
+  assert.equal(read('review', skill), before);
+  const { errors } = resolvedLib.readResolved(mgr.paths.resolvedFile);
+  assert.match(Object.values(errors)[0], /^Cannot copy its plugins: review is a symbolic link/);
+});
+
+test('a rule whose file is a script of an unticked skill says which skill to tick', async (t) => {
   if (process.platform === 'win32') {
     t.skip('no executable bit');
     return;
   }
   const { work, push, mgr } = await makeManager(t);
   const skill = 'team-test:review/skills/code-review';
-  const script = 'review/skills/code-review/linked.md';
   await mgr.toggleItem({ id: skill, checked: false });
-  writeFile(work, script, '---\ndescription: d\n---\nbody\n');
-  fs.chmodSync(path.join(work, script), 0o755);
-  fs.symlinkSync('../skills/code-review/linked.md', path.join(work, 'review/commands/linked.md'));
-  push({});
+  writeFile(work, 'review/skills/code-review/linked.mdc', '---\ndescription: d\nalwaysApply: true\n---\nbody\n');
+  fs.chmodSync(path.join(work, 'review/skills/code-review/linked.mdc'), 0o755);
+  const manifest = 'review/.cursor-plugin/plugin.json';
+  const json = JSON.parse(fs.readFileSync(path.join(work, manifest), 'utf8'));
+  push({ [manifest]: JSON.stringify({ ...json, rules: ['./rules', './skills/code-review/linked.mdc'] }) });
   await mgr.syncNow();
   const linked = async () => {
     const state = await mgr.getState();
