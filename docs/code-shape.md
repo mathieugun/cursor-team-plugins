@@ -268,6 +268,8 @@
   agent: `Permission denied (publickey).`); Windows' own OpenSSH and plink wait silently: network commands have no total
   limit but stop after 2 minutes without output (`--progress` keeps a transfer talking), and the stop kills the process
   tree (`taskkill /T /F`: killing git alone leaves ssh running).
+- On macOS, `killpg` on a group that was just killed gives EPERM until its leader is waited for (Linux accepts it). `stop` of
+  `scripts/live_check.py` sends it twice to a stalled run, so it ignores that error.
 - `vscode.env.openExternal` is given the URL as a string, through `ui.openExternal`: Cursor re-encodes a `Uri` with
   `encodeURI(uri.toString(true))`, which decodes the `%26`/`%2B`/`%23` of a branch name; a string is opened as is (read
   in the Cursor 3.32 bundles; checked by hand: `source=team-plugins%2Fa%2Bb%26c` reached the browser unchanged).
