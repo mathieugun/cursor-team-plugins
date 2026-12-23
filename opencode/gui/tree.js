@@ -53,8 +53,8 @@ function difference(item, repo) {
     return {
       text: 'script to accept',
       why: item.heldSkill
-        ? `Not published yet: its file is a script of the unticked skill ${item.heldSkill}. Ticking that skill accepts it.`
-        : 'Not published yet: its file is a paused script. Accept it first.',
+        ? `Tick “${item.heldSkill}”, the skill its script belongs to.`
+        : 'Accept its paused script first.',
     };
   }
   if (!item.published) {
@@ -93,7 +93,8 @@ function itemRow(item, repo) {
     name: item.name,
     detail: joined(kindName(item.kind), differs?.text, item.collision && differs?.text !== 'name already used' && 'name already used', warnings.length > 0 && 'warning'),
     tone: differs || item.collision || warnings.length > 0 ? 'warning' : '',
-    help: lines(item.description, differs?.why, item.collision && differs?.text !== 'name already used' && `${item.collision.winner} has the same name.`, ...warnings),
+    // A tooltip is plain text, with no bold: what to do comes first.
+    help: lines(differs?.why, item.collision && differs?.text !== 'name already used' && `${item.collision.winner} has the same name.`, ...warnings, item.description),
     actions: [],
   };
 }
