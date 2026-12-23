@@ -699,7 +699,8 @@ test('the checkbox of a plugin says what was chosen, and a click on it', async (
     const box = byKey(win.settings(), `plugin:${P}:box`).props;
     assert.deepEqual([box.checked, box.indeterminate], [checked, dash], what);
     assert.ok(help ? help.test(box.help) : box.help === undefined, `${what}: ${box.help}`);
-    assert.ok(rowLabels(win.settings()).includes(`Review (test)${detail ? `, ${detail}` : ''}, folded`), what);
+    const label = `Review (test)${detail ? `, ${detail}` : ''}, `; // open when something is ticked: no project loads it here
+    assert.ok(rowLabels(win.settings()).includes(`${label}${what === 'nothing' ? 'folded' : 'open'}`), what);
     await box.onChange({ checked: !box.checked });
     const now = JSON.parse(fs.readFileSync(configFile, 'utf8'));
     assert.deepEqual([now.enabled, now.excluded], [thenEnabled, thenExcluded], `click on: ${what}`);
@@ -714,7 +715,7 @@ test('a plugin with nothing that can load can be chosen for its future items', (
 
 test('the settings page and the panel share folding, and the panel asks for its own project', async () => {
   const win = openWindow(async (method, _input, options) => (method === 'getState'
-    ? { repositories: [repository()], plugins: [plugin({ items: [item('one', options ? { loaded: false } : {})] })] }
+    ? { repositories: [repository()], plugins: [plugin({ items: [item('one', options ? { kind: 'rule' } : {})] })] }
     : {}));
   assert.match(JSON.stringify(win.settings()), /Loading/);
   win.side('/proj');
@@ -724,7 +725,7 @@ test('the settings page and the panel share folding, and the panel asks for its 
   const row = () => byKey(win.settings(), 'plugin:team:p').props;
   row().onPress();
   assert.deepEqual(rowLabels(win.settings()), ['team, up to date, open', 'P, open', 'one, skill']);
-  assert.deepEqual(rowLabels(win.side('/proj')), ['team, up to date, open', 'P, open', 'one, skill · not loaded in this project']);
+  assert.deepEqual(rowLabels(win.side('/proj')), ['team, up to date, open', 'P, open', 'one, rule']);
   row().onKey({ keyName: 'ArrowLeft' });
   assert.equal(rowLabels(win.side('/proj')).length, 2);
   row().onKey({ keyName: 'ArrowRight' });
@@ -764,6 +765,49 @@ test('a change that comes while the state is read is read again', async () => {
   win.settings(); // OpenCode draws again after a Refresh
   await settled();
   assert.deepEqual(rowLabels(win.settings()), ['team, up to date, open']);
+  win.ctrl.dispose();
+});
+
+test('the tree opens at what becomes marked, and a row that the user closed stays closed until something else is', async () => {
+  const held = (id) => item(id, { published: false, loaded: false, held: true });
+  let items = [item('a')];
+  let inProject = [];
+  const win = openWindow(async (_method, _input, options) => ({
+    repositories: [repository()], plugins: [plugin({ items: [...items, ...(options ? inProject : [])] })],
+  }));
+  const isOpen = (key, tree = win.settings()) => rowLabels(tree).some((l) => l.startsWith(key) && l.endsWith(', open'));
+  const press = (key) => byKey(win.settings(), key).props.onPress();
+  const sync = () => win.ctrl.loadState();
+  await sync();
+  assert.deepEqual([isOpen('team'), isOpen('P')], [true, false], 'nothing is marked');
+
+  press('repo:r1');
+  items = [item('a'), held('b')];
+  await sync();
+  assert.deepEqual([isOpen('team'), isOpen('P')], [true, true], 'the repository too');
+  press('plugin:team:p');
+  await sync();
+  assert.equal(isOpen('P'), false, 'closed by the user');
+  win.side('/proj');
+  await settled();
+  assert.equal(isOpen('P', win.side('/proj')), false, 'the panel shows the same mark');
+
+  items = [item('a'), held('b'), item('c', { warnings: ['Shell syntax'] })];
+  await sync();
+  assert.equal(isOpen('P'), true, 'something else is marked');
+  press('plugin:team:p');
+  items = [item('a'), item('b')];
+  await sync();
+  assert.equal(isOpen('P'), false);
+  items = [item('a'), held('b')];
+  await sync();
+  assert.equal(isOpen('P'), true, 'marked again');
+
+  press('plugin:team:p');
+  inProject = [item('d', { loaded: false, collision: { winner: 'other:p' } })];
+  win.side('/proj');
+  await settled();
+  assert.equal(isOpen('P', win.side('/proj')), true, 'marked in this project only');
   win.ctrl.dispose();
 });
 

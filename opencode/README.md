@@ -44,6 +44,7 @@ Or unpack the tarball into `~/.config/opencode/plugins/team-plugins/` and enable
 - **P**, in the warning color: an update changed a script, which is paused. **Show changes** and **Accept** are on its row.
 - **Faint rows** aren't loaded in OpenCode. The tooltip says why.
 - A row also says when what you ticked isn't what runs: not published yet, or not loaded in this project.
+- The tree opens by itself at an item that needs attention (one in the warning color). Fold it, and it stays folded until another does.
 - **Sync** and **Remove** show when the pointer is on a repository, and in its right-click menu.
 - **Keyboard**: Up and Down move between rows, Left and Right fold them, Tab goes to the checkbox and the buttons of a row, and
   Space presses them.

@@ -185,4 +185,19 @@ function treeRows(state, { isOpen, isSyncing = () => false }) {
   return rows;
 }
 
-module.exports = { treeRows };
+// The rows the tree opens itself at, as lib/treeModel.js rowsToShow does in Cursor: Map key -> the keys of the rows above, of
+// the items and scripts shown in a warning color.
+function markedRows(state) {
+  const found = new Map();
+  const above = [];
+  for (const row of treeRows(state, { isOpen: () => true })) {
+    above.length = row.depth;
+    if (row.depth === 2 && (row.tone === 'warning' || row.tone === 'paused')) {
+      found.set(row.key, [...above]);
+    }
+    above.push(row.key);
+  }
+  return found;
+}
+
+module.exports = { treeRows, markedRows };

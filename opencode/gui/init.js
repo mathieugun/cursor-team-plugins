@@ -3,7 +3,7 @@
 // OpenCode Desktop per-window UI half (contract 1.23).
 // Self-contained: never requires files outside opencode/gui/ so it runs cleanly inside Desktop's sandbox.
 
-const { treeRows } = require('./tree');
+const { markedRows, treeRows } = require('./tree');
 
 const RPC_ID = 'team-plugins';
 const PANEL_ID = 'tree';
@@ -41,7 +41,7 @@ function createWindowController(ctx, ui) {
 
   // What each location says: '' is the app's own (the settings page), else a project's folder (the panel of its session). They
   // differ in what the project loaded. A stale one is asked again when it is next drawn, so one that isn't on screen costs nothing.
-  const views = new Map(); // location -> { state, error, stale, loading, retries }
+  const views = new Map(); // location -> { state, error, stale, loading, retries, marked }
   const folds = new Map(); // row key -> whether it is open, once that isn't the default any more; shared by both places
   const syncing = new Set(); // keys of the repositories that this window syncs, '*' for all
   let settingsPage = null;
@@ -116,9 +116,23 @@ function createWindowController(ctx, ui) {
 
   function viewOf(location) {
     if (!views.has(location)) {
-      views.set(location, { state: null, error: '', stale: true, loading: null, retries: 0 });
+      views.set(location, { state: null, error: '', stale: true, loading: null, retries: 0, marked: new Map() });
     }
     return views.get(location);
+  }
+
+  // Opens the rows above what became marked since the last time, so that a row the user closed stays closed until something
+  // else is marked below it. A mark that the other place already shows is not new: both share their folds.
+  function openMarked(view) {
+    const marked = markedRows(view.state);
+    for (const [key, above] of marked) {
+      if (![...views.values()].some((v) => (v === view || !v.stale) && v.marked.has(key))) {
+        for (const parent of above) {
+          folds.set(parent, true);
+        }
+      }
+    }
+    view.marked = marked;
   }
 
   function load(location) {
@@ -131,11 +145,8 @@ function createWindowController(ctx, ui) {
       try {
         view.state = await rpc('getState', {}, location ? { directory: location } : undefined);
         view.error = '';
-        for (const plugin of view.state?.plugins || []) {
-          const key = `plugin:${plugin.id}`;
-          if (plugin.pausedScripts?.length > 0 && !folds.has(key)) {
-            folds.set(key, true); // stays open once its scripts are accepted
-          }
+        if (!view.state?.configError) {
+          openMarked(view);
         }
       } catch (err) {
         view.error = err && err.message ? err.message : String(err);

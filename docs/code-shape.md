@@ -659,7 +659,10 @@
       drawn: a panel that isn't on screen costs nothing, and a change that comes during a read isn't lost.
     - The panel of a project that was just opened gets `rpc.unavailable` first: it asks again every 500 ms, 20 times, before it
       shows an error.
-    - A plugin with a paused script is unfolded once, so that it is seen without a click, and stays open after **Accept**.
+    - The rows above what becomes marked (a warning color, or a paused script) are unfolded, as `PluginTree` does in Cursor
+      (`markedRows`, `openMarked`): one that the user closed stays closed until something else is marked below it. The settings
+      page and the panel share their folds, so a mark that one already shows isn't new in the other. No scroll to it: the
+      interface only scrolls lists of its own.
     - `Tabs.List()` still says which tab is active while the settings cover it. `Tabs.Focus` leaves the settings, and
       `Layout.OpenPanel` then works; on an unsent chat there is no `sessionId` and nothing would open.
     - Only `ui.frame` has `onContextMenu`, `keys` and `focusGroup`. With `focusGroup`, Up and Down go from row to row, and Tab goes
