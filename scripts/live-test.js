@@ -4,7 +4,9 @@
 // folder under the temp folder. The extension is loaded from this working tree in Test mode (--extensionDevelopmentPath
 // + --extensionTestsPath), nothing is installed and the user's profile is never touched.
 //   node scripts/live-test.js [scenario ...] [--jobs <n>] [--timeout <seconds>] [--visible]
-// Cursor: CURSOR_EXE, else the runtime running this script when it is Cursor's, else the Windows default install.
+// Cursor: CURSOR_EXE, else the runtime running this script when it is Cursor's, else the default install (Windows, macOS).
+// Its windows stay out of sight: on a hidden desktop on Windows (win_desktop_run.py), in a background-only copy of the
+// app on macOS (mac-background-app.js). --visible turns both off.
 //
 // A worker keeps its Cursor (a launch) and runs scenarios one after another: after a passing scenario the runner shuts
 // the extension down, asks for the next scenario through files in the worker's `ch` folder (ask-<n>.json, answered by
@@ -25,6 +27,7 @@ const os = require('os');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
 const { removeTree } = require('../lib/fsUtil');
+const { appOf, backgroundCopy, findMacCursor } = require('./mac-background-app');
 const { makeTestRepo } = require('./make-test-repo');
 const { fakeSshCommand } = require('../test/remote-helpers');
 const PACKAGE = require('../package.json');
@@ -61,6 +64,12 @@ function findCursor() {
   if (process.platform === 'win32' && process.env.LOCALAPPDATA) {
     const exe = path.join(process.env.LOCALAPPDATA, 'Programs', 'cursor', 'Cursor.exe');
     if (fs.existsSync(exe)) {
+      return exe;
+    }
+  }
+  if (process.platform === 'darwin') {
+    const exe = findMacCursor();
+    if (exe) {
       return exe;
     }
   }
@@ -732,14 +741,15 @@ function writeDurations(file, durations, results) {
 // Runs the scenarios `names` (all when empty) on up to `jobs` workers and returns { passed, total, results, order,
 // wallSeconds, slot, launches }: `results` in the requested order (one per scenario run, a name given twice is run
 // twice), `order` the 1-based positions in the order the scenarios started, `launches` the number of Cursor launches.
-// cursor: { command, args }.
+// cursor: { command, args }. background: launch a background-only copy of its app, made for this run (macOS).
 async function runAll({
   names = [],
   jobs = DEFAULT_JOBS,
   timeoutSec = 0,
   desktop = false,
   python = null,
-  cursor,
+  background = false,
+  cursor: givenCursor,
   liveDir = LIVE_DIR,
   tmp = os.tmpdir(),
   log = console.log,
@@ -751,7 +761,8 @@ async function runAll({
       throw new UsageError(`no scenario ${n} (have: ${all.join(', ')})`);
     }
   }
-  const tmpRoot = path.resolve(tmp);
+  // the real path: macOS's temp folder is a link (/var -> /private/var) and Cursor logs where it leads
+  const tmpRoot = fs.realpathSync(tmp);
   const base = path.resolve(tmpRoot, 'tp-live');
   const rel = path.relative(tmpRoot, base);
   if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) {
@@ -777,6 +788,7 @@ async function runAll({
   process.env.GIT_CONFIG_GLOBAL = gitconfig;
 
   const slot = acquireSlot(base);
+  const appDir = path.join(slot.dir, 'app');
   try {
     for (const old of ['ud', 'ext', 'repos', 'ws', 'out']) {
       const dir = path.join(base, old);
@@ -787,6 +799,9 @@ async function runAll({
     const outRoot = path.join(slot.dir, 'out');
     await wipe(outRoot);
     fs.mkdirSync(outRoot, { recursive: true });
+    await wipe(appDir);
+    // made for each run: never older than the installed Cursor
+    const cursor = background ? backgroundCopy(givenCursor.command, appDir) : givenCursor;
 
     const durationsFile = path.join(base, 'durations.json');
     const durations = readDurations(durationsFile);
@@ -884,6 +899,11 @@ async function runAll({
     );
     return { passed, total: items.length, results, order, wallSeconds, slot: { name: slot.name, dir: slot.dir }, launches };
   } finally {
+    try {
+      removeTree(appDir);
+    } catch {
+      // still in use: the next run in this slot removes it
+    }
     slot.release();
   }
 }
@@ -902,13 +922,14 @@ async function main() {
   }
   const cursor = { command: findCursor(), args: [] };
   const desktop = process.platform === 'win32' && !args.visible;
+  const background = process.platform === 'darwin' && !args.visible && appOf(cursor.command) !== null;
   let python = null;
   let summary;
   try {
     if (desktop) {
       python = findPython();
     }
-    summary = await runAll({ ...args, desktop, python, cursor });
+    summary = await runAll({ ...args, desktop, python, background, cursor });
   } catch (err) {
     if (err instanceof UsageError) {
       console.error(`live-test: ${err.message}`);

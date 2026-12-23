@@ -285,6 +285,15 @@
 - In a remote window `application`-scope settings come from (and are written to) the local user settings,
   `machine`-scope ones from the remote settings: `localRepositories` is `machine` (paths), the rest `application`
   (`repositories` included); `git.path` is `machine`.
+- Live tests on macOS run a background-only copy of Cursor (`scripts/mac-background-app.js`; Cursor 3.35.19, macOS 27.3,
+  2026-12-23, every activation and on-screen window recorded): over all 27 scenarios it never took the focus and showed no
+  window. What doesn't work: `open -g -j` (Cursor activates itself when it shows its window, about 8 s in front),
+  `LSUIElement` (a forced activation still succeeds), changing the application type of the running process (it doesn't
+  stick) and `--enable-smoke-test-driver --headless` (release builds drop the first flag, on purpose: don't work around
+  it). The launcher uses the real path of the temp folder, as Cursor logs `/private/var/...` for `/var/...`.
+  Open: `pausing` fails on that Mac every time, with `--visible` too, so the copy isn't the cause. A `treeView.reveal` still
+  pending when the view refreshes fails with "Cannot resolve tree item": the changed rows open at the next try, about 0.5 s
+  later, but **Show** in the notification doesn't try again (74-show-during-refresh.md).
 - git runs through `spawn`, not `execFile` (which ignores `detached`): on Linux/macOS git gets its own process group
   and a stop kills the group; killing git alone leaves `git-remote-http`/`ssh` holding the stderr pipe and the command
   never ends.
