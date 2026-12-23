@@ -149,7 +149,7 @@ test('manager end-to-end: add, script-only baseline, selection, pause, diff, acc
   const promptCalls = [];
   const pluginHandle = await opencodePlugin.setup(
     {
-      directory: path.join(root, 'proj'),
+      location: { directory: path.join(root, 'proj') },
       command: { list: async () => [], transform: (fn) => fn({ add: (c) => addedCommands.push(c) }), reload: async () => {} },
       skill: { transform: (fn) => fn({ list: () => [], add: (s) => addedSkills.push(s) }), reload: async () => {} },
       agent: {
@@ -270,7 +270,7 @@ test('opencode/index fans out reload across sibling project instances sharing da
     const reloads = { skill: 0, command: 0 };
     let rpcHandlers = null;
     const ctx = {
-      directory: dir,
+      location: { directory: dir },
       skill: { transform: () => {}, reload: async () => { reloads.skill++; } },
       command: { list: async () => [], transform: () => {}, reload: async () => { reloads.command++; } },
       session: { hook: () => {} },
@@ -328,7 +328,7 @@ test('an invalid team-plugins.json is followed until it is fixed, then synced at
   const events = [];
   let handlers = null;
   const ctx = {
-    directory: root,
+    location: { directory: root },
     rpc: {
       register: async (_def, h) => {
         handlers = h;
@@ -890,7 +890,7 @@ test('an always-applied rule reaches the model as written, is updated and goes a
   });
   let hook = null;
   const handle = await opencodePlugin.setup(
-    { directory: root, session: { hook: async (name, fn) => { hook = name === 'context' ? fn : hook; } } },
+    { location: { directory: root }, session: { hook: async (name, fn) => { hook = name === 'context' ? fn : hook; } } },
     { ...options, managedDir: path.join(root, 'managed') },
   );
   t.after(() => handle.dispose());
@@ -928,7 +928,7 @@ test('a reload that failed is tried again, by the instance itself and by the nex
   let handlers = null;
   const handle = await opencodePlugin.setup(
     {
-      directory: root, skill: part('skill'), command: part('command'),
+      location: { directory: root }, skill: part('skill'), command: part('command'),
       rpc: { register: async (_def, h) => { handlers = h; return { dispose: () => {}, events: { emit: async () => {} } }; } },
     },
     { ...options, managedDir: path.join(root, 'managed') },
@@ -969,7 +969,7 @@ test('setup waits for OpenCode to register everything, and fails with it', async
     return {
       done,
       ctx: {
-        directory: root,
+        location: { directory: root },
         skill: { transform: register('skill') },
         command: { transform: register('command') },
         session: { hook: register('hook') },
@@ -1113,7 +1113,7 @@ async function openProject(t, directory, options) {
   let handlers = null;
   const handle = await opencodePlugin.setup(
     {
-      directory, skill: part('skill'), command: part('command'),
+      location: { directory }, skill: part('skill'), command: part('command'),
       rpc: { register: async (_def, h) => { handlers = h; return { dispose: () => {}, events: { emit: async () => {} } }; } },
     },
     { ...options, managedDir: path.join(options.dataDir, '..', 'managed') },
@@ -1377,7 +1377,7 @@ test('a repository with a file that cannot be read is skipped as a whole, report
   let transform = null;
   const handle = await opencodePlugin.setup(
     {
-      directory: root,
+      location: { directory: root },
       skill: {
         transform: async (fn) => { transform = fn; fn(editor); },
         reload: async () => { skills.length = 0; transform(editor); },

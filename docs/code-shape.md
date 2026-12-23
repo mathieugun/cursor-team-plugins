@@ -530,6 +530,8 @@
   `2147483647` ms signed timer limit) to prevent `TimeoutOverflowWarning` 1 ms hot loops, and setting `0` cancels both
   the periodic interval and any pending offline retry timer.
 - OpenCode 2.6.7 plugin contracts (`opencode/`, verified by probes 2026-12-22):
+  - The project's folder is `ctx.location.directory`; there is no `ctx.directory`, and `process.cwd()` is the server's, the same
+    for every project (OpenCode 2.6.7). Read from the wrong place, a project's own commands and skills are not seen.
   - `ctx.command.transform` receives `{ add }` only (no `editor.list`), so built-in command names are read via
     `ctx.command.list()` outside the transform. A command's `execute(invocation)` return value is discarded; it must
     call `await ctx.session.prompt({ ...invocation.prompt, sessionID: invocation.sessionID, text, delivery: invocation.delivery })`.

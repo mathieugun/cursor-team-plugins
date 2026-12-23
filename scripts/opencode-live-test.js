@@ -500,6 +500,31 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     await drive.see('Review (test), open');
   });
 
+  await step('the panel of a project that has its own command says so, and the settings page does not', async () => {
+    const own = path.join(root, 'own-project');
+    const file = path.join(own, '.opencode', 'command', 'review-pr.md');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, '---\ndescription: The project\'s own\n---\nMine\n');
+    await service().post('/api/session', { title: 'Own command', location: { directory: own } });
+    const commandIn = async (dir) => {
+      const { loaded, collision } = (await service().rpc('getState', dir)).plugins.flatMap((p) => p.items).find((i) => i.name === 'review-pr');
+      return [loaded, collision?.kind];
+    };
+    await until('the plugin runs in it', () => commandIn(own).catch(() => null));
+    assert.deepEqual(await commandIn(own), [false, 'local']);
+    assert.deepEqual(await commandIn(), [true, undefined]);
+    assert.equal((await service().get('/api/command', own)).find((c) => c.name === 'review-pr').description, 'The project\'s own');
+    await drive.press('escape');
+    await drive.click('Home');
+    await drive.click('Own command');
+    await openSettings();
+    await drive.see('review-pr, command');
+    await drive.click('Open as panel');
+    await drive.see('review-pr, command · name already used');
+    await drive.screenshot(path.join(root, 'own.png'));
+    await openSettings();
+  });
+
   await step('what a project says while another one syncs', async () => {
     const statusIn = async (dir) => (await service().rpc('getState', dir)).repositories.find((r) => r.name === 'team').status;
     run('git', ['config', 'remote.origin.uploadpack', 'sleep 2; git-upload-pack'], { cwd: clone('team') });

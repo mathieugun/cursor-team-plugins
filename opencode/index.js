@@ -60,17 +60,9 @@ function namesFromList(list) {
   return out;
 }
 
+// The server runs once for all projects, so its own folder says nothing about this one.
 function projectDirFromCtx(ctx) {
-  if (typeof ctx?.directory === 'string' && ctx.directory) {
-    return ctx.directory;
-  }
-  if (typeof ctx?.project?.directory === 'string' && ctx.project.directory) {
-    return ctx.project.directory;
-  }
-  if (typeof ctx?.cwd === 'string' && ctx.cwd) {
-    return ctx.cwd;
-  }
-  return process.cwd();
+  return ctx?.location?.directory || process.cwd();
 }
 
 async function setup(ctx, options = {}) {
