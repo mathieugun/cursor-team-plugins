@@ -1,7 +1,7 @@
 # 76. OpenCode update marks and notices
 
-Depends on no open request: it covers what loads in OpenCode today, skills, `alwaysApply` rules and commands. It waited for
-75-opencode-mcp-and-desktop.md until 2026-12-23. The marks of agents come with 73-convert-to-opencode.md and those of MCP servers with
+Comes after 77-show-during-refresh.md, as Cursor's live scenarios must pass here. Depends on no other open request:
+it covers what loads in OpenCode today, skills, `alwaysApply` rules and commands. It waited for 75-opencode-mcp-and-desktop.md until 2026-12-23. The marks of agents come with 73-convert-to-opencode.md and those of MCP servers with
 75, if this request is done before them; otherwise with this one. Numbered 72 until 2026-12-23, then 75 for part of that day.
 
 ## Goal
@@ -14,6 +14,16 @@ From the user (2026-12-23, trying the tree of request 72 with a sample repositor
 doesn't open its plugin, because OpenCode's tree has no such marks:
 
 > we should write a request to support that
+
+## Shared code to move first
+
+From 02-shared-code.md. Before the new behaviour, these move to `lib/`, used by both extensions, with Cursor's behaviour unchanged:
+
+- the steps of `updateRepo` (`extension.js`), which join the functions of `lib/updates.js` listed below into the marks of a repository.
+  They exist only there, and OpenCode must not get a second version of them;
+- the rule for opening rows: `rowsToShow` and `rowsNotShown` (`lib/treeModel.js`) decide for both, in place of the version in
+  `markedRows` and `openMarked`. `opencode/gui/` can't use `lib/` today: the plan says whether the server part sends what the window
+  needs, or whether a check in the real app shows that the window can load a pure module.
 
 ## Specification
 
@@ -50,8 +60,9 @@ doesn't open its plugin, because OpenCode's tree has no such marks:
 - Add `markSeen` RPC method (`{ repoKey?, ids? }` — omitting arguments marks all unread updates as seen).
 - In `opencode/gui/init.js`:
   - Show **New** and **Updated** as the coloured letter at the end of the rows of 72-opencode-tree-view.md, on plugins and
-    items, in the settings page and the side panel (**P** wins, matching Cursor's rule in `60-review-executable-updates.md`).
-    The letters are Cursor's: **N** for new, **M** for updated (`itemDecoration`, `lib/treeModel.js`).
+    items, in the settings page and the side panel (**P**, for paused, wins).
+    **N** for new and **M** for updated are Cursor's (`itemDecoration`, `lib/treeModel.js`). **P** isn't: in Cursor it means a project
+    override, and a pause is only a colour. OpenCode has no project override, so its **P** stays.
   - A mark and a warning can be on the same row (new, and "script to accept"): the letter gives the mark, the detail and its
     colour keep the warning.
   - **The tree opens itself at a new or updated item**, with the rule it already has for warnings and paused scripts
@@ -73,6 +84,8 @@ doesn't open its plugin, because OpenCode's tree has no such marks:
 
 ## Done when
 
+- The marks and the rule for opening rows are each worked out by one function in `lib/`, with tests, and Cursor's tests and live
+  scenarios still pass.
 - Unit tests cover seen baselining, a kind added to an existing record without marks, nothing marked for an agent or a server that
   doesn't load,
   marks on added/updated items (including skill files), own-commit skipping, cross-window `seen/` updates, `markSeen` RPC,

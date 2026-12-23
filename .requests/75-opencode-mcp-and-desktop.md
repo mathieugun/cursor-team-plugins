@@ -10,6 +10,12 @@ Local clones and the update interval left it on 2026-12-23, for 78-opencode-loca
 Load the MCP servers of `<plugin>/opencode/mcp.json`, with variable expansion and MCP pausing, in the OpenCode
 plugin, and show them in the tree of request 72.
 
+## Shared code to move first
+
+From 02-shared-code.md. Finding the version accepted before, for a diff, moves to `lib/pausing.js`, used by both extensions, before
+`getDiff` learns about servers. Today `recordedCommit` (`extension.js`) checks that Git still has the commit and tries the other clones;
+`findAcceptedCommit` (`opencode/manager.js`) takes the first one and shows an empty "before" if it is gone. Cursor's behaviour is kept.
+
 ## Specification
 
 ### MCP servers, variable expansion and pausing
@@ -45,7 +51,10 @@ plugin, and show them in the tree of request 72.
 - **MCP server pausing & safe upgrade from Request 70**:
   - What pauses is the entry of `opencode/mcp.json`, the one that runs, not Cursor's. The component keys of
     `lib/codeVersions.js` don't read this file yet.
-  - Expand OpenCode's pausing `kinds` from `['script']` to `['mcp', 'script']` (still excluding `'hooks'` and `'declared'`).
+  - Add `'mcp'` to OpenCode's pausing `kinds`, and **keep those already there**: scripts, and the agents of request 73. `'hooks'` and
+    `'declared'` stay out.
+  - `CODE_VERSION` (`lib/codeVersions.js`) goes up, or a commit read before the upgrade has no server of `opencode/mcp.json` in its cache.
+  - Cursor keeps pausing its own servers, never those of `opencode/mcp.json`, which it doesn't run.
   - Because Request 70 baselined only `['script']` (Request 69), upgrading from 70 to 75 leaves MCP servers on already-ticked
     plugins **unaccepted → paused** until the user explicitly reviews and accepts them, rather than silently starting them.
   - A paused MCP server stays **unregistered** until accepted (never runs unaccepted code and never caches old server
@@ -66,10 +75,13 @@ plugin, and show them in the tree of request 72.
 
 ## Done when
 
+- Both extensions find the accepted version with the same function, with a test where Git no longer has the first commit.
 - Local stdio (including `cwd`) and remote HTTP MCP servers load from `opencode/mcp.json`, expand `${CURSOR_PLUGIN_ROOT}` / `${env:VAR}` /
   `${VAR}` / `${VAR:-default}` in memory without leaking secrets to `resolved.json`, `getState`, or logs, load and reload
   live in OpenCode, pause on updates until accepted, and respect personal/project-wins collisions.
-- Upgrading a Request 70 state with an already-ticked plugin pauses its MCP servers until accepted (covered by unit test).
+- Upgrading a Request 70 state with an already-ticked plugin pauses its MCP servers until accepted (covered by unit test), also when the
+  code cache already holds the current commit.
+- After that upgrade, a change of an agent's permissions is still paused (test).
 - The servers of a local clone (78-opencode-local-clones.md) load without being paused, as in Cursor.
 - Verified live in OpenCode Desktop and CLI on macOS against `scripts/make-test-repo.js`: tick plugin, confirm local +
   remote MCP servers connect, push an MCP server change, inspect the diff in `ui.diffView`, accept it, and confirm the new

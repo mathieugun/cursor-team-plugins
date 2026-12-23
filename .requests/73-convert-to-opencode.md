@@ -59,8 +59,12 @@ review/
 **Convert to OpenCode** in the Cursor extension, on the right-click menu of a plugin, an agent and an MCP server, for managed
 repositories, local clones and drafts. On a plugin it converts everything that needs it.
 
-- It writes the files as ordinary uncommitted changes, shown in **Local changes**. The user reviews them there, then uses **Commit
-  and push** or **Push to a new branch…** as for any edit. The command never commits.
+- It writes the files as ordinary uncommitted changes and never commits. What comes next is what already exists for each place:
+  - **managed repository**: the files are in **Local changes**. The user reviews them there, then uses **Commit and push** or **Push to a
+    new branch…**, as for any edit;
+  - **local clone**: the user reviews and commits with their own Git tools, as the extension never does it there;
+  - **draft**: the files stay with the draft, and **Move to a repository** takes them along.
+- The message at the end says which of the three applies.
 - A message then says what was converted, what was left alone and what could not be converted, with **Show changes**.
 - **It never overwrites a hand edit without asking.** When the OpenCode version differs from the one last written, the command
   shows both and asks: keep it, or replace it. Keeping it marks it as up to date with the current Cursor source.
@@ -111,6 +115,11 @@ repositories, local clones and drafts. On a plugin it converts everything that n
 - An agent that can't be read is an error for the publication, not a missing one: `readStrictly` (`lib/strictRead.js`), as
   01-plugin-publication.md asks.
 
+- **Agents are paused in OpenCode only.** `lib/pausing.js` pauses every kind of `ALL_KINDS` unless told otherwise, and Cursor relies on
+  that: the kind for agents must not reach Cursor through this default.
+- **Upgrade**: `lib/codeVersions.js` keeps the code of the last commits in a cache. `CODE_VERSION` goes up, or a commit read before the
+  upgrade has no agent in it and nothing is paused.
+
 ## Update marks
 
 If 76-opencode-update-notices.md is done first, this request adds the marks of agents: they follow `opencode/agents/`, not Cursor's
@@ -157,6 +166,9 @@ file, and the agents already there are recorded as seen, so that they aren't all
 - Tests cover: a permission change paused, then accepted; a text change that isn't; each kind converted; a second run that writes
   nothing; a hand edit kept and replaced; every state in the table, line endings included; two agents giving the same file; rename
   with its undo; an orphan deleted; a server whose secrets stay variables.
+- Tests also cover the upgrade: with a code cache and a record written by the version before, a later permission change is paused; and
+  Cursor pauses no agent.
+- A converted draft moved to a repository keeps its `opencode/` files, and a local clone gets no commit from the extension (tests).
 - A plugin without `opencode/` looks the same in Cursor as before, and a Cursor window with a converted plugin runs each agent and
   server once (live scenario).
 - OpenCode translates nothing when it loads an agent.

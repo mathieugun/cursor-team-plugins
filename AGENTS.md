@@ -16,6 +16,9 @@ only the current version, with no history). Internals, platform notes, detailed 
   user's OK. `scripts/live-test.js` (isolated profile under the temp folder, nothing installed) may be run without
   asking.
 - Don't add dependencies, TypeScript or a bundler.
+- The Cursor and OpenCode extensions share as much code as possible: a decision (what is active, paused or changed, and the
+  order of the steps) goes in `lib/`, used by both. When OpenCode needs what `extension.js` already does, move it to `lib/`
+  first, with Cursor using it from there. A wanted difference is explained in `docs/code-shape.md`. See `02-shared-code.md`.
 - Keep README (user documentation) in step with settings, commands and behaviour; implementation details, platform
   quirks and limits that only matter to developers go to `docs/development.md`, not the README.
 
