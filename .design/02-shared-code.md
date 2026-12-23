@@ -76,11 +76,12 @@ fails. Worth one check in the real app. If it works, the window can use pure mod
 
 ## What it means for the open requests
 
-Order: 77-show-during-refresh.md, 78, 73, then 75. 76 can be done at any time after 77. 77 is first because 76 and 78 need Cursor's live
-scenarios to pass, and `pausing` fails on macOS until then.
+After 77-show-during-refresh.md, do 79-refuse-team-symlinks.md, then 78, 73 and 75. Request 76 can still be done at
+any time after 77. The shared repository check in 03-team-repository-symlinks.md applies to both hosts.
 
 | Request | Move to `lib/` first | Why there |
 | --- | --- | --- |
+| 79-refuse-team-symlinks.md | One check for links in team repositories | Both hosts need the same decision before they read, copy or publish team content. Outside plugins keep their own rules |
 | 78-opencode-local-clones.md | Listing the clones, remembering names, the steps from settings to selection, the state of a repository | `opencode/manager.js` calls `listRepos` in four places, each with `localRepositories: []`. One place to change instead of four, and "local clone" and "offline" already have their text in `repoStatus` |
 | 73-convert-to-opencode.md | Nothing: its states are already planned in `lib/` | Conversion and the reading of converted files belong there too |
 | 75-opencode-mcp-and-desktop.md | Finding the accepted version for a diff | Servers add a second kind of diff to `getDiff` |
@@ -97,4 +98,4 @@ code out of `extension.js` also makes it testable in CI, as 10-remaining-items.m
 ## Done when
 
 - Each row of "What exists twice today" is shared, or its difference is explained in `docs/code-shape.md`.
-- Requests 73, 75, 76 and 78 are done without adding a row to it.
+- Requests 73, 75, 76, 78 and 79 are done without adding a row to it.

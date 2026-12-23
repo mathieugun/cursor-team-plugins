@@ -69,6 +69,9 @@ repositories, local clones and drafts. On a plugin it converts everything that n
 - **It never overwrites a hand edit without asking.** When the OpenCode version differs from the one last written, the command
   shows both and asks: keep it, or replace it. Keeping it marks it as up to date with the current Cursor source.
 - **Mark as up to date** does that without converting, for someone who has carried the change over by hand.
+- For team repositories, apply 03-team-repository-symlinks.md before conversion and when loading the result.
+  Check existing output paths too, including `opencode/` and `converted.json`. A linked destination must stop the
+  operation before any write, rename or deletion, even after the user confirmed an overwrite.
 - What has no equivalent is not dropped silently: the message names it (a Cursor `model`, for example).
 
 ### What a conversion writes
@@ -169,6 +172,7 @@ file, and the agents already there are recorded as seen, so that they aren't all
 - Tests also cover the upgrade: with a code cache and a record written by the version before, a later permission change is paused; and
   Cursor pauses no agent.
 - A converted draft moved to a repository keeps its `opencode/` files, and a local clone gets no commit from the extension (tests).
+- Tests cover a linked `opencode/` directory and a linked output file in a team repository. Both leave the target untouched.
 - A plugin without `opencode/` looks the same in Cursor as before, and a Cursor window with a converted plugin runs each agent and
   server once (live scenario).
 - OpenCode translates nothing when it loads an agent.

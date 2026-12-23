@@ -1,6 +1,7 @@
 # 78. OpenCode: local clones and the update interval
 
-Comes after 72-opencode-tree-view.md and 77-show-during-refresh.md (Cursor's live scenarios must pass here), and
+Comes after 72-opencode-tree-view.md, 77-show-during-refresh.md (Cursor's live scenarios must pass here) and
+79-refuse-team-symlinks.md (the shared check for team repositories), and
 **before** 73-convert-to-opencode.md, whatever its number: the others kept theirs. Split from 75-opencode-mcp-and-desktop.md on 2026-12-23, after a review of the requests; MCP servers stay there.
 
 ## Why before 73
@@ -13,6 +14,8 @@ pushing it to the team. The other way is to push first, or to edit the clone tha
 - `localRepositories` in `team-plugins.json`: absolute paths. A local clone replaces a managed repository of the same name
   (`lib/repos.js`, as in Cursor). It is never changed by Git and never paused.
 - Its files are read where they are, never copied into a snapshot. The managed repositories still come from `resolved.json`.
+- Apply 03-team-repository-symlinks.md on every local load, including the CLI and Desktop refreshes. An internal
+  symlink fails the clone just like an external one. Name the path and load the other repositories.
 - **Add local clone** (`addLocalRepository`), next to **Add repository**, asks for the folder with `Workspace.PickDirectoryAsync`.
   **Remove** only forgets the path, and says so: the folder stays.
 - In the tree, the repository's detail says "local clone", as in Cursor.
@@ -59,7 +62,8 @@ The server part sends the window the delay between syncs, so `opencode/gui/app.j
   must load.
 - **What each project may read**: OpenCode asks before reading outside the project, and `opencode/README.md` gives a rule for the
   snapshots folder. A clone is elsewhere.
-- **Links that leave the folder**: a snapshot leaves them out, a folder read in place does not.
+- **Storage safety**. A checkout can overlap the plugin's storage even with no links in its Git tree. Protect the
+  user's folder against Git operations and cleanup, including through a linked storage directory.
 
 ## Done when
 
@@ -69,6 +73,8 @@ The server part sends the window the delay between syncs, so `opencode/gui/app.j
 - Tests prove that the user's folder is safe: with uncommitted, untracked and unpushed work in a local clone, **Remove** leaves every file
   and the Git state as they were, and so does a sync, at startup, timed or asked for.
 - A test covers a clone folder without a readable origin next to another clone of the same repository.
+- Tests cover a link added after publication, failure in Desktop and the CLI, and recovery after replacing it with a
+  regular file. Personal and project plugins keep their existing behaviour.
 - In the real app, a change of an active interval takes effect within the time that the plan gives, and so does turning it off.
 - In the real app (`scripts/opencode-live-test.js`): add a clone, tick a skill, edit it, and OpenCode has the new text; a
   command-line session loads it too.

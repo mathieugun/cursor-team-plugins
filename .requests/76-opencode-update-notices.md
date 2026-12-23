@@ -49,6 +49,9 @@ From 02-shared-code.md. Before the new behaviour, these move to `lib/`, used by 
   **Updated** although nothing that runs changed. That last case is 73's "Outdated" state, not a mark. Cursor keeps following its
   own files.
 - CLI sessions ignore `seen/` (no update marks or notices in the terminal).
+- Once 79-refuse-team-symlinks.md is in place, keep the seen record unchanged for a rejected repository update.
+  Test that it generates no new item marks or notice and that a valid update after repair is compared with the
+  last seen version. If 76 lands first, include this test in 79.
 
 ### Server RPC & Desktop UI
 

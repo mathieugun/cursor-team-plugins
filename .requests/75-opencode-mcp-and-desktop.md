@@ -25,6 +25,8 @@ From 02-shared-code.md. Finding the version accepted before, for a diff, moves t
 - **Discovery**: servers load from `<plugin>/opencode/mcp.json`, which request 73's **Convert to OpenCode** writes and the
   team reviews. Nothing is converted when a session loads: a server with no OpenCode version is listed as "Not converted",
   and the other states are those of request 73, decided by its code in `lib/`. Its "Converted, not loaded yet" goes away.
+  - Apply 03-team-repository-symlinks.md before reading the team server file or starting a server from a local
+    clone. This leaves personal and project servers and the user's tools on `PATH` outside the repository check.
   - Registered via `ctx.mcp.transform` (`editor.set` / `editor.remove` + `ctx.mcp.reload()`).
 - **Structure of a server**, as this request reads it and request 73 writes it from Cursor's `.mcp.json` / `mcp.json`:
   - Stdio (`command` + optional `args`, `env`, `cwd`) → `{ type: "local", command: [command, ...args], environment: env, ...(cwd ? { cwd } : {}) }`.
@@ -83,6 +85,8 @@ From 02-shared-code.md. Finding the version accepted before, for a diff, moves t
   code cache already holds the current commit.
 - After that upgrade, a change of an agent's permissions is still paused (test).
 - The servers of a local clone (78-opencode-local-clones.md) load without being paused, as in Cursor.
+- A linked `opencode/mcp.json` in a local clone prevents registration from that clone in Desktop and the CLI.
+  A personal server with the same name still runs (test).
 - Verified live in OpenCode Desktop and CLI on macOS against `scripts/make-test-repo.js`: tick plugin, confirm local +
   remote MCP servers connect, push an MCP server change, inspect the diff in `ui.diffView`, accept it, and confirm the new
   server takes effect live while CLI honours the same pause/accept state.
