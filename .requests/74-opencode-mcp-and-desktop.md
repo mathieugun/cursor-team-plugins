@@ -1,6 +1,7 @@
-# 71. OpenCode MCP servers, local clones and full desktop settings
+# 74. OpenCode MCP servers, local clones and full desktop settings
 
-Needs 70-opencode-server-plugin.md and 73-convert-to-opencode.md first. Followed by 72-opencode-update-notices.md.
+Needs 72-convert-to-opencode.md first, and comes after 73-opencode-shared-manager.md. Followed by 75-opencode-update-notices.md.
+Numbered 71 until 2026-12-23: earlier commits and 69-shared-pausing-lib.md use that number.
 
 ## Goal
 
@@ -12,13 +13,13 @@ built in Request 70.
 
 ### MCP servers, variable expansion and pausing
 
-- **What is whose**: request 73 writes `opencode/mcp.json`, checks it, decides each server's state and lets the team review it.
+- **What is whose**: request 72 writes `opencode/mcp.json`, checks it, decides each server's state and lets the team review it.
   This request loads, expands, pauses and runs what that file holds, and writes nothing to the repository.
-- **Discovery**: servers load from `<plugin>/opencode/mcp.json`, which request 73's **Convert to OpenCode** writes and the
+- **Discovery**: servers load from `<plugin>/opencode/mcp.json`, which request 72's **Convert to OpenCode** writes and the
   team reviews. Nothing is converted when a session loads: a server with no OpenCode version is listed as "Not converted",
-  and the other states are those of request 73, decided by its code in `lib/`. Its "Converted, not loaded yet" goes away.
+  and the other states are those of request 72, decided by its code in `lib/`. Its "Converted, not loaded yet" goes away.
   - Registered via `ctx.mcp.transform` (`editor.set` / `editor.remove` + `ctx.mcp.reload()`).
-- **Structure of a server**, as this request reads it and request 73 writes it from Cursor's `.mcp.json` / `mcp.json`:
+- **Structure of a server**, as this request reads it and request 72 writes it from Cursor's `.mcp.json` / `mcp.json`:
   - Stdio (`command` + optional `args`, `env`, `cwd`) → `{ type: "local", command: [command, ...args], environment: env, ...(cwd ? { cwd } : {}) }`.
   - Remote (`url` + optional `headers`) → `{ type: "remote", url, headers }`.
   - `plugin.json`-declared `mcpServers` remain unsupported in v1 and stay listed under **Not loaded in OpenCode**.
@@ -44,7 +45,7 @@ built in Request 70.
   - What pauses is the entry of `opencode/mcp.json`, the one that runs, not Cursor's. The component keys of
     `lib/codeVersions.js` don't read this file yet.
   - Expand OpenCode's pausing `kinds` from `['script']` to `['mcp', 'script']` (still excluding `'hooks'` and `'declared'`).
-  - Because Request 70 baselined only `['script']` (Request 69), upgrading from 70 to 71 leaves MCP servers on already-ticked
+  - Because Request 70 baselined only `['script']` (Request 69), upgrading from 70 to 74 leaves MCP servers on already-ticked
     plugins **unaccepted → paused** until the user explicitly reviews and accepts them, rather than silently starting them.
   - A paused MCP server stays **unregistered** until accepted (never runs unaccepted code and never caches old server
     credentials in `accepted/`).

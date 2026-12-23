@@ -1,6 +1,6 @@
-# 72. OpenCode update marks and notices
+# 75. OpenCode update marks and notices
 
-Needs 71-opencode-mcp-and-desktop.md first.
+Needs 74-opencode-mcp-and-desktop.md first. Numbered 72 until 2026-12-23.
 
 ## Goal
 

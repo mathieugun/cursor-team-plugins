@@ -1,0 +1,74 @@
+# 71. OpenCode: one calculation of what is active, and the missing real-app tests
+
+Needs 70-opencode-server-plugin.md, which is done. Followed by 72-convert-to-opencode.md, which adds states that the two
+calculations below would both have to know.
+
+From the user (2026-12-23, after the merge of request 70):
+
+> write the missing requests, include the 2 small fixes in the small request before 73, renumber the opened requests accordantly
+> to the plan
+
+It holds suggestions A and C of 11-opencode-architecture.md, the most useful of the tests that document lists as missing, and two
+small fixes of the tooling. Nothing changes for users.
+
+## One calculation of what is active
+
+**Today** `opencode/manager.js` (1,155 lines) works out the same thing twice: `rebuildAndPublishUnlocked` for what OpenCode loads,
+and `getState` for what the settings page shows. Each classifies the items, applies the selection and sorts, and the sort is
+written three times. If one changes without the other, the page says one thing and OpenCode does another.
+
+**Wanted**: one function, in a new `opencode/effective.js`, that gives each repository's plugins and their items (kind, name, ticked
+or not, why not loaded) in the final order. The publication keeps the items to load, the settings page shows everything.
+
+Two differences between the sides are wanted and must stay:
+
+- The settings page reads the clone, so that an item whose file is paused still has its row. The publication reads the finished
+  snapshot, so that it never lists a file that isn't there. The function takes the plugins it is given and doesn't choose.
+- The publication reads with `readStrictly` (`lib/strictRead.js`): a failed read is an error there, not a missing item.
+
+Name collisions stay where they are: they depend on the project.
+
+## One selection function
+
+`toggleOpenCodeSelection` in `opencode/manager.js` repeats part of `toggle` in `lib/selection.js`. The one difference is wanted:
+ticking every item of a plugin one by one must not tick the plugin itself, or its future items would come on by themselves.
+
+**Wanted**: an option of the shared function, such as `toggle(catalog, user, id, checked, { promote: false })`, and no copy. Without
+the option, Cursor's behaviour doesn't change.
+
+## Tests in the real OpenCode app
+
+With no window and in a sandbox, as in `scripts/opencode-live-test.js`:
+
+1. **Two projects open at once.** Tick, sync and accept in one; the other shows the same state and loads the same items, without a
+   reload by hand. Note what it costs today (repeated work, late or stale statuses): 73-opencode-shared-manager.md is decided on it.
+2. **A real command-line session** that loads what was published: its skills and commands are there, with a fake model on this
+   machine and no network. In the same session, an `alwaysApply` rule reaches the request to the model, and a command gets its
+   arguments.
+3. **A repository that can't be read** in a command-line session: the others load, and `load-errors.log` names it.
+
+## Small fixes
+
+- **`actions/setup-node`**: `checks.yml`, `release.yml` and `release-opencode.yml` use v5, which prints a `punycode` deprecation
+  warning (DEP0040) in each CI job. v7.2.0 is out (2026-12-02). Whether it removes the warning isn't known. From the release notes:
+  v6 limits automatic caching to npm, v7 moves to ESM and no longer sets a dummy `NODE_AUTH_TOKEN`. The npm publication sets its own
+  token with `npm config set`, so that should not matter; check it. Keep the exact Node version of the release workflows.
+- **`scripts/live_check.py:280`**: `tar.extractall(dest)` prints a `DeprecationWarning`, because Python 3.14 filters archives by
+  default. Every member is already checked before. The `filter` argument doesn't exist in every Python in use here: the Mac's
+  `python3` is 3.9.6, and it came to 3.9 with 3.9.17. Use it only where it exists.
+
+## Not in this request
+
+- One manager for all open projects (73-opencode-shared-manager.md).
+- An update that arrives while the changes of a script are shown: a unit test covers it.
+- One function for all timers (E in 11-opencode-architecture.md): when a sixth timer is needed.
+
+## Done when
+
+- The classification, the selection and the order each exist once, and `toggleOpenCodeSelection` is gone.
+- The existing tests pass without weaker checks. A test compares the two sides: with nothing paused, the ticked items of `getState`
+  are those of the publication, in the same order.
+- The three real-app tests pass on macOS, several times in a row.
+- CI passes on Windows and Linux with the new `setup-node`, and its log has neither warning, or this file says why one stays. The
+  release workflows only run at a release: their change is checked by reading, and said so.
+- `docs/code-shape.md`, `docs/development.md` and `AGENTS.md` (under 24,000 bytes) are updated.
