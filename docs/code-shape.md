@@ -615,6 +615,29 @@
   - A clone that can't be read (`evaluatePauses`, `readErrors`), or that is gone although it has published items, keeps its
     previous items and snapshot; only its row shows the error. Which of them stay is decided from the user's list alone
     (`stillTicked`): the new catalog may no longer have an item that the kept snapshot still has.
+  - What is active is worked out in one place, `opencode/effective.js`, for one repository at a time: the publication gives it the
+    plugins of the finished snapshot, inside `readStrictly`, and `getState` those of the clone, so that a paused item keeps its row.
+    The order of the repositories is the one the callers go through them in, and items kept from an earlier publication are
+    already in order: nothing is sorted a second time.
+  - `getState` tells three things apart for each item: `selected` (the user's tick), `published` (in the current generation; not
+    yet when its repository can't be read) and `loaded` (this project gave it to OpenCode). `loaded` is noted by each transform of
+    `opencode/index.js`, not read from the list: a reload can fail for the commands after the skills were taken.
+    Items that OpenCode can't load have the three too: a rule that is no longer always applied still runs while its new version
+    can't be published. Published and loaded items are matched by `repoKey` as well as id: two repositories can have the same name,
+    and the second takes over the ids of the first when that one goes away.
+  - `toggle` of `lib/selection.js` has `promote: false` for OpenCode: ticking every item of a plugin one by one must not tick the
+    plugin, or its future items would come on by themselves.
+  - Several projects open at once (OpenCode 2.6.7, `scripts/opencode-live-test.js`, 2026-12-23): all say the same and have loaded the
+    same less than 80 ms after the start of a tick or an accept in one of them, and less than 300 ms after that of a sync (local
+    repository). They show the change within 20 ms of each other, and one tick reloads each of them once. To see that a
+    project has loaded a new version, compare the `path` that `/api/skill` gives with the published one: the generation in its state
+    comes from the shared list, and a script stops being paused before it is published. The one difference is
+    during a sync: the project that syncs says "syncing", the others keep the last result ("ok") until it ends. The settings page
+    doesn't show it, as it names no project and always asks the app's own location (the home folder, not the project on screen).
+  - A plugin's RPC isn't there at once in a project that was just opened: the first calls answer `rpc.unavailable`.
+  - Command line (2.6.7, probed 2026-12-23): `opencode-cli run` sends `/name` to the model as plain text, it runs no command. The
+    API does (`POST /api/session/<id>/command`, `{ name, text }`), and `run --server` takes the password in `OPENCODE_PASSWORD`. A
+    request names its project with `?location[directory]=`. An `@ai-sdk/openai-compatible` provider on `localhost` needs no network.
   - `Dialog.PromptAsync` resolves with text when submitted (`''` when blank) and `null` or `undefined` when cancelled.
   - `opencode/manager.js` passes `kinds: ['script']` to `lib/pausing.js` and keeps `lib/selection.js` on the full
     catalog so Request 70 → 75 can add `'mcp'` without auto-running existing MCP servers.

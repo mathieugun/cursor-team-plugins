@@ -116,6 +116,27 @@ test('toggle', () => {
   assert.deepEqual(t(['ghost'], [], 'P2', true), { enabled: ['P2', 'ghost'], excluded: [] });
 });
 
+test('toggle with promote: false never ticks a plugin because its items are', () => {
+  const off = { promote: false };
+  let u = { enabled: [], excluded: [] };
+  for (const id of [S1, S2, R1]) {
+    u = toggle(catalog, u, id, true, off);
+  }
+  assert.deepEqual(u, { enabled: [R1, S1, S2].sort(), excluded: [] });
+  assert.deepEqual(toggle(catalog, u, S1, false, off), { enabled: [R1, S2].sort(), excluded: [] });
+  // everything else is the same
+  for (const [enabled, excluded, id, checked] of [
+    [[S1], [R1], 'P1', true],
+    [['P1', 'P2'], [S1], 'P1', false],
+    [['P1'], [], S1, false],
+    [['P1'], [S1, S2], R1, false],
+    [['P1'], [S1], S1, true],
+    [['ghost'], [], 'nothing', true],
+  ]) {
+    assert.deepEqual(toggle(catalog, { enabled, excluded }, id, checked, off), toggle(catalog, { enabled, excluded }, id, checked));
+  }
+});
+
 test('project lists', () => {
   assert.deepEqual(enableInProject(catalog, { enabled: [S1, 'P2'] }, 'P1').enabled, ['P1', 'P2']);
   assert.deepEqual(enableInProject(catalog, { enabled: ['P1'] }, S1).enabled, ['P1']);

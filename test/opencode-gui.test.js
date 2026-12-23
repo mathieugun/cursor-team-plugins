@@ -133,7 +133,7 @@ test('init.js registers settings page, command, dialog and drives RPC actions', 
         indeterminate: true,
         pausedCount: 1,
         collisionCount: 0,
-        items: [{ id: 'team:review/skills/code-review', kind: 'skill', name: 'code-review', checked: true, collision: null, warnings: [] }],
+        items: [{ id: 'team:review/skills/code-review', kind: 'skill', name: 'code-review', selected: true, collision: null, warnings: [] }],
         pausedScripts: [
           {
             id: 'r1:review/script/scripts/a.sh',

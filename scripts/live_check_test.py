@@ -12,6 +12,7 @@ import tempfile
 import textwrap
 import time
 import unittest
+import warnings
 from pathlib import Path
 from unittest import mock
 
@@ -105,6 +106,12 @@ class SafeExtractTest(unittest.TestCase):
         make_archive(self.archive, [("a", tarfile.DIRTYPE, None, None), regular("a/b.txt", "hello")])
         live_check.safe_extract(self.archive, self.dest)
         self.assertEqual((self.dest / "a" / "b.txt").read_text(), "hello")
+
+    def test_valid_archive_without_a_warning(self):
+        make_archive(self.archive, [regular("b.txt", "hello")])
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            live_check.safe_extract(self.archive, self.dest)
 
 
 class InstalledTest(unittest.TestCase):
