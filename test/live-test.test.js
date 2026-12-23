@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { parseArgs, gitEnv, sameEnvKey, acquireSlot, graceMs, findPython, launchCommand, runAll, DEFAULT_JOBS } = require('../scripts/live-test');
+const { appOf, findMacCursor } = require('../scripts/mac-background-app');
 const { tmpDir, rmDir } = require('./helpers');
 
 const FAKE = path.join(__dirname, 'fixtures', 'live-fake');
@@ -31,7 +32,7 @@ afterEach(() => {
 
 // A temp folder removed after the test, and the options of runAll for the fake Cursor.
 function setup(t) {
-  const tmp = tmpDir();
+  const tmp = fs.realpathSync(tmpDir()); // as runAll does
   t.after(() => rmDir(tmp));
   const lines = [];
   const options = { cursor: CURSOR, liveDir: LIVE_DIR, tmp, log: (line) => lines.push(line) };
@@ -487,4 +488,73 @@ test('hidden Windows desktop runs pass, hang and crash through win_desktop_run.p
   assert.equal(run.results[1].failure, 'timed out after 1 s');
   assert.equal(run.results[2].ok, false);
   assert.match(run.results[2].failure, /^no result \(Cursor exited with code 3/);
+});
+
+const macOnly = { skip: process.platform !== 'darwin' };
+
+// A signed app whose executable runs the fake Cursor and writes down what it was started as.
+function makeFakeApp(folder, name, { id = 'com.todesktop.230313mzl4w4u92' } = {}) {
+  const app = path.join(folder, name);
+  const exe = path.join(app, 'Contents', 'MacOS', 'Cursor');
+  fs.mkdirSync(path.dirname(exe), { recursive: true });
+  const seen = path.join(folder, 'seen.txt');
+  fs.writeFileSync(
+    exe,
+    `#!/bin/sh\nplutil -extract LSBackgroundOnly raw "$(dirname "$0")/../Info.plist" > '${seen}' 2>&1\n` +
+      `echo "$0 $*" >> '${seen}'\nexec '${process.execPath}' '${path.join(FAKE, 'cursor.js')}' "$@"\n`,
+    { mode: 0o755 },
+  );
+  fs.writeFileSync(
+    path.join(app, 'Contents', 'Info.plist'),
+    '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>' +
+      `<key>CFBundleIdentifier</key><string>${id}</string><key>CFBundleExecutable</key><string>Cursor</string>` +
+      '<key>CFBundlePackageType</key><string>APPL</string></dict></plist>',
+  );
+  const signed = spawnSync('/usr/bin/codesign', ['--force', '--sign', '-', app], { encoding: 'utf8' });
+  assert.equal(signed.status, 0, signed.stderr);
+  return { app, exe, seen };
+}
+
+test('appOf finds the app of an executable', () => {
+  assert.equal(appOf('/Applications/Grok Build.app/Contents/MacOS/Cursor'), '/Applications/Grok Build.app');
+  assert.equal(appOf('/usr/local/bin/cursor'), null);
+  assert.equal(appOf('/Applications/Cursor.app/Contents/Resources/app/bin/cursor'), null);
+});
+
+test('findMacCursor finds Cursor under both names and no other app', macOnly, (t) => {
+  const { tmp } = setup(t);
+  const other = path.join(tmp, 'other');
+  const renamed = path.join(tmp, 'renamed');
+  makeFakeApp(other, 'Cursor.app', { id: 'com.example.cursor' });
+  const { exe } = makeFakeApp(renamed, 'Grok Build.app');
+  assert.equal(findMacCursor([path.join(tmp, 'none'), other]), null);
+  assert.equal(findMacCursor([other, renamed]), exe);
+});
+
+test('macOS runs launch a background-only copy, removed after the run, and leave the app as it was', macOnly, async (t) => {
+  const { tmp, options, base } = setup(t);
+  const { app, exe, seen } = makeFakeApp(path.join(tmp, 'apps'), 'Cursor.app');
+  const plist = fs.readFileSync(path.join(app, 'Contents', 'Info.plist'));
+  const run = await runAll({ ...options, names: ['pass'], jobs: 1, background: true, cursor: { command: exe, args: [] } });
+  assert.equal(run.results[0].ok, true, run.results[0].failure);
+  const [flag, command] = fs.readFileSync(seen, 'utf8').split('\n');
+  assert.equal(flag, 'true');
+  assert.ok(command.startsWith(path.join(base, 's1', 'app', 'Cursor Test.app')), command);
+  assert.match(command, / --use-mock-keychain --use-inmemory-secretstorage /);
+  assert.ok(!fs.existsSync(path.join(base, 's1', 'app')));
+  assert.deepEqual(fs.readFileSync(path.join(app, 'Contents', 'Info.plist')), plist);
+  assert.equal(spawnSync('/usr/bin/codesign', ['--verify', app]).status, 0);
+});
+
+test('a hanging background copy is killed at the timeout', macOnly, async (t) => {
+  const { tmp, options } = setup(t);
+  const { exe } = makeFakeApp(path.join(tmp, 'apps'), 'Cursor.app');
+  const run = await runAll({ ...options, names: ['hang'], jobs: 1, background: true, cursor: { command: exe, args: [] } });
+  assert.equal(run.results[0].failure, 'timed out after 1 s');
+});
+
+test('an app that cannot be copied is reported', macOnly, async (t) => {
+  const { tmp, options } = setup(t);
+  const cursor = { command: path.join(tmp, 'Missing.app', 'Contents', 'MacOS', 'Cursor'), args: [] };
+  await assert.rejects(runAll({ ...options, names: ['pass'], background: true, cursor }), /cannot prepare the background copy of Cursor: cp: /);
 });

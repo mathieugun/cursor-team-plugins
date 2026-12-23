@@ -143,14 +143,18 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   - Outside the temp folder it writes only `~/.cursor/projects/<slug of each worker's ws>` (Cursor makes it for any
     workspace path; leave it): the fixed paths bound it to one folder per slot and worker.
   - Usage: `scripts/live-test.js [scenario ...] [--jobs <n>] [--timeout <seconds>] [--visible]`; Cursor is `CURSOR_EXE`,
-    else the runtime that runs the script, else the default Windows install. `--jobs` (default `DEFAULT_JOBS` in the
+    else the runtime that runs the script, else the default install (Windows; macOS as `Cursor.app` or `Grok Build.app`).
+    `--jobs` (default `DEFAULT_JOBS` in the
     script) runs that many workers at once, each with its own folders and Cursor instance, longest first by
     `durations.json` (else the scenario's `timeoutSec`, else 90 s); `--jobs 1` keeps the requested order except that
     `launch: 'first'` scenarios go first (with any `--jobs`), for diagnosis. `--timeout` overrides the `timeoutSec` of
     every scenario. On Windows each worker launches Cursor on its
     own hidden Win32 desktop (`tp-live-<slot>-<worker>`) through `scripts/win_desktop_run.py` (stdlib Python, Job Object
     with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` for clean process-tree teardown), so Cursor windows don't appear or steal
-    focus; `--visible` runs on the user's desktop for diagnosing a scenario by eye (no-op on non-Windows). The launcher
+    focus. On macOS each run launches a copy of Cursor that can't take the focus and shows no window
+    (`scripts/mac-background-app.js`: `LSBackgroundOnly` in its `Info.plist`, signed locally), made in the slot's `app`
+    folder and removed at the end; the installed app is only read. `--visible` runs on the user's desktop for diagnosing
+    a scenario by eye (no-op on Linux). The launcher
     kills Cursor at the timeout of the scenario running now and tells the runner a deadline `min(10 s, 25%)` earlier
     (`TEAM_PLUGINS_LIVE_DEADLINE`, and `deadline` in the answer of a later scenario), so the runner can save its result
     first. Ctrl+C on the launcher leaves the Cursor windows open and the slot's lock
