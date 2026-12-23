@@ -1341,8 +1341,9 @@ code a commit holds (`codeOf`: it writes the tree to `<storage>/incoming/<random
   right-click menu, the panel in a session), loading, pausing and accepting a script, an unreadable clone, and two projects open
   at once. Then it stops the app and starts the app's command-line program: its skills and
   commands, a rule and a command's arguments in the requests to a fake model on this machine, and a repository that can't be
-  read. A failure keeps the run's folder (log, screenshot, elements on screen). Run one at a time: of two copies started together, one
-  didn't get its background service.
+  read. A failure keeps the run's folder (log, screenshot, elements on screen). The run's
+  `service.json` gives its background server a port of its own, so it can run beside the user's OpenCode, whose server stays up
+  after the app is closed, and beside another run: on the same port, the second server waits without a word.
 - `opencode/gui/` (`plugin.toml`, `app.js`, `init.js`, `tree.js`) is self-contained for OpenCode Desktop's sandbox (no `../../lib/`
   requires). `app.js` runs once per Desktop process for startup and periodic syncs; `init.js` runs per window for
   the settings page, the side panel, diff dialogs, and live reloads via `rpc.team-plugins.stateChanged`. `tree.js` turns the answer

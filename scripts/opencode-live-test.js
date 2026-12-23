@@ -721,6 +721,8 @@ async function main(argv) {
       endpoints: { ui: `ws://127.0.0.1:${port}` }, viewport: { cols: 1280, rows: 1400 }, display: { scale: 1, theme: 'light' },
     }));
     fs.writeFileSync(profile, sandboxProfile(os.homedir()));
+    // Its own port: the user's background server outlives their app, and a second one on the same port waits without a word.
+    fs.writeFileSync(path.join(configDir, 'service.json'), JSON.stringify({ port: await freePort() }));
     fs.writeFileSync(configFile, '{ "repositories": [');
     const team = makeTestRepo(path.join(root, 'team.git'), { name: 'team' });
     const other = makeTestRepo(path.join(root, 'other.git'), { name: 'other' });
