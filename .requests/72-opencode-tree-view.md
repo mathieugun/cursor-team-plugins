@@ -1,7 +1,8 @@
 # 72. OpenCode: a tree like Cursor's, in settings and beside the chat
 
-Needs 71-opencode-one-calculation.md, whose single calculation gives the rows. Comes before 73-convert-to-opencode.md,
-75-opencode-mcp-and-desktop.md and 76-opencode-update-notices.md, which each add rows or marks to this view.
+Needs 71-opencode-one-calculation.md, whose single calculation gives the rows. Followed by 78-opencode-local-clones.md,
+then 73-convert-to-opencode.md, 75-opencode-mcp-and-desktop.md and 76-opencode-update-notices.md, which each add rows or marks to
+this view.
 
 From the user (2026-12-23):
 
@@ -29,17 +30,33 @@ descriptions, although `getState` already returns them. The page can also only b
 
 ## The tree
 
-Repository, then plugin, then item, in the order of request 71's calculation. Each row has, from left to right: chevron, checkbox,
-icon, name, grey detail, buttons, coloured letter.
+Repository, then plugin, then item, in the order of request 71's calculation. A row has, from left to right: chevron,
+checkbox, icon, name, grey detail, buttons, coloured letter. Only plugins and the items that can load have a checkbox: a repository
+has none, as in Cursor.
 
 | Row | Detail | Buttons and menu |
 |---|---|---|
 | Repository | up to date, syncing or error; the chosen branch; how many are paused | Sync; Remove |
-| Plugin | "1/3" when only some items are ticked | |
+| Plugin | "1/3" when it isn't ticked as a whole and some items are | |
 | Skill, rule, command | its kind; a name collision or a warning | |
 | Paused script, first under its plugin | "script · paused" | Show changes; Accept |
 | Not loaded (agent, MCP server, other rules) | its kind and why, in a few words | |
 
+- **A plugin's checkbox says what was chosen**, not what adds up. Today a plugin shows as ticked once each of its items is, though
+  its future items won't come on (`checked` of a plugin in `getState`, `opencode/manager.js`).
+
+  | Chosen | Checkbox | Detail |
+  |---|---|---|
+  | the whole plugin, nothing left out | ticked | |
+  | the whole plugin, some items left out | dash | "2/3" |
+  | some items, one by one | dash | "1/3" |
+  | every item, one by one | dash | "3/3" |
+  | nothing | empty | |
+
+  The tooltip of a dash says whether new items will come on by themselves. A click on a dash chooses the whole plugin, with nothing
+  left out. A plugin with nothing that can load has a checkbox too: it can be chosen for its future items.
+- **When what is ticked isn't what runs**, the row says so (the three names of request 71): not published yet, with the reason;
+  not loaded in this project, because of a name collision or a failed reload.
 - **Colours**: a paused script and its plugin use the warning colour with the letter **P**; an error uses the danger colour. What
   isn't loaded is faint and has no checkbox.
 - **Tooltips** give what doesn't fit: an item's description, the whole reason why it isn't loaded, the winner of a collision, a
@@ -58,7 +75,7 @@ icon, name, grey detail, buttons, coloured letter.
 ## Not in this request
 
 - **New** and **Updated** marks, the update banner (76-opencode-update-notices.md).
-- MCP servers that run, local clones, the update interval (75-opencode-mcp-and-desktop.md).
+- Local clones, the update interval (78-opencode-local-clones.md). MCP servers that run (75-opencode-mcp-and-desktop.md).
 - The token cost Cursor shows: nothing computes it for OpenCode.
 
 ## Done when
@@ -67,8 +84,8 @@ icon, name, grey detail, buttons, coloured letter.
   panel in a session, and sees a change made in one place in the other. It uses labels of today's page, so it changes with it.
 - Hover buttons, the right-click menu and the keyboard were tried in the real app: the prototype didn't test them.
 - Screenshots in a light and a dark theme, and at a narrow panel width, were looked at: nothing is cut or stretched.
-- `test/opencode-gui.test.js` covers the rows. `opencode/README.md` (with a picture), `docs/development.md` and `docs/code-shape.md`
-  are updated.
+- `test/opencode-gui.test.js` covers the rows, and each line of the checkbox table with a click on it. `opencode/README.md` (with
+  a picture), `docs/development.md` and `docs/code-shape.md` are updated.
 
 ## Evidence (2026-12-23, OpenCode 2.6.7, macOS)
 

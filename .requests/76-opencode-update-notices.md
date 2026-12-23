@@ -23,6 +23,11 @@ arrive — without ever accepting paused items by viewing or marking updates see
   - Tracks added and updated items across skills (including supporting files), `alwaysApply` rules, commands, agents, and
     MCP servers; unsupported items are not surfaced as actionable marks.
   - Uses `updateSeen` under its lock file so multiple open Desktop windows never lose seen state.
+- **Marks follow the file that OpenCode runs.** For an agent or a server that is its version in `<plugin>/opencode/`
+  (73-convert-to-opencode.md), not Cursor's. Today `updateItems` (`lib/updates.js`) takes the path of the Cursor file, so a change
+  made only in `opencode/agents/` or `opencode/mcp.json` would run without a mark, and a change of the Cursor file alone would show
+  **Updated** although nothing that runs changed. That last case is 73's "Outdated" state, not a mark. Cursor keeps following its
+  own files.
 - CLI sessions ignore `seen/` (no update marks or notices in the terminal).
 
 ### Server RPC & Desktop UI
@@ -49,9 +54,9 @@ arrive — without ever accepting paused items by viewing or marking updates see
 
 ## Done when
 
-- Unit tests cover seen baselining, marks on added/updated items (including skill files), own-commit skipping, cross-window
-  `seen/` updates, `markSeen` RPC, multi-window toast deduplication, and the invariant that `markSeen` never modifies
-  `accepted/<hash>.json`.
+- Unit tests cover a change only in `opencode/agents/`, only in `opencode/mcp.json` and only in the Cursor file, seen baselining,
+  marks on added/updated items (including skill files), own-commit skipping, cross-window `seen/` updates, `markSeen` RPC,
+  multi-window toast deduplication, and the invariant that `markSeen` never modifies `accepted/<hash>.json`.
 - Verified live in OpenCode Desktop on macOS against `scripts/make-test-repo.js`: push a commit by another author (e.g.
   Alice) adding a skill and editing an existing one, confirm a single toast/banner and **New** / **Updated** badges appear,
   click **Mark all seen**, and confirm badges clear while any paused item remains paused.
