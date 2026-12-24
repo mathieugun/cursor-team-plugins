@@ -176,8 +176,8 @@ test('active managed plugins use the copy callback for full and partial selectio
 test('copy callback receives only this managed plugin’s normalized project overrides', () => {
   const cat = mergeCatalogs([{ desc: { name: 'team', kind: 'managed', key: 'team' }, catalog }]);
   const project = {
-    enabled: normalizeIds(cat, ['P1', 'team:P1', 'P2']),
-    disabled: normalizeIds(cat, [S2, 'team:P1/hooks', 'team:P10/skills/s2', S2]),
+    enabled: normalizeIds(cat, ['team:P1', 'team:P1', 'team:P2']),
+    disabled: normalizeIds(cat, [`team:${S2}`, 'team:P1/hooks', 'team:P10/skills/s2', `team:${S2}`]),
   };
   const seen = new Map();
   desiredRegistrations(cat, effective(cat, {}, project), (p) => seen.set(p.name, p.copyOverrides), project);
@@ -285,57 +285,55 @@ test('effective with project enabled and disabled overrides', () => {
 });
 
 test('enableInProject, disableInProject, resetProjectOverride, removeProjectEnabled', () => {
-  // Enable whole plugin clears plugin + children + hooks from disabled and legacy
+  // Enable whole plugin clears plugin + children + hooks from disabled
   let s = enableInProject(
     catalog,
-    { enabled: [S1], legacy: ['P1', S2], disabled: ['P1', R1, 'P1/hooks', 'P2'] },
+    { enabled: [S1], disabled: ['P1', R1, 'P1/hooks', 'P2'] },
     'P1',
   );
-  assert.deepEqual(s, { enabled: ['P1'], legacy: [], disabled: ['P2'] });
+  assert.deepEqual(s, { enabled: ['P1'], disabled: ['P2'] });
 
   // Enable single item when whole plugin is in disabled keeps plugin in disabled and adds item to enabled
-  s = enableInProject(catalog, { enabled: [], legacy: [], disabled: ['P1'] }, S1);
-  assert.deepEqual(s, { enabled: [S1], legacy: [], disabled: ['P1'] });
+  s = enableInProject(catalog, { enabled: [], disabled: ['P1'] }, S1);
+  assert.deepEqual(s, { enabled: [S1], disabled: ['P1'] });
   // Enabling remaining items collapses to whole plugin in enabled and clears disabled
   s = enableInProject(catalog, s, S2);
   s = enableInProject(catalog, s, R1);
-  assert.deepEqual(s, { enabled: ['P1'], legacy: [], disabled: [] });
+  assert.deepEqual(s, { enabled: ['P1'], disabled: [] });
 
-  // Disable whole plugin clears plugin + children + hooks from enabled and legacy
+  // Disable whole plugin clears plugin + children + hooks from enabled
   s = disableInProject(
     catalog,
-    { enabled: ['P1', S1, 'P1/hooks', 'P2'], legacy: ['P1', S2], disabled: [R1] },
+    { enabled: ['P1', S1, 'P1/hooks', 'P2'], disabled: [R1] },
     'P1',
   );
-  assert.deepEqual(s, { enabled: ['P2'], legacy: [], disabled: ['P1'] });
+  assert.deepEqual(s, { enabled: ['P2'], disabled: ['P1'] });
 
-  // Disable single item when whole plugin is in enabled or legacy keeps plugin there and adds item to disabled
-  s = disableInProject(catalog, { enabled: ['P1'], legacy: [], disabled: [] }, S1);
-  assert.deepEqual(s, { enabled: ['P1'], legacy: [], disabled: [S1] });
-  s = disableInProject(catalog, { enabled: [], legacy: ['P1'], disabled: [] }, S1);
-  assert.deepEqual(s, { enabled: [], legacy: ['P1'], disabled: [S1] });
-  // Disabling remaining items collapses to whole plugin in disabled and clears enabled and legacy
+  // Disable single item when whole plugin is in enabled keeps plugin there and adds item to disabled
+  s = disableInProject(catalog, { enabled: ['P1'], disabled: [] }, S1);
+  assert.deepEqual(s, { enabled: ['P1'], disabled: [S1] });
+  // Disabling remaining items collapses to whole plugin in disabled and clears enabled
   s = disableInProject(catalog, s, S2);
   s = disableInProject(catalog, s, R1);
-  assert.deepEqual(s, { enabled: [], legacy: [], disabled: ['P1'] });
+  assert.deepEqual(s, { enabled: [], disabled: ['P1'] });
 
-  // resetProjectOverride on whole plugin clears all three lists (including hooks)
+  // resetProjectOverride on whole plugin clears both lists (including hooks)
   s = resetProjectOverride(
     catalog,
-    { enabled: ['P1', 'P2'], legacy: [S1], disabled: [R1, 'P1/hooks'] },
+    { enabled: ['P1', 'P2'], disabled: [R1, 'P1/hooks'] },
     'P1',
   );
-  assert.deepEqual(s, { enabled: ['P2'], legacy: [], disabled: [] });
+  assert.deepEqual(s, { enabled: ['P2'], disabled: [] });
 
-  // resetProjectOverride on single item expands whole plugin in disabled or enabled/legacy
-  s = resetProjectOverride(catalog, { enabled: [], legacy: ['P1'], disabled: [] }, S1);
-  assert.deepEqual(s, { enabled: [R1, S2], legacy: [], disabled: [] });
-  s = resetProjectOverride(catalog, { enabled: [], legacy: [], disabled: ['P1'] }, S1);
-  assert.deepEqual(s, { enabled: [], legacy: [], disabled: [R1, S2] });
+  // resetProjectOverride on single item expands whole plugin in disabled or enabled
+  s = resetProjectOverride(catalog, { enabled: ['P1'], disabled: [] }, S1);
+  assert.deepEqual(s, { enabled: [R1, S2], disabled: [] });
+  s = resetProjectOverride(catalog, { enabled: [], disabled: ['P1'] }, S1);
+  assert.deepEqual(s, { enabled: [], disabled: [R1, S2] });
 
-  // removeProjectEnabled removes from enabled and legacy without touching disabled
-  s = removeProjectEnabled(catalog, { enabled: ['P1'], legacy: ['P2'], disabled: ['P1/skills/s1'] }, S1);
-  assert.deepEqual(s, { enabled: [R1, S2], legacy: ['P2'], disabled: [S1] });
+  // removeProjectEnabled removes from enabled without touching disabled
+  s = removeProjectEnabled(catalog, { enabled: ['P1', 'P2'], disabled: ['P1/skills/s1'] }, S1);
+  assert.deepEqual(s, { enabled: ['P2', R1, S2].sort(), disabled: [S1] });
 
   // clearDisabledOverride removes whole plugin + children + hooks, and never expands whole-plugin disable for a child
   assert.deepEqual(clearDisabledOverride(catalog, ['P1', S1, 'P1/hooks', 'P2'], 'P1'), ['P2']);
@@ -346,11 +344,11 @@ test('enableInProject, disableInProject, resetProjectOverride, removeProjectEnab
 test('projectScopeUpdates plans minimal setting writes', () => {
   const repoEntry = { name: 'team', url: 'https://example.com/team.git' };
 
-  // Legacy untouched when absent (hasLegacy: false), empty -> undefined
+  // empty -> undefined
   assert.deepEqual(
     projectScopeUpdates(
-      { enabled: ['team:P1'], legacy: [], disabled: [], hasLegacy: false },
-      { enabled: [], legacy: [], disabled: [] },
+      { enabled: ['team:P1'], disabled: [] },
+      { enabled: [], disabled: [] },
       { repoName: 'team', addRepo: false, prevRepos: [repoEntry], hasRepos: true },
     ),
     [
@@ -359,15 +357,15 @@ test('projectScopeUpdates plans minimal setting writes', () => {
     ],
   );
 
-  // Legacy cleared to undefined when present
+  // both lists change
   assert.deepEqual(
     projectScopeUpdates(
-      { enabled: [], legacy: ['team:P1'], disabled: [], hasLegacy: true },
-      { enabled: [], legacy: [], disabled: ['team:P1'] },
+      { enabled: ['team:P1'], disabled: [] },
+      { enabled: [], disabled: ['team:P1'] },
       { repoName: 'team', addRepo: false, prevRepos: [repoEntry], hasRepos: true },
     ),
     [
-      { key: 'projectPlugins', value: undefined },
+      { key: 'projectEnabled', value: undefined },
       { key: 'projectDisabled', value: ['team:P1'] },
       { key: 'projectRepositories', value: undefined },
     ],
@@ -376,8 +374,8 @@ test('projectScopeUpdates plans minimal setting writes', () => {
   // addRepo adds repoEntry when enabling
   assert.deepEqual(
     projectScopeUpdates(
-      { enabled: [], legacy: [], disabled: [], hasLegacy: false },
-      { enabled: ['team:P1'], legacy: [], disabled: [] },
+      { enabled: [], disabled: [] },
+      { enabled: ['team:P1'], disabled: [] },
       { repoName: 'team', addRepo: true, repoEntry, prevRepos: undefined, hasRepos: false },
     ),
     [
@@ -389,8 +387,8 @@ test('projectScopeUpdates plans minimal setting writes', () => {
   // projectRepositories untouched when only disabled changes
   assert.deepEqual(
     projectScopeUpdates(
-      { enabled: [], legacy: [], disabled: [], hasLegacy: false },
-      { enabled: [], legacy: [], disabled: ['team:P1'] },
+      { enabled: [], disabled: [] },
+      { enabled: [], disabled: ['team:P1'] },
       { repoName: 'team', addRepo: false, prevRepos: [repoEntry], hasRepos: true },
     ),
     [{ key: 'projectDisabled', value: ['team:P1'] }],
@@ -398,21 +396,19 @@ test('projectScopeUpdates plans minimal setting writes', () => {
 });
 
 test('clearEnabledOverride clears conflicting enables without expanding whole-plugin enables', () => {
-  // Whole plugin clears plugin, children, hooks from enabled and legacy
+  // Whole plugin clears plugin, children, hooks from enabled
   assert.deepEqual(
-    clearEnabledOverride(catalog, { enabled: ['P1', S1, 'P1/hooks', 'P2'], legacy: [R1, 'P1'], disabled: ['P2'] }, 'P1'),
-    { enabled: ['P2'], legacy: [], disabled: ['P2'] },
+    clearEnabledOverride(catalog, { enabled: ['P1', S1, 'P1/hooks', 'P2'], disabled: ['P2'] }, 'P1'),
+    { enabled: ['P2'], disabled: ['P2'] },
   );
   // Single child removes only that child, keeping whole-plugin enable intact
-  assert.deepEqual(clearEnabledOverride(catalog, { enabled: ['P1'], legacy: [S1], disabled: [] }, S1), {
+  assert.deepEqual(clearEnabledOverride(catalog, { enabled: ['P1'], disabled: [] }, S1), {
     enabled: ['P1'],
-    legacy: [],
     disabled: [],
   });
   // Unknown id removed directly
-  assert.deepEqual(clearEnabledOverride(catalog, { enabled: ['ghost'], legacy: ['ghost'], disabled: [] }, 'ghost'), {
+  assert.deepEqual(clearEnabledOverride(catalog, { enabled: ['ghost'], disabled: [] }, 'ghost'), {
     enabled: [],
-    legacy: [],
     disabled: [],
   });
 });

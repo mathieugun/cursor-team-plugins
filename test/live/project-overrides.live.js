@@ -1,6 +1,6 @@
 'use strict';
 
-// Per-project enable/disable overrides: legacy projectPlugins, projectDisabled, context commands, and checkbox clearing.
+// Per-project enable/disable overrides: projectEnabled, projectDisabled, context commands, and checkbox clearing.
 
 const fs = require('fs');
 const path = require('path');
@@ -11,7 +11,7 @@ module.exports = {
     return {
       settings: { 'teamPlugins.repositories': [url], 'teamPlugins.enabled': ['team-test:review'] },
       workspaceSettings: {
-        'teamPlugins.projectPlugins': ['team-test:docs'],
+        'teamPlugins.projectEnabled': ['team-test:docs'],
         'teamPlugins.projectDisabled': ['team-test:review/skills/security-check'],
       },
       data: { bare: url },
@@ -25,8 +25,8 @@ module.exports = {
       return JSON.parse(fs.readFileSync(path.join(folder, '.vscode', 'settings.json'), 'utf8'));
     };
 
-    t.step('wait for initial registrations: docs from legacy projectPlugins and filtered review');
-    await t.waitFor(() => hook.registrations()['team-test:docs'], 'docs registered via legacy projectPlugins', 60000);
+    t.step('wait for initial registrations: docs from projectEnabled and filtered review');
+    await t.waitFor(() => hook.registrations()['team-test:docs'], 'docs registered via projectEnabled', 60000);
     const copy = await t.waitFor(
       () => {
         const p = hook.registrations()['team-test:review'];
@@ -45,13 +45,13 @@ module.exports = {
     assert.ok(sec.description.includes('disabled in this project'), sec.description);
     assert.equal(sec.contextValue, 'child.projectDisabled');
 
-    t.step('disableInProject on docs unregisters it and cleans legacy projectPlugins');
+    t.step('disableInProject on docs unregisters it and cleans projectEnabled');
     await vscode.commands.executeCommand('teamPlugins.disableInProject', { kind: 'plugin', key: 'team-test:docs' });
     await t.waitFor(() => !hook.registrations()['team-test:docs'], 'docs unregistered');
     await t.idle();
     let ws = readWsSettings();
     assert.ok((ws['teamPlugins.projectDisabled'] || []).includes('team-test:docs'), JSON.stringify(ws));
-    assert.equal(ws['teamPlugins.projectPlugins'], undefined, JSON.stringify(ws));
+    assert.equal(ws['teamPlugins.projectEnabled'], undefined, JSON.stringify(ws));
     assert.equal(ws['teamPlugins.projectRepositories'], undefined, JSON.stringify(ws));
 
     t.step('enableInProject on write-readme while docs is disabled registers docs and writes projectEnabled');

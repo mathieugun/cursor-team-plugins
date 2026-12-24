@@ -1376,7 +1376,7 @@ test('a repository that keeps its previous version keeps the items its update re
     const config = JSON.parse(fs.readFileSync(options.configFile, 'utf8'));
     fs.writeFileSync(options.configFile, JSON.stringify({ ...config, enabled, excluded }));
   };
-  setSelection(['review'], ['review/skills/security-check']); // ids without their repository
+  setSelection(['team-test:review'], ['team-test:review/skills/security-check']);
   await mgr.rebuildAndPublish();
   assert.deepEqual(idsOf(mgr), before.filter((id) => !id.endsWith('/security-check')));
   setSelection(['team-test:review'], [removed]);

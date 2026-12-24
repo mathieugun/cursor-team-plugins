@@ -28,7 +28,7 @@ module.exports = {
       ],
       workspaceFileSettings: {
         'teamPlugins.projectDisabled': ['team-test:docs'],
-        'teamPlugins.projectPlugins': ['team-test:review'],
+        'teamPlugins.projectEnabled': ['team-test:review'],
       },
       data: { bare },
     };
@@ -86,7 +86,7 @@ module.exports = {
     assert.deepEqual(a['teamPlugins.projectEnabled'], ['team-test:review']);
     let wf = workspaceFile();
     assert.ok(!('teamPlugins.projectDisabled' in wf.settings), JSON.stringify(wf));
-    assert.deepEqual(wf.settings['teamPlugins.projectPlugins'], ['team-test:review']);
+    assert.deepEqual(wf.settings['teamPlugins.projectEnabled'], ['team-test:review']);
 
     t.step('Disable in this project from folder b clears the enables of folder a and of the workspace file');
     hook.clearCalls();
@@ -100,7 +100,7 @@ module.exports = {
     const a2 = settingsOf('a');
     assert.ok(!('teamPlugins.projectEnabled' in a2), JSON.stringify(a2));
     wf = workspaceFile();
-    assert.ok(!('teamPlugins.projectPlugins' in wf.settings), JSON.stringify(wf));
+    assert.ok(!('teamPlugins.projectEnabled' in wf.settings), JSON.stringify(wf));
     assert.ok(t.find('plugin:team-test:review').description.includes('disabled in this project'));
     assert.ok(registered('team-test:docs'), 'docs unregistered');
 

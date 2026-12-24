@@ -355,8 +355,8 @@ test('scenarios share one Cursor launch, each with its own storage and fixtures'
   assert.equal(path.basename(two.storage), 'mathieugun.cursor-team-plugins-02');
   assert.equal(path.basename(three.storage), 'mathieugun.cursor-team-plugins-03');
   assert.deepEqual(three.settings, { 'teamPlugins.enabled': ['a:b'] });
-  assert.deepEqual(three.workspaceSettings, { 'teamPlugins.projectPlugins': ['x'] });
-  assert.deepEqual(readJson(path.join(run.slot.dir, 'w1', 'ws', '.vscode', 'settings.json')), { 'teamPlugins.projectPlugins': ['x'] });
+  assert.deepEqual(three.workspaceSettings, { 'teamPlugins.projectEnabled': ['x'] });
+  assert.deepEqual(readJson(path.join(run.slot.dir, 'w1', 'ws', '.vscode', 'settings.json')), { 'teamPlugins.projectEnabled': ['x'] });
   assert.equal(three.data.repos, path.join(run.slot.dir, 'w1', 'repos', '03'));
   // a deadline per scenario, counted from its own answer
   assert.ok(Number(two.env.deadline) > Number(one.env.deadline), `${two.env.deadline} ${one.env.deadline}`);
@@ -444,7 +444,7 @@ test("the next scenario's answer names the setting keys of the previous one", as
   assert.equal(run.passed, 2);
   const second = resultOf(run.results[1]);
   assert.deepEqual(second.previousSettings, ['teamPlugins.enabled']);
-  assert.deepEqual(second.previousWorkspaceSettings, ['teamPlugins.projectPlugins']);
+  assert.deepEqual(second.previousWorkspaceSettings, ['teamPlugins.projectEnabled']);
   assert.deepEqual(second.settings, {});
   assert.deepEqual(second.workspaceSettings, {});
 });

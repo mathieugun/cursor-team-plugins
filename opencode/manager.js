@@ -97,7 +97,7 @@ function withTreeNames(code, plugins, repoDir) {
 function stillTicked(merged, user, item) {
   const has = (list, id) => {
     const [now] = repos.normalizeIds(merged, [id]);
-    return list.includes(now) || list.includes(now.slice(now.indexOf(':') + 1)); // an id can be written without its repository
+    return list.includes(now);
   };
   return has(user.enabled, item.pluginId) ? !has(user.excluded, item.id) : has(user.enabled, item.id);
 }
@@ -161,7 +161,6 @@ function createManager({
       localRepositories: cfg.localRepositories,
       pluginsRoot: paths.root,
       storage: paths.root,
-      existingClones: configured.readExistingClones(paths.reposDir),
       platform,
     });
   }

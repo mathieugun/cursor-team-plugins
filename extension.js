@@ -35,7 +35,6 @@ const {
 } = require('./lib/treeModel');
 const {
   holderName,
-  resolveHolderDir,
   copyRootOf,
   readCopyConflicts,
   unsentEdits,
@@ -77,7 +76,6 @@ const {
   parseRepositories,
   parseLocalRepositories,
   parseProjectRepositories,
-  migratedSettings,
   listRepos,
   assignNames,
   mergeCatalogs,
@@ -99,7 +97,6 @@ const COPY_RETRY_MS = 2000;
 const SHOW_ROWS_MS = 200; // after a refresh: Cursor has drawn the new rows
 const COPY_RETRY_MAX = 30;
 const LOCKED_CODES = ['EBUSY', 'EPERM', 'EACCES'];
-const OLD_EXTENSION_ID = 'mg.cursor-team-plugins'; // the publisher was `mg` up to 0.4.0
 
 // Every dialog goes through `ui`: in Test mode (scripts/live-test.js) it is replaced by a recorder that never
 // blocks; otherwise it is vscode.window's own.
@@ -161,7 +158,7 @@ const repoStates = new Map();
 let missing = []; // repositories this project uses and the user doesn't follow (with where they are)
 let unlocated = []; // names of repositories this project uses and its settings don't locate
 const missingNotified = new Set(); // normalized urls already announced in this window
-let knownSources = null; // Set of `${key}|${branch}` of the managed repositories, null until activation finished
+let knownSources = new Set(); // `${key}|${branch}` of the managed repositories, as last synced
 let lastApplyErrors = 0;
 const pollController = polling.createPollingController();
 let watchers = [];
@@ -289,12 +286,6 @@ function gitPath() {
 // Every configured repository, before it has a name (the drafts folder when it exists, then locals, then managed).
 function rawRepos() {
   const { pluginsRoot, draftsRoot } = paths();
-  let config = '';
-  try {
-    config = fs.readFileSync(path.join(pluginsRoot, 'repo', '.git', 'config'), 'utf8');
-  } catch {
-    // no clone of 0.4
-  }
   return listRepos({
     repositories: parseRepositories(cfg().get('repositories')),
     localRepositories: parseLocalRepositories(cfg().get('localRepositories')),
@@ -302,8 +293,6 @@ function rawRepos() {
     drafts: isDirectory(draftsRoot) ? draftsRoot : '',
     pluginsRoot,
     storage,
-    legacyOrigin: originUrl(config),
-    existingClones: configured.readExistingClones(path.join(pluginsRoot, 'repos')),
   });
 }
 
@@ -381,7 +370,7 @@ function projectSettingValues(key) {
   return projectSettings.projectValues(settingScopes(), key);
 }
 
-// The ids the workspace and folder settings enable or disable (0.4 ids read as <repository>:<id>; never written back by themselves).
+// The ids the workspace and folder settings enable or disable (never written back by themselves).
 function projectOverrides(cat = catalog) {
   const { enabled, excluded } = rawProjectSelection();
   return { enabled: normalizeIds(cat, enabled), disabled: normalizeIds(cat, excluded) };
@@ -389,7 +378,7 @@ function projectOverrides(cat = catalog) {
 
 function rawProjectSelection() {
   return {
-    enabled: [...projectSettingValues('projectEnabled'), ...projectSettingValues('projectPlugins')],
+    enabled: projectSettingValues('projectEnabled'),
     excluded: projectSettingValues('projectDisabled'),
   };
 }
@@ -397,42 +386,6 @@ function rawProjectSelection() {
 // The repositories the project says it uses (workspace value and every folder's value of projectRepositories).
 function projectRepositories() {
   return projectSettings.projectValues(settingScopes(), 'projectRepositories', parseProjectRepositories);
-}
-
-// 0.4 settings: teamPlugins.repoUrl + branch and localRepoPath move to repositories and localRepositories (user level).
-async function migrateSettings() {
-  const c = cfg();
-  const globalValue = (key) => {
-    const inspected = c.inspect(key);
-    return inspected ? inspected.globalValue : undefined;
-  };
-  const moved = migratedSettings({
-    repoUrl: globalValue('repoUrl'),
-    branch: globalValue('branch'),
-    localRepoPath: globalValue('localRepoPath'),
-    repositories: globalValue('repositories'),
-    localRepositories: globalValue('localRepositories'),
-  });
-  const target = vscode.ConfigurationTarget.Global;
-  if (moved.repositories) {
-    try {
-      await c.update('repositories', moved.repositories, target);
-      await c.update('repoUrl', undefined, target);
-      await c.update('branch', undefined, target);
-      log('moved teamPlugins.repoUrl to teamPlugins.repositories');
-    } catch (err) {
-      log(`cannot move teamPlugins.repoUrl to teamPlugins.repositories: ${err.message}`);
-    }
-  }
-  if (moved.localRepositories) {
-    try {
-      await c.update('localRepositories', moved.localRepositories, target);
-      await c.update('localRepoPath', undefined, target);
-      log('moved teamPlugins.localRepoPath to teamPlugins.localRepositories');
-    } catch (err) {
-      log(`cannot move teamPlugins.localRepoPath to teamPlugins.localRepositories: ${err.message}`);
-    }
-  }
 }
 
 // ---- serialised refresh / apply ----------------------------------------------------------------------------------
@@ -820,7 +773,7 @@ const codeAt = (d, commit, run, dir = d.dir) => pausing.codeAt({
 // appeared meanwhile wins. checkout: what headOf read in d.dir, when the caller has it. Returns the record the file holds.
 async function writeBaseline(d, run, checkout) {
   const { pluginsRoot } = paths();
-  const dirs = [d.dir, d.globalDir, ...(d.otherClones || [])];
+  const dirs = [d.dir, d.globalDir];
   for (const c of configured.readExistingClones(path.join(pluginsRoot, 'repos'))) {
     if (normalizeUrl(c.origin) === d.normalized) {
       dirs.push(path.join(pluginsRoot, 'repos', c.key));
@@ -1095,7 +1048,7 @@ function adoptCopySelection() {
   }
 }
 
-function prepareManagedCopies({ plan, entries, settings, desired, copies, previous, oldPlan, readAt, filteredRoot }) {
+function prepareManagedCopies({ plan, entries, settings, desired, copies, previous, oldPlan, readAt }) {
   const { d } = plan;
   const lastOf = (entry) => {
     const last = previous.get(entry.plugin.name);
@@ -1156,8 +1109,7 @@ function prepareManagedCopies({ plan, entries, settings, desired, copies, previo
         const { plugin, ids, hooksDisabled, held } = entry;
         try {
           if (!entry.frozen && (entry.active || (justUnticked(lastOf(entry)) && fs.existsSync(entry.copyRoot)))) {
-            const holder = resolveHolderDir(filteredRoot, plugin, ids, hooksDisabled);
-            const { actions, conflicts, skipped, notes } = syncCopy(plugin, ids, holder, hooksDisabled, held);
+            const { actions, conflicts, skipped, notes } = syncCopy(plugin, ids, entry.holder, hooksDisabled, held);
             logCopyActions(plugin, actions);
             logSkipped(plugin, skipped);
             logNotes(plugin, notes);
@@ -1243,17 +1195,6 @@ async function doApply() {
   catalog = named.merged;
   openPendingPresets();
   for (const d of descs) {
-    if (!d.duplicateOf && d.otherClones && d.otherClones.length > 0) {
-      const key = `otherClones:${d.key}|${d.dir}|${d.otherClones.join('|')}`;
-      if (!loggedWarnings.has(key)) {
-        loggedWarnings.add(key);
-        log(
-          `${labelOf(d)}: using clone ${d.dir}; ${d.otherClones.length} other clone(s) on disk for the same repository: ${d.otherClones.join(', ')} (check them for unpublished changes)`,
-        );
-      }
-    }
-  }
-  for (const d of descs) {
     const { link } = stateOf(d.key);
     if (link) {
       logOnce(`link:${d.key}:${link.message}`, `${labelOf(d)}: ${link.message}`);
@@ -1328,7 +1269,7 @@ async function doApply() {
       return null;
     }
     const d = active.find((x) => x.key === plugin.repoKey);
-    const holder = resolveHolderDir(filteredRoot, plugin, ids, hooksDisabled);
+    const holder = path.join(filteredRoot, holderName(plugin, ids, hooksDisabled));
     const copyRoot = copyRootOf(plugin, holder);
     const keep = () => {
       const old = [...previous.values()].find((e) => e.holder === holder);
@@ -1383,7 +1324,7 @@ async function doApply() {
   for (const plan of plans.values()) {
     const key = plan.d.key;
     plan.problem = observeErrors.get(key) || pauseProblems.get(key);
-    prepareManagedCopies({ plan, entries: entries.get(key), settings, desired, copies, previous, oldPlan: managedCopyPlans.get(key), readAt, filteredRoot });
+    prepareManagedCopies({ plan, entries: entries.get(key), settings, desired, copies, previous, oldPlan: managedCopyPlans.get(key), readAt });
     // nothing to retry for other ticks or a link: a change of the settings or a file, or the next refresh, looks again
     const problem = plan.problem || [...plan.failed.values()].find((err) => err.code !== 'ETEAMLINK');
     if (problem && problem.code !== 'ECOPYSELECTION') {
@@ -1443,8 +1384,7 @@ function rawUserSelection() {
   };
 }
 
-// 0.4 ids in the user's lists (`review`, `review/skills/x`) become `<repository>:<id>`, once the catalog knows them,
-// and ids of renamed repositories, plugins and items follow the renames.
+// The ids of renamed repositories, plugins and items in the user's lists follow the renames.
 async function migrateIds() {
   const c = cfg();
   for (const key of ['enabled', 'excluded']) {
@@ -1453,7 +1393,7 @@ async function migrateIds() {
     if (next.join('\n') !== [...new Set(raw)].sort().join('\n')) {
       try {
         await c.update(key, next, vscode.ConfigurationTarget.Global);
-        log(`teamPlugins.${key}: ids updated (0.4 ids, or renamed repositories, plugins or items)`);
+        log(`teamPlugins.${key}: ids updated (renamed repositories, plugins or items)`);
       } catch (err) {
         log(`cannot move the ids of teamPlugins.${key}: ${err.message}`);
       }
@@ -2693,9 +2633,6 @@ function updateStatus() {
     } else if (s.changes && s.changes.error) {
       line += ' · local changes cannot be read';
     }
-    if (d.otherClones && d.otherClones.length > 0) {
-      line += ` · ${d.otherClones.length} other clone${d.otherClones.length === 1 ? '' : 's'} on disk`;
-    }
     if (s.lastCheck) {
       line += ` · last check ${s.lastCheck.toTimeString().slice(0, 5)}`;
     }
@@ -3379,7 +3316,7 @@ async function disableInProjectCommand(node) {
   await clearOtherProjectScopes(
     folder,
     node,
-    (prev) => prev.hasEnabled || prev.hasLegacy,
+    (prev) => prev.hasEnabled,
     (prev) => selection.clearEnabledOverride(catalog, prev, node.key),
   );
 }
@@ -3388,7 +3325,7 @@ async function updateAllProjectScopes(node, transform) {
   const repoName = repoOfId(node.key);
   const forLevel = async (config, valueKey, target) => {
     const before = readProjectScope(config, valueKey);
-    if (!before.hasEnabled && !before.hasLegacy && !before.hasDisabled) {
+    if (!before.hasEnabled && !before.hasDisabled) {
       return;
     }
     const after = transform(before);
@@ -4088,7 +4025,7 @@ async function updateScopeProjectBranch(config, valueKey, target, d, branch) {
     return false;
   }
   const scope = readProjectScope(config, valueKey);
-  const next = withProjectBranch(prevRepos, repo, branch, [...scope.enabled, ...scope.legacy]);
+  const next = withProjectBranch(prevRepos, repo, branch, scope.enabled);
   if (JSON.stringify(next) === JSON.stringify(prevRepos || [])) {
     return false;
   }
@@ -7768,40 +7705,6 @@ function reportMerge(result, d, def) {
   }
 }
 
-// The extension of the old publisher declares the same commands and view and registers the same plugins: while it is
-// installed this one stays inactive (whichever activates second fails on "command already exists") and asks to
-// uninstall it (fire and forget). Returns true when the old extension is installed.
-function warnOldExtension() {
-  if (!vscode.extensions.getExtension(OLD_EXTENSION_ID)) {
-    return false;
-  }
-  const text = `The old Team plugins extension (${OLD_EXTENSION_ID}) is still installed: both register the same plugins, so the new one stays inactive. Uninstall the old one, then reload the window.`;
-  log(text);
-  // The extensions view's search can't find it by id (it matches names and descriptions): uninstall it from here.
-  ui.showWarningMessage(text, 'Uninstall it')
-    .then(async (choice) => {
-      if (choice !== 'Uninstall it') {
-        return;
-      }
-      await vscode.commands.executeCommand('workbench.extensions.uninstallExtension', OLD_EXTENSION_ID);
-      log(`uninstalled ${OLD_EXTENSION_ID}`);
-      const reload = await ui.showInformationMessage(
-        `${OLD_EXTENSION_ID} is uninstalled. Reload the window to finish.`,
-        'Reload window',
-      );
-      if (reload === 'Reload window') {
-        await vscode.commands.executeCommand('workbench.action.reloadWindow');
-      }
-    })
-    .then(undefined, (err) => {
-      log(`old extension uninstall error: ${err.message}`);
-      ui.showErrorMessage(
-        `Could not uninstall ${OLD_EXTENSION_ID}: ${err.message}. Uninstall "Team plugins" by mg from the Extensions view.`,
-      );
-    });
-  return true;
-}
-
 // One checkbox click at a time: each reads the selection after the previous click's settings write.
 function queueCheckboxChange(e) {
   checkboxChain = checkboxChain
@@ -7916,7 +7819,6 @@ async function testIdle({ timeoutMs = 30000 } = {}) {
       const c = checkboxChain;
       await Promise.race([Promise.all([q, c]), expired]);
       const busy =
-        knownSources === null ||
         debounceTimer ||
         copyDebounce ||
         treeRestarts > 0 ||
@@ -8154,9 +8056,6 @@ function activate(context) {
 
   output = vscode.window.createOutputChannel('Team Plugins');
   context.subscriptions.push(output);
-  if (warnOldExtension()) {
-    return;
-  }
 
   statusItem = vscode.window.createStatusBarItem('teamPlugins.status', vscode.StatusBarAlignment.Left, 100);
   statusItem.name = 'Team plugins';
@@ -8232,6 +8131,7 @@ function activate(context) {
     log(`remote window (${vscode.env.remoteName}): running on ${remoteMachine()}, storage ${storage}`);
   }
 
+  knownSources = managedSources();
   const syncChangedSources = (force) => {
     const now = managedSources();
     const changed = now.size !== knownSources.size || [...now].some((entry) => !knownSources.has(entry));
@@ -8253,9 +8153,6 @@ function activate(context) {
 
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration((e) => {
-      if (knownSources === null) {
-        return; // activation is still moving the 0.4 settings: it ends with a full refresh
-      }
       if (e.affectsConfiguration('teamPlugins.enabled') || e.affectsConfiguration('teamPlugins.excluded')) {
         adoptCopySelection();
       }
@@ -8273,8 +8170,7 @@ function activate(context) {
         e.affectsConfiguration('teamPlugins.enabled') ||
         e.affectsConfiguration('teamPlugins.excluded') ||
         e.affectsConfiguration('teamPlugins.projectEnabled') ||
-        e.affectsConfiguration('teamPlugins.projectDisabled') ||
-        e.affectsConfiguration('teamPlugins.projectPlugins')
+        e.affectsConfiguration('teamPlugins.projectDisabled')
       ) {
         apply();
       } else if (e.affectsConfiguration('teamPlugins.updateIntervalMinutes')) {
@@ -8283,20 +8179,15 @@ function activate(context) {
     }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
       outsideProvider.refresh();
-      if (knownSources === null || !syncChangedSources(false)) {
+      if (!syncChangedSources(false)) {
         apply();
       }
     }),
   );
 
-  migrateSettings()
-    .catch((err) => log(`cannot move the settings of 0.4: ${err.message}`))
-    .then(() => {
-      knownSources = managedSources();
-      refresh({ sync: true, ask: true });
-      startTimer();
-      startWatchers();
-    });
+  refresh({ sync: true, ask: true });
+  startTimer();
+  startWatchers();
   if (registrar) {
     startCopyWatcher();
     keepAliveTimer = setInterval(

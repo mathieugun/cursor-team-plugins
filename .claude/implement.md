@@ -51,7 +51,7 @@ scenarios can't show.
   files the plan names, or git.
 - Setup: install, `settings backup`, every fixture repository the tests need configured together
   (`teamPlugins.repositories` is application scope: one list for every window, a project folder can't change it; each
-  fixture its own `--name`), one project folder per project setup under the scratchpad (`projectPlugins` /
+  fixture its own `--name`), one project folder per project setup under the scratchpad (`projectEnabled` /
   `projectRepositories` in its `.vscode/settings.json`, the resource-scope settings; a test names the folder to open
   with `Ctrl+R`), git identities in the test clones. The managed clone and partial copies are shared by every window:
   tests that change them come last.

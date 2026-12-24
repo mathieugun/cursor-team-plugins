@@ -221,19 +221,12 @@
   (`copyRootOf`/`syncCopy` use `plugin.folder`).
 - Every repository has its own storage, lock and state: `.cursor/plugins/repos/<base>-<sha1:8>` (the key is a hash of
   `normalizeUrl`, which runs `withoutCredentials` and strips `<transport>::` prefixes first, so `https://h/o/a.git` and
-  `git@h:o/a` are one repository), `locks/<key>.lock`, `state/<key>.json`; the 0.4 clone `.cursor/plugins/repo` keeps
-  the key `repo` while its origin URL (`originUrl` of `.git/config`, where git doubles the backslashes of a Windows
-  path) equals the entry's. When a URL's normalized key changed from 0.9.3, `listRepos` prefers an existing clone under
-  `repos/` at the previous-release key (if its normalized `origin` matches) over the canonical key, else falls back to
-  any existing clone under `repos/` with a matching normalized `origin`; extra sibling clones for the same repository
-  are surfaced in `otherClones` (repository view warning, status bar warning, and log). Origin matching also finds
-  clones whose older keys split bracketed IPv6 hosts at a colon or treated a POSIX `h:/...` SCP URL as a local path.
+  `git@h:o/a` are one repository), `locks/<key>.lock`, `state/<key>.json`.
   Local repositories have a lock too.
 - `normalizeUrl`, `remoteHost` and `parseRemote` read a URL through `parseGitUrl` (`lib/gitUrl.js`). `normalizeUrl`
   keeps odd readings of malformed URLs (`https://h:abc/x` gives `https/h:abc/x`, `ssh://u@/x` gives `u@/x`): its
   result names clone folders, so a corrected one would clone again. `isNetworkGitUrl`, `isLocalPath`, `repoUrlError` and
-  `urlError` don't use the parser: they decide what is accepted, on the text as typed. `legacyNormalizeUrl` is a frozen
-  copy of 0.9.3. Git reads `https:/h/x` (one slash) as SCP form, host `https`, and `https:///h/x` and `https://h:/x` as
+  `urlError` don't use the parser: they decide what is accepted, on the text as typed. Git reads `https:/h/x` (one slash) as SCP form, host `https`, and `https:///h/x` and `https://h:/x` as
   HTTPS URLs (`git ls-remote`, Git for Windows, 2026-12-12).
 - Git accepts a remote absolute path in SCP form, including `git.example.com:/srv/team.git` and `[::1]:/r.git`.
   `h:/srv/team.git` is also SCP syntax on POSIX. Git for Windows reads it as a drive path. On Windows
@@ -244,8 +237,8 @@
   `COPYFILE_EXCL` protects destination files. Node's portable pathname APIs perform the directory checks and file
   writes separately, so a concurrent directory replacement can still intervene.
 - Ids are `<repository>:<id>` through the merged catalog (the repository name is the `name` of `marketplace.json`, else
-  the last part of the URL; of two repositories with one name the first, locals first, loads). `normalizeIds` reads a
-  0.4 id as `<repository>:<id>`: the user's lists are rewritten in `doApply`, a project's lists never by themselves.
+  the last part of the URL; of two repositories with one name the first, locals first, loads). `normalizeIds`
+  follows renames: the user's lists are rewritten in `doApply`, a project's lists never by themselves.
 - `doRefresh` syncs repositories in parallel. Each `doApply` reads catalogs across repositories, so
   `syncAndApply` shares a queued pass among all syncs that finish before it starts. A sync that finishes
   during a pass needs another pass because its catalog may already have been read. While a repository is syncing
@@ -257,7 +250,7 @@
 - Tree checkboxes have only two states (no mixed state in Cursor 3.31): a partial plugin is unticked and shows a
   `pie-chart` icon. Project items (`projectEnabled`/`projectDisabled`) are coloured through a `FileDecorationProvider`
   on a `team-plugins:/<key>` `resourceUri` (the label's colour can't be set any other way); checkboxes clear
-  conflicting project overrides in both directions (unticking clears `projectEnabled`/`projectPlugins`; ticking clears
+  conflicting project overrides in both directions (unticking clears `projectEnabled`; ticking clears
   `projectDisabled`). A selected row in the focused view shows no colour (Cursor's
   `.monaco-list:focus .selected .monaco-icon-label { color: inherit !important }`; details in `docs/development.md`):
   not a refresh bug.
@@ -362,11 +355,6 @@
 - Cursor's extension gallery (`marketplace.cursorapi.com`) mirrors Open VSX live: publishing there is how the extension
   auto-updates (local and remote). The Open VSX namespace must equal `publisher` (`mathieugun`).
 - A VSIX install is pinned (`installGivenVersion`): Cursor never auto-updates it.
-- The publisher was `mg` up to 0.4.0: while `mg.cursor-team-plugins` is installed, `activate` stops right after
-  creating the output channel and offers to uninstall it (`workbench.extensions.uninstallExtension`). Both declare the
-  same command ids, so whichever activates second throws `command 'teamPlugins.syncNow' already exists` (seen on a
-  Remote-SSH host, where the old one activated first). The extensions view's search matches names and descriptions,
-  so `@installed mg.cursor-team-plugins` finds nothing.
 - The credentials of URLs never reach the log or a message: the log (`logged`, `log()`), the messages the lib returns
   (`sync.redacted`, also what the state files hold) and the notifications (`redactingUi`) go through `redactUrls`
   (free text: may remove more than the user info, never less); one URL (project settings, `baseName`, `remoteHost`)

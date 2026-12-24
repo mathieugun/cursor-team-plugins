@@ -266,14 +266,7 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   `.cursor/plugins/repos/<key>` where the key is `<base>-<sha1:8>` (`<base>`: the last part of the URL, characters other
   than letters, digits, `.`, `_` and `-` replaced by `_`, at most 40; `<sha1:8>`: the first 8 hex digits of the SHA-1 of
   the normalised URL). The `.cursor/plugins` part of the path matters: Cursor lists a `SKILL.md` as a skill only below
-  such a folder. The clone of 0.4 (`.cursor/plugins/repo`, key `repo`) is reused by the entry whose normalised URL
-  equals the `origin` URL in its `.git/config` (git writes a Windows path there with doubled backslashes); when a URL's
-  normalised key changed from 0.9.3, an existing clone under `repos/` at the previous-release key (with a matching
-  normalised `origin`) is preferred over the canonical key. If neither exists, a matching normalised `origin` reuses
-  the existing global clone folder and its lock and state files, including clones created with older IPv6 keys. Extra
-  sibling clones on disk are warned in the repository view and logged once per set. A project branch pin uses its
-  canonical branch-suffixed key when present. For bracketed IPv6 hosts and POSIX single-letter hosts, a matching
-  origin with the same branch suffix also qualifies when the canonical pinned clone is absent.
+  such a folder. A clone that a project pinned to a branch has the key `<key>+<sha1:8 of the branch>`.
 - URLs are compared after normalisation (`lib/repos.js` `normalizeUrl`): credentials (`withoutCredentials`),
   `<transport>::` prefixes, scheme, user, port and a final `.git` are dropped and the host is lower-cased, so
   `https://h/org/a.git` and `git@h:org/a` are one repository. Bracketed IPv6 hosts keep their brackets, so
@@ -308,9 +301,8 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   of the repositories that are loaded are merged (`mergeCatalogs`) into one: a plugin is `<repository>:<plugin>`, its
   items `<repository>:<plugin>/skills/<folder>`, `/rules/<file>`, `/commands/<relative file path>`, `/agents/<relative file path>` and
   `/mcp/<server>`, so the selection code works on the merged catalog unchanged (a new kind is just more children). Of
-  two repositories with the same name the first loads (locals come first, then the list's order) and the other is `hiddenBy` it. A 0.4 id (no `:`) is resolved to the first plugin that
-  matches (`normalizeIds`): the user's lists are rewritten at the next apply, the project's lists only when the user
-  adds or removes an item (a committed file is never rewritten by itself).
+  two repositories with the same name the first loads (locals come first, then the list's order) and the other is `hiddenBy` it. An id
+  without its repository stands for nothing.
 - For each selected plugin the extension calls `vscode.cursor.plugins.addPlugin({ path })` in every window, at startup
   and whenever the selection or a repository changes. Cursor does not persist these registrations.
 - If Cursor rejects a removal, `Registrar` keeps the registration, reports the error and retries on the next apply.
@@ -331,14 +323,10 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   name or a saved hook exclusion. Their filtered copies keep selection-based names.
 - A managed holder depends on the qualified plugin name, canonical source directory, registration folder
   and normalized project overrides for that plugin. A project branch has its own source directory.
-  Global ticks, new items and hook state changes update the existing folder. During upgrade,
-  `resolveHolderDir` moves the matching previous copy under the repository lock with its sync record,
-  pending edits and conflicts. Windows refuses to rename the parent of a registered plugin folder (in any window):
-  when the rename fails with a locked code (EBUSY, EPERM, EACCES), the holder is copied under its new name and the
-  old one stays for the window that still uses it.
+  Global ticks, new items and hook state changes update the existing folder.
 - Each holder has a `README.md` beside the registered plugin folder. The note names the repository and the absolute
   source folder, explains two-way edits and lists the generated MCP and hook files to edit at the source. It is created
-  with the copy and refreshed when its text changes. The v2 `.team-plugins-sync.json` record keeps the optional
+  with the copy and refreshed when its text changes. The `.team-plugins-sync.json` record keeps the optional
   `source` path and `note` filename.
 - Syncs run in parallel, one per repository. An apply (catalog, copies, registrations) follows each one as soon
   as it ends, and applies never overlap. While a repository is syncing, applies keep using the catalog read before its
@@ -585,8 +573,8 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   only logged). An optional `branch` on a `projectRepositories` entry overrides the global branch for this window using
   an isolated clone `<canonical>+<sha8(projectBranch)>` and a `holderName` branch, folder, and source marker; **Use global branch** removes
   the override while leaving the unused clone on disk. **Disable in this project** writes to `teamPlugins.projectDisabled`
-  without adding to `projectRepositories`, and **Use default** clears overrides from `projectEnabled`, deprecated
-  `projectPlugins`, and `projectDisabled` (keeping `projectRepositories` if it pins a branch). A
+  without adding to `projectRepositories`, and **Use default** clears overrides from `projectEnabled` and
+  `projectDisabled` (keeping `projectRepositories` if it pins a branch). A
   window whose project enables a repository the user doesn't follow (`missingRepos`, by normalised URL or by name) shows
   a notification once per window and a `missing` node in the view; **Add repository** adds `{ url }` without `branch` to
   global `repositories`. Ids whose repository the project doesn't locate are
@@ -602,9 +590,7 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
     brackets included; git reads `https:///user:pw@host`, `https::https://user:pw@host` and `https::https:/user:pw@host`
     as HTTPS URLs with that user info), and nothing after the authority is touched (a URL in the path or the query
     stays). A `file:` URL has no credentials and is never changed (`file:///alice@work/x` is a path). Used by the project settings writer,
-    `normalizeUrl` (which also strips `<transport>::` prefixes; existing clones under `repos/` at the previous-release
-    key or with a matching normalised `origin` are preserved rather than re-cloned, with sibling clones warned in the
-    view and log), `remoteHost` (no part of a password can end up in a message's host)
+    `normalizeUrl` (which also strips `<transport>::` prefixes), `remoteHost` (no part of a password can end up in a message's host)
     and `baseName` (a URL without a path would put the token in the repository name, the clone's folder and the state
     file).
   - `redactUrls(text)`, for free text: a URL may start anywhere and its user info runs to the last `@` before a line
@@ -1155,7 +1141,7 @@ code a commit holds (`codeOf`: it writes the tree to `<storage>/incoming/<random
 - Settings: the repositories (`repositories`, URLs and branches), the update interval and the selection (`enabled`,
   `excluded`) are `application` settings, the same in local and remote windows. `teamPlugins.localRepositories` is a
   `machine` setting: in a remote window it holds paths on the remote machine (stored in its remote settings). A
-  project's `projectEnabled`, `projectDisabled`, deprecated `projectPlugins`, and `projectRepositories` are read from
+  project's `projectEnabled`, `projectDisabled` and `projectRepositories` are read from
   the remote project's `.vscode/settings.json`.
 - Each machine has its own clones: an agent's edit in a remote window lands in that machine's clone and shows in its
   Local changes; it is committed and pushed from a window on that machine. Several windows on the same remote machine
@@ -1303,8 +1289,7 @@ code a commit holds (`codeOf`: it writes the tree to `<storage>/incoming/<random
   project's items are added again once). No command renames a repository: edit its `marketplace.json`.
 - Rename: references to the old name inside other files (a skill naming another, a rule linking a file) are not
   updated. The records are never pruned (delete them by hand once every teammate has synced). A case-only rename of a
-  folder named by hand (`Review` -> `review` on Windows) is refused as "already exists". The 0.4 bare ids of a renamed
-  plugin are not followed. An editor open on a renamed file is not reopened on the new path. The F2 binding is not
+  folder named by hand (`Review` -> `review` on Windows) is refused as "already exists". An editor open on a renamed file is not reopened on the new path. The F2 binding is not
   tested by the live scenarios (key presses can't be automated): without a tree element the command takes
   `treeView.selection[0]`.
 - `filterMcpJson` drops the comments of the generated partial-copy MCP file (it is never written back to the
@@ -1320,11 +1305,11 @@ code a commit holds (`codeOf`: it writes the tree to `<storage>/incoming/<random
 - An SSH host alias (`github.com-work` in `~/.ssh/config`) is an unknown host: only a printed URL is used.
 - The Azure DevOps page form (`pullrequestcreate?sourceRef=&targetRef=`) is not confirmed by Microsoft's docs
   (2026-11-26): check it on a real Azure DevOps repository.
-- Upgrade from 0.4: the clone of 0.4 (`.cursor/plugins/repo`) is reused by the entry whose URL equals its origin URL,
-  with its local changes. A clone that 0.4 left half-switched (origin still the old URL) is not reused: the entry is
-  cloned again under `repos/` and the old folder stays. The partial copies move to new holder folders once (the hash
-  input now holds the repository name): an edit made in an old copy while no window was running is not carried over
-  (the old copy stays on disk).
+- Upgrades from before 1.0.19 are not handled (dropped 2026-12-24): the settings, clone and ids of 0.4, the clone
+  folders that 0.9.3 named otherwise (a URL with `@` in its password, a `<transport>::` prefix, an IPv6 or one-letter
+  host), and the copies of 1.0.18. Such a repository is cloned again and such a copy made again; the old folders stay on
+  disk, with any edit in them (`gcFiltered` never removes a copy that holds one). `teamPlugins.projectPlugins`, read up
+  to 1.1.0, is ignored: use `projectEnabled`.
 - Writing a plugin rewrites the `marketplace.json` or `mcp.json` it edits with `JSON.stringify(obj, null, 2)`: their
   formatting (indentation, key layout) changes.
 - Drafts are not backed up and not synced (on a Remote-SSH host they are on the remote machine). A draft has no
@@ -1335,9 +1320,6 @@ code a commit holds (`codeOf`: it writes the tree to `<storage>/incoming/<random
   hence the confirmed permanent delete there. A personal `~/.cursor` item is addressed with `Uri.file` in a remote
   window: deleting it there was not tried live (a failure is shown, nothing else is deleted). The command palette lists only the `.cursor` folders at the root of each workspace folder and `~/.cursor` (its skills, commands
   and agents, no rules); the Explorer's right-click works on any `.cursor` folder.
-- The publisher was `mg` before the first public release: `extension.js` warns while `mg.cursor-team-plugins` is
-  installed (both would register the same plugins), stays inactive and offers to uninstall it; its storage is not
-  migrated.
 
 ## OpenCode plugin (`opencode/`)
 

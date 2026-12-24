@@ -13,7 +13,6 @@ const {
   parseRepositories,
   parseLocalRepositories,
   parseProjectRepositories,
-  migratedSettings,
   listRepos,
   assignNames,
   mergeCatalogs,
@@ -188,19 +187,6 @@ test('parseProjectRepositories', () => {
   ]);
 });
 
-test('migratedSettings', () => {
-  assert.deepEqual(migratedSettings({ repoUrl: ' u ', branch: 'main', repositories: undefined }), {
-    repositories: [{ url: 'u', branch: 'main' }],
-  });
-  assert.deepEqual(migratedSettings({ repoUrl: 'u', branch: '' }), { repositories: [{ url: 'u' }] });
-  assert.deepEqual(migratedSettings({ repoUrl: 'u', repositories: [] }), {});
-  assert.deepEqual(migratedSettings({ localRepoPath: 'D:/c', localRepositories: undefined }), {
-    localRepositories: ['D:/c'],
-  });
-  assert.deepEqual(migratedSettings({ localRepoPath: 'D:/c', localRepositories: ['x'] }), {});
-  assert.deepEqual(migratedSettings({}), {});
-});
-
 const WIN = { platform: 'win32', pluginsRoot: 'C:\\s\\.cursor\\plugins', storage: 'C:\\s' };
 const REPOSITORIES = [
   { url: 'https://h/org/a.git', branch: '' },
@@ -225,13 +211,6 @@ test('listRepos', () => {
   assert.equal(third.duplicateOf, first.key);
   assert.equal(third.key, 'dup-3');
 
-  const legacy = listRepos({ ...WIN, repositories: REPOSITORIES, localRepositories: [], legacyOrigin: 'https://H/org/a' });
-  assert.equal(legacy[0].key, 'repo');
-  assert.equal(legacy[0].dir, 'C:\\s\\.cursor\\plugins\\repo');
-  assert.equal(legacy[2].key, 'dup-2');
-  // another origin: no legacy clone
-  const other = listRepos({ ...WIN, repositories: REPOSITORIES, localRepositories: [], legacyOrigin: 'https://h/org/zzz' });
-  assert.ok(other.every((d) => d.key !== 'repo'));
   // a URL without a path: the key, the clone's folder and the state file never hold its credentials
   const [bare] = listRepos({ ...WIN, repositories: [{ url: 'https://user:secret@host.test', branch: '' }], localRepositories: [] });
   assert.match(bare.key, /^host\.test-[0-9a-f]{8}$/);
@@ -379,13 +358,9 @@ test('mergeCatalogs compares folder names ignoring case, and prefixes the warnin
 
 test('normalizeIds', (t) => {
   const catalog = merged(t);
-  assert.deepEqual(normalizeIds(catalog, ['review', 'docs/skills/w', 'two:review', 'nope']), [
-    'nope',
-    'one:docs/skills/w',
-    'one:review',
-    'two:review',
-  ]);
-  assert.deepEqual(normalizeIds(catalog, ['review', 'one:review', 7, 'review']), ['one:review']);
+  assert.deepEqual(normalizeIds(catalog, ['two:review', 'one:review', 7, 'two:review']), ['one:review', 'two:review']);
+  // an id without its repository stands for nothing: it is kept as it is
+  assert.deepEqual(normalizeIds(catalog, ['review', 'nope']), ['nope', 'review']);
   assert.deepEqual(normalizeIds(catalog, undefined), []);
 });
 
@@ -551,15 +526,6 @@ test('listRepos with projectRepositories and mergeCatalogs projectBranch', (t) =
   assert.equal(overridden.dir, `/p/repos/${overridden.key}`);
   assert.equal(overridden.globalDir, `/p/repos/${globalOnly.key}`);
   assert.equal(overridden.globalLockFile, `/s/locks/${globalOnly.key}.lock`);
-  assert.equal(overridden.otherClones, undefined);
-
-  // an existing project-branch clone (<canonical>+<sha8>) is ignored when resolving the global clone
-  const [ignoringProj] = listRepos({
-    ...base,
-    existingClones: [{ key: overridden.key, origin: url }],
-  });
-  assert.equal(ignoringProj.key, globalOnly.key);
-  assert.equal(ignoringProj.otherClones, undefined);
 
   // when two projectRepositories entries match the same URL with non-empty branches, the first wins
   const [firstWins] = listRepos({
@@ -720,162 +686,6 @@ test('listRepos keeps stable keys for normal URLs', () => {
   ]) {
     assert.equal(listOne(url).key, 'plugins-c335223c');
   }
-});
-
-test('existing clones: a credential URL and its cleaned form keep the old key', () => {
-  for (const url of ['https://u:p@ss@host/o/r', 'https://host/o/r']) {
-    const d = listOne(url, {
-      pluginsRoot: 'C:\\p',
-      storage: 'C:\\s',
-      existingClones: [{ key: 'r-deadbeef', origin: 'https://u:p@ss@host/o/r' }],
-      platform: 'win32',
-    });
-    assert.equal(d.key, 'r-deadbeef');
-    assert.ok(d.dir.endsWith('repos\\r-deadbeef'), d.dir);
-  }
-});
-
-test('existing IPv6 clones stay in their old folder with its lock and state files', () => {
-  const old = [
-    { key: 'r-c843db67', origin: 'ssh://[::1]:22/r.git' },
-    { key: 'r-9e00cdf9', origin: 'ssh://[::1]/r.git' },
-    { key: 'r-f53231df', origin: '[::1]:/r.git' },
-  ];
-  for (const clone of old) {
-    const d = listOne('git@[::1]:/r.git', {
-      existingClones: [clone, { key: 'r-00000000', origin: '[::2]:/r.git' }],
-    });
-    assert.equal(d.key, clone.key);
-    assert.equal(d.dir, `/p/repos/${clone.key}`);
-    assert.equal(d.lockFile, `/s/locks/${clone.key}.lock`);
-    assert.equal(d.stateFile, `/s/state/${clone.key}.json`);
-    assert.equal(d.otherClones, undefined);
-  }
-});
-
-test('existing POSIX one-letter SSH clones keep their global and pinned keys', () => {
-  const url = 'ssh://h/srv/team.git';
-  const projectRepositories = [{ url: 'h:/srv/team.git', branch: 'stable' }];
-  const suffix = listOne(url, { projectRepositories }).key.split('+')[1];
-  const otherBranch = listOne(url, {
-    projectRepositories: [{ url, branch: 'other' }],
-  }).key.split('+')[1];
-  const oldKey = 'team-5be764c3';
-  const oldPinnedKey = `${oldKey}+${suffix}`;
-
-  for (const origin of ['h:/srv/team.git', url]) {
-    const existingClones = [
-      { key: oldKey, origin },
-      { key: oldPinnedKey, origin },
-      { key: `team-00000000+${suffix}`, origin: 'ssh://k/srv/team.git' },
-      { key: `team-11111111+${otherBranch}`, origin },
-    ];
-    const global = listOne(url, { existingClones });
-    assert.equal(global.key, oldKey);
-    assert.equal(global.dir, `/p/repos/${oldKey}`);
-    const pinned = listOne(url, { projectRepositories, existingClones });
-    assert.equal(pinned.key, oldPinnedKey);
-    assert.equal(pinned.dir, `/p/repos/${oldPinnedKey}`);
-    assert.equal(pinned.lockFile, `/s/locks/${oldPinnedKey}.lock`);
-    assert.equal(pinned.stateFile, `/s/state/${oldPinnedKey}.json`);
-  }
-});
-
-test('IPv6 project pins reuse an old folder only for the same origin and branch', () => {
-  const url = 'git@[::1]:/r.git';
-  const projectRepositories = [{ url: 'ssh://[::1]/r.git', branch: 'stable' }];
-  const canonical = listOne(url, { projectRepositories }).key;
-  const suffix = canonical.slice(canonical.indexOf('+'));
-  const wrongSuffix = listOne(url, { projectRepositories: [{ url, branch: 'other' }] }).key.split('+')[1];
-  const oldKey = `r-c843db67${suffix}`;
-  const pinnedClone = { key: oldKey, origin: 'ssh://[::1]:22/r.git' };
-  const existingClones = [
-    pinnedClone,
-    { key: `r-00000000${suffix}`, origin: '[::2]:/r.git' },
-    { key: `r-11111111+${wrongSuffix}`, origin: '[::1]:/r.git' },
-    { key: 'r-9e00cdf9', origin: 'ssh://[::1]/r.git' },
-  ];
-  const pinned = listOne(url, { projectRepositories, existingClones });
-  assert.equal(pinned.key, oldKey);
-  assert.equal(pinned.dir, `/p/repos/${oldKey}`);
-  assert.equal(pinned.lockFile, `/s/locks/${oldKey}.lock`);
-  assert.equal(pinned.stateFile, `/s/state/${oldKey}.json`);
-  assert.equal(pinned.branch, 'stable');
-  assert.equal(pinned.globalDir, '/p/repos/r-9e00cdf9');
-  const unpinned = listOne(url, { existingClones });
-  assert.equal(unpinned.key, 'r-9e00cdf9');
-  assert.equal(unpinned.otherClones, undefined);
-  assert.equal(listOne(url, { projectRepositories, existingClones: existingClones.slice(1) }).key, canonical);
-  assert.equal(listOne(url, {
-    projectRepositories, existingClones: [...existingClones, { key: canonical, origin: url }],
-  }).key, canonical);
-});
-
-test('existing clones: a transport-prefixed URL keeps the old key', () => {
-  const transport = listOne('https::https://u:p@host/o/r', {
-    existingClones: [{ key: 'r-cafe1234', origin: 'https::https://u:p@host/o/r' }],
-  });
-  assert.equal(transport.key, 'r-cafe1234');
-});
-
-test('existing clones: the canonical key wins for a clean URL, and the other clone is reported', () => {
-  const fresh = listOne('https://host/o/r');
-  assert.equal(fresh.key, 'r-c4417432');
-  assert.equal(fresh.otherClones, undefined);
-  const canonicalWins = listOne('https://host/o/r', {
-    existingClones: [
-      { key: 'r-00000000', origin: 'https://u:p@ss@host/o/r' },
-      { key: 'r-c4417432', origin: 'https://host/o/r' },
-    ],
-  });
-  assert.equal(canonicalWins.key, 'r-c4417432');
-  assert.deepEqual(canonicalWins.otherClones, ['/p/repos/r-00000000']);
-});
-
-test('existing clones: the 0.9.3 key wins while the URL keeps its credentials', () => {
-  // 0.9.3 keyed this URL by the hash of `ss@host/o/r`
-  const prevWins = listOne('https://u:p@ss@host/o/r', {
-    existingClones: [
-      { key: 'r-c4417432', origin: 'https://host/o/r' },
-      { key: 'r-dd0c97f9', origin: 'https://u:p@ss@host/o/r' },
-    ],
-  });
-  assert.equal(prevWins.key, 'r-dd0c97f9');
-  assert.deepEqual(prevWins.otherClones, ['/p/repos/r-c4417432']);
-});
-
-test('existing clones: the 0.9.3 key wins while the URL keeps its transport prefix', () => {
-  // 0.9.3 keyed this URL by the hash of `https/:https:/u:p@host/o/r`
-  const prevTransportWins = listOne('https::https://u:p@host/o/r', {
-    existingClones: [
-      { key: 'r-c4417432', origin: 'https://host/o/r' },
-      { key: 'r-cc2468f0', origin: 'https::https://u:p@host/o/r' },
-    ],
-  });
-  assert.equal(prevTransportWins.key, 'r-cc2468f0');
-  assert.deepEqual(prevTransportWins.otherClones, ['/p/repos/r-c4417432']);
-});
-
-test('existing clones: the legacy repo folder wins over the existing clones', () => {
-  // legacyOrigin wins over existingClones and reports sibling clones under repos/
-  const legacyWins = listOne('https://host/o/r', {
-    legacyOrigin: 'https://host/o/r',
-    existingClones: [{ key: 'r-deadbeef', origin: 'https://host/o/r' }],
-  });
-  assert.equal(legacyWins.key, 'repo');
-  assert.deepEqual(legacyWins.otherClones, ['/p/repos/r-deadbeef']);
-});
-
-test('existing clones: ignored folders are never reused', () => {
-  const ignored = listOne('https://host/o/r', {
-    existingClones: [
-      { key: 'repo', origin: 'https://host/o/r' },
-      { key: 'drafts', origin: 'https://host/o/r' },
-      { key: 'dup-0', origin: 'https://host/o/r' },
-      { key: 'r-12345678.tmp-1', origin: 'https://host/o/r' },
-    ],
-  });
-  assert.equal(ignored.key, 'r-c4417432');
 });
 
 test('listRepos marks credential and transport variants of one URL as duplicates', () => {

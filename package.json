@@ -117,16 +117,6 @@
           "scope": "resource",
           "description": "Plugins or single items (`<repository>:<plugin>`, ...) disabled in this project even if enabled globally (commit `.vscode/settings.json`). Read from workspace and folder settings only."
         },
-        "teamPlugins.projectPlugins": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "default": [],
-          "scope": "resource",
-          "deprecationMessage": "Replaced by teamPlugins.projectEnabled (still read alongside it).",
-          "description": "Plugins or single items (`<repository>:<plugin>`, ...) this project needs: enabled for everyone who opens it (commit `.vscode/settings.json`). Read from workspace and folder settings only."
-        },
         "teamPlugins.projectRepositories": {
           "type": "array",
           "items": {
@@ -149,27 +139,6 @@
           "default": [],
           "scope": "resource",
           "description": "Where the repositories used by teamPlugins.projectEnabled are: someone who opens the project without following one is offered to add it. Written by \"Enable in this project\" (commit .vscode/settings.json). An entry's optional \"branch\" overrides your global branch for that repository in this project. Read from workspace and folder settings only."
-        },
-        "teamPlugins.repoUrl": {
-          "type": "string",
-          "default": "",
-          "scope": "application",
-          "deprecationMessage": "Replaced by teamPlugins.repositories (moved there automatically).",
-          "description": "Git URL of the team plugins repository (HTTPS, git@host:path or ssh://). Cloned with your own git credentials (credential helper or SSH key; in a remote window, the remote machine's); the extension never asks for them: sign in once in a terminal."
-        },
-        "teamPlugins.branch": {
-          "type": "string",
-          "default": "",
-          "scope": "application",
-          "deprecationMessage": "Replaced by teamPlugins.repositories (moved there automatically).",
-          "description": "Branch to follow. Empty: the repository's default branch."
-        },
-        "teamPlugins.localRepoPath": {
-          "type": "string",
-          "default": "",
-          "scope": "machine",
-          "deprecationMessage": "Replaced by teamPlugins.localRepositories (moved there automatically).",
-          "description": "Use this existing clone instead of the managed one (for plugin authors): edits are picked up live and the extension never runs a git command that changes it. Set per machine: in a remote window, a path on the remote machine."
         }
       }
     },

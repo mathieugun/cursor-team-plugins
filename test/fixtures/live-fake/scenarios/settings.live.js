@@ -7,7 +7,7 @@ module.exports = {
   setup(ctx) {
     return {
       settings: { 'teamPlugins.enabled': ['a:b'] },
-      workspaceSettings: { 'teamPlugins.projectPlugins': ['x'] },
+      workspaceSettings: { 'teamPlugins.projectEnabled': ['x'] },
       data: { behaviour: 'pass', repos: ctx.repos },
     };
   },

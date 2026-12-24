@@ -23,25 +23,22 @@ function setup(t) {
     }
   };
   const list = (more) => listRepos({
-    repositories: [{ url: URL, branch: '' }], localRepositories: [], pluginsRoot: root, storage: root,
-    existingClones: readExistingClones(reposDir), ...more,
+    repositories: [{ url: URL, branch: '' }], localRepositories: [], pluginsRoot: root, storage: root, ...more,
   });
   return { root, reposDir, clone, list };
 }
 
-test('a clone without a readable origin leaves its place to another one of the same repository, and is used alone', (t) => {
-  const { reposDir, clone, list } = setup(t);
+test('readExistingClones lists the clones whose origin can be read', (t) => {
+  const { reposDir, clone } = setup(t);
   assert.deepEqual(readExistingClones(reposDir), []);
-  const [{ key: usual }] = list();
-  clone(usual); // no .git yet
+  clone('unfinished'); // no .git yet
   clone('dup-1', URL);
   clone('x.tmp-12-34', URL);
-  assert.deepEqual(readExistingClones(reposDir), []);
-  assert.equal(list()[0].key, usual, 'alone, its usual folder name is enough');
-  clone('another', URL);
   clone('broken', '');
-  assert.deepEqual(readExistingClones(reposDir), [{ key: 'another', origin: URL }]);
-  assert.equal(list()[0].key, 'another');
+  assert.deepEqual(readExistingClones(reposDir), []);
+  clone('team-2+pin', URL);
+  clone('team-1', URL);
+  assert.deepEqual(readExistingClones(reposDir), [{ key: 'team-1', origin: URL }, { key: 'team-2+pin', origin: URL }]);
 });
 
 test('a rename is remembered, and still followed while another window holds the file', async (t) => {
@@ -85,7 +82,7 @@ test('nameAndMerge names the repositories, leaves out those replaced, and keeps 
   assert.deepEqual(named[0].formerNames, ['before']);
   assert.equal('formerNames' in named[1], false);
   assert.deepEqual(merged.plugins.map((p) => p.name), ['team:p']);
-  const { user } = selectionOf({ catalog: merged, user: { enabled: ['before:p'], excluded: ['p/skills/a'] } });
+  const { user } = selectionOf({ catalog: merged, user: { enabled: ['before:p'], excluded: ['before:p/skills/a'] } });
   assert.deepEqual(user, { enabled: ['team:p'], excluded: ['team:p/skills/a'] });
 });
 
@@ -96,12 +93,12 @@ test('selectionOf applies the overrides of a project when it is given some', asy
   const { merged: catalog } = await nameAndMerge({
     list: descs, catalogs: new Map([[descs[0].key, readCatalog(root)]]), remember: async () => ({}),
   });
-  const user = { enabled: ['p'], excluded: [] };
+  const user = { enabled: ['team:p'], excluded: [] };
   const included = (r) => [...r.eff.get('team:p').included].sort();
   const plain = selectionOf({ catalog, user });
   assert.equal(plain.project, undefined);
   assert.deepEqual(included(plain), ['team:p/skills/a', 'team:p/skills/b']);
-  const own = selectionOf({ catalog, user, project: { enabled: [], excluded: ['p/skills/b'] } });
+  const own = selectionOf({ catalog, user, project: { enabled: [], excluded: ['team:p/skills/b'] } });
   assert.deepEqual(own.project, { enabled: [], disabled: ['team:p/skills/b'] });
   assert.deepEqual(included(own), ['team:p/skills/a']);
 });

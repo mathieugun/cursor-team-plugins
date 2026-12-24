@@ -462,7 +462,6 @@ If access fails, the error notification offers **Open terminal** to run `git ls-
 | `teamPlugins.excluded` | `[]` | Items excluded from plugins listed in `teamPlugins.enabled` (managed by the view). |
 | `teamPlugins.projectEnabled` | `[]` | Plugins or items enabled in a project (workspace/folder `.vscode/settings.json`). |
 | `teamPlugins.projectDisabled` | `[]` | Plugins or items disabled in a project even if enabled globally (workspace/folder `.vscode/settings.json`). |
-| `teamPlugins.projectPlugins` | `[]` | Deprecated alias for `teamPlugins.projectEnabled` (still read alongside it). |
 | `teamPlugins.projectRepositories` | `[]` | Repository URLs for `projectEnabled` so teammates can add them (written by **Enable in this project**), plus an optional `"branch"` that overrides your global branch in this project (written by **Switch branch…** > **This project**; cleared by **Use global branch**). |
 
 ## Troubleshooting

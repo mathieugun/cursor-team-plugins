@@ -95,23 +95,18 @@ test('projectValues gives each raw value to parse', () => {
 test('readProjectScope reads the lists and says which are set', () => {
   const c = config({
     projectEnabled: { workspaceFolderValue: ['a', 1, 'b'] },
-    projectPlugins: { workspaceFolderValue: [] },
     projectDisabled: { workspaceValue: ['x'] },
   });
   assert.deepEqual(readProjectScope(c, 'workspaceFolderValue'), {
     enabled: ['a', 'b'],
-    legacy: [],
     disabled: [],
     hasEnabled: true,
-    hasLegacy: true,
     hasDisabled: false,
   });
   assert.deepEqual(readProjectScope(c, 'workspaceValue'), {
     enabled: [],
-    legacy: [],
     disabled: ['x'],
     hasEnabled: false,
-    hasLegacy: false,
     hasDisabled: true,
   });
 });
@@ -120,7 +115,6 @@ test('readProjectScope applies normalize to each list', () => {
   const c = config({ projectEnabled: { workspaceValue: ['a'] }, projectDisabled: { workspaceValue: ['b'] } });
   const scope = readProjectScope(c, 'workspaceValue', (ids) => ids.map((id) => `n:${id}`));
   assert.deepEqual(scope.enabled, ['n:a']);
-  assert.deepEqual(scope.legacy, []);
   assert.deepEqual(scope.disabled, ['n:b']);
 });
 
