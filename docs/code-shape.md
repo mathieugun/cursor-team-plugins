@@ -161,11 +161,15 @@
     not on the one the clone is at, so the repair passes it. For a day the clone moved to such a commit, and everything that
     reads it had to go on as before: an older catalog and older pauses, the ticks each copy was built with, a rule for
     each action. All of that was only there because the clone had moved.
-  - The check is on the merge with the clone's own commits (`mergedTree`): the plugin folders come from the checked tree, as a
-    merge can list a folder that holds a link although neither branch breaks the rule. The commit is checked again before
-    the push, as a commit hook can add a link.
+  - When the clone has commits of its own, the check is on the files that the rebase gives (`rebasedTree`): the same rebase is done
+    first in a temporary worktree. The result can hold a link in a plugin although neither side breaks the rule. A merge
+    (`git merge-tree`, used for a day) can't stand in for it: the rebase leaves out a commit whose change the team already made, also
+    when the team undid it since, so a plugin that the merge drops from `marketplace.json` can still be there. **Asking** about pauses
+    uses the same tree. Commit and push does this after its commit, as a commit hook can add a link.
   - A fetch still brings the refused commit into the clone's `@{u}`. Discard and `resetPushedCheckout` reset to `@{u}`, which would
-    install it: `cleanTip` goes back to the merge base then.
+    install it: `cleanTip` goes back to the merge base then, checked too (after a force-push back to the refused commit, that
+    commit is the merge base). With nothing safe to go back to, or a check that fails, the clone stays as it is.
+  - A new clone whose commit can't be read is not kept: only `rev-parse` failing without a message means an empty repository.
   - `readCatalog` returns `folders`, every plugin folder that `marketplace.json` names: a broken link is no plugin of the
     catalog, and a link to another plugin is dropped as a duplicate name.
   - On disk, only the user makes a link: in the managed clone, `syncCopy` fails for that plugin, as for any other error. The
@@ -190,7 +194,10 @@
     be refused.
   - Links *in* `node_modules`, `.venv` and the like are fine, not one with such a name: `scripts/venv` can be a linked file.
   - With `core.symlinks=false`, git writes a link as a text file, and records an edit of that file as a link again: only the
-    check of the commit sees it, and the message says to delete the file first.
+    check of the commit sees it, and the message says to delete the file first. Not covered on purpose: such a file outside the
+    plugins, whose folder an uncommitted edit of `marketplace.json` makes a plugin. The copy then holds a file with the link's
+    target as its text. No link is followed and the edit can't be pushed, and seeing it meant reading the links of the
+    commit at every refresh (`stillText`, removed on 2026-12-24).
   - The check runs again in `syncCopy`, `conflictPaths` and `listSourceFiles`: a folder can become a link after its
     catalog was read, and a write or a listing would follow it.
   - `lib/catalog.js` still follows links, for the plugins from outside the team (`lib/outside.js`).

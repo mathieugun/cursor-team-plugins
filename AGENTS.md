@@ -48,7 +48,7 @@ only the current version, with no history). Internals, platform notes, detailed 
   hashes), `fsUtil` (`removeTree`, `caseInsensitive`, `renameOver`, `writeFileAtomic`, `isTempCloneName`), `lock` (`acquireLock`, `releaseLock`,
   `withLock`, `withLockSync`, `withLockRetry`: generic interprocess locks), `git` (`makeGit`, `cleanProgress`, `cleanGitEnv`), `refresh` (`syncAndApply` batches completed
   syncs), `checkout` (`verifyCheckout`, `readCommit`, `captureCheckout`, `validateCheckout` for managed checkouts, `headOf`),
-  `sync` (managed clone: `syncManaged`, `prepareDiscard`, `localChanges`, `checkConflicts`, `mergedTree`, `cleanTip`, `gitVersionOf`, `parseStatusZ`,
+  `sync` (managed clone: `syncManaged`, `prepareDiscard`, `localChanges`, `checkConflicts`, `rebasedTree`, `cleanTip`, `gitVersionOf`, `parseStatusZ`,
   `discardLocalChanges`, `changedPaths`, `withCheckoutLock`, `removeStaleIndexLock`, `removeLeftovers`, `recentlySynced`,
   `revFileArgs`, `checkRemote`, `listRemoteBranches`, `blockingChanges`, `rememberUpstream`, `oldBranchRef`, `writeState`, `syncedAtOf`), `updates` (`parseLsTree`, `parseLog`, `parseIdent`, `withRoot`, `itemPath`, `pluginPath`,
   `updateItems`, `serverEntry`, `serverText`, `fingerprints`, `removalPaths`, `lastChanges`, `resolveMcpChanges`, `baselineRecord`,

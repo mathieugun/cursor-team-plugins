@@ -35,10 +35,9 @@ async function withPlugin(t) {
   writeFile(f.work, 'p/rules/a.mdc', 'a\n');
   commitAll(f.work, 'plugin p');
   git(['push', 'origin', 'main'], f.work);
-  const workRoot = path.join(f.root, 'incoming');
-  const sargs = { ...f.sargs, workRoot };
+  const { sargs } = f;
   assert.equal((await sync.syncManaged(sargs)).kind, 'updated');
-  const args = { ...f.args, repoUrl: fwd(f.origin), workRoot };
+  const args = { ...f.args, repoUrl: fwd(f.origin) };
   const teamLink = (rel = LINK) => {
     commitLink(f.work, rel, 'team link');
     git(['push', 'origin', 'main'], f.work);
@@ -54,7 +53,7 @@ async function withPlugin(t) {
     git([...OPTS, 'commit', '-q', '-m', 'repair'], f.work);
     git(['push', 'origin', 'main'], f.work);
   };
-  return { ...f, sargs, args, teamLink, repair, snapshot };
+  return { ...f, args, teamLink, repair, snapshot };
 }
 
 test('a skill in a folder named venv is refused, committed or not', async (t) => {
@@ -294,4 +293,123 @@ test('mergeDefault refuses a merge that breaks the rule although neither branch 
   assert.equal(r.step, 'links', JSON.stringify(r));
   assert.match(r.message, /^git records extra\/link as a symbolic link/);
   assert.deepEqual(f.snapshot(), before);
+});
+
+const MARKETPLACE = '.cursor-plugin/marketplace.json';
+const listed = (...names) => `${JSON.stringify({ name: 'team', plugins: names.map((name) => ({ name, source: `./${name}` })) }, null, 2)}\n`;
+const QLINK = 'q/rules/link.mdc';
+const outcome = ({ kind, message }) => [kind, message];
+const recorded = (rel) => `git records ${rel} as a symbolic link. Delete it and commit, then add an ordinary file.`;
+
+function commitListed(repo, message, ...names) {
+  writeFile(repo, MARKETPLACE, listed(...names));
+  commitAll(repo, message);
+}
+
+// withPlugin() with a second plugin q, listed with p
+async function withTwo(t) {
+  const f = await withPlugin(t);
+  writeFile(f.work, 'q/.cursor-plugin/plugin.json', '{"name":"q"}');
+  commitListed(f.work, 'plugin q', 'p', 'q');
+  git(['push', 'origin', 'main'], f.work);
+  assert.equal((await sync.syncManaged(f.sargs)).kind, 'updated');
+  return f;
+}
+
+test('what the rebase really gives is checked, not a merge', async (t) => {
+  const f = await withTwo(t);
+  // both sides take q out of the list, then the team puts it back and adds a link: the rebase leaves out the clone's commit
+  commitListed(f.clone, 'q out', 'p');
+  commitListed(f.work, 'q out, by the team', 'p');
+  commitListed(f.work, 'q back', 'p', 'q');
+  commitLink(f.work, QLINK);
+  git(['push', 'origin', 'main'], f.work);
+  const before = f.snapshot();
+  assert.deepEqual(outcome(await sync.syncManaged(f.sargs)), ['error', `not updated: ${recorded(QLINK)}`]);
+  assert.deepEqual(f.snapshot(), before);
+  assert.deepEqual(await commitAndPush(f.args), { ...REFUSED, message: recorded(QLINK) });
+  assert.deepEqual(f.snapshot(), before);
+  // nothing is left of the temporary rebase
+  assert.equal(git(['worktree', 'list'], f.clone).split('\n').length, 1);
+  assert.deepEqual(fs.readdirSync(f.sargs.workRoot), []);
+});
+
+test('commits that a force-push took off the server count in the check of an update', async (t) => {
+  const f = await withTwo(t);
+  git(['reset', '-q', '--hard', 'HEAD~1'], f.work);
+  commitLink(f.work, QLINK); // not in a plugin there: only the clone's old commit lists q
+  git(['push', '--force', 'origin', 'main'], f.work);
+  const before = f.snapshot();
+  assert.deepEqual(outcome(await sync.syncManaged(f.sargs)), ['error', `not updated: ${recorded(QLINK)}`]);
+  assert.deepEqual(f.snapshot(), before);
+});
+
+test('a rebase that would stop half-way never starts in the clone', async (t) => {
+  const f = await withPlugin(t);
+  for (const text of ['mine\n', 'g\n']) { // changed and changed back: a merge is clean, the rebase is not
+    writeFile(f.clone, 'g.md', text);
+    commitAll(f.clone, 'g');
+  }
+  f.teamPush('g.md', 'team\n', 'team g');
+  const before = f.snapshot();
+  const seen = [];
+  const run = (args, cwd, ...rest) => {
+    if (args.includes('rebase')) {
+      seen.push(cwd);
+    }
+    return f.run(args, cwd, ...rest);
+  };
+  const synced = await sync.syncManaged({ ...f.sargs, run });
+  assert.equal(synced.kind, 'error');
+  assert.match(synced.message, /^git rebase failed/);
+  const pushed = await commitAndPush({ ...f.args, run });
+  assert.equal(pushed.step, 'rebase');
+  assert.match(pushed.message, /^git rebase failed/);
+  assert.equal(seen.length, 2);
+  assert.ok(!seen.includes(f.clone));
+  assert.deepEqual(f.snapshot(), before);
+  assert.equal(git(['worktree', 'list'], f.clone).split('\n').length, 1);
+});
+
+test('nothing goes back to a commit with a link, or to one that was not checked', async (t) => {
+  const f = await withPlugin(t);
+  f.teamLink();
+  const bad = git(['rev-parse', 'HEAD'], f.work);
+  f.repair();
+  assert.equal((await sync.syncManaged(f.sargs)).kind, 'updated');
+  // the server goes back to the commit with the link, which is then also the last one shared with the clone
+  git(['push', '--force', 'origin', `${bad}:refs/heads/main`], f.work);
+  assert.equal((await sync.syncManaged(f.sargs)).kind, 'upToDate');
+  writeFile(f.clone, 'g.md', 'mine\n');
+  const before = f.snapshot();
+  const discard = (run) => sync.discardLocalChanges({ run, managedRepo: f.clone, lockFile: f.sargs.lockFile, workRoot: f.sargs.workRoot });
+  assert.deepEqual(await discard(f.run), { ok: false, message: recorded(LINK) });
+  assert.deepEqual(f.snapshot(), before);
+
+  const r = await createBranch({ ...f.args, branch: 'mine', follow: false });
+  assert.equal(r.kind, 'created', JSON.stringify(r));
+  const reset = await resetPushedCheckout({ ...f.args, baseHead: r.baseHead, pushedTree: r.pushedTree, checkout: r.checkout });
+  assert.deepEqual(reset, { kind: 'error', message: recorded(LINK) });
+  assert.equal(git(['rev-parse', 'HEAD'], f.clone), before.head);
+  assert.equal(fs.readFileSync(path.join(f.clone, 'g.md'), 'utf8'), 'mine\n');
+
+  const failing = (args, ...rest) => (args.includes('ls-tree') ? { code: 1, stdout: '', stderr: 'stopped' } : f.run(args, ...rest));
+  assert.deepEqual(await discard(failing), {
+    ok: false, message: 'cannot check for symbolic links: git ls-tree failed: stopped',
+  });
+  assert.equal(git(['rev-parse', 'HEAD'], f.clone), before.head);
+});
+
+test('a clone whose commit can not be read is not kept', async (t) => {
+  const f = await withPlugin(t);
+  f.teamLink();
+  const managedRepo = path.join(f.root, 'fresh', 'repo');
+  const run = (args, ...rest) =>
+    args.includes('rev-parse') && args.includes('--quiet') && args.includes('HEAD')
+      ? { code: 1, stdout: '', stderr: 'git stopped: still running after 120 s' }
+      : f.run(args, ...rest);
+  assert.deepEqual(outcome(await sync.syncManaged({ ...f.sargs, run, managedRepo })), [
+    'error', 'not cloned: git rev-parse failed: git stopped: still running after 120 s',
+  ]);
+  assert.deepEqual(fs.readdirSync(path.dirname(managedRepo)), []);
 });

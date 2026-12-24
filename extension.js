@@ -905,7 +905,7 @@ async function acceptedBeforeWrite(step) {
 // The callback of syncManaged (lib/sync.js): what the update would pause. The baseline is written first, always: without
 // it the first update after installing this version would be accepted as what was installed. A sync that doesn't ask
 // (and a branch switch) gets []; otherwise the answer is the paused ids that aren't paused now, for the tree the update
-// would give (the tip, or the first line of `git merge-tree --write-tree` when the clone is ahead).
+// would give (sync.rebasedTree).
 function pauseCheck(d, run, ask) {
   return async ({ head, tip, tree, switching }) => {
     const record = pausing.readRecord(recordFileOf(d)) || (await writeBaseline(d, run));

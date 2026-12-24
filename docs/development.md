@@ -448,8 +448,8 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   the extension. Distinct logical paths keep their own IDs so users can choose which files reach a partial copy.
 - A symlink or junction in a team plugin is an error of its repository (`lib/teamLinks.js`). Every commit is checked before
   the managed clone moves to it or it is pushed (`codeVersions.refusedLink`): in `syncManaged` (clone, update, switch),
-  `commitAndPush` (before its rebase), `createBranch` (when it carries changes) and `mergeDefault`. Discard and
-  `resetPushedCheckout` go back to the last commit without one (`cleanTip`). `repoLink` looks on disk, for a link made by
+  `commitAndPush` (before its rebase; both check what a rebase in a temporary worktree gives, `rebasedTree`), `createBranch` (when it carries changes) and `mergeDefault`. Discard and
+  `resetPushedCheckout` go back to the last commit without one (`cleanTip`), or stay when there is none. `repoLink` looks on disk, for a link made by
   hand and for local clones and drafts. `SKIPPED` names the folders where links are allowed (the folder itself can't be one,
   and a `SKILL.md` directly in it is refused like a link); a local clone and the drafts also skip a folder that can be
   neither listed nor entered (`local`). In a copy such links are left out (see the log). A file created in a copy at the
@@ -1043,7 +1043,7 @@ code a commit holds (`codeOf`: it writes the tree to `<storage>/incoming/<random
   revision differs.
 - **Asking** (`syncManaged`'s `prepare`): called under the checkout lock before the rebase and before a switch. With `ask`
   (activation, timer, offline retry, a changed source except a new URL or branch) it computes what the update would pause
-  (`tree`: the tip, or its merge with the clone's own commits, `mergedTree`; needs git 2.38) and a non-empty
+  (`tree`: the tip, or what the rebase of the clone's own commits gives, `rebasedTree`) and a non-empty
   answer gives `{ kind: 'waiting', items }`: nothing changes, the row says `Update available`, one message a day per
   repository (`asked`) offers **Update now**. **Sync now**, Discard, Merge default and **Update now** never ask.
 - **Accepting** (`acceptPaused`, `acceptTurnedOn`) finishes before any settings write and is never called from a settings
@@ -1243,7 +1243,9 @@ code a commit holds (`codeOf`: it writes the tree to `<storage>/incoming/<random
 - A symlink or junction created inside a copy is left out of the sync (see the log), never followed. In a managed copy,
   one that stands where an unticked item, a generated file or turned off hooks would be fails the sync.
 - Symbolic links in a team plugin: a local clone gets the check on disk only, so a link that git wrote as a text file shows
-  once the commit is refused on the managed clones. `inFolders` compares paths with their exact case: a link is missed in a
+  once the commit is refused on the managed clones. In a managed clone, such a file outside the plugins isn't seen when an
+  uncommitted edit of `marketplace.json` makes its folder a plugin: the copy gets a file holding the link's target, and Commit and
+  push refuses the edit. `inFolders` compares paths with their exact case: a link is missed in a
   commit when `marketplace.json` spells the plugin folder with another case than git. A plugin of a managed clone with a link
   made by hand is off in a new window until it is removed, and most actions on the repository wait for it. Other ticks on a
   partial copy of a local clone turn that plugin off until the repair, and an edit waiting in the former copy stays there:

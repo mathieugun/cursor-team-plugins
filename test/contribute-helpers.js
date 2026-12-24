@@ -26,8 +26,10 @@ function fixtureOf(root) {
   const work = path.join(root, 'work');
   const store = path.join(root, 'store');
   const run = makeRun();
+  const workRoot = path.join(root, 'incoming');
   const sargs = {
     run,
+    workRoot,
     managedRepo: path.join(store, 'repo'),
     repoUrl: fwd(origin),
     branch: '',
@@ -35,7 +37,7 @@ function fixtureOf(root) {
     stateFile: path.join(store, 'state.json'),
   };
   const clone = sargs.managedRepo;
-  const args = { run, repo: clone, lockFile: sargs.lockFile, stateFile: sargs.stateFile, message: 'my change' };
+  const args = { run, workRoot, repo: clone, lockFile: sargs.lockFile, stateFile: sargs.stateFile, message: 'my change' };
   const teamPush = (file, text, message) => {
     writeFile(work, file, text);
     commitAll(work, message);

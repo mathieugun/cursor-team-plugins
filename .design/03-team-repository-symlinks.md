@@ -49,7 +49,7 @@ for reviewing updates. The same goes for templates and references.
 - **A commit with a link is never installed** (changed on 2026-12-24, before the first release with the rule). The managed clone
   stays on the commit it has, with an error that says why, and is made only once the repository has no link. So what is
   active stays active, edits go on being sent, and the commit that removes the link arrives like any other: the check is on the
-  commit that comes in. The same goes for a branch switch. Until then the clone moved to such a commit, for fear of refusing the
+  commit that comes in. The same goes for a branch switch. What is checked is what would be installed, with the clone's own commits. Until then the clone moved to such a commit, for fear of refusing the
   repair, and copies, pauses, marks and actions each needed a rule for a clone that was ahead of what was running.
 - The repair is made with git by whoever pushed the link. The extension never pushes one, so it came from another tool.
 - **On disk, a link is made by the user**: in a local clone, the drafts, or by hand in the managed clone. The catalog is still

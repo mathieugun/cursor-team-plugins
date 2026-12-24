@@ -39,6 +39,7 @@ function setupOf(root) {
   const work = path.join(root, 'origin-work');
   const args = {
     run: makeRun(),
+    workRoot: path.join(root, 'incoming'),
     managedRepo: path.join(store, '.cursor', 'plugins', 'repo'),
     repoUrl: origin,
     branch: '',
