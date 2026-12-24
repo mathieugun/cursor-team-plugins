@@ -429,6 +429,68 @@ test('a clone with a link fails as a whole, keeps its ticks and still replaces t
   assert.deepEqual(resolvedLib.readResolved(mgr.paths.resolvedFile).local[0].enabled, ['team-test:review']);
 });
 
+test('a Python environment and a folder that cannot be read do not stop a clone', async (t) => {
+  const { clone, manager, load } = makeBase(t);
+  const mine = clone();
+  writeFile(mine, 'review/venv/pyvenv.cfg', 'home = /usr/bin');
+  fs.symlinkSync(path.join(mine, 'docs'), path.join(mine, 'review', 'venv', 'bin'), 'junction');
+  const locked = path.join(mine, 'review', 'data');
+  fs.mkdirSync(locked);
+  fs.chmodSync(locked, 0o000);
+  try {
+    const mgr = manager();
+    await mgr.addLocalRepository({ path: mine });
+    await mgr.toggleItem({ id: 'team-test:review', checked: true });
+    assert.equal((await rows(mgr))[0].kind, 'local');
+    const { active, failed } = load();
+    assert.deepEqual(failed, []);
+    assert.ok(active.skills.length > 0);
+  } finally {
+    fs.chmodSync(locked, 0o755); // before the folder is removed
+  }
+});
+
+test('a linked skill in a Python environment is refused, not read', async (t) => {
+  const { root, clone, manager, load } = makeBase(t);
+  const mine = clone();
+  const skill = path.join(mine, SKILL);
+  const outside = path.join(root, 'outside.md');
+  fs.renameSync(skill, outside);
+  try {
+    fs.symlinkSync(outside, skill, 'file');
+  } catch (err) {
+    if (err.code !== 'EPERM') {
+      throw err;
+    }
+    t.skip('file symlinks need privileges');
+    return;
+  }
+  writeFile(path.dirname(skill), 'pyvenv.cfg', 'home = /usr/bin');
+  const mgr = manager();
+  await mgr.addLocalRepository({ path: mine });
+  await mgr.toggleItem({ id: 'team-test:review', checked: true });
+  const { active, failed } = load();
+  assert.deepEqual(active.skills, []);
+  assert.match(failed[0].message, /SKILL\.md is a symbolic link/);
+});
+
+test('a skill in a folder named venv stops a clone until the folder is renamed', async (t) => {
+  const { clone, manager, load } = makeBase(t);
+  const mine = clone();
+  const folder = path.dirname(path.join(mine, SKILL));
+  const venv = path.join(path.dirname(folder), 'venv');
+  fs.renameSync(folder, venv);
+  const mgr = manager();
+  await mgr.addLocalRepository({ path: mine });
+  await mgr.toggleItem({ id: 'team-test:review', checked: true });
+  const { active, failed } = load();
+  assert.deepEqual(active.skills, []);
+  assert.match(failed[0].message, /skills\/venv\/SKILL\.md: a skill's folder can't be named venv/);
+  fs.renameSync(venv, folder);
+  assert.deepEqual(load().failed, []);
+  assert.ok(load().active.skills.length > 0);
+});
+
 test('what an item is and what it says come from one read of its file', async (t) => {
   const { clone, manager, load } = makeBase(t);
   const mine = clone();

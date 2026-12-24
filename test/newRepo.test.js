@@ -342,6 +342,14 @@ test('previewMarkdown names the suspects, the renamed items and the paths of a s
   assert.ok(text.endsWith('.\n') && !text.endsWith('\n\n'));
 });
 
+test('a skill is not imported under a name whose folder is not checked for links', (t) => {
+  assert.equal(n.importName('venv', 'skill'), 'venv-item');
+  assert.equal(n.importName('venv', 'rule'), 'venv');
+  const root = fixture(t);
+  const api = project(root, 'api', { '.cursor/skills/venv/SKILL.md': '---\nname: venv\ndescription: d\n---\n' });
+  assert.deepEqual(n.scan([api]).groups.map((g) => g.name), ['venv-item']);
+});
+
 test('splitNames names each version after its source', (t) => {
   const root = fixture(t);
   const api = project(root, 'api', { '.cursor/rules/backend/db.mdc': 'a\n' });
@@ -478,6 +486,15 @@ test('buildRepository reports the links it left out and the items it could not c
   assert.equal(built.errors.length, 1);
   assert.equal(built.errors[0].name, 'Bad Name');
   return undefined;
+});
+
+test('buildRepository reports a skill that the new repository would be refused for', (t) => {
+  const root = fixture(t);
+  const { options } = builtRepository(root);
+  writeFile(options.items[0].src, 'examples/venv/SKILL.md', 'an example');
+  const built = n.buildRepository(path.join(root, 'repo'), options);
+  assert.equal(built.errors.length, 1);
+  assert.match(built.errors[0].message, /examples\/venv\/SKILL\.md: a skill's folder can't be named venv/);
 });
 
 test('the built repository is a catalog Cursor reads without problems', (t) => {

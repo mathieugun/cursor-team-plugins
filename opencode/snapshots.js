@@ -49,7 +49,7 @@ function isAcceptedScriptBytes(buf, record) {
 // The files below a plugin's folder: Map path -> { full, mode }. Throws when a folder or a file can't be read, and on a
 // symbolic link, also one created since the repository was checked. The plugin folder and those above it are looked at
 // first: listing a folder that became a link would follow it. A `venv` is left out only when it is a Python environment: a
-// skill can have that name. The repository rule doesn't look below one (lib/teamLinks.js): a link there is left out.
+// folder of ordinary files can have that name. The repository rule doesn't look below one (lib/teamLinks.js): a link there is left out.
 function listSourceFiles(pluginDir, repoDir) {
   const above = linkOnPath(repoDir, pluginDir);
   if (above !== null) {

@@ -164,6 +164,7 @@ test('renameItem refuses a bad name and the same name', (t) => {
   assert.deepEqual(renameItem(itemOf(root, 'skill', 'old'), 'Bad Name', { repoDir: root }), { error: NAME_RULE });
   assert.deepEqual(renameItem(itemOf(root, 'mcp', 'a'), 'bad name', { repoDir: root }), { error: SERVER_RULE });
   assert.deepEqual(renameItem(itemOf(root, 'skill', 'old'), 'old', { repoDir: root }), { error: 'That is already its name.' });
+  assert.match(renameItem(itemOf(root, 'skill', 'old'), 'venv', { repoDir: root }).error, /can't be named venv/);
   assert.ok(has(root, 'review/skills/old/SKILL.md'));
 });
 
@@ -312,6 +313,7 @@ test('renamePlugin refuses a name another plugin has or an existing folder, and 
   assert.deepEqual(renamePlugin(plugin, 'other', { repoDir: root, record: true }), { error: 'other already exists' });
   assert.deepEqual(renamePlugin(plugin, 'review', { repoDir: root, record: true }), { error: 'That is already its name.' });
   assert.deepEqual(renamePlugin(plugin, 'Bad Name', { repoDir: root, record: true }), { error: NAME_RULE });
+  assert.match(renamePlugin(plugin, 'venv', { repoDir: root, record: true }).error, /plugin can't be named venv/);
   assert.ok(has(root, 'review/.cursor-plugin/plugin.json'));
   assert.equal(read(root, MARKET), before);
   // a plugin of that name in another folder

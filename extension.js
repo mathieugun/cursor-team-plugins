@@ -1269,7 +1269,7 @@ async function doApply() {
     // the folders of the catalog on disk are checked, whatever catalog is in use
     s.link = d.duplicateOf ? null : await teamLinks.repoLink({
       run: makeGit(gitPath()), repoDir: d.dir, folders: disk.folders, cache: linksByCommit,
-      commit: isManaged(d) ? pausing.commitOf(checkouts.get(d.key)) : '',
+      commit: isManaged(d) ? pausing.commitOf(checkouts.get(d.key)) : '', local: !isManaged(d),
     });
     if (!s.link && !disk.missing) {
       s.clean = disk;
@@ -4718,7 +4718,7 @@ function refusedForLink(d, action, { onDisk = false } = {}) {
   let link = d && stateOf(d.key).link;
   if (d && !link && onDisk) {
     try {
-      const found = teamLinks.linkOnDisk(d.dir, readCatalog(d.dir).folders);
+      const found = teamLinks.linkOnDisk(d.dir, readCatalog(d.dir).folders, { local: !isManaged(d) });
       link = found === null ? null : teamLinks.linkError(found);
     } catch (err) {
       link = new Error(`cannot check for symbolic links: ${err.message}`);
@@ -5181,7 +5181,7 @@ async function createPluginFlow(arg) {
     prompt: 'Plugin name',
     placeHolder: 'my-plugin',
     ignoreFocusOut: true,
-    validateInput: (v) => authoring.nameError(v.trim()) || null,
+    validateInput: (v) => authoring.itemNameError('plugin', v.trim()) || null,
   });
   if (name === undefined) {
     return null;
@@ -5270,7 +5270,7 @@ async function newItemCommand(kind, node) {
     ignoreFocusOut: true,
     validateInput: (v) => {
       const t = v.trim();
-      const bad = kind === 'mcp' ? authoring.serverNameError(t) : authoring.nameError(t);
+      const bad = authoring.itemNameError(kind, t);
       if (bad) {
         return bad;
       }
@@ -5532,7 +5532,7 @@ async function renameCommand(node) {
       if (t === oldName) {
         return null;
       }
-      const bad = child && child.kind === 'mcp' ? authoring.serverNameError(t) : authoring.nameError(t);
+      const bad = authoring.itemNameError(child ? child.kind : 'plugin', t);
       if (bad) {
         return bad;
       }
@@ -6658,7 +6658,7 @@ async function createRepositoryFlow(staging, git) {
     prompt: 'Name of the plugin that holds the imported items',
     value: share.suggestName(baseName(url)) || 'team',
     ignoreFocusOut: true,
-    validateInput: (v) => authoring.nameError(v.trim()) || null,
+    validateInput: (v) => authoring.itemNameError('plugin', v.trim()) || null,
   });
   if (pluginName === undefined) {
     return cancelNewRepo();

@@ -39,7 +39,7 @@ function readClone(dir, options) {
     return { catalog: null, error: `cannot read ${dir}: ${err.message}` };
   }
   try {
-    const link = linkOnDisk(dir, catalog.folders);
+    const link = linkOnDisk(dir, catalog.folders, { local: true });
     return { catalog, error: link === null ? '' : `in ${dir}, ${linkError(link).message}` };
   } catch (err) {
     return { catalog, error: `cannot check ${dir} for symbolic links: ${err.message}` };

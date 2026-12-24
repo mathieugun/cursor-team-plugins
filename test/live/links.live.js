@@ -272,6 +272,15 @@ module.exports = {
     await t.waitFor(() => read(localSkill) === `${localOriginal}\nLocal edit.\n`, 'the local edit in the clone', 30000);
     await t.idle();
 
+    t.step('a skill in a folder named venv is refused like a link, until the folder is renamed');
+    const venv = path.join(local, 'local-docs', 'skills', 'venv');
+    fs.mkdirSync(venv);
+    fs.writeFileSync(path.join(venv, 'SKILL.md'), '---\nname: venv\ndescription: A skill.\n---\n');
+    await t.waitFor(() => !registered('local-team:local-docs'), 'local docs off', 30000);
+    fs.renameSync(venv, path.join(path.dirname(venv), 'environments'));
+    await t.waitFor(() => registered('local-team:local-docs') === localDocs, 'local docs back', 30000);
+    await t.idle();
+
     t.step('a link that appears while a command asks its questions stops the write');
     hook.clearCalls();
     hook.respond((c) => {
@@ -295,30 +304,33 @@ module.exports = {
     await t.waitFor(() => registered('local-team:local-docs') === localDocs, 'local docs still there', 30000);
 
     if (process.platform !== 'win32') {
-      t.step('a check that fails keeps a plugin read in place that runs, and loads no new one');
+      t.step('an unreadable folder and a Python environment stop nothing in a local clone, also for a new plugin');
       const locked = path.join(local, 'local-docs', 'locked');
       const config = () => vscode.workspace.getConfiguration('teamPlugins');
       const enabled = config().get('enabled');
       const setEnabled = (list) => config().update('enabled', list, vscode.ConfigurationTarget.Global);
-      const logged = () => hook.logLines().some((l) => l.includes('cannot check for symbolic links'));
-      // not `sync`: the retries of the check keep the extension from being idle
+      // not `sync` for a managed clone: the retries of the check keep the extension from being idle
       const syncNow = () => vscode.commands.executeCommand('teamPlugins.syncNow');
+      const environment = path.join(local, 'local-docs', 'venv');
+      fs.mkdirSync(path.join(environment, 'bin'), { recursive: true });
+      fs.writeFileSync(path.join(environment, 'pyvenv.cfg'), 'home = /usr/bin');
+      fs.symlinkSync(path.join(work, 'nowhere'), path.join(environment, 'bin', 'python'));
       fs.mkdirSync(locked);
       fs.chmodSync(locked, 0o000);
       try {
-        await syncNow();
-        await t.waitFor(logged, 'the failed check', 30000);
+        await sync();
         assert.equal(registered('local-team:local-docs'), localDocs);
         await setEnabled(enabled.filter((id) => id !== 'local-team:local-docs'));
         await t.waitFor(() => !registered('local-team:local-docs'), 'local docs off', 30000);
         await setEnabled(enabled);
-        await syncNow();
-        assert.equal(registered('local-team:local-docs'), undefined, 'not loaded unchecked');
+        await t.waitFor(() => registered('local-team:local-docs') === localDocs, 'local docs loaded again', 30000);
+        await t.idle();
+        await hook.newWindow();
+        assert.equal(registered('local-team:local-docs'), localDocs, 'and in a new window');
+        assert.ok(!hook.logLines().some((l) => l.includes('cannot check for symbolic links')));
       } finally {
         fs.chmodSync(locked, 0o755);
       }
-      await syncNow();
-      await t.waitFor(() => registered('local-team:local-docs') === localDocs, 'local docs back after the check', 30000);
       await t.idle();
 
       t.step('a check that fails keeps a managed plugin, until an item of it is unticked, also in a new window');

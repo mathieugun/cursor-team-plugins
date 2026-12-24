@@ -460,9 +460,9 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   the extension. Distinct logical paths keep their own IDs so users can choose which files reach a partial copy.
 - A symlink or junction in a team plugin is an error of its repository: `lib/teamLinks.js` looks in the plugin folders,
   on the way to them and at `marketplace.json`, on disk and in the commit of a managed clone (all the links of a commit are
-  kept in memory). `SKIPPED` names the folders where links are allowed (the folder itself can't be one); in a copy they are left out (see
-  the log). Nothing
-  is copied, published or pushed: `commitAndPush`, `createBranch` (when it carries changes) and `mergeDefault` check the
+  kept in memory). `SKIPPED` names the folders where links are allowed (the folder itself can't be one, and a `SKILL.md`
+  directly in it is refused like a link); a local clone and the drafts also skip a folder that can be neither listed nor
+  entered (`local`). In a copy such links are left out (see the log). Nothing is copied, published or pushed: `commitAndPush`, `createBranch` (when it carries changes) and `mergeDefault` check the
   tree they push (`linkRefusal`). A file created in a copy at the
   path of an excluded skill or rule never syncs automatically to the repository.
 - Windows with the same project overrides share a managed copy. Every open window marks the copies it uses

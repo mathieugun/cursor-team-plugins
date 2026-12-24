@@ -61,7 +61,7 @@ only the current version, with no history). Internals, platform notes, detailed 
   from settings, the log, messages and notifications), `strictRead` (`noteReadError`,
   `readStrictly`: a failed read is an error for a publication, not a missing file), `gitUrl` (`TRANSPORT`, `parseScp`,
   `parseGitUrl`: the parts of a Git URL, no dependency; which URLs are accepted stays each caller's rule), `names` (`nameError`, `serverNameError`, `NAME_RULE`,
-  `SERVER_RULE`: the name rules, no dependency), `authoring` (scaffolds and drafts: `nameError`, `serverNameError` (from `names`), `yamlScalar`,
+  `SERVER_RULE`: the name rules, no dependency), `authoring` (scaffolds and drafts: `nameError`, `serverNameError` (from `names`), `itemNameError`, `yamlScalar`,
   `itemFile`, `createItem`, `splitCommandLine`, `mcpEntry`, `addMcpServer`, `topLevelNameError`, `pluginLocation`,
   `destinationError`, `pluginDirError`, `createPlugin`, `movePlugin`, `renameIds`, `declaredPathsError`, `clashError`, `publishFile`, `publishError`, `repoRelative`), `jsonc` (`tokens`, `addMember`,
   `setMember`, `renameKey`, `removeMember`: edits of JSONC files that keep comments and layout), `share` (`shareKind`, `shareableItem`, `projectItems`,

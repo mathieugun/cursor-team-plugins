@@ -50,6 +50,17 @@ async function withPlugin(t) {
   return { ...f, args, teamLink, snapshot };
 }
 
+test('a skill in a folder named venv is refused, committed or not', async (t) => {
+  const f = await withPlugin(t);
+  writeFile(f.clone, 'p/skills/venv/SKILL.md', 'a skill');
+  const refused = { ...REFUSED, message: "p/skills/venv/SKILL.md: a skill's folder can't be named venv. Rename the folder." };
+  assert.deepEqual(await commitAndPush(f.args), refused);
+  commitAll(f.clone, 'a skill named venv');
+  assert.deepEqual(await commitAndPush(f.args), refused);
+  fs.renameSync(path.join(f.clone, 'p', 'skills', 'venv'), path.join(f.clone, 'p', 'skills', 'environments'));
+  assert.equal((await commitAndPush(f.args)).kind, 'pushed');
+});
+
 test('a link in an unpushed commit is refused with nothing changed, also without beforeCommit', async (t) => {
   const f = await withPlugin(t);
   commitLink(f.clone, LINK);

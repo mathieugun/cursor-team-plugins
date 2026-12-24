@@ -176,7 +176,9 @@
   - A check that can't be done (a folder that is locked, a git error) stops the copies like a link, but it has its own code
     (`ELINKCHECK`): it is tried again soon. A plugin read in place that runs stays on, a new one waits for a check that
     passes. It can also last (a folder without read permission), so an item unticked meanwhile takes its plugin off as with
-    a link.
+    a link. In a local clone and the drafts (`local`), a folder that can be neither listed nor entered is skipped instead:
+    no host can load from it, and it kept the clone's plugins off in every new window. One that can be entered still fails the
+    check, as a file in it is read by its name (`hooks/hooks.json`). So does any on Windows, which doesn't tell the two apart.
   - A window opened during a link keeps an entry for the copy of a plugin that is off: an edit in it, made before the
     restart, would else be forgotten, and sent to another branch once the plugin is on again.
   - The update marks, their baseline, the update notice and the notice of new pauses wait for the repair: the catalog and
@@ -185,6 +187,18 @@
     a link can appear while a command asks its questions.
   - OpenCode records the accepted versions of a new repository before it refuses it for a link. Else the commit that
     removes the link would be the first one recorded, and the scripts it changes would be accepted unseen.
+  - The questions that came up about the rule, with what was tried and declined, are in 03-team-repository-symlinks.md,
+    "Questions already answered".
+  - Folders are skipped by their name only, also in a local clone. Recognising a Python environment by its `pyvenv.cfg` was tried
+    and removed: it let linked skills through in three ways. Git's ignore rules aren't used: an OpenCode session never runs git
+    in a local clone, and both hosts must agree.
+  - A `SKILL.md` directly in a folder with a skipped name (`skills/venv`) is refused like a link, although it may be an ordinary
+    file: nothing there is checked, and OpenCode loaded a linked one from a local clone. `linkError` tells the two apart by the
+    path alone, as nothing else is ever reported in such a folder. Deeper ones don't count, such as those of npm packages
+    (`node_modules/<package>/SKILL.md`): the catalog lists one only for a path that `plugin.json` declares, and then drops a link
+    that leaves the plugin. `shareItem` checks the copy it made, also for a new repository: what is pushed first there
+    doesn't go through `linkRefusal`. A plugin can't be renamed to such a name either: with a `SKILL.md` at its root it would
+    be refused, and then not renamed back (`refusedForLink`).
   - Links *in* `node_modules`, `.venv` and the like are fine, not one with such a name: `scripts/venv` can be a linked file.
   - An action (commit, discard, branch switch, merge) is refused only when a copy holds something not sent
     (`checkLinkedCopy`): a link can stay for days, and a switch or a merge can be the way out. A file that the selection

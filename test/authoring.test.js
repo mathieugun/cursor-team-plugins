@@ -10,6 +10,7 @@ const {
   NAME_RULE,
   SERVER_RULE,
   nameError,
+  itemNameError,
   serverNameError,
   yamlScalar,
   itemFile,
@@ -27,6 +28,7 @@ const {
   publishError,
   repoRelative,
 } = require('../lib/authoring');
+const { SKIPPED } = require('../lib/teamLinks');
 const { tmpDir, rmDir, writeFile, makePlugin } = require('./helpers');
 
 function fixture(t) {
@@ -147,6 +149,21 @@ test('createItem writes files the catalog reads back', (t) => {
   assert.deepEqual(createItem(dir, 'command', 'y', 'd'), { error: 'commands/y.txt already exists' });
   assert.deepEqual(createItem(dir, 'agent', 'Bad', 'd'), { error: NAME_RULE });
   assert.equal(fs.existsSync(path.join(dir, 'agents', 'Bad.md')), false);
+  assert.match(createItem(dir, 'skill', 'venv', 'd').error, /can't be named venv/);
+  assert.equal(fs.existsSync(path.join(dir, 'skills', 'venv')), false);
+});
+
+test('a skill or a plugin has no name whose folder is not checked for links', () => {
+  for (const name of SKIPPED) {
+    assert.notEqual(itemNameError('skill', name), '', name);
+    assert.notEqual(itemNameError('plugin', name), '', name);
+  }
+  assert.equal(itemNameError('skill', 'venv-tools'), '');
+  for (const kind of ['rule', 'command', 'agent', 'mcp']) {
+    assert.equal(itemNameError(kind, 'venv'), '', kind); // a file, or an entry of mcp.json
+  }
+  assert.equal(itemNameError('rule', 'Bad'), NAME_RULE);
+  assert.equal(itemNameError('mcp', 'Bad'), '');
 });
 
 test('splitCommandLine', () => {
@@ -264,6 +281,7 @@ test('createPlugin with a marketplace that lists its plugins', (t) => {
 
   assert.deepEqual(createPlugin(root, { name: 'tool', description: '' }), { error: 'tool already exists' });
   assert.deepEqual(createPlugin(root, { name: 'Bad', description: '' }), { error: NAME_RULE });
+  assert.match(createPlugin(root, { name: 'venv', description: '' }).error, /plugin can't be named venv/);
 });
 
 test('createPlugin under metadata.pluginRoot', (t) => {

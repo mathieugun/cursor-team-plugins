@@ -355,8 +355,19 @@ review/
   skills/security-review/SKILL.md
 ```
 
-Both skills refer to `../../scripts/analyze.py`, and the file is there whichever one is ticked. Links that `npm` and
-Python make in `node_modules`, `.venv` and `venv` are fine, and so are links outside the plugin folders.
+Both skills refer to `../../scripts/analyze.py`, and the file is there whichever one is ticked.
+
+- **Links outside the plugin folders are fine**, such as `CLAUDE.md` linked to `AGENTS.md` at the root of the repository.
+  When the repository is itself one plugin, its root is the plugin folder, so that link is refused too. Make `CLAUDE.md` an
+  ordinary file with the line `@AGENTS.md` instead: Claude Code then reads the other file.
+- **Links in `node_modules`, `.venv`, `venv` and `.direnv` don't stop the repository**, but a plugin that runs from a copy
+  (any plugin of a repository you follow by URL, or a partly ticked one of your local clone) doesn't get them: commands in
+  `node_modules/.bin` and packages installed by pnpm are missing there.
+- **A skill can't be named** `node_modules`, `__pycache__`, `.venv`, `venv` or `.direnv`, and neither can a plugin that you create
+  or rename. A `SKILL.md` directly in such a folder stops its repository in the same way as a link, until the folder is renamed.
+- **A Python environment inside a plugin** must be named `.venv` or `venv`: under another name, the links that Python makes in
+  it are refused.
+- **In your own local clone and drafts**, a folder that you have no access to is skipped.
 
 ## Creating a team repository
 

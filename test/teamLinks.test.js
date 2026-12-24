@@ -138,7 +138,103 @@ test('a folder that cannot be listed throws, unless the caller skips it', (t) =>
   assert.equal(linkOnDisk(f.repo, ['review'], { skipUnlistable: true }), null);
 });
 
+test('a Python environment is skipped by its name only, also in a local clone', (t) => {
+  const f = setup(t);
+  for (const name of ['venv', '.venv', 'env']) {
+    writeFile(f.repo, `review/${name}/pyvenv.cfg`, 'home = /usr/bin');
+    link(t, path.join(f.root, 'outside'), path.join(f.repo, 'review', name, 'bin'));
+  }
+  for (const local of [true, false]) {
+    assert.equal(linkOnDisk(f.repo, f.folders, { local }), 'review/env/bin');
+  }
+  fs.unlinkSync(path.join(f.repo, 'review', 'env', 'bin'));
+  assert.equal(linkOnDisk(f.repo, f.folders, { local: true }), null);
+});
+
+test('in a local clone, a folder is skipped only when nothing in it can be opened', async (t) => {
+  if (process.platform === 'win32' || process.getuid() === 0) {
+    t.skip('needs folders without permissions');
+    return;
+  }
+  const f = setup(t);
+  const skill = path.join(f.repo, 'review', 'skills', 'a');
+  const check = (local) => repoLink({ repoDir: f.repo, folders: ['review'], commit: '', cache: new Map(), local });
+  fs.unlinkSync(path.join(skill, 'SKILL.md'));
+  link(t, path.join(f.root, 'outside', 'x.txt'), path.join(skill, 'SKILL.md'), 'file');
+  try {
+    fs.chmodSync(skill, 0o000);
+    assert.equal(await check(true), null);
+    assert.equal((await check(false)).code, 'ELINKCHECK');
+    fs.chmodSync(skill, 0o111); // its files are still read by name
+    assert.equal((await check(true)).code, 'ELINKCHECK');
+    fs.chmodSync(skill, 0o000);
+    link(t, path.join(f.root, 'outside'), path.join(f.repo, 'review', 'z-linked'));
+    assert.equal((await check(true)).linkPath, 'review/z-linked', 'the rest is still checked');
+  } finally {
+    fs.chmodSync(skill, 0o755);
+  }
+});
+
+test('in a local clone, any other error of a folder is a failed check', async (t) => {
+  const f = setup(t);
+  t.mock.method(fs, 'readdirSync', () => {
+    throw Object.assign(new Error('failed'), { code: 'EMFILE' });
+  });
+  const failed = await repoLink({ repoDir: f.repo, folders: ['review'], commit: '', cache: new Map(), local: true });
+  assert.equal(failed.code, 'ELINKCHECK');
+});
+
+test('a skill in a folder with a skipped name is refused, linked or not', (t) => {
+  const f = setup(t);
+  for (const name of SKIPPED) {
+    const dir = path.join(f.repo, 'review', 'skills', name);
+    writeFile(dir, 'notes.md', 'no skill');
+    writeFile(dir, 'pkg/SKILL.md', 'the skill of a package');
+    assert.equal(linkOnDisk(f.repo, f.folders), null, name);
+    writeFile(dir, 'SKILL.md', 'a skill');
+    for (const options of [{}, { local: true }, { skipUnlistable: true }]) {
+      assert.equal(linkOnDisk(f.repo, f.folders, options), `review/skills/${name}/SKILL.md`);
+    }
+    assert.equal(linkOnDisk(f.repo, ['plugins/tools']), null, 'not in that plugin');
+    rmDir(dir);
+  }
+  const outside = writeFile(f.root, 'outside/SKILL.md', 'outside');
+  if (link(t, outside, path.join(f.repo, 'review', 'skills', 'venv', 'SKILL.md'), 'file')) {
+    assert.equal(linkOnDisk(f.repo, f.folders), 'review/skills/venv/SKILL.md');
+  }
+});
+
+test('a SKILL.md at the root of a plugin whose folder has a skipped name is refused, on disk as in git', async (t) => {
+  const f = setup(t);
+  makePlugin(f.repo, 'plugins/venv', { skills: ['a'] });
+  const folders = ['plugins/venv'];
+  assert.equal(linkOnDisk(f.repo, folders), null, 'the name alone is fine');
+  writeFile(f.repo, 'plugins/venv/SKILL.md', 'a skill');
+  assert.equal(linkOnDisk(f.repo, folders), 'plugins/venv/SKILL.md');
+  git(['init', '-q', '-b', 'main'], f.repo);
+  git(['add', '-f', '-A'], f.repo);
+  commitAll(f.repo, 'a plugin named venv');
+  assert.deepEqual(inFolders(await linksInTree(makeGit(), f.repo, 'HEAD'), folders).map((l) => l.path), ['plugins/venv/SKILL.md']);
+});
+
+test('linksInTree and inFolders cover a skill in a folder with a skipped name', async (t) => {
+  const f = setup(t);
+  git(['init', '-q', '-b', 'main'], f.repo);
+  for (const rel of ['review/skills/venv/SKILL.md', 'review/skills/venv/other.md', 'review/node_modules/venv/SKILL.md',
+    'docs/venv/SKILL.md']) {
+    writeFile(f.repo, rel, 'x');
+  }
+  git(['add', '-f', '-A'], f.repo);
+  commitAll(f.repo, 'a skill named venv');
+  const found = inFolders(await linksInTree(makeGit(), f.repo, 'HEAD'), f.folders);
+  assert.deepEqual(found.map((l) => l.path), ['review/skills/venv/SKILL.md']);
+});
+
 test('linkError says what to do', () => {
+  for (const how of ['disk', 'git']) {
+    assert.equal(linkError('a/skills/venv/SKILL.md', how).message,
+      "a/skills/venv/SKILL.md: a skill's folder can't be named venv. Rename the folder.");
+  }
   assert.equal(linkError('a/b').message, 'a/b is a symbolic link. Replace it with an ordinary file.');
   assert.equal(linkError('a/b', 'git').message,
     'git records a/b as a symbolic link. Delete it and commit, then add an ordinary file.');

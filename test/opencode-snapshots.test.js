@@ -186,18 +186,18 @@ test('a link in a plugin stops the build, inside it, to outside it or broken', a
   assert.equal(taker.read('scripts/run.sh'), 'echo 1\n');
 });
 
-test('a skill or a file named venv is copied, without a link below it', async (t) => {
+test('a folder or a file named venv is copied, without a link below it', async (t) => {
   const root = tmpDir();
   t.after(() => rmDir(root));
   const taker = makeTaker(root);
-  writeFile(taker.pluginDir, 'skills/venv/SKILL.md', 'v1');
+  writeFile(taker.pluginDir, 'scripts/venv/make.sh', 'v1');
   writeFile(taker.pluginDir, 'bin/venv', 'script');
   writeFile(root, 'outside/x.txt', 'outside');
-  fs.symlinkSync(path.join(root, 'outside'), path.join(taker.pluginDir, 'skills', 'venv', 'linked'), 'junction');
+  fs.symlinkSync(path.join(root, 'outside'), path.join(taker.pluginDir, 'scripts', 'venv', 'linked'), 'junction');
   await taker.take();
-  assert.equal(taker.read('skills/venv/SKILL.md'), 'v1');
+  assert.equal(taker.read('scripts/venv/make.sh'), 'v1');
   assert.equal(taker.read('bin/venv'), 'script');
-  assert.equal(taker.has('skills/venv/linked'), false);
+  assert.equal(taker.has('scripts/venv/linked'), false);
 });
 
 test('a source that cannot be read stops the build and leaves the current snapshot as it was', async (t) => {

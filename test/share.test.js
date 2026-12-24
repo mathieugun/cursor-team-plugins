@@ -159,6 +159,23 @@ test('suggestName', () => {
   }
 });
 
+test('a skill that holds a SKILL.md in a folder with a refused name is not shared', (t) => {
+  const root = fixture(t);
+  makePlugin(root, 'p', { rules: ['style.md'] });
+  const dir = path.join(root, 'p');
+  const src = path.join(root, 'web', 'foo');
+  writeFile(src, 'SKILL.md', 'a skill');
+  writeFile(src, 'examples/venv/SKILL.md', 'an example');
+  const item = { kind: 'skill', name: 'foo', ext: '', src };
+  assert.deepEqual(shareItem(item, dir, 'bar'), {
+    error: "skills/bar/examples/venv/SKILL.md: a skill's folder can't be named venv. Rename the folder.",
+  });
+  assert.equal(fs.existsSync(path.join(dir, 'skills', 'bar')), false, 'the copy is removed');
+  assert.ok(fs.existsSync(path.join(src, 'examples', 'venv', 'SKILL.md')), 'the original is not');
+  fs.renameSync(path.join(src, 'examples', 'venv'), path.join(src, 'examples', 'python'));
+  assert.equal(shareItem(item, dir, 'bar').error, undefined);
+});
+
 test('shareNameError', (t) => {
   const root = fixture(t);
   makePlugin(root, 'p', { rules: ['style.md'] });
@@ -166,6 +183,7 @@ test('shareNameError', (t) => {
   assert.equal(shareNameError(dir, 'rule', 'Bad'), NAME_RULE);
   assert.equal(shareNameError(dir, 'rule', 'style'), 'rules/style.md already exists');
   assert.equal(shareNameError(dir, 'rule', 'free'), '');
+  assert.match(shareNameError(dir, 'skill', 'venv'), /can't be named venv/);
 });
 
 test('shareItem copies a rule and a command', (t) => {

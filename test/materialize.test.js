@@ -3376,6 +3376,18 @@ test('a shared scripts/ helper is in the copy whichever skill is ticked', (t) =>
   }
 });
 
+test('a Python environment leaves its links out of the copy', (t) => {
+  const f = setup(t);
+  writeFile(f.root, 'outside/kept.js', 'x');
+  writeFile(f.plugin.dir, 'venv/pyvenv.cfg', 'home = /usr/bin');
+  junction(path.join(f.root, 'outside'), path.join(f.plugin.dir, 'venv', 'bin'));
+  buildCopy(f);
+  assert.ok(f.first.skipped.some((s) => s.rel === 'venv/bin' && s.reason === 'symbolic link'));
+  writeFile(f.copyRoot, 'venv/bin/new.js', 'new');
+  syncCopy(f.plugin, f.ids, f.holder);
+  assert.deepEqual(fs.readdirSync(path.join(f.root, 'outside')), ['kept.js']);
+});
+
 test('a link in a folder the rule skips is left out, and nothing written in the copy goes through it', (t) => {
   const f = setup(t);
   writeFile(f.root, 'outside/kept.js', 'x');
