@@ -11,6 +11,7 @@
 // The app is driven through its own automation interface ("Drive", OPENCODE_DRIVE): the elements on screen, clicks,
 // keys and screenshots over a local WebSocket. --keep leaves the run's folder, with a screenshot of the end.
 // Then the app is stopped, and its command-line program loads what was published, with a fake model on this machine.
+// The copy of the plugin has shorter limits (lib/polling.js), so that a new update interval takes seconds, not minutes.
 
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -123,8 +124,11 @@ class Drive {
     });
   }
 
+  // The elements on screen. When a repository was last synced changes with the clock: it is left out of the labels.
   async nodes() {
-    return (await this.call('ui.snapshot')).nodes;
+    return (await this.call('ui.snapshot')).nodes.map((n) => (
+      n.label ? { ...n, label: n.label.replace(/ · synced (\d\d:\d\d|[A-Z][a-z]{2} \d\d?)/, '') } : n
+    ));
   }
 
   see(text) {
@@ -193,6 +197,20 @@ function installPlugin(root, configDir) {
   const dir = path.join(configDir, 'plugins', 'team-plugins');
   fs.mkdirSync(dir, { recursive: true });
   run('/usr/bin/tar', ['xzf', tarball, '-C', dir, '--strip-components', '1']);
+  shortenLimits(path.join(dir, 'lib', 'polling.js'));
+}
+
+// The limits of the update interval in the installed copy: from 1.2 s, and the app asks for the state every 2 s.
+function shortenLimits(file) {
+  let text = fs.readFileSync(file, 'utf8');
+  for (const [from, to] of [
+    ['const MIN_INTERVAL_MINUTES = 5;', 'const MIN_INTERVAL_MINUTES = 0.02;'],
+    ['const OFFLINE_RETRY_MS = 5 * 60 * 1000;', 'const OFFLINE_RETRY_MS = 2000;'],
+  ]) {
+    assert.ok(text.includes(from), `${from} is in lib/polling.js`);
+    text = text.replace(from, to);
+  }
+  fs.writeFileSync(file, text);
 }
 
 function commitAndPush(work, files, message) {
@@ -230,7 +248,7 @@ function client(address, password) {
 }
 
 // Everything the steps need. `drive` is set once the app runs.
-async function scenario({ step, note, drive, root, configFile, data, team, other, work, service, projects }) {
+async function scenario({ step, note, drive, root, configFile, data, team, other, work, localDir, service, projects }) {
   const api = (route) => service().get(route);
   const [first, second] = projects;
   const teamItems = async (directory) => {
@@ -323,6 +341,9 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     fs.writeFileSync(configFile, JSON.stringify({ repositories: [team], updateIntervalMinutes: 60, enabled: [], excluded: [] }));
     await until('the repository is cloned', () => fs.existsSync(path.join(data, 'resolved.json')));
     await drive.see('team, up to date, open');
+    const shown = (await drive.call('ui.snapshot')).nodes.map((n) => n.label || '');
+    assert.ok(shown.some((label) => /^team, up to date · synced \d\d:\d\d, open$/.test(label)), 'the row says when it was synced');
+    await drive.see('Update interval');
   });
 
   await step('two projects are open', async () => {
@@ -526,12 +547,12 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
   });
 
   await step('what a project says while another one syncs', async () => {
-    const statusIn = async (dir) => (await service().rpc('getState', dir)).repositories.find((r) => r.name === 'team').status;
+    const statusIn = async (dir) => (await service().rpc('getState', dir)).repositories.find((r) => r.name === 'team').kind;
     run('git', ['config', 'remote.origin.uploadpack', 'sleep 2; git-upload-pack'], { cwd: clone('team') });
     commitAndPush(work, { 'review/skills/code-review/more.md': 'more\n' }, 'add a file');
     const synced = newSnapshot();
     note(`synced in the first, with a fetch slowed by 2 s: ${await timed(
-      (one) => synced(one) && one.state.repositories.every((r) => r.status === 'ok'),
+      (one) => synced(one) && one.state.repositories.every((r) => r.kind === 'ok'),
       async () => {
         const syncing = service().rpc('syncNow', first);
         await delay(1000);
@@ -571,6 +592,53 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     await syncNow();
     await until('the new text', () => loads('REPAIRED BODY'));
     assert.equal((await team()).error, '');
+  });
+
+  const skillText = async (name, dir) => (await service().get('/api/skill', dir)).find((s) => s.name === name)?.content || '';
+  const inBoth = async (name, text) => (await Promise.all(projects.map((dir) => skillText(name, dir)))).every((t) => t.includes(text));
+  const noteSkill = (body) => `---\nname: local-note\ndescription: A note.\n---\n${body}\n`;
+  const localSkill = path.join(localDir, 'docs', 'skills', 'local-note', 'SKILL.md');
+
+  // The folder picker is a dialog of the system, which can't open here: the clone is added through RPC.
+  await step('a local clone is added, ticked and edited: both projects have the new text, without a sync', async () => {
+    fs.mkdirSync(path.dirname(localSkill), { recursive: true });
+    fs.writeFileSync(localSkill, noteSkill('LOCAL FIRST TEXT'));
+    await drive.see('Add local clone');
+    await service().rpc('addLocalRepository', first, { path: localDir });
+    await drive.see('mine, local clone, open');
+    note(`ticked: ${await timed(
+      ({ state }) => state.plugins.some((p) => p.items.some((i) => i.name === 'local-note' && i.loaded)),
+      () => service().rpc('toggleItem', first, { id: 'mine:docs/skills/local-note', checked: true }),
+    )}`);
+    await until('both projects have it', () => inBoth('local-note', 'LOCAL FIRST TEXT'));
+    const from = Date.now();
+    fs.writeFileSync(localSkill, noteSkill('LOCAL EDITED TEXT'));
+    await until('both projects have the new text', () => inBoth('local-note', 'LOCAL EDITED TEXT'));
+    note(`an edit is in both projects after ${Date.now() - from} ms`);
+  });
+
+  await step('a new update interval takes effect without waiting for the old one, and off stops the timed syncs', async () => {
+    const skill = 'review/skills/code-review/SKILL.md';
+    const push = (body) => commitAndPush(work, { [skill]: `---\nname: code-review\ndescription: Updated.\n---\n${body}\n` }, body);
+    const loads = async (body) => (await teamItems(first)).text.some((t) => t.includes(body));
+    assert.equal(configured().updateIntervalMinutes, 60);
+    await service().rpc('setUpdateInterval', first, { minutes: 0.1 }); // 6 s
+    push('TIMED BODY');
+    const from = Date.now();
+    await until('a timed sync brings it', () => loads('TIMED BODY'), 30000);
+    note(`with 6 s instead of an hour, a push was loaded after ${Date.now() - from} ms`);
+
+    // chosen in the page's list
+    await drive.pointer('interval', 'left');
+    const off = await until('the choice "Off"', async () => (await drive.nodes()).find((n) => n.label === 'Off' && n.element !== undefined));
+    await drive.call('ui.click', { target: off.element, x: 4, y: 4 });
+    await until('the interval is off', () => configured().updateIntervalMinutes === 0);
+    await delay(4000); // the app asks again every 2 s
+    push('NOT TIMED BODY');
+    await delay(15000);
+    assert.ok(!(await loads('NOT TIMED BODY')));
+    await syncNow();
+    await until('asked for, it comes', () => loads('NOT TIMED BODY'));
   });
 
   await step('an uncommitted script in a clone is copied, as in Cursor', async () => {
@@ -627,7 +695,7 @@ async function fakeModel() {
 }
 
 // The app is stopped: its command-line program loads what it published. start(args, env): runs that program.
-async function commandLineScenario({ step, start, data, configDir, project }) {
+async function commandLineScenario({ step, start, data, configDir, project, localDir }) {
   const model = await fakeModel();
   fs.writeFileSync(path.join(configDir, 'opencode.json'), JSON.stringify({
     provider: { fake: { name: 'Fake', npm: '@ai-sdk/openai-compatible', options: { baseURL: model.url, apiKey: 'x' }, models: { fake: { name: 'Fake', limit: { context: 100000, output: 1000 } } } } },
@@ -649,6 +717,9 @@ async function commandLineScenario({ step, start, data, configDir, project }) {
   const errorsFile = path.join(data, 'load-errors.log');
   const listed = () => fs.readFileSync(path.join(data, 'resolved.json'), 'utf8');
   const published = listed();
+  // edited with the app stopped: a session reads the clone itself
+  const localSkill = path.join(localDir, 'docs', 'skills', 'local-note', 'SKILL.md');
+  fs.appendFileSync(localSkill, 'EDITED WITH THE APP STOPPED\n');
   try {
     await step('a command-line session has the published skills and commands; the model gets the rule and a command\'s arguments', async () => {
       await serve(async ({ server, address, password, skills, commands }) => {
@@ -656,6 +727,8 @@ async function commandLineScenario({ step, start, data, configDir, project }) {
           assert.ok(skills.includes(name), `${name} is in ${skills}`);
         }
         assert.ok(commands.includes('review-pr') && commands.includes('explain'), commands.join());
+        const local = (await server.get('/api/skill', project)).find((s) => s.name === 'local-note');
+        assert.match(local?.content || '', /LOCAL EDITED TEXT\s+EDITED WITH THE APP STOPPED/);
         const session = start(['run', '--server', address, '--model', 'fake/fake', '--format', 'json', 'hello there'], { OPENCODE_PASSWORD: password });
         await until('the session ends', () => session.ended());
         const [, sessionId] = /"sessionID":"([^"]+)"/.exec(session.output()) || assert.fail(session.output());
@@ -753,6 +826,8 @@ async function main(argv) {
       'review/rules/always.mdc': '---\nalwaysApply: true\n---\nALWAYS RULE TEXT\n',
       'review/commands/explain.md': '---\ndescription: Explain.\n---\nEXPLAIN first=$1 all=$ARGUMENTS\n',
     }, 'add a script, a rule and a command');
+    const localDir = path.join(root, 'mine');
+    run('git', ['clone', '-q', makeTestRepo(path.join(root, 'mine.git'), { name: 'mine' }), localDir]);
     installPlugin(root, configDir);
     const bundle = prepareApp(root);
 
@@ -772,7 +847,7 @@ async function main(argv) {
     };
     const note = (text) => console.log(`     ${text}`);
     const data = path.join(home, '.local', 'share', 'opencode', 'team-plugins');
-    await scenario({ step, note, drive, root, configFile, data, team, other, work, service, projects: [project, secondProject] });
+    await scenario({ step, note, drive, root, configFile, data, team, other, work, localDir, service, projects: [project, secondProject] });
 
     await drive.screenshot(path.join(root, 'end.png'));
     drive.socket.close();
@@ -793,7 +868,7 @@ async function main(argv) {
       }
       return { output: () => output, ended: () => child.exitCode !== null, kill: () => child.kill('SIGKILL') };
     };
-    await commandLineScenario({ step, start, data, configDir, project });
+    await commandLineScenario({ step, start, data, configDir, project, localDir });
   } catch (err) {
     failed = err;
   }

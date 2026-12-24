@@ -955,3 +955,13 @@ test('P2.1: mergeCatalogs tracks projectBranchRepos and normalizeIds skips them 
     ['other:p2', 'team:old'],
   );
 });
+
+test('isAbsolutePath: a path that says where it is by itself, on each platform', () => {
+  const { isAbsolutePath } = require('../lib/repos');
+  for (const [text, posix, win32] of [
+    ['/repos/team', true, false], ['C:\\repos\\team', false, true], ['c:/repos/team', false, true],
+    ['\\\\server\\share\\team', false, true], ['\\repos\\team', false, false], ['C:repos', false, false], ['repos/team', false, false],
+  ]) {
+    assert.deepEqual([isAbsolutePath(text, 'linux'), isAbsolutePath(text, 'win32')], [posix, win32], text);
+  }
+});

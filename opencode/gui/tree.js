@@ -19,14 +19,6 @@ const KIND_NAMES = {
   mcpServers: 'MCP servers',
 };
 
-const STATUS_TEXT = {
-  ok: 'up to date',
-  syncing: 'syncing…',
-  error: 'error',
-  offline: 'offline',
-  idle: 'not synced yet',
-};
-
 const kindName = (kind) => KIND_NAMES[kind] || kind;
 const lines = (...parts) => parts.filter(Boolean).join('\n');
 const joined = (...parts) => parts.filter(Boolean).join(' · ');
@@ -68,6 +60,20 @@ function difference(item, repo) {
     };
   }
   return item.loaded ? null : { text: 'not loaded in this project', why: 'Not loaded in this project: its last reload failed. Sync now tries again.' };
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+// When a repository was last synced: a time of day, or a day. Not an age, which would be wrong by the next drawing.
+function syncedText(at, now) {
+  const date = new Date(at || NaN);
+  if (Number.isNaN(date.getTime())) {
+    return '';
+  }
+  const two = (n) => String(n).padStart(2, '0');
+  return date.toDateString() === now.toDateString()
+    ? `synced ${two(date.getHours())}:${two(date.getMinutes())}`
+    : `synced ${MONTHS[date.getMonth()]} ${date.getDate()}`;
 }
 
 function pluginBox(plugin) {
@@ -132,24 +138,29 @@ function scriptRow(script) {
 
 // state: the answer of getState. isOpen(key, byDefault): whether a row is unfolded. isSyncing(repository key): a sync that this
 // window started. Returns the rows to show, in order. A row with `open` folds; one with `error` has a line of text under it.
-function treeRows(state, { isOpen, isSyncing = () => false }) {
+function treeRows(state, { isOpen, isSyncing = () => false, now = new Date() }) {
   const rows = [];
   for (const repo of state.repositories || []) {
     const plugins = (state.plugins || []).filter((p) => p.repoKey === repo.key);
     const paused = plugins.reduce((n, p) => n + (p.pausedScripts || []).length, 0);
-    const status = isSyncing(repo.key) ? 'syncing' : repo.status;
+    const syncing = !repo.local && (isSyncing(repo.key) || repo.kind === 'syncing');
     const repoRow = {
       key: `repo:${repo.key}`,
       depth: 0,
       open: isOpen(`repo:${repo.key}`, true),
       icon: 'folder',
       name: repo.name,
-      detail: joined(STATUS_TEXT[status] || status || STATUS_TEXT.idle, repo.branch, paused > 0 && `${paused} paused`),
-      tone: status === 'error' ? 'danger' : '',
-      help: repo.url,
+      detail: joined(
+        syncing ? 'updating…' : repo.text,
+        repo.branch,
+        !repo.local && !syncing && syncedText(repo.syncedAt, now),
+        paused > 0 && `${paused} paused`,
+      ),
+      tone: !syncing && (repo.kind === 'error' || repo.kind === 'conflict') ? 'danger' : '',
+      help: repo.local ? repo.path : repo.url,
       error: repo.error || '',
       actions: [
-        { id: 'sync', title: 'Sync', icon: 'refresh', repo, disabled: status === 'syncing' },
+        ...(repo.local ? [] : [{ id: 'sync', title: 'Sync', icon: 'refresh', repo, disabled: syncing }]),
         { id: 'remove', title: 'Remove', icon: 'trash', repo, danger: true },
       ],
     };

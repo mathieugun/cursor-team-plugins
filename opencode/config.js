@@ -1,11 +1,12 @@
 'use strict';
 
-// Config and remembered-repository-name persistence with interprocess locks and atomic writes.
+// team-plugins.json, read and written under an interprocess lock, and the rule that keeps the user's folders out of the plugin's
+// storage. Everything goes through `openConfig`, so that nothing reads the file without that rule.
 
 const fs = require('fs');
 const path = require('path');
-const { writeFileAtomic } = require('../lib/fsUtil');
-const { withLockRetry } = require('../lib/lock');
+const { caseInsensitive, writeFileAtomic } = require('../lib/fsUtil');
+const { withLockRetry, withLockSync } = require('../lib/lock');
 const repos = require('../lib/repos');
 
 const DEFAULT_INTERVAL_MINUTES = 60;
@@ -22,6 +23,7 @@ class ConfigInvalidError extends Error {
 function defaultConfig() {
   return {
     repositories: [],
+    localRepositories: [],
     updateIntervalMinutes: DEFAULT_INTERVAL_MINUTES,
     enabled: [],
     excluded: [],
@@ -76,6 +78,7 @@ function normalizeConfig(obj) {
   return {
     ...obj,
     repositories: rawRepos,
+    localRepositories: stringArray(obj.localRepositories),
     updateIntervalMinutes,
     enabled: stringArray(obj.enabled),
     excluded: stringArray(obj.excluded),
@@ -125,6 +128,7 @@ function jsonErrorPlace(text) {
   return `line ${lines.length}, column ${lines.at(-1).length + 1}${at === text.length ? ' (the end of the file)' : ''}`;
 }
 
+// The file alone, without the rule of `openConfig`.
 function readConfig(file) {
   let raw;
   try {
@@ -166,10 +170,10 @@ function readConfig(file) {
   };
 }
 
-async function updateConfig(file, mutateFn) {
+async function updateConfig(file, mutateFn, read = () => readConfig(file)) {
   const lockFile = `${file}.lock`;
   const locked = await withLockRetry({ lockFile, attempts: 100, delayMs: 50 }, async () => {
-    const res = readConfig(file);
+    const res = read();
     if (!res.ok) {
       throw new ConfigInvalidError(`Invalid configuration in ${file}: ${res.error}`, file);
     }
@@ -189,32 +193,125 @@ async function updateConfig(file, mutateFn) {
   return locked.value;
 }
 
-function readRepoNames(file) {
-  try {
-    const parsed = JSON.parse(stripBom(fs.readFileSync(file, 'utf8')));
-    return isPlainObject(parsed) ? parsed : {};
-  } catch {
-    return {};
+// The real path, also of something that isn't there: its nearest folder that is, and the rest as written.
+function realPath(target) {
+  const rest = [];
+  for (let dir = path.resolve(target); ; dir = path.dirname(dir)) {
+    try {
+      return path.join(fs.realpathSync.native(dir), ...rest);
+    } catch {
+      if (path.dirname(dir) === dir) {
+        return path.resolve(target);
+      }
+      rest.unshift(path.basename(dir));
+    }
   }
 }
 
-async function updateRepoNames(file, descs, readable) {
-  const lockFile = `${file}.lock`;
-  const locked = await withLockRetry({ lockFile, attempts: 100, delayMs: 50 }, () => {
-    const current = readRepoNames(file);
-    const { memory, changed, renamed } = repos.rememberNames(current, descs, readable);
-    if (changed) {
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      writeFileAtomic(file, `${JSON.stringify(memory, null, 2)}\n`);
+// Where a folder is in the plugin's storage, as a path relative to it with '/' ('' for the storage itself), its own path
+// taken as written or real; null when it is elsewhere. The storage folder itself may be a link.
+function placeInStorage(folder, root) {
+  const fold = caseInsensitive(root) ? (p) => p.toLowerCase() : (p) => p;
+  for (const [target, base] of [[path.resolve(folder), path.resolve(root)], [realPath(folder), realPath(root)]]) {
+    const above = base.endsWith(path.sep) ? base : base + path.sep;
+    if (fold(target) === fold(base)) {
+      return '';
     }
-    return { memory, changed, renamed };
-  });
-  if (locked.kind !== 'done') {
-    const err = new Error('Repository names file is busy in another process');
-    err.code = 'busy';
-    throw err;
+    if (fold(target).startsWith(fold(above))) {
+      return target.slice(above.length).split(path.sep).join('/');
+    }
   }
-  return locked.value;
+  return null;
+}
+
+function isThere(file) {
+  try {
+    fs.lstatSync(file);
+    return true;
+  } catch (err) {
+    return err.code !== 'ENOENT' && err.code !== 'ENOTDIR';
+  }
+}
+
+// team-plugins.json (`file`) with one more rule: it is invalid while a local clone is inside the plugin's storage (`paths`),
+// where git and the cleanups work. An invalid file stops every sync, publication, pause and cleanup, and what was
+// published stays active. Taking the line out isn't enough, as the next cleanup would delete the folder: it is noted in
+// user-folders.json first, and the file stays invalid until the folder is moved or deleted.
+function openConfig({ file, paths }) {
+  const ownFolders = Object.values(paths).map((p) => placeInStorage(p, paths.root));
+  // as the storage folder compares names
+  const folded = (name) => (caseInsensitive(paths.root) ? name.toLowerCase() : name);
+
+  function readFolders() {
+    let text;
+    try {
+      text = fs.readFileSync(paths.userFoldersFile, 'utf8');
+    } catch (err) {
+      if (err.code === 'ENOENT') {
+        return [];
+      }
+      throw new Error(`${paths.userFoldersFile} can't be read (${err.code})`);
+    }
+    try {
+      const { folders } = JSON.parse(text);
+      if (Array.isArray(folders) && folders.every((f) => typeof f === 'string')) {
+        return folders;
+      }
+    } catch {
+      // damaged
+    }
+    throw new Error(`${paths.userFoldersFile} is damaged. It lists your own folders inside this plugin's storage: move those elsewhere, then delete it`);
+  }
+
+  const present = (folders) => folders.filter((f) => isThere(path.join(paths.root, f)));
+
+  // Another process may write the file at the same time. Throws when `added` can't be noted; an old entry can wait.
+  function noteFolders(added) {
+    for (let attempt = 1; attempt <= 25; attempt++) {
+      const { kind } = withLockSync(`${paths.userFoldersFile}.lock`, () => {
+        const folders = [...new Map([...present(readFolders()), ...added].map((f) => [folded(f), f])).values()].sort();
+        writeFileAtomic(paths.userFoldersFile, `${JSON.stringify({ folders }, null, 2)}\n`);
+      });
+      if (kind === 'done' || added.length === 0) {
+        return;
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
+    throw new Error(`${paths.userFoldersFile} is busy in another process`);
+  }
+
+  // Why the configuration can't be used, or ''.
+  function storageError(config) {
+    // wider than repos.isAbsolutePath: on Windows `\folder`, which is refused as a clone, is still a folder to protect
+    const inside = config.localRepositories.filter((p) => path.isAbsolute(p))
+      .map((folder) => ({ folder, place: placeInStorage(folder, paths.root) })).filter(({ place }) => place !== null);
+    try {
+      const noted = readFolders();
+      const still = present(noted);
+      // the storage and its own folders are no user's: a line that names one is wrong, and nothing has to move
+      const known = new Set([...ownFolders, ...noted].filter((f) => f !== null).map(folded));
+      const added = present(inside.map(({ place }) => place)).filter((f) => !known.has(folded(f)));
+      if (added.length > 0 || still.length < noted.length) {
+        noteFolders(added);
+      }
+      if (inside.length > 0) {
+        return `the local clone ${inside[0].folder} is inside the folder where this plugin keeps its own files. Move it elsewhere and write its new path`;
+      }
+      return still.length > 0
+        ? `${path.join(paths.root, still[0])} was a local clone, inside the folder where this plugin keeps its own files. Move it elsewhere, or delete it`
+        : '';
+    } catch (err) {
+      return err.message;
+    }
+  }
+
+  function read() {
+    const res = readConfig(file);
+    const error = res.ok ? storageError(res.config) : '';
+    return error ? { ...res, ok: false, config: null, parsedRepositories: [], raw: null, error } : res;
+  }
+
+  return { file, read, update: (mutateFn) => updateConfig(file, mutateFn, read) };
 }
 
 module.exports = {
@@ -223,6 +320,6 @@ module.exports = {
   defaultConfig,
   readConfig,
   updateConfig,
-  readRepoNames,
-  updateRepoNames,
+  placeInStorage,
+  openConfig,
 };

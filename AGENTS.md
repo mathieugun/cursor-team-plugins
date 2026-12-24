@@ -38,9 +38,10 @@ only the current version, with no history). Internals, platform notes, detailed 
   diagnostics and before a push), `repos` (the list of repositories: `isLocalPath`, `repoUrlError`, `normalizeUrl`, `listRepos`
   (takes the `drafts` folder), `assignNames`, `mergeCatalogs`, `normalizeIds`, `followRenames`, `rememberNames`,
   `originUrl`, `migratedSettings`, `missingRepos`, `unlocatedRepos`, `projectRepoEntry`,
-  `withProjectRepo`, `withoutProjectRepo`, `withProjectBranch`, `projectBranchOf`, `followsDefault`, `withBranch`), `hooks` (plugin hook configuration discovery, `normalizeDeclaredPath`,
+  `withProjectRepo`, `withoutProjectRepo`, `withProjectBranch`, `projectBranchOf`, `followsDefault`, `withBranch`, `isAbsolutePath`), `hooks` (plugin hook configuration discovery, `normalizeDeclaredPath`,
   `matchesDeclaredComponent`, `manifestFromEntries`, `manifestOptions`, event validation and manifest filtering), `selection` (selection model, on the merged catalog, including `preserveBranchAliases`), `treeModel` (`isActive`, `isEmptyDrafts`, `buildTree`,
-  `buildRepositoryTree`, `buildChangesNode`, `buildConflictsNode`, `repoStatus`, `buildRepoNode`, `buildMissingNodes`, `itemDecoration`, `rowsToShow`, `rowsNotShown`), `materialize`
+  `buildRepositoryTree`, `buildChangesNode`, `buildConflictsNode`, `repoStatus`, `buildRepoNode`, `buildMissingNodes`, `itemDecoration`, `rowsToShow`, `rowsNotShown`), `configured` (`readExistingClones`, `rememberRepoNames`, `nameAndMerge`, `selectionOf`: the
+  steps from the settings to the merged catalog and selection, used by both extensions), `materialize`
   (`holderName`, `legacyHolderName`, `resolveHolderDir`, `copyRootOf`, `builtWith`, `syncCopy`, `markCopySynced`, `resolveConflict`, `conflictVersions`, `readCopyConflicts`, `unsentEdits`, `checkLinkedCopy`, `gcFiltered`, `isTempBuildName`, `hashCache`, `syncCopyLocked`, `createCopyRetry`, `flushPartialEntries`, `flushBlockMessage`: managed plugin copies and partial local or draft copies kept
   in sync both ways), `copyState` (`createCopyState` (`adoptAll`), `selectionKey`, `nothingOff`, `keepsCopy`, `linkedSelection`, `catalogKey`: managed copy selection revisions and checks across windows),
   `reconcile` (`UNRESOLVED`, `decideFile`, `decideLeftOut`, `decideGenerated`, `pendingProjectionEdit`: copy decisions over
@@ -49,7 +50,7 @@ only the current version, with no history). Internals, platform notes, detailed 
   syncs), `checkout` (`verifyCheckout`, `readCommit`, `captureCheckout`, `validateCheckout` for managed checkouts, `headOf`),
   `sync` (managed clone: `syncManaged`, `prepareDiscard`, `localChanges`, `checkConflicts`, `gitVersionOf`, `parseStatusZ`,
   `discardLocalChanges`, `changedPaths`, `withCheckoutLock`, `removeStaleIndexLock`, `isTempCloneName`, `removeLeftovers`, `recentlySynced`,
-  `revFileArgs`, `checkRemote`, `listRemoteBranches`, `blockingChanges`, `rememberUpstream`, `oldBranchRef`, `writeState`), `updates` (`parseLsTree`, `parseLog`, `parseIdent`, `withRoot`, `itemPath`, `pluginPath`,
+  `revFileArgs`, `checkRemote`, `listRemoteBranches`, `blockingChanges`, `rememberUpstream`, `oldBranchRef`, `writeState`, `syncedAtOf`), `updates` (`parseLsTree`, `parseLog`, `parseIdent`, `withRoot`, `itemPath`, `pluginPath`,
   `updateItems`, `serverEntry`, `serverText`, `fingerprints`, `removalPaths`, `lastChanges`, `resolveMcpChanges`, `baselineRecord`,
   `computeMarks`, `entryOf`, `markSeen`, `mergeSeen`, `readSeen`, `writeSeen`, `updateSeen`, `mcpFilesOf`, `readHead`,
   `noticeEntries`, `noticeText`, `noticeMessage`, `ago`, `shortDate`, `lastLine`, `readGitData`, `rangeHashes`,
@@ -130,7 +131,8 @@ only the current version, with no history). Internals, platform notes, detailed 
 - `biome.json`: read-only JavaScript correctness checks for `extension.js`, `lib/`, `opencode/`, `scripts/` and `test/`.
 - `opencode/`: standalone OpenCode plugin (`@mathieugun/opencode-team-plugins`, plain CommonJS, zero dependencies, shares
   `../lib/` directly): `package.json`, `index.js`, `paths.js`, `config.js`, `convert.js`, `collisions.js`,
-  `effective.js` (what is active, for the publication and `getState`), `snapshots.js`, `resolved.js`, `manager.js` (`kinds: ['script']`), `rpc.js`, `README.md`, and self-contained Desktop GUI
+  `effective.js` (what is active, for the publication and `getState`), `snapshots.js`, `resolved.js`, `localClones.js` (the user's local clones, read in place by each session, never given to
+  git), `manager.js` (`kinds: ['script']`), `rpc.js`, `README.md`, and self-contained Desktop GUI
   `gui/` (`plugin.toml`, `app.js`, `init.js`, `tree.js`: the rows of the settings page and the side panel).
 - `scripts/package-opencode.js`: zero-dependency POSIX tar + gzip builder/verifier for
   `dist/opencode-team-plugins-<version>.tgz` (`package/opencode/` and `package/lib/` side by side).

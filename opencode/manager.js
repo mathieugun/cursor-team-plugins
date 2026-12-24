@@ -8,22 +8,25 @@ const os = require('os');
 const path = require('path');
 const catalog = require('../lib/catalog');
 const { headOf } = require('../lib/checkout');
+const configured = require('../lib/configured');
 const contribute = require('../lib/contribute');
 const { caseInsensitive, removeTree } = require('../lib/fsUtil');
 const { makeGit } = require('../lib/git');
 const { withLockRetry } = require('../lib/lock');
 const pausing = require('../lib/pausing');
-const { pollDelayMs } = require('../lib/polling');
+const polling = require('../lib/polling');
 const { redactUrls, withoutCredentials } = require('../lib/remoteErrors');
 const repos = require('../lib/repos');
 const selection = require('../lib/selection');
 const sync = require('../lib/sync');
 const teamLinks = require('../lib/teamLinks');
+const { repoStatus } = require('../lib/treeModel');
 const updates = require('../lib/updates');
 const { readStrictly } = require('../lib/strictRead');
 const collisions = require('./collisions');
 const config = require('./config');
 const effective = require('./effective');
+const localClones = require('./localClones');
 const pathsLib = require('./paths');
 const resolved = require('./resolved');
 const snapshots = require('./snapshots');
@@ -31,6 +34,9 @@ const snapshots = require('./snapshots');
 // Request 70 baselines and pauses scripts only so Request 75 can add 'mcp' cleanly.
 const OPENCODE_PAUSING_KINDS = Object.freeze(['script']);
 const MAX_REBUILD_ATTEMPTS = 3;
+const NO_CATALOG = Object.freeze({
+  name: '', plugins: [], folders: [], renamed: {}, presets: [], missing: true, warnings: [], problems: [],
+});
 
 function codedError(code, message) {
   const err = new Error(redactUrls(message));
@@ -44,30 +50,6 @@ function readJsonOrNull(file) {
   } catch {
     return null;
   }
-}
-
-function listExistingClones(reposDir) {
-  let entries;
-  try {
-    entries = fs.readdirSync(reposDir, { withFileTypes: true });
-  } catch {
-    return [];
-  }
-  const out = [];
-  for (const e of entries) {
-    if (!e.isDirectory() || sync.isTempCloneName(e.name)) {
-      continue;
-    }
-    let origin = '';
-    try {
-      const cfgText = fs.readFileSync(path.join(reposDir, e.name, '.git', 'config'), 'utf8');
-      origin = repos.originUrl(cfgText);
-    } catch {
-      // not a cloned git repo yet
-    }
-    out.push({ key: e.name, origin });
-  }
-  return out;
 }
 
 function findAcceptedCommit(record, cloneKey, repoRel) {
@@ -111,19 +93,6 @@ function withTreeNames(code, plugins, repoDir) {
   return { ...code, plugins: code.plugins.map(named) };
 }
 
-function statusFromSyncResult(result) {
-  if (!result || !result.kind) {
-    return 'idle';
-  }
-  if (result.kind === 'offline') {
-    return 'offline';
-  }
-  if (result.kind === 'error' || result.kind === 'conflict' || result.kind === 'busy') {
-    return 'error';
-  }
-  return 'ok';
-}
-
 // Whether the user still wants a published item, from their list alone: its catalog may not list it any more, or be
 // unreadable.
 function stillTicked(merged, user, item) {
@@ -134,19 +103,19 @@ function stillTicked(merged, user, item) {
   return has(user.enabled, item.pluginId) ? !has(user.excluded, item.id) : has(user.enabled, item.id);
 }
 
-// The message of a sync that failed, '' for one that didn't.
-function syncErrorText(result) {
-  if (!['error', 'offline'].includes(statusFromSyncResult(result))) {
-    return '';
+// What to say under the row of a repository, '' for nothing. status: its repoStatus.
+function errorText(status, lastResult) {
+  if (status.kind === 'error') {
+    return redactUrls(status.text.replace(/^error: /, ''));
   }
-  if (result.message) {
-    return redactUrls(String(result.message));
+  if (status.kind === 'conflict') {
+    return redactUrls(`Sync conflict in ${(lastResult.files || []).join(', ')}`);
   }
-  if (result.kind === 'busy') {
-    return 'Another OpenCode instance is syncing this repository';
-  }
-  return result.kind === 'conflict' ? redactUrls(`Sync conflict in ${(result.files || []).join(', ')}`) : '';
+  return status.kind === 'offline' ? redactUrls(String(lastResult.message || '')) : '';
 }
+
+// What a catalog lists, to tell whether two reads of it are the same.
+const listing = (cat) => JSON.stringify([cat.name, cat.plugins.map((p) => [p.name, p.children.map((c) => c.id)])]);
 
 function createManager({
   configFile = pathsLib.configFile(),
@@ -159,10 +128,13 @@ function createManager({
   onStateChanged = () => {},
 } = {}) {
   const paths = pathsLib.storagePaths(dataDir);
+  const store = config.openConfig({ file: configFile, paths });
   const run = makeGit(gitPath);
   const safeLog = (msg) => log(redactUrls(String(msg || '')));
 
-  const repoStatusMap = new Map(); // what this instance knows: a sync that runs, or the result of its last one
+  const syncing = new Set(); // keys of the repositories that this instance syncs now
+  const lastResults = new Map(); // key -> the result of the last sync of this instance
+  const waiting = new Set(); // keys of the repositories whose checkout another process holds: published once it is done
   const cachedCodes = new Map();
   const linksByCommit = new Map(); // commit -> every symbolic link it records (lib/teamLinks.js)
   let queue = Promise.resolve();
@@ -175,114 +147,87 @@ function createManager({
     return task;
   }
 
-  function stateOf(desc) {
-    const live = repoStatusMap.get(desc.key);
-    if (live && live.status === 'syncing') {
-      return live;
+  // Reads the configuration for a change: throws when it is invalid.
+  function validConfig() {
+    const cfgRes = store.read();
+    if (!cfgRes.ok) {
+      throw new config.ConfigInvalidError(`Invalid configuration in ${cfgRes.file}: ${cfgRes.error}`, cfgRes.file);
     }
-    // Every project's instance syncs the same clones: the state file may hold a later result than this one's.
-    const persisted = readJsonOrNull(desc.stateFile);
-    if (!persisted || typeof persisted !== 'object' || (live && !(persisted.at >= live.lastSyncAt))) {
-      return live || { status: 'idle', error: '', lastSyncAt: null, defaultBranch: '' };
-    }
-    return {
-      status: statusFromSyncResult(persisted),
-      error: syncErrorText(persisted),
-      lastSyncAt: typeof persisted.at === 'string' ? persisted.at : null,
-      defaultBranch: typeof persisted.defaultBranch === 'string' ? persisted.defaultBranch : '',
-    };
+    return cfgRes;
   }
 
-  function recordStatus(desc, result) {
-    const prev = repoStatusMap.get(desc.key);
-    repoStatusMap.set(desc.key, {
-      status: statusFromSyncResult(result),
-      error: syncErrorText(result),
-      lastSyncAt: result.at || new Date().toISOString(),
-      defaultBranch: result.defaultBranch || (prev ? prev.defaultBranch : ''),
+  // Every configured repository, before it has a name: the local clones, then the managed ones.
+  function configuredRepos({ parsedRepositories, config: cfg }) {
+    return repos.listRepos({
+      repositories: parsedRepositories,
+      localRepositories: cfg.localRepositories,
+      pluginsRoot: paths.root,
+      storage: paths.root,
+      existingClones: configured.readExistingClones(paths.reposDir),
+      platform,
     });
+  }
+
+  // The result of the last sync of a repository, or null. Every project's instance syncs the same clones: the state file may
+  // hold a later one than this instance's.
+  function lastResultOf(desc) {
+    const own = lastResults.get(desc.key) || null;
+    const saved = readJsonOrNull(desc.stateFile);
+    return typeof saved?.kind === 'string' && !(own && !(saved.at >= own.at)) ? saved : own;
+  }
+
+  async function isLocked(desc) {
+    const { kind } = await sync.withCheckoutLock({ lockFile: desc.lockFile }, async () => ({ kind: 'free' }));
+    return kind === 'busy';
+  }
+
+  // { catalog, error, checkout }. `checkout` is read before the catalog: a sync that comes in between makes the publication
+  // start again.
+  function readRepository(desc) {
+    if (desc.kind === 'local') {
+      if (!repos.isAbsolutePath(desc.source, platform)) {
+        return { catalog: NO_CATALOG, error: `${desc.source} is not an absolute path` };
+      }
+      const { catalog: cat, error } = localClones.readClone(desc.dir);
+      return { catalog: cat || NO_CATALOG, error };
+    }
+    if (!fs.existsSync(desc.dir)) {
+      return { catalog: NO_CATALOG, error: '' };
+    }
+    try {
+      const checkout = headOf(desc.dir);
+      return { catalog: readStrictly(() => catalog.readCatalog(desc.dir)), error: '', checkout };
+    } catch (err) {
+      return { catalog: NO_CATALOG, error: `Cannot read this repository's clone: ${err.message}` };
+    }
   }
 
   async function loadCatalogsAndSelection(cfgRes) {
-    const existingClones = listExistingClones(paths.reposDir);
-    const descs = repos.listRepos({
-      repositories: cfgRes.parsedRepositories,
-      localRepositories: [],
-      pluginsRoot: paths.root,
-      storage: paths.root,
-      existingClones,
-      platform,
-    });
-    const rawCatalogs = new Map();
-    const catalogNames = new Map();
-    const readableKeys = new Set();
+    const list = configuredRepos(cfgRes);
+    const catalogs = new Map();
     const readErrors = new Map();
-    const checkouts = new Map(); // read before the catalog: a sync that comes in between makes the publication start again
-    for (const d of descs) {
-      if (d.duplicateOf) {
-        continue;
+    const checkouts = new Map();
+    for (const d of list.filter((one) => !one.duplicateOf)) {
+      const { catalog: cat, error, checkout } = readRepository(d);
+      catalogs.set(d.key, cat);
+      if (checkout !== undefined) {
+        checkouts.set(d.key, checkout);
       }
-      if (!fs.existsSync(d.dir)) {
-        rawCatalogs.set(d.key, {
-          name: '',
-          plugins: [],
-          renamed: {},
-          presets: [],
-          missing: true,
-          warnings: [],
-          problems: [],
-        });
-        continue;
-      }
-      let cat;
-      try {
-        checkouts.set(d.key, headOf(d.dir));
-        cat = readStrictly(() => catalog.readCatalog(d.dir));
-      } catch (err) {
-        safeLog(`cannot read ${d.key}: ${err.message}`);
-        cat = { name: '', plugins: [], renamed: {}, presets: [], missing: true, warnings: [], problems: [] };
-        readErrors.set(d.key, `Cannot read this repository's clone: ${err.message}`);
-      }
-      rawCatalogs.set(d.key, cat);
-      if (!cat.missing) {
-        readableKeys.add(d.key);
-        if (cat.name) {
-          catalogNames.set(d.key, cat.name);
-        }
+      if (error) {
+        safeLog(`cannot read ${d.key}: ${error}`);
+        readErrors.set(d.key, error);
       }
     }
-    const assigned = repos.assignNames(descs, catalogNames);
-    let repoNames = config.readRepoNames(paths.repoNamesFile);
-    if (readableKeys.size > 0) {
-      try {
-        const updated = await config.updateRepoNames(paths.repoNamesFile, assigned, (d) => readableKeys.has(d.key));
-        if (updated && updated.memory) {
-          repoNames = updated.memory;
-        }
-      } catch (err) {
-        safeLog(`cannot update repo-names.json: ${err.message}`);
-      }
-    }
-    const namedDescs = assigned.map((d) => {
-      const mem = repoNames[d.key];
-      const formerNames = mem && Array.isArray(mem.former) ? mem.former.filter((f) => typeof f === 'string') : [];
-      return formerNames.length > 0 ? { ...d, formerNames } : d;
+    const { descs, active, merged } = await configured.nameAndMerge({
+      list,
+      catalogs,
+      remember: (named) => configured.rememberRepoNames({
+        file: paths.repoNamesFile, named, readable: (d) => catalogs.has(d.key) && !catalogs.get(d.key).missing, log: safeLog,
+      }),
     });
-
-    const activeEntries = [];
-    for (const d of namedDescs) {
-      if (d.duplicateOf || d.hiddenBy) {
-        continue;
-      }
-      activeEntries.push({ desc: d, catalog: rawCatalogs.get(d.key) });
-    }
-    const merged = repos.mergeCatalogs(activeEntries);
-    const user = {
-      enabled: repos.normalizeIds(merged, cfgRes.config.enabled),
-      excluded: repos.normalizeIds(merged, cfgRes.config.excluded),
-    };
-    const rawEff = selection.effective(merged, user);
-    return { descs: namedDescs, activeEntries, merged, user, rawEff, readErrors, checkouts };
+    const { user, eff: rawEff } = configured.selectionOf({ catalog: merged, user: cfgRes.config });
+    const activeEntries = active.map((desc) => ({ desc, catalog: catalogs.get(desc.key) }));
+    return { descs, activeEntries, merged, user, rawEff, readErrors, checkouts };
   }
 
   // The pauses of one repository. Throws when git or a file of the clone can't be read, and when a plugin of it holds a
@@ -343,8 +288,9 @@ function createManager({
     };
   }
 
-  // Repository key -> its pauses. One that can't be read has no commit and an `error`: the others go on without it, and
-  // nothing new of it is published. `readErrors`: the repositories whose catalog couldn't be read.
+  // Repository key -> its pauses; a local clone has none, and no git command runs in it. One that can't be read has no commit
+  // and an `error`: the others go on without it, and nothing new of it is published. When another process holds its checkout,
+  // that is why: it is `locked`, without an error. `readErrors`: the repositories whose catalog couldn't be read.
   async function evaluatePauses({
     activeEntries,
     merged,
@@ -354,8 +300,8 @@ function createManager({
     manifest = resolved.readResolved(paths.resolvedFile),
   }) {
     const pauseByRepo = new Map();
-    for (const { desc, catalog: disk } of activeEntries) {
-      const unread = (error) => ({
+    for (const { desc, catalog: disk } of activeEntries.filter((e) => repos.isManaged(e.desc))) {
+      const unread = async (error) => ({
         checkout: '',
         commit: '',
         code: null,
@@ -363,10 +309,10 @@ function createManager({
         recordFile: pausing.recordFile(paths.root, desc.normalized),
         paused: new Map(),
         held: new Map(),
-        error: redactUrls(error),
+        ...(error && await isLocked(desc) ? { error: '', locked: true } : { error: redactUrls(error) }),
       });
       if (readErrors.has(desc.key)) {
-        pauseByRepo.set(desc.key, unread(readErrors.get(desc.key)));
+        pauseByRepo.set(desc.key, await unread(readErrors.get(desc.key)));
       } else if (!fs.existsSync(path.join(desc.dir, '.git'))) {
         let error = '';
         if (fs.existsSync(desc.dir)) {
@@ -374,7 +320,7 @@ function createManager({
         } else if (manifest.items.some((item) => item?.repoKey === desc.key)) {
           error = "This repository's clone is missing";
         } // else not cloned yet, and the last sync says why
-        pauseByRepo.set(desc.key, unread(error));
+        pauseByRepo.set(desc.key, await unread(error));
       } else {
         try {
           const checkout = checkouts.get(desc.key);
@@ -382,7 +328,7 @@ function createManager({
         } catch (err) {
           safeLog(`cannot read ${desc.name}: ${err.message}`);
           const error = err.linkPath ? err.message : `Cannot read this repository's clone: ${err.message}`;
-          pauseByRepo.set(desc.key, unread(error));
+          pauseByRepo.set(desc.key, await unread(error));
         }
       }
     }
@@ -395,25 +341,34 @@ function createManager({
     return { ...plugin, customPaths, children: children.map((c) => ({ ...c, id: plugin.name + c.id.slice(name.length) })) };
   }
 
-  function publishedItems({ plugin, items }) {
-    return effective.itemsToLoad(items).map((item) => ({
-      id: item.id,
-      repoKey: plugin.repoKey,
-      repoName: plugin.repo,
-      pluginId: plugin.name,
-      pluginName: plugin.pluginName,
-      kind: item.kind,
-      name: item.name,
-      openCodeName: item.openCodeName,
-      description: item.description,
-      file: item.file,
-      ...(item.warnings.length > 0 ? { warnings: item.warnings } : {}),
-    }));
+  // Whether what was read of a repository that seems to have no active plugin any more is right: during a checkout, a catalog
+  // can be read without an error and list nothing. 'locked' when another process holds the checkout, 'changed' when the
+  // catalog reads differently now that none does.
+  async function confirmEmpty(desc, cat) {
+    const result = await sync.withCheckoutLock({ lockFile: desc.lockFile, repo: desc.dir, log: safeLog }, async () => {
+      const now = readRepository(desc);
+      return { kind: !now.error && listing(now.catalog) === listing(cat) ? 'same' : 'changed' };
+    });
+    return result.kind === 'busy' ? 'locked' : result.kind;
+  }
+
+  // The entries of the local clones in use, for the published list. One that can't be read has no name but its folder's: it
+  // keeps the entry it had, without what was unticked since, so that it comes back by itself.
+  function localEntries({ activeEntries, readErrors, user, merged, previous }) {
+    const names = new Set(activeEntries.map(({ desc }) => desc.name));
+    return activeEntries.filter(({ desc }) => desc.kind === 'local' && repos.isAbsolutePath(desc.source, platform)).map(({ desc, catalog: cat }) => {
+      const before = readErrors.has(desc.key) && cat.missing && previous.find((e) => e?.repoKey === desc.key);
+      if (!before || (before.repoName !== desc.name && names.has(before.repoName))) {
+        return localClones.entryOf(desc, user);
+      }
+      const still = (id) => stillTicked(merged, user, { id, pluginId: id.split('/')[0] });
+      return { ...before, dir: desc.dir, enabled: before.enabled.filter(still) };
+    }).filter((entry) => entry.enabled.length > 0);
   }
 
   async function rebuildAndPublishUnlocked() {
     for (let attempt = 1; attempt <= MAX_REBUILD_ATTEMPTS; attempt++) {
-      const cfgRes = config.readConfig(configFile);
+      const cfgRes = store.read();
       if (!cfgRes.ok) {
         return {
           ok: false,
@@ -436,6 +391,8 @@ function createManager({
       const itemsByRepo = new Map(); // repository key -> its items to publish, in order
       const current = {}; // repository key -> the id of its snapshot
       const unverifiableRepos = new Set();
+      const locked = new Set(); // those whose checkout another process holds
+      const seen = new Set(); // those whose lock was free
       const errors = {}; // published with the items, so that every project's instance shows them
       let stale = false;
       const keepPrevious = (desc, reason) => {
@@ -444,14 +401,34 @@ function createManager({
         errors[desc.key] = redactUrls(`${reason.replace(/\.$/, '')}. Its last loaded version stays active.`);
       };
 
-      for (const { desc } of activeEntries) {
+      const wait = (desc) => {
+        safeLog(`${desc.name} is busy in another process: its previous snapshot stays until then`);
+        unverifiableRepos.add(desc.key);
+        locked.add(desc.key);
+      };
+
+      for (const { desc, catalog: cat } of activeEntries.filter((e) => repos.isManaged(e.desc))) {
         const repoPause = pauseByRepo.get(desc.key);
+        if (repoPause.locked) {
+          wait(desc);
+          continue;
+        }
         if (repoPause.error) {
           keepPrevious(desc, repoPause.error);
           continue;
         }
         const plugins = merged.plugins.filter((p) => p.repoKey === desc.key && rawEff.get(p.name)?.active);
         if (plugins.length === 0) {
+          if (prevManifest.items.some((item) => item?.repoKey === desc.key)) {
+            const empty = await confirmEmpty(desc, cat);
+            if (empty === 'changed') {
+              stale = true;
+              break;
+            }
+            if (empty === 'locked') {
+              wait(desc);
+            }
+          }
           continue;
         }
         if (!repoPause.commit || !repoPause.code || !repoPause.record) {
@@ -477,33 +454,35 @@ function createManager({
             recordFile: repoPause.recordFile,
             acceptedRevision: repoPause.record.revision,
           });
-        const locked = await sync.withCheckoutLock({ lockFile: desc.lockFile, repo: desc.dir, log: safeLog }, () =>
+        const built = await sync.withCheckoutLock({ lockFile: desc.lockFile, repo: desc.dir, log: safeLog }, () =>
           build().catch((err) => ({ ok: false, message: err.message })),
         );
-        if (locked && locked.kind === 'busy') {
-          throw codedError('busy', `Repository ${desc.name} is busy in another process`);
+        if (built.kind === 'busy') {
+          wait(desc);
+          continue;
         }
-        if (!locked || !locked.ok) {
-          if (locked && locked.stale) {
+        seen.add(desc.key);
+        if (!built.ok) {
+          if (built.stale) {
             stale = true;
             break;
           }
-          keepPrevious(desc, `Cannot copy its plugins${locked?.message ? `: ${locked.message}` : ''}`);
+          keepPrevious(desc, `Cannot copy its plugins${built.message ? `: ${built.message}` : ''}`);
           continue;
         }
-        const inSnapshot = (p) => pluginInSnapshot(p, path.join(repoSnapshotsDir, locked.id, snapshots.pluginFolder(p.pluginName)));
+        const inSnapshot = (p) => pluginInSnapshot(p, path.join(repoSnapshotsDir, built.id, snapshots.pluginFolder(p.pluginName)));
         try {
           itemsByRepo.set(
             desc.key,
             readStrictly(() =>
-              effective.effectivePlugins({ plugins: plugins.map(inSnapshot), selection: rawEff }).flatMap(publishedItems),
+              effective.effectivePlugins({ plugins: plugins.map(inSnapshot), selection: rawEff }).flatMap(effective.publishedItems),
             ),
           );
         } catch (err) {
           keepPrevious(desc, `Cannot read its new snapshot: ${err.message}`);
           continue;
         }
-        current[desc.key] = locked.id;
+        current[desc.key] = built.id;
       }
 
       if (stale) {
@@ -512,7 +491,7 @@ function createManager({
       }
 
       // Re-check config before publishing so an older build never overwrites a newer selection.
-      const latestCfg = config.readConfig(configFile);
+      const latestCfg = store.read();
       if (!latestCfg.ok) {
         return {
           ok: false,
@@ -535,26 +514,40 @@ function createManager({
       }
       const items = activeEntries.flatMap(({ desc }) => itemsByRepo.get(desc.key) || []);
 
-      const configured = new Set(descs.map((d) => d.key));
+      const known = new Set(descs.map((d) => d.key));
       const retired = snapshots.retiredSnapshots({
         retired: prevManifest.retired,
         previous: prevManifest.snapshots,
         current,
-        isConfigured: (key) => configured.has(key),
+        isConfigured: (key) => known.has(key),
       });
       // This replaces one file, and that is the publication: until then every session loads the previous snapshots, and what
       // was built is only a folder that nothing names.
       const written = await resolved.writeResolved(paths.resolvedFile, paths.resolvedLockFile, {
         items,
+        local: localEntries({ activeEntries, readErrors, user, merged, previous: prevManifest.local || [] }),
         snapshots: Object.fromEntries(Object.entries(current).sort(([a], [b]) => (a < b ? -1 : 1))), // compared as text
         retired,
         errors,
       });
       const kept = Object.entries(current).map(([key, id]) => `${key}/${id}`);
-      snapshots.removeOtherSnapshots(paths.snapshotsDir, new Set([...kept, ...Object.keys(retired)]), safeLog);
+      // Read again: that write can wait, and a clone of the user's may be configured inside the storage by now.
+      if (store.read().ok) {
+        snapshots.removeOtherSnapshots(paths.snapshotsDir, new Set([...kept, ...Object.keys(retired)]), safeLog);
+      }
+      for (const { desc } of activeEntries) {
+        // one whose lock this publication didn't need may be free again
+        if (waiting.has(desc.key) && !locked.has(desc.key) && !seen.has(desc.key) && await isLocked(desc)) {
+          locked.add(desc.key);
+        }
+      }
+      waiting.clear();
+      for (const key of locked) {
+        waiting.add(key);
+      }
       // The state may have changed without them (a sync status, a script newly paused): tell the settings page anyway.
       await onStateChanged(written.generation, { changed: written.generation !== prevManifest.generation });
-      return { ok: true, generation: written.generation };
+      return { ok: true, generation: written.generation, waiting: [...waiting] };
     }
     throw codedError('busy', 'Repository state kept changing while updating plugin snapshots; try again');
   }
@@ -574,13 +567,14 @@ function createManager({
   // `shadowedItems`: what that project found published but left out because of its name ({ repoKey, id, collision }).
   async function getState({ projectDir = '', builtins = {}, failedRepos = [], loadedItems = [], shadowedItems = null } = {}) {
     const manifest = resolved.readResolved(paths.resolvedFile);
-    const cfgRes = config.readConfig(configFile);
+    const cfgRes = store.read();
     if (!cfgRes.ok) {
       return {
         generation: manifest.generation,
         configError: { file: cfgRes.file, message: cfgRes.error },
         configFile: cfgRes.file,
         updateIntervalMinutes: config.DEFAULT_INTERVAL_MINUTES,
+        checkMs: polling.OFFLINE_RETRY_MS,
         repositories: [],
         plugins: [],
         pausedScripts: [],
@@ -609,7 +603,7 @@ function createManager({
         .map(({ id, repoKey }) => `${nameOf.get(repoKey)}${id.slice(id.indexOf(':'))}`);
       return new Set([...ids.filter((id) => known.has(id)), ...repos.normalizeIds(merged, ids.filter((id) => !known.has(id)))]);
     };
-    const published = currentIds(manifest.items);
+    const published = currentIds([...manifest.items, ...localClones.readAll(manifest.local, paths.root).items]);
     const loaded = currentIds(loadedItems);
     const shadowed = new Map((shadowedItems || []).flatMap((item) => [...currentIds([item])].map((id) => [id, item.collision])));
     // Why a published item isn't loaded is what the project found in the snapshots: the winner can be gone from the clones, or
@@ -629,18 +623,28 @@ function createManager({
     const repositories = descs
       .filter((d) => !d.duplicateOf)
       .map((d) => {
-        const st = stateOf(d);
+        const pause = pauseByRepo.get(d.key);
+        const lastResult = lastResultOf(d);
+        const busy = pause?.locked || waiting.has(d.key);
         // A failure without a repository is that of the whole list.
-        const readError = pauseByRepo.get(d.key)?.error || manifest.errors?.[d.key]
+        const readError = pause?.locked ? '' : pause?.error || readErrors.get(d.key) || manifest.errors?.[d.key]
           || failedRepos.filter((f) => f.repoKey === d.key || f.repoKey === '').map((f) => `Not loaded in this project: ${f.message}`)[0] || '';
+        const status = repoStatus(d, {
+          syncing: syncing.has(d.key),
+          link: readError ? { message: readError } : null, // said as that of a link: the row keeps the sync's failure too
+          lastResult: busy ? { kind: 'busy' } : lastResult,
+        });
         return {
           key: d.key,
           name: d.name,
-          url: withoutCredentials(d.url),
+          local: d.kind === 'local',
+          ...(d.kind === 'local' ? { path: d.source } : { url: withoutCredentials(d.url) }),
           branch: d.branch || '',
-          status: readError && st.status !== 'syncing' ? 'error' : st.status,
-          error: readError || redactUrls(st.error || ''),
-          lastSyncAt: st.lastSyncAt,
+          kind: status.kind,
+          text: status.kind === 'error' ? 'error' : status.text,
+          problem: status.problem,
+          error: errorText(status, lastResult),
+          syncedAt: sync.syncedAtOf(lastResult) || null,
           pluginCount: pluginCountsByRepo.get(d.key) || 0,
           missing: !fs.existsSync(d.dir),
         };
@@ -744,7 +748,10 @@ function createManager({
       generation: manifest.generation,
       configError: null,
       configFile: cfgRes.file,
-      updateIntervalMinutes: cfgRes.config.updateIntervalMinutes,
+      updateIntervalMinutes: polling.normalizeIntervalMinutes(cfgRes.config.updateIntervalMinutes), // the one in use
+      syncMs: descs.some(repos.isManaged) ? polling.pollDelayMs(cfgRes.config.updateIntervalMinutes) : 0,
+      checkMs: polling.OFFLINE_RETRY_MS,
+      waiting: [...waiting],
       repositories,
       plugins,
       pausedScripts,
@@ -753,7 +760,7 @@ function createManager({
 
   function syncNow({ startup = false, timed = false, repoKeys = null } = {}) {
     return enqueue(async () => {
-      const cfgRes = config.readConfig(configFile);
+      const cfgRes = store.read();
       if (!cfgRes.ok) {
         return {
           results: [],
@@ -761,18 +768,12 @@ function createManager({
           configError: { file: cfgRes.file, message: cfgRes.error },
         };
       }
-      const existingClones = listExistingClones(paths.reposDir);
-      const descs = repos.listRepos({
-        repositories: cfgRes.parsedRepositories,
-        localRepositories: [],
-        pluginsRoot: paths.root,
-        storage: paths.root,
-        existingClones,
-        platform,
-      });
       const filter = Array.isArray(repoKeys) && repoKeys.length > 0 ? new Set(repoKeys) : null;
-      const intervalMs = pollDelayMs(cfgRes.config.updateIntervalMinutes);
-      const targets = descs.filter((d) => !d.duplicateOf && (!filter || filter.has(d.key)));
+      const intervalMs = polling.pollDelayMs(cfgRes.config.updateIntervalMinutes);
+      if (timed && intervalMs === 0) {
+        return { results: [], generation: resolved.readResolved(paths.resolvedFile).generation, configError: null }; // off since the timer started
+      }
+      const targets = configuredRepos(cfgRes).filter((d) => repos.isManaged(d) && (!filter || filter.has(d.key)));
 
       const results = await Promise.all(
         targets.map(async (desc) => {
@@ -782,13 +783,7 @@ function createManager({
               return { key: desc.key, url: withoutCredentials(desc.url), kind: 'skipped', reason: 'recent' };
             }
           }
-          const prevStatus = repoStatusMap.get(desc.key);
-          repoStatusMap.set(desc.key, {
-            status: 'syncing',
-            error: '',
-            lastSyncAt: prevStatus ? prevStatus.lastSyncAt : null,
-            defaultBranch: prevStatus ? prevStatus.defaultBranch : '',
-          });
+          syncing.add(desc.key);
           const res = await sync.syncManaged({
             run,
             managedRepo: desc.dir,
@@ -797,8 +792,13 @@ function createManager({
             lockFile: desc.lockFile,
             stateFile: desc.stateFile,
             log: safeLog,
-          }).catch((err) => ({ kind: 'error', message: err.message }));
-          recordStatus(desc, res);
+          }).catch((err) => ({ kind: 'error', message: err.message, at: new Date().toISOString() }));
+          syncing.delete(desc.key);
+          if (res.kind === 'busy') {
+            waiting.add(desc.key); // no result of this repository: that of its last sync stays
+          } else {
+            lastResults.set(desc.key, res);
+          }
           return {
             key: desc.key,
             url: withoutCredentials(desc.url),
@@ -814,6 +814,7 @@ function createManager({
         results,
         generation: published.generation,
         configError: published.configError || null,
+        waiting: published.waiting,
       };
     });
   }
@@ -836,22 +837,14 @@ function createManager({
     const norm = repos.normalizeUrl(trimmedUrl, platform);
     let newKey = '';
     await enqueue(async () => {
-      await config.updateConfig(configFile, (cfg) => {
+      await store.update((cfg) => {
         const existing = repos.parseRepositories(cfg.repositories);
         if (existing.some((e) => repos.normalizeUrl(e.url, platform) === norm)) {
           throw codedError('validation', `Repository is already configured: ${withoutCredentials(trimmedUrl)}`);
         }
         const entry = trimmedBranch ? { url: trimmedUrl, branch: trimmedBranch } : trimmedUrl;
         const nextRepos = [...cfg.repositories, entry];
-        const parsedNext = repos.parseRepositories(nextRepos);
-        const descs = repos.listRepos({
-          repositories: parsedNext,
-          localRepositories: [],
-          pluginsRoot: paths.root,
-          storage: paths.root,
-          existingClones: listExistingClones(paths.reposDir),
-          platform,
-        });
+        const descs = configuredRepos({ parsedRepositories: repos.parseRepositories(nextRepos), config: cfg });
         const match = descs.find((d) => !d.duplicateOf && d.normalized === norm);
         newKey = match ? match.key : '';
         return { ...cfg, repositories: nextRepos };
@@ -863,7 +856,49 @@ function createManager({
       key: newKey,
       generation: synced.generation,
       results: synced.results,
+      waiting: synced.waiting,
     };
+  }
+
+  // A folder of the user's, used where it is.
+  function addLocalRepository({ path: folder } = {}) {
+    const dir = typeof folder === 'string' ? folder.trim() : '';
+    if (!repos.isAbsolutePath(dir, platform)) {
+      throw codedError('validation', 'The folder must be an absolute path');
+    }
+    if (!fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) {
+      throw codedError('validation', `${dir} is not a folder`);
+    }
+    if (config.placeInStorage(dir, paths.root) !== null) {
+      throw codedError('validation', `${dir} is inside the folder where this plugin keeps its own files: move it elsewhere first`);
+    }
+    return enqueue(async () => {
+      let key = '';
+      await store.update((cfg) => {
+        const next = { ...cfg, localRepositories: [...cfg.localRepositories, dir] };
+        const added = configuredRepos({ parsedRepositories: [], config: next }).at(-1);
+        if (cfg.localRepositories.includes(dir) || added.duplicateOf) {
+          throw codedError('validation', `${dir} is already configured`);
+        }
+        key = added.key;
+        return next;
+      });
+      const published = await rebuildAndPublish();
+      return { key, generation: published.generation, waiting: published.waiting };
+    });
+  }
+
+  function setUpdateInterval({ minutes } = {}) {
+    if (typeof minutes !== 'number' || !Number.isFinite(minutes) || minutes < 0) {
+      throw codedError('validation', 'The interval must be a number of minutes, or 0 for off');
+    }
+    const updateIntervalMinutes = polling.normalizeIntervalMinutes(minutes);
+    return enqueue(async () => {
+      await store.update((cfg) => ({ ...cfg, updateIntervalMinutes }));
+      const { generation } = resolved.readResolved(paths.resolvedFile);
+      await onStateChanged(generation, { changed: false }); // the other windows show it too
+      return { updateIntervalMinutes, generation };
+    });
   }
 
   function removeRepository({ key } = {}) {
@@ -873,28 +908,23 @@ function createManager({
     }
     return enqueue(async () => {
       const pubLocked = await withLockRetry({ lockFile: paths.publishLockFile, attempts: 100, delayMs: 50 }, async () => {
-        const cfgRes = config.readConfig(configFile);
-        if (!cfgRes.ok) {
-          throw new config.ConfigInvalidError(`Invalid configuration in ${cfgRes.file}: ${cfgRes.error}`, cfgRes.file);
-        }
-        const existingClones = listExistingClones(paths.reposDir);
-        const descs = repos.listRepos({
-          repositories: cfgRes.parsedRepositories,
-          localRepositories: [],
-          pluginsRoot: paths.root,
-          storage: paths.root,
-          existingClones,
-          platform,
-        });
+        const descs = configuredRepos(validConfig());
         const target = descs.find((d) => !d.duplicateOf && d.key === targetKey);
         if (!target) {
           throw codedError('not_found', `Repository not found: ${targetKey}`);
         }
 
+        if (target.kind === 'local') {
+          const other = (p) => repos.normalizeUrl(p, platform) !== target.normalized;
+          await store.update((cfg) => ({ ...cfg, localRepositories: cfg.localRepositories.filter(other) }));
+          const { generation, waiting: left } = await rebuildAndPublishUnlocked();
+          return { removed: true, generation, waiting: left };
+        }
+
         // Acquire the checkout lock BEFORE mutating config so a busy repo never vanishes from Settings.
         const locked = await sync.withCheckoutLock({ lockFile: target.lockFile, repo: target.dir, log: safeLog }, async () => {
           // Remove repository entry while keeping enabled/excluded IDs intact (like Cursor).
-          await config.updateConfig(configFile, (cfg) => {
+          await store.update((cfg) => {
             const nextRepositories = cfg.repositories.filter((entry) => {
               const entryUrl = typeof entry === 'string' ? entry : entry && entry.url;
               return repos.normalizeUrl(entryUrl, platform) !== target.normalized;
@@ -902,7 +932,8 @@ function createManager({
             return { ...cfg, repositories: nextRepositories };
           });
 
-          repoStatusMap.delete(target.key);
+          lastResults.delete(target.key);
+          waiting.delete(target.key);
           cachedCodes.delete(target.key);
           // Published first: a clone that can't be deleted must not leave its items active.
           const published = await rebuildAndPublishUnlocked();
@@ -910,7 +941,8 @@ function createManager({
             const { file, message } = published.configError;
             throw new config.ConfigInvalidError(`Nothing was deleted. Invalid configuration in ${file}: ${message}`, file);
           }
-          if (fs.existsSync(target.dir)) {
+          validConfig(); // read again: the folder may be the user's own by now
+          if (path.dirname(target.dir) === paths.reposDir && fs.existsSync(target.dir)) {
             removeTree(target.dir);
           }
           try {
@@ -923,7 +955,7 @@ function createManager({
           } catch {
             // ignored
           }
-          return { removed: true, generation: published.generation };
+          return { removed: true, generation: published.generation, waiting: published.waiting };
         });
         if (locked && locked.kind === 'busy') {
           throw codedError('busy', `Repository ${target.key} is busy in another process`);
@@ -944,11 +976,7 @@ function createManager({
     }
     const wantChecked = Boolean(checked);
     return enqueue(async () => {
-      const cfgRes = config.readConfig(configFile);
-      if (!cfgRes.ok) {
-        throw new config.ConfigInvalidError(`Invalid configuration in ${cfgRes.file}: ${cfgRes.error}`, cfgRes.file);
-      }
-      const { activeEntries, merged, rawEff, readErrors, checkouts } = await loadCatalogsAndSelection(cfgRes);
+      const { activeEntries, merged, rawEff, readErrors, checkouts } = await loadCatalogsAndSelection(validConfig());
       const ownerPlugin = merged.plugins.find((p) => p.name === itemId || p.children.some((c) => c.id === itemId));
       if (!ownerPlugin) {
         throw codedError('not_found', `Item not found: ${itemId}`);
@@ -973,7 +1001,7 @@ function createManager({
       }
 
       // Preserve individual child selections without auto-promoting to whole-plugin <repo>:<plugin>.
-      await config.updateConfig(configFile, (cfg) => {
+      await store.update((cfg) => {
         const curUser = {
           enabled: repos.normalizeIds(merged, cfg.enabled),
           excluded: repos.normalizeIds(merged, cfg.excluded),
@@ -983,7 +1011,7 @@ function createManager({
       });
 
       const published = await rebuildAndPublish();
-      return { generation: published.generation };
+      return { generation: published.generation, waiting: published.waiting };
     });
   }
 
@@ -993,11 +1021,7 @@ function createManager({
       throw codedError('validation', 'Paused script ID is required');
     }
     return enqueue(async () => {
-      const cfgRes = config.readConfig(configFile);
-      if (!cfgRes.ok) {
-        throw new config.ConfigInvalidError(`Invalid configuration in ${cfgRes.file}: ${cfgRes.error}`, cfgRes.file);
-      }
-      const { activeEntries, merged, rawEff, readErrors, checkouts } = await loadCatalogsAndSelection(cfgRes);
+      const { activeEntries, merged, rawEff, readErrors, checkouts } = await loadCatalogsAndSelection(validConfig());
       const pauseByRepo = await evaluatePauses({ activeEntries, merged, rawEff, readErrors, checkouts });
       for (const { desc } of activeEntries) {
         const repoPause = pauseByRepo.get(desc.key);
@@ -1043,11 +1067,7 @@ function createManager({
     }
     const checkKeys = expectedKeys !== null && expectedKeys !== undefined && typeof expectedKeys === 'object' && !Array.isArray(expectedKeys);
     return enqueue(async () => {
-      const cfgRes = config.readConfig(configFile);
-      if (!cfgRes.ok) {
-        throw new config.ConfigInvalidError(`Invalid configuration in ${cfgRes.file}: ${cfgRes.error}`, cfgRes.file);
-      }
-      const { activeEntries, merged, rawEff, readErrors, checkouts } = await loadCatalogsAndSelection(cfgRes);
+      const { activeEntries, merged, rawEff, readErrors, checkouts } = await loadCatalogsAndSelection(validConfig());
       const pauseByRepo = await evaluatePauses({ activeEntries, merged, rawEff, readErrors, checkouts });
 
       // Validate all expected component keys BEFORE accepting anything so an unseen sync update is never approved.
@@ -1099,7 +1119,7 @@ function createManager({
       }
 
       const published = await rebuildAndPublish();
-      return { acceptedCount, generation: published.generation };
+      return { acceptedCount, generation: published.generation, waiting: published.waiting };
     });
   }
 
@@ -1109,6 +1129,8 @@ function createManager({
     getState,
     syncNow,
     addRepository,
+    addLocalRepository,
+    setUpdateInterval,
     removeRepository,
     toggleItem,
     getDiff,

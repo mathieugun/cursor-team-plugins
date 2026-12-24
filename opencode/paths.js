@@ -43,6 +43,7 @@ function storagePaths(root) {
     codeCacheDir: path.join(base, 'code-cache'),
     incomingDir: path.join(base, 'incoming'),
     repoNamesFile: path.join(base, 'repo-names.json'),
+    userFoldersFile: path.join(base, 'user-folders.json'),
   };
 }
 

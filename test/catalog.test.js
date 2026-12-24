@@ -1461,3 +1461,13 @@ test('folders: the scanned plugins, the root of a repository that is one, none w
   assert.deepEqual(readCatalog(root).folders, ['']);
   assert.deepEqual(readCatalog(path.join(root, 'missing')).folders, []);
 });
+
+test('keepText: each skill, rule and command keeps the text it was read from, only when asked', () => {
+  const items = (options) => readCatalog(FIXTURE, options).plugins.flatMap((p) => p.children);
+  assert.ok(items().every((child) => !('text' in child)));
+  const kept = items({ keepText: true });
+  for (const child of kept.filter((c) => ['skill', 'rule', 'command', 'agent'].includes(c.kind))) {
+    assert.equal(child.text, fs.readFileSync(child.file, 'utf8'), child.id);
+  }
+  assert.ok(kept.some((child) => child.kind === 'skill'));
+});

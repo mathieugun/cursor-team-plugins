@@ -4,27 +4,8 @@
 // Self-contained: never requires files outside opencode/gui/ so it runs cleanly inside Desktop's sandbox.
 
 const RPC_ID = 'team-plugins';
-const MIN_INTERVAL_MINUTES = 5;
-const MAX_INTERVAL_MINUTES = 10080;
-const MAX_TIMER_MS = 2147483647;
-const OFFLINE_RETRY_MS = 5 * 60 * 1000;
-const DEFAULT_INTERVAL_MINUTES = 60;
-
-function normalizeIntervalMinutes(raw) {
-  const n = Number(raw);
-  if (!Number.isFinite(n) || n <= 0) {
-    return 0;
-  }
-  return Math.min(MAX_INTERVAL_MINUTES, Math.max(MIN_INTERVAL_MINUTES, n));
-}
-
-function pollDelayMs(raw) {
-  const minutes = normalizeIntervalMinutes(raw);
-  if (minutes === 0) {
-    return 0;
-  }
-  return Math.min(MAX_TIMER_MS, Math.round(minutes * 60000));
-}
+// Only for a server that never answered: the server part sends the delays, and has the limits (lib/polling.js).
+const FALLBACK_CHECK_MS = 5 * 60 * 1000;
 
 function unwrapRpc(res) {
   if (!res) {
@@ -46,26 +27,16 @@ function createAppController(
     clearIntervalFn = clearInterval,
     setTimeoutFn = setTimeout,
     clearTimeoutFn = clearTimeout,
-    offlineRetryMs = OFFLINE_RETRY_MS,
   } = {},
 ) {
   const Server = ctx.GetService('Server');
-  let timer = null;
+  let timer = null; // the timed syncs
   let offlineTimer = null;
+  let checkTimer = null;
   let disposed = false;
-  let intervalMinutes = DEFAULT_INTERVAL_MINUTES;
+  let syncMs = null; // between two timed syncs, 0 for none; null until the server said it
+  let checkMs = FALLBACK_CHECK_MS;
   let started = false; // whether the server did a sync yet
-
-  function clearTimers() {
-    if (timer !== null) {
-      clearIntervalFn(timer);
-      timer = null;
-    }
-    if (offlineTimer !== null) {
-      clearTimeoutFn(offlineTimer);
-      offlineTimer = null;
-    }
-  }
 
   function clearOffline() {
     if (offlineTimer !== null) {
@@ -74,46 +45,64 @@ function createAppController(
     }
   }
 
-  function schedulePeriodic(minutes, hasRepos) {
+  function clearTimers() {
     if (timer !== null) {
       clearIntervalFn(timer);
       timer = null;
     }
-    const delayMs = pollDelayMs(minutes);
-    if (disposed || delayMs === 0 || !hasRepos) {
-      clearOffline();
-      return 0;
+    if (checkTimer !== null) {
+      clearTimeoutFn(checkTimer);
+      checkTimer = null;
     }
-    timer = setIntervalFn(() => {
-      runSync({ timed: true });
-    }, delayMs);
-    return delayMs;
+    clearOffline();
   }
 
-  function scheduleOffline(minutes, hasOffline) {
-    clearOffline();
-    if (disposed || pollDelayMs(minutes) === 0 || !hasOffline) {
+  // Restarted only when the delay changed: restarted at each question, one longer than checkMs would never end. Returns whether
+  // there is another delay to sync at than before.
+  function schedulePeriodic(delayMs) {
+    if (delayMs === syncMs) {
       return false;
     }
-    offlineTimer = setTimeoutFn(() => {
-      offlineTimer = null;
-      runSync({ timed: true });
-    }, offlineRetryMs);
-    return true;
+    const changed = syncMs !== null && delayMs > 0;
+    syncMs = delayMs;
+    if (timer !== null) {
+      clearIntervalFn(timer);
+      timer = null;
+    }
+    if (delayMs > 0) {
+      timer = setIntervalFn(() => {
+        runSync({ timed: true });
+      }, delayMs);
+    }
+    return changed;
   }
 
-  // getState or the startup sync failed, or team-plugins.json is invalid: nothing says when to sync next. Ask again later, or automatic sync
-  // stays off for the session. The startup sync is sent again when none was done; the periodic timer, if any, stays.
-  function scheduleRetry() {
-    clearOffline();
-    offlineTimer = setTimeoutFn(() => {
-      offlineTimer = null;
+  // A retry that waits keeps its time: started again at each question, it might never come.
+  function scheduleOffline(hasOffline) {
+    if (!hasOffline || !syncMs) {
+      clearOffline();
+    } else if (offlineTimer === null) {
+      offlineTimer = setTimeoutFn(() => {
+        offlineTimer = null;
+        runSync({ timed: true });
+      }, checkMs);
+    }
+  }
+
+  // Asks for the state every checkMs, whatever else goes on: the server part sends this part no event for a new interval or a
+  // first repository. The startup sync is sent again until one was done.
+  function scheduleCheck() {
+    if (disposed || checkTimer !== null) {
+      return;
+    }
+    checkTimer = setTimeoutFn(() => {
+      checkTimer = null;
       if (started) {
         refreshSchedule();
       } else {
         runSync({ startup: true });
       }
-    }, offlineRetryMs);
+    }, checkMs);
   }
 
   async function refreshSchedule() {
@@ -128,28 +117,20 @@ function createAppController(
       if (!state) {
         throw new Error('empty answer');
       }
-      if (state.configError) {
-        scheduleRetry(); // the server part syncs as soon as the file is fixed; this restarts the timer
-        return state;
-      }
-      intervalMinutes =
-        typeof state.updateIntervalMinutes === 'number' ? state.updateIntervalMinutes : DEFAULT_INTERVAL_MINUTES;
-      const repos = Array.isArray(state.repositories) ? state.repositories : [];
-      const hasRepos = repos.length > 0;
-      const hasOffline = repos.some((r) => r && r.status === 'offline');
-      const delayMs = schedulePeriodic(intervalMinutes, hasRepos);
-      scheduleOffline(intervalMinutes, hasOffline);
-      if ((delayMs === 0 || !started) && !disposed) {
-        // no repository or no interval yet (OpenCode sends this part no event when one is added), or the startup sync
-        // failed: don't wait for the interval, which may be a week
-        scheduleRetry();
+      checkMs = state.checkMs > 0 ? state.checkMs : checkMs;
+      scheduleCheck();
+      // With an invalid team-plugins.json the timers stay: the server part syncs as soon as the file is fixed.
+      if (!state.configError) {
+        const changed = schedulePeriodic(state.syncMs > 0 ? state.syncMs : 0);
+        scheduleOffline((state.repositories || []).some((r) => r && r.kind === 'offline'));
+        if (changed) {
+          await runSync({ timed: true }); // the server skips it when the last sync is recent enough for the new interval
+        }
       }
       return state;
     } catch (err) {
       console.warn('[team-plugins] failed to refresh sync schedule:', err && err.message ? err.message : err);
-      if (!disposed) {
-        scheduleRetry();
-      }
+      scheduleCheck();
       return null;
     }
   }
@@ -185,7 +166,7 @@ function createAppController(
     startupPromise,
     runSync,
     refreshSchedule,
-    getIntervalMinutes: () => intervalMinutes,
+    getSyncMs: () => syncMs,
     dispose: () => {
       disposed = true;
       clearTimers();
@@ -206,12 +187,6 @@ try {
 if (pluginMod && typeof pluginMod.defineApp === 'function') {
   module.exports = pluginMod.defineApp((ctx) => createAppController(ctx));
   module.exports.createAppController = createAppController;
-  module.exports.normalizeIntervalMinutes = normalizeIntervalMinutes;
-  module.exports.pollDelayMs = pollDelayMs;
 } else {
-  module.exports = {
-    createAppController,
-    normalizeIntervalMinutes,
-    pollDelayMs,
-  };
+  module.exports = { createAppController };
 }

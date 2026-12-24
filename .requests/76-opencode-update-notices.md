@@ -22,8 +22,8 @@ From 02-shared-code.md. Before the new behaviour, these move to `lib/`, used by 
 - the steps of `updateRepo` (`extension.js`), which join the functions of `lib/updates.js` listed below into the marks of a repository.
   They exist only there, and OpenCode must not get a second version of them;
 - the rule for opening rows: `rowsToShow` and `rowsNotShown` (`lib/treeModel.js`) decide for both, in place of the version in
-  `markedRows` and `openMarked`. `opencode/gui/` can't use `lib/` today: the plan says whether the server part sends what the window
-  needs, or whether a check in the real app shows that the window can load a pure module.
+  `markedRows` and `openMarked`. `opencode/gui/` can't use `lib/`: a probe in the real app (OpenCode 2.6.7, 2026-12-23) failed
+  with `require path escapes script folder`, so the server part sends what the window needs.
 
 ## Specification
 

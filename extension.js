@@ -17,6 +17,7 @@ const invite = require('./lib/invite');
 const presetLib = require('./lib/presets'); // not `presets`: the commands name their list of presets that
 const selection = require('./lib/selection');
 const copyState = require('./lib/copyState');
+const configured = require('./lib/configured');
 const sample = require('./lib/sample');
 const teamLinks = require('./lib/teamLinks');
 const contextCost = require('./lib/context'); // not `context`: activate and others take a parameter of that name
@@ -83,8 +84,8 @@ const {
   assignNames,
   mergeCatalogs,
   normalizeIds,
-  rememberNames,
   repoOfId,
+  isManaged,
   missingRepos,
   unlocatedRepos,
   projectRepoEntry,
@@ -292,34 +293,6 @@ function gitPath() {
   return 'git';
 }
 
-function readExistingClones(pluginsRoot) {
-  const reposDir = path.join(pluginsRoot, 'repos');
-  let entries;
-  try {
-    entries = fs.readdirSync(reposDir, { withFileTypes: true });
-  } catch {
-    return [];
-  }
-  const clones = [];
-  for (const e of entries) {
-    if (!e.isDirectory() || sync.isTempCloneName(e.name) || e.name.startsWith('dup-')) {
-      continue;
-    }
-    let cfgText = '';
-    try {
-      cfgText = fs.readFileSync(path.join(reposDir, e.name, '.git', 'config'), 'utf8');
-    } catch {
-      continue;
-    }
-    const origin = originUrl(cfgText);
-    if (origin) {
-      clones.push({ key: e.name, origin });
-    }
-  }
-  clones.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
-  return clones;
-}
-
 // Every configured repository, before it has a name (the drafts folder when it exists, then locals, then managed).
 function rawRepos() {
   const { pluginsRoot, draftsRoot } = paths();
@@ -337,7 +310,7 @@ function rawRepos() {
     pluginsRoot,
     storage,
     legacyOrigin: originUrl(config),
-    existingClones: readExistingClones(pluginsRoot),
+    existingClones: configured.readExistingClones(path.join(pluginsRoot, 'repos')),
   });
 }
 
@@ -374,10 +347,6 @@ function catalogNames(list) {
 function listConfigured() {
   const list = rawRepos();
   return assignNames(list, catalogNames(list));
-}
-
-function isManaged(d) {
-  return d.kind === 'managed' && !d.duplicateOf;
 }
 
 // The drafts folder with no plugin and no conflict in it: the view and the status tooltip leave it out.
@@ -863,7 +832,7 @@ const codeAt = (d, commit, run, dir = d.dir) => pausing.codeAt({
 async function writeBaseline(d, run, checkout) {
   const { pluginsRoot } = paths();
   const dirs = [d.dir, d.globalDir, ...(d.otherClones || [])];
-  for (const c of readExistingClones(pluginsRoot)) {
+  for (const c of configured.readExistingClones(path.join(pluginsRoot, 'repos'))) {
     if (normalizeUrl(c.origin) === d.normalized) {
       dirs.push(path.join(pluginsRoot, 'repos', c.key));
     }
@@ -1019,7 +988,7 @@ function pauseCheck(d, run, ask) {
       const merged = mergeCatalogs(
         repos.filter((r) => isActive(r.desc)).map((r) => (r.desc.key === d.key ? { ...r, catalog: own } : r)),
       );
-      return selection.effective(merged, userSelection(merged), projectOverrides(merged));
+      return configured.selectionOf({ catalog: merged, user: rawUserSelection(), project: rawProjectSelection() }).eff;
     };
     // what is paused already, from the commit the clone is on: at startup no apply has told it yet
     const now = await pausedBeyondOwn(d, run, {
@@ -1042,9 +1011,8 @@ function pauseCheck(d, run, ask) {
 async function reposAndCatalogs() {
   const list = rawRepos().filter((d) => !d.duplicateOf);
   const read = new Map(list.map((d) => [d.key, catalogs.get(d.key) || readCatalog(d.dir)]));
-  const named = assignNames(list, new Map([...read].map(([key, c]) => [key, c.name])));
-  const former = await rememberRepoNames(named);
-  return named.map((d) => ({ desc: { ...d, formerNames: former[d.key] || [] }, catalog: read.get(d.key) }));
+  const named = await configured.nameAndMerge({ list, catalogs: read, remember: rememberRepoNames });
+  return named.descs.map((desc) => ({ desc, catalog: read.get(desc.key) }));
 }
 
 // The question of an update that would pause something (state `waiting`): once a day per repository, whatever the
@@ -1313,11 +1281,10 @@ async function doApply() {
       catalogs.delete(key);
     }
   }
-  const named = assignNames(list, catalogNames(list));
-  const formerNames = await rememberRepoNames(named);
-  descs = named.map((d) => (formerNames[d.key] && formerNames[d.key].length > 0 ? { ...d, formerNames: formerNames[d.key] } : d));
-  const active = descs.filter(isActive);
-  catalog = mergeCatalogs(active.map((d) => ({ desc: d, catalog: catalogs.get(d.key) })));
+  const named = await configured.nameAndMerge({ list, catalogs, remember: rememberRepoNames });
+  const { active } = named;
+  descs = named.descs;
+  catalog = named.merged;
   openPendingPresets();
   for (const d of descs) {
     if (!d.duplicateOf && d.otherClones && d.otherClones.length > 0) {
@@ -1353,11 +1320,11 @@ async function doApply() {
   })) {
     await migrateIds();
   }
-  const user = userSelection();
-  const project = projectOverrides();
+  const { user, project, eff: rawEff } = configured.selectionOf({
+    catalog, user: rawUserSelection(), project: rawProjectSelection(),
+  });
   const settings = copySettings(); // with them: the reads below take a while, and the plans say which ticks they are for
   const pauseProblems = new Map();
-  const rawEff = selection.effective(catalog, user, project);
   for (const d of active.filter(isManaged)) {
     // With a link, the pauses stay those from before it, like the catalog: nothing of the new commit is copied, and a
     // plugin it pauses as a whole would go off. A window that has none yet reads them once.
@@ -1510,53 +1477,11 @@ async function doApply() {
   updateStatus();
 }
 
-// The last names of the repositories this window follows (<storage>/repo-names.json, outside state/, which is
-// watched), so a repository renamed through its marketplace.json keeps being found under its old name: records the
-// names read now (`named`: the descriptions with their names) and returns { repository key: [former names] }. The file
-// is read, changed and replaced under repo-names.json.lock, so two windows applying at once can't lose a name.
-async function rememberRepoNames(named) {
-  const file = path.join(storage, 'repo-names.json');
-  const readable = (d) => catalogs.has(d.key) && fs.existsSync(d.dir);
-  const compute = () => {
-    let memory = {};
-    try {
-      memory = JSON.parse(fs.readFileSync(file, 'utf8'));
-    } catch {
-      // missing or damaged: starts again
-    }
-    return rememberNames(memory, named, readable);
-  };
-  let result = null;
-  try {
-    fs.mkdirSync(storage, { recursive: true });
-    const locked = await lock.withLockRetry({ lockFile: `${file}.lock` }, () => {
-      const r = compute();
-      if (r.changed) {
-        fsUtil.writeFileAtomic(file, JSON.stringify(r.memory, null, 2));
-      }
-      return r;
-    });
-    if (locked.kind === 'done') {
-      result = locked.value;
-    } else {
-      log('cannot write repo-names.json: another window holds its lock');
-    }
-  } catch (err) {
-    log(`cannot write repo-names.json: ${err.message}`);
-  }
-  if (!result) {
-    result = compute(); // this refresh still uses the names it can tell
-  }
-  for (const r of result.renamed) {
-    log(`repository ${r.from} is now named ${r.to}: its old ids are read with the new name`);
-  }
-  const former = {};
-  for (const [key, e] of Object.entries(result.memory)) {
-    if (e && Array.isArray(e.former)) {
-      former[key] = e.former.filter((f) => typeof f === 'string');
-    }
-  }
-  return former;
+// The former names of the repositories this window follows; repo-names.json is outside state/, which is watched.
+function rememberRepoNames(named) {
+  return configured.rememberRepoNames({
+    file: path.join(storage, 'repo-names.json'), named, readable: (d) => catalogs.has(d.key) && fs.existsSync(d.dir), log,
+  });
 }
 
 function rawUserSelection() {

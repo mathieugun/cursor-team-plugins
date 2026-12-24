@@ -20,10 +20,11 @@ Or unpack the tarball into `~/.config/opencode/plugins/team-plugins/` and enable
 
 ## Desktop vs CLI
 
-- **OpenCode Desktop** is the only place to add/remove repositories, trigger syncs, tick/untick plugins or items,
+- **OpenCode Desktop** is the only place to add/remove repositories and local clones, choose the update interval, trigger syncs, tick/untick plugins or items,
   inspect diffs for paused scripts, and accept paused scripts: see **The tree** below.
-- **OpenCode CLI** only reads the active setup from `resolved.json` and the snapshots at startup. It never runs
-  git, syncs, locks, or pause calculations. Changes made in Desktop take effect on the next CLI start.
+- **OpenCode CLI** only reads the active setup from `resolved.json`, the snapshots and your local clones at startup. It never
+  runs git, syncs, locks, or pause calculations. Changes made in Desktop take effect on the next CLI start, and an edit in a
+  local clone at the next start too.
 - **A repository whose files can't be read** is skipped and the others load. Desktop shows it in the settings page. OpenCode
   has no place for a plugin's message in a CLI session: look in `load-errors.log`, in the storage folder below.
 - **Per-project collisions:** OpenCode built-ins and personal/project items (`.opencode`, `.claude`, `.agents`,
@@ -45,7 +46,10 @@ Or unpack the tarball into `~/.config/opencode/plugins/team-plugins/` and enable
 - **Faint rows** aren't loaded in OpenCode. The tooltip says why.
 - A row also says when what you ticked isn't what runs: not published yet, or not loaded in this project.
 - The tree opens by itself at an item that needs attention (one in the warning color). Fold it, and it stays folded until another does.
-- **Sync** and **Remove** show when the pointer is on a repository, and in its right-click menu.
+- **Sync** and **Remove** show when the pointer is on a repository, and in its right-click menu. A local clone has **Remove** only.
+- A repository's row says whether it is up to date, offline or in error, and when it was last synced.
+- **Update interval**, above the tree in the settings page (the panel doesn't have it): how often repositories are synced while OpenCode Desktop runs, from 5 minutes to a week, or
+  off. A shorter or longer interval takes effect within 5 minutes; off takes effect at once.
 - **Keyboard**: Up and Down move between rows, Left and Right fold them, Tab goes to the checkbox and the buttons of a row, and
   Space presses them.
 
@@ -60,6 +64,7 @@ overridable via `OPENCODE_TEAM_PLUGINS_CONFIG`):
     "https://github.com/org/team-plugins.git",
     { "url": "git@github.com:org/team-plugins.git", "branch": "main" }
   ],
+  "localRepositories": ["/Users/me/work/team-plugins"],
   "updateIntervalMinutes": 60,
   "enabled": [],
   "excluded": []
@@ -68,7 +73,7 @@ overridable via `OPENCODE_TEAM_PLUGINS_CONFIG`):
 
 Runtime storage lives at `$XDG_DATA_HOME/opencode/team-plugins/` (default `~/.local/share/opencode/team-plugins/`,
 overridable via `OPENCODE_TEAM_PLUGINS_DATA`): `repos/`, `snapshots/`, `resolved.json`, `locks/`, `state/`, `accepted/`,
-`code-cache/`, `incoming/`, `repo-names.json`, and `load-errors.log`.
+`code-cache/`, `incoming/`, `repo-names.json`, `user-folders.json`, and `load-errors.log`.
 
 Each update of a repository gets a new folder under `snapshots/`, so an open chat keeps the files it started with. A replaced
 one is deleted after 7 days, except the latest. After an update, start a new chat (Desktop) or a new session (CLI).
@@ -84,6 +89,22 @@ If `team-plugins.json` contains invalid JSON, the last valid `resolved.json` sta
 place of the error (line and column) and the config path, and config-mutating actions (**Add repository**, **Remove**, checkboxes) are blocked until the file is
 fixed. OpenCode Desktop then syncs at once. Removing a repository deletes its clone and snapshots immediately while keeping its `enabled`/`excluded`
 IDs in `team-plugins.json`.
+
+## Local clones
+
+**Add local clone** asks for a folder that holds a clone of a team repository (or any folder laid out like one): its plugins
+are used from there, where you edit them. `localRepositories` in `team-plugins.json` lists these folders, as absolute paths.
+
+- A local clone replaces the configured repository of the same name (its row says "replaced by your local clone").
+- The folder is yours: the plugin never runs git in it, syncs it, or writes or deletes a file there. **Remove** only forgets
+  the path.
+- **Its scripts are never paused**: what is in the folder is what runs.
+- An edit is loaded by the open sessions of OpenCode Desktop without a sync. If that doesn't happen, **Sync now** looks again.
+- A symbolic link in one of its plugins fails the whole clone, as for a repository: replace it with an ordinary file.
+- A clone must not be inside the storage folder below. If one is, all updates stop, and the plugins loaded last stay active,
+  until you move it (removing its line isn't enough, as the next cleanup would delete it).
+- OpenCode reads the files of the clone, outside your project. If your own `opencode.json` asks about folders outside the
+  project, allow the clone as you would the snapshots (below), for example `"/Users/me/work/team-plugins/*": "allow"`.
 
 ## What loads
 
@@ -112,7 +133,8 @@ When an update changes or adds a script (by extension or executable bit) from an
 
 ## When a repository can't be read
 
-Its row shows the error, and the version it last loaded stays active. The other repositories keep syncing.
+Its row shows the error, and the version it last loaded stays active. The other repositories keep syncing. A local clone is
+read where it is, so it has no earlier version: nothing of it loads until it can be read again.
 
 A symbolic link in a plugin is such an error, as in the Cursor extension: a team plugin is made of ordinary files and
 folders. Replace the link in the repository. For a file that several skills use, keep it at the root of the plugin

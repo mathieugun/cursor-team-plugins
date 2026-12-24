@@ -3,7 +3,9 @@
 **Aim** (from the user, 2026-12-23). The two extensions share as much code as possible.
 
 **Status.** The aim is decided. Its main rule is in `AGENTS.md`, and the moves below are in requests 75, 76 and 78 (2026-12-23).
-Nothing is implemented yet.
+Request 78 is done: the clones on disk, the repository names, the steps to the selection (`lib/configured.js`), the state of a
+repository (`repoStatus`) and the interval limits (the server sends the delays) now exist once. The tables below are as measured
+before it.
 
 ## Where we are
 
@@ -26,15 +28,17 @@ steps, so without a change the duplication grows.
 
 ## What exists twice today
 
+The rows done by request 78 are marked; Cursor's behaviour was kept where the two differed.
+
 | What | Cursor | OpenCode | Do they differ? |
 | --- | --- | --- | --- |
-| List the clones on disk | `readExistingClones` | `listExistingClones` | Yes: Cursor leaves out a folder whose origin can't be read, OpenCode keeps it. With another clone of the same repository on disk, Cursor uses that one and OpenCode the unreadable folder |
-| Remember repository names | `rememberRepoNames` | `updateRepoNames` (`opencode/config.js`) | Yes: with the lock taken, Cursor still follows a rename for this refresh, OpenCode keeps the names of the file |
-| From the settings to the merged catalog and the selection | `doApply`, `reposAndCatalogs` | `loadCatalogsAndSelection` | Same order of steps. OpenCode reads strictly, Cursor skips a repository that is syncing: both wanted |
+| List the clones on disk (done) | `readExistingClones` | `listExistingClones` | Yes: Cursor leaves out a folder whose origin can't be read, OpenCode keeps it. With another clone of the same repository on disk, Cursor uses that one and OpenCode the unreadable folder |
+| Remember repository names (done) | `rememberRepoNames` | `updateRepoNames` (`opencode/config.js`) | Yes: with the lock taken, Cursor still follows a rename for this refresh, OpenCode keeps the names of the file |
+| From the settings to the merged catalog and the selection (done) | `doApply`, `reposAndCatalogs` | `loadCatalogsAndSelection` | Same order of steps. OpenCode reads strictly, Cursor skips a repository that is syncing: both wanted |
 | Find the version accepted before, for a diff | `recordedCommit` | `findAcceptedCommit` | Yes: Cursor checks that Git still has the commit and tries the other clones, OpenCode takes the first and shows an empty "before" if it is gone |
-| The state of a repository | `repoStatus` (`lib/treeModel.js`) | `statusFromSyncResult`, `STATUS_TEXT` | Yes: a sync held by another process is normal in Cursor, an error in OpenCode |
+| The state of a repository (done) | `repoStatus` (`lib/treeModel.js`) | `statusFromSyncResult`, `STATUS_TEXT` | Yes: a sync held by another process is normal in Cursor, an error in OpenCode |
 | Which rows the tree opens itself at | `rowsToShow`, `rowsNotShown` | `markedRows`, `openMarked` | Same rule, different rows |
-| Limits of the update interval | `lib/polling.js` | copied in `opencode/gui/app.js` | No |
+| Limits of the update interval (done) | `lib/polling.js` | copied in `opencode/gui/app.js` | No |
 
 The four differences on clones, names, accepted versions and repository state don't look deliberate: nothing in
 `docs/code-shape.md` explains them. The one on clones was reproduced with `listRepos` (2026-12-23), the others were found by reading.
@@ -53,8 +57,8 @@ Each needs a decision when its code is shared.
 6. **OpenCode's window receives results.** `opencode/gui/` can't use `lib/` today, so the server part computes with `lib/` and sends the
    answer in `getState`. The window only draws and keeps what is folded.
 
-Rule 6 rests on a precaution: request 70's plan kept the window free of outside `require` calls, and no probe is recorded that one
-fails. Worth one check in the real app. If it works, the window can use pure modules directly.
+Rule 6 is confirmed by a probe (OpenCode 2.6.7, 2026-12-23): in `app.js` and `init.js`, `require('../../lib/polling')` fails with
+`require path escapes script folder`.
 
 ## What stays separate
 
@@ -76,7 +80,7 @@ fails. Worth one check in the real app. If it works, the window can use pure mod
 
 ## What it means for the open requests
 
-77-show-during-refresh.md and 79-refuse-team-symlinks.md are done. Next are 78, 73 and 75. Request 76 can still be done at
+77-show-during-refresh.md, 78-opencode-local-clones.md and 79-refuse-team-symlinks.md are done. Next are 73 and 75. Request 76 can still be done at
 any time after 77. The shared repository check in 03-team-repository-symlinks.md applies to both hosts.
 
 | Request | Move to `lib/` first | Why there |

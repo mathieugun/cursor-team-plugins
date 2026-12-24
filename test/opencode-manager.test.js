@@ -363,7 +363,7 @@ test('an invalid team-plugins.json is followed until it is fixed, then synced at
   }
   assert.equal(events.length, 3, 'the file is valid, then the sync is done');
   const synced = await handlers.getState({}, {});
-  assert.deepEqual(synced.repositories.map((r) => r.status), ['ok']);
+  assert.deepEqual(synced.repositories.map((r) => r.kind), ['ok']);
   await change('{');
   assert.equal(events.length, 3, 'fixed: no longer followed');
 });
@@ -450,7 +450,7 @@ test('rebuildAndPublish refuses unverified checkout and preserves prior snapshot
   const afterManifest = resolvedLib.readResolved(mgr.paths.resolvedFile);
   assert.equal(afterManifest.items.length, beforeManifest.items.length);
   const stAfter = await mgr.getState();
-  assert.equal(stAfter.repositories[0].status, 'error');
+  assert.equal(stAfter.repositories[0].kind, 'error');
 });
 
 test('rebuildAndPublish retries when prepareSnapshot returns stale from checkout lock (P1)', async (t) => {
@@ -635,9 +635,9 @@ test('one unreadable clone shows its error and leaves the other repositories wor
   const head = fs.readFileSync(headFile, 'utf8');
   fs.writeFileSync(headFile, `${'1'.repeat(40)}\n`);
   const repoRow = async (key) => (await mgr.getState()).repositories.find((r) => r.key === key);
-  assert.equal((await repoRow(bad.key)).status, 'error');
+  assert.equal((await repoRow(bad.key)).kind, 'error');
   assert.match((await repoRow(bad.key)).error, /Cannot read this repository's clone/);
-  assert.equal((await repoRow(good.key)).status, 'ok');
+  assert.equal((await repoRow(good.key)).kind, 'ok');
 
   await mgr.toggleItem({ id: 'good:docs', checked: true });
   assert.ok(itemsOf(good.key).length > 0, 'the other repository publishes');
@@ -653,7 +653,7 @@ test('one unreadable clone shows its error and leaves the other repositories wor
 
   fs.writeFileSync(headFile, head);
   await mgr.syncNow();
-  assert.equal((await repoRow(bad.key)).status, 'ok');
+  assert.equal((await repoRow(bad.key)).kind, 'ok');
   assert.equal((await repoRow(bad.key)).error, '');
 
   // Whichever of the two breaks, an error alone reloads nothing.
@@ -711,7 +711,7 @@ test('a catalog or a copy that fails for one repository does not stop the others
   assert.ok(manifest().some((i) => i.pluginId === 'good:review'));
   assert.deepEqual(manifest().filter((i) => i.repoKey === bad.key).map((i) => i.id), badIds);
   const [row] = (await mgr.getState()).repositories;
-  assert.equal(row.status, 'error');
+  assert.equal(row.kind, 'error');
   assert.match(row.error, /EIO: the catalog/);
 });
 
@@ -842,7 +842,7 @@ test('a plugin that fails keeps the previous files of its whole repository, and 
     const other = managerLib.createManager(options);
     for (const instance of [mgr, other]) {
       const state = await instance.getState();
-      assert.equal(state.repositories[0].status, 'error');
+      assert.equal(state.repositories[0].kind, 'error');
       assert.match(state.repositories[0].error, message);
     }
   };
@@ -861,7 +861,7 @@ test('a plugin that fails keeps the previous files of its whole repository, and 
   fs.readFileSync = readFileSync;
   await mgr.rebuildAndPublish();
   assert.ok(texts().every((text) => text.includes('NEW')));
-  assert.equal((await mgr.getState()).repositories[0].status, 'ok');
+  assert.equal((await mgr.getState()).repositories[0].kind, 'ok');
 });
 
 test('an instance shows the later sync of another one', async (t) => {
@@ -870,13 +870,13 @@ test('an instance shows the later sync of another one', async (t) => {
   const remote = path.join(path.dirname(work), 'team.git');
   fs.renameSync(remote, `${remote}.away`);
   await mgr.syncNow();
-  assert.equal((await row(mgr)).status, 'error');
+  assert.equal((await row(mgr)).kind, 'error');
   fs.renameSync(`${remote}.away`, remote);
   await new Promise((resolve) => setTimeout(resolve, 5));
   const other = managerLib.createManager(options);
   await other.syncNow();
   assert.deepEqual(await row(mgr), await row(other));
-  assert.equal((await row(mgr)).status, 'ok');
+  assert.equal((await row(mgr)).kind, 'ok');
 
   fs.writeFileSync(path.join(mgr.paths.stateDir, `${key}.json`), JSON.stringify({
     kind: 'conflict', files: ['a.md'], at: new Date(Date.now() + 1000).toISOString(),
@@ -1223,7 +1223,7 @@ test('a link keeps the previous snapshot of its repository until the repair, and
   await mgr.syncNow();
 
   const broken = await repoState(key);
-  assert.equal(broken.status, 'error');
+  assert.equal(broken.kind, 'error');
   assert.match(broken.error, /^(review\/commands\/linked\.md is a symbolic link|git records review\/commands\/linked\.md as a)/);
   assert.equal((await repoState(otherKey)).error, '');
   assert.equal(read('review', skill), before);
@@ -1396,11 +1396,11 @@ test('a clone that disappears keeps what was published and says so', async (t) =
   assert.deepEqual(idsOf(mgr), before);
   assert.equal(read('review', 'scripts/check.sh'), 'echo 1\n');
   const [row] = (await mgr.getState()).repositories;
-  assert.equal(row.status, 'error');
+  assert.equal(row.kind, 'error');
   assert.match(row.error, /clone is missing/);
   await mgr.syncNow(); // clones it again
   assert.deepEqual(idsOf(mgr), before);
-  assert.equal((await mgr.getState()).repositories[0].status, 'ok');
+  assert.equal((await mgr.getState()).repositories[0].kind, 'ok');
 });
 
 const loadAll = (mgr, root) =>
@@ -1474,7 +1474,7 @@ test('a repository with a file that cannot be read is skipped as a whole, report
   t.after(() => handle.dispose());
   assert.deepEqual(skills, ['write-readme'], 'no other item of that repository either');
   assert.match(fs.readFileSync(mgr.paths.loadErrorsFile, 'utf8'), /\nteam-test: not loaded, ENOENT/);
-  const rows = async () => (await handlers.getState({}, {})).repositories.map((r) => r.status);
+  const rows = async () => (await handlers.getState({}, {})).repositories.map((r) => r.kind);
   assert.deepEqual(await rows(), ['error', 'ok']);
 
   fs.renameSync(`${skill}.away`, skill);
@@ -1606,16 +1606,20 @@ test('a list that cannot be read stops the publication, and a damaged one delete
 test('a removal whose publication meets an invalid configuration deletes nothing and says so', async (t) => {
   const { mgr, key, clone, options } = await makeManager(t);
   const before = idsOf(mgr);
-  const { updateConfig } = configLib;
-  t.after(() => {
-    configLib.updateConfig = updateConfig;
-  });
-  configLib.updateConfig = async (...args) => {
-    await updateConfig(...args);
-    fs.writeFileSync(options.configFile, '{ bad');
+  const { openConfig } = configLib;
+  configLib.openConfig = (where) => {
+    const store = openConfig(where);
+    return {
+      ...store,
+      update: async (mutate) => {
+        await store.update(mutate);
+        fs.writeFileSync(options.configFile, '{ bad');
+      },
+    };
   };
-  await assert.rejects(mgr.removeRepository({ key }), (err) => err.code === 'config_invalid' && /Nothing was deleted/.test(err.message));
-  configLib.updateConfig = updateConfig;
+  const other = managerLib.createManager(options);
+  configLib.openConfig = openConfig;
+  await assert.rejects(other.removeRepository({ key }), (err) => err.code === 'config_invalid' && /Nothing was deleted/.test(err.message));
   assert.ok(fs.existsSync(clone));
   assert.deepEqual(idsOf(mgr), before);
 });
@@ -1651,7 +1655,7 @@ test('a file that cannot be read while publishing drops no item', async (t) => {
   assert.deepEqual(idsOf(mgr), before.ids);
   assert.deepEqual(commands(), before.commands);
   const [row] = (await mgr.getState()).repositories;
-  assert.equal(row.status, 'error');
+  assert.equal(row.kind, 'error');
   assert.match(row.error, /new snapshot.*EBUSY/);
   restore();
 
@@ -1676,7 +1680,7 @@ test('a damaged list is an error of every repository in the settings page', asyn
   fs.writeFileSync(mgr.paths.resolvedFile, '{ "version": 1, "gen');
   const { failed } = loadAll(mgr, root);
   const [row] = (await mgr.getState({ failedRepos: failed })).repositories;
-  assert.equal(row.status, 'error');
+  assert.equal(row.kind, 'error');
   assert.match(row.error, /^Not loaded in this project: .*is damaged/);
 });
 

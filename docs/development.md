@@ -1342,20 +1342,24 @@ code a commit holds (`codeOf`: it writes the tree to `<storage>/incoming/<random
 
 - Lives under `opencode/` with its own `opencode/package.json` (`@mathieugun/opencode-team-plugins`, version `0.1.0`,
   plain CommonJS, zero dependencies). Requires shared modules via `../lib/...` directly (`lib/` is never duplicated).
-- `node scripts/opencode-live-test.js [--keep]` (macOS, about 20 s) runs the packed plugin in the real OpenCode Desktop
+- `node scripts/opencode-live-test.js [--keep]` (macOS, about 1 min) runs the packed plugin in the real OpenCode Desktop
   (`OPENCODE_APP`, else `/Applications/OpenCode.app`, only read) with no window: a copy with its own home folder, in a
   sandbox without the window server, the Keychain, the internet or the user's OpenCode files. It covers an invalid
   `team-plugins.json` and its recovery, adding and removing a repository, the tree (dash, folding, keyboard, hover buttons,
-  right-click menu, the panel in a session), loading, pausing and accepting a script, an unreadable clone, and two projects open
-  at once. Then it stops the app and starts the app's command-line program: its skills and
+  right-click menu, the panel in a session), loading, pausing and accepting a script, an unreadable clone, two projects open
+  at once, a local clone (added through RPC, as the folder picker is a system dialog), and a new update interval then turned
+  off. The installed copy has shorter limits in its `lib/polling.js`, so that this takes seconds. Then it stops the app and starts the app's command-line program: its skills and
   commands, a rule and a command's arguments in the requests to a fake model on this machine, and a repository that can't be
   read. A failure keeps the run's folder (log, screenshot, elements on screen). The run's
   `service.json` gives its background server a port of its own, so it can run beside the user's OpenCode, whose server stays up
   after the app is closed, and beside another run: on the same port, the second server waits without a word.
 - `opencode/gui/` (`plugin.toml`, `app.js`, `init.js`, `tree.js`) is self-contained for OpenCode Desktop's sandbox (no `../../lib/`
-  requires). `app.js` runs once per Desktop process for startup and periodic syncs; `init.js` runs per window for
+  requires: they fail there). `app.js` runs once per Desktop process for startup and periodic syncs; `init.js` runs per window for
   the settings page, the side panel, diff dialogs, and live reloads via `rpc.team-plugins.stateChanged`. `tree.js` turns the answer
   of `getState` into rows, as plain data; `init.js` draws them the same way in both places.
+- Local clones are read where they are by each session (`opencode/localClones.js`); the steps from the settings to the merged
+  catalog and selection are shared with Cursor (`lib/configured.js`).
+- By hand before a release: the folder picker of **Add local clone**, once, in the real app.
 - Build and verify the self-contained npm tarball:
   `node scripts/package-opencode.js` (writes `dist/opencode-team-plugins-<version>.tgz` with `package/opencode/` and
   `package/lib/` side by side) and `node scripts/package-opencode.js --verify <tgz>`.

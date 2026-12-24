@@ -134,6 +134,12 @@ function classifyChild(_plugin, child) {
     };
   }
 
+  // with `text` (readCatalog's keepText) the file was read already, and isn't read again
+  const unreadable = { ...base, supported: false, reason: 'Item file could not be read' };
+  if (child.text === null) {
+    return unreadable;
+  }
+
   const errMsg = firstErrorMessage(child);
   if (child.kind === 'rule' && child.context?.apply !== 'always') {
     return { ...base, supported: false, reason: ruleUnsupportedReason(child) };
@@ -142,9 +148,9 @@ function classifyChild(_plugin, child) {
     return { ...base, supported: false, reason: errMsg };
   }
 
-  const raw = readTextOrNull(child.file);
+  const raw = 'text' in child ? child.text : readTextOrNull(child.file);
   if (raw === null) {
-    return { ...base, supported: false, reason: 'Item file could not be read' };
+    return unreadable;
   }
   const fm = splitFrontmatter(raw);
   const lines = fm.frontmatter ? fm.frontmatter.lines : null;
@@ -220,19 +226,18 @@ function classifyPlugin(plugin) {
   return { supported, unsupported };
 }
 
-// Throws when the file can't be read.
-function readItemContent(kind, filePath) {
-  const raw = fs.readFileSync(filePath, 'utf8');
+// A published item with its text: what a session gives to OpenCode. raw: the content of its file.
+function withContent(item, raw) {
   const fm = splitFrontmatter(raw);
   const lines = fm.frontmatter ? fm.frontmatter.lines : null;
-  const body = fm.body.trim();
   const description = lines ? frontmatterFieldFromLines(lines, 'description').trim() : '';
-  const fmName = lines ? frontmatterFieldFromLines(lines, 'name').trim() : '';
-  const out = { body, description, fmName };
-  if (kind === 'command') {
-    out.hasShellBang = SHELL_BANG_RE.test(fm.body);
-  }
-  return out;
+  return {
+    ...item,
+    openCodeName: item.openCodeName || item.name,
+    description: description || item.description || '',
+    body: fm.body.trim(),
+    ...(item.kind === 'command' ? { hasShellBang: SHELL_BANG_RE.test(fm.body) } : {}),
+  };
 }
 
 module.exports = {
@@ -242,5 +247,5 @@ module.exports = {
   expandCommandTemplate,
   classifyChild,
   classifyPlugin,
-  readItemContent,
+  withContent,
 };

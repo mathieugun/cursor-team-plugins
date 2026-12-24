@@ -7,6 +7,7 @@ const path = require('path');
 const pathsLib = require('../opencode/paths');
 const configLib = require('../opencode/config');
 const { tmpDir, rmDir } = require('./helpers');
+const { caseInsensitive } = require('../lib/fsUtil');
 
 test('XDG path resolution and environment overrides', () => {
   const home = path.join('/fake', 'home');
@@ -146,27 +147,71 @@ test('concurrent updateConfig calls under lock preserve all updates', async (t) 
   }
 });
 
-test('updateRepoNames remembers renamed repository names', async (t) => {
+test('placeInStorage: a folder in the storage, as written or through a link, and the storage itself', (t) => {
   const dir = tmpDir();
   t.after(() => rmDir(dir));
-  const file = path.join(dir, 'repo-names.json');
+  const root = path.join(dir, 'data');
+  fs.mkdirSync(path.join(root, 'repos'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'data-other'));
+  const place = (folder) => configLib.placeInStorage(folder, root);
+  assert.equal(place(root), '');
+  assert.equal(place(path.join(root, 'repos', 'a')), 'repos/a', 'also one that is not there yet');
+  assert.equal(place(dir), null);
+  assert.equal(place(path.join(dir, 'data-other')), null);
+  fs.symlinkSync(path.join(root, 'repos'), path.join(dir, 'link'), 'junction');
+  assert.equal(place(path.join(dir, 'link', 'a')), 'repos/a');
+});
 
-  assert.deepEqual(configLib.readRepoNames(file), {});
+test('openConfig refuses a local clone in the storage until the folder is gone, and writes nothing otherwise', (t) => {
+  const dir = tmpDir();
+  t.after(() => rmDir(dir));
+  const paths = pathsLib.storagePaths(path.join(dir, 'data'));
+  const file = path.join(dir, 'team-plugins.json');
+  const store = configLib.openConfig({ file, paths });
+  const write = (localRepositories) => fs.writeFileSync(file, JSON.stringify({ localRepositories }));
+  write([path.join(dir, 'mine'), 'relative']);
+  assert.equal(store.read().ok, true);
+  assert.equal(fs.existsSync(paths.root), false, 'nothing written');
 
-  const first = await configLib.updateRepoNames(
-    file,
-    [{ key: 'k1', kind: 'managed', name: 'old-name', duplicateOf: null, hiddenBy: null }],
-    () => true,
-  );
-  assert.equal(first.changed, true);
-  assert.deepEqual(configLib.readRepoNames(file), { k1: { name: 'old-name', former: [] } });
+  const inside = path.join(paths.root, 'snapshots', 'mine');
+  fs.mkdirSync(inside, { recursive: true });
+  write([inside]);
+  assert.equal(store.read().ok, false);
+  assert.equal(store.read().config, null);
+  write([]);
+  assert.match(store.read().error, /was a local clone/);
+  fs.rmSync(inside, { recursive: true });
+  assert.equal(store.read().ok, true);
 
-  const second = await configLib.updateRepoNames(
-    file,
-    [{ key: 'k1', kind: 'managed', name: 'new-name', duplicateOf: null, hiddenBy: null }],
-    () => true,
-  );
-  assert.equal(second.changed, true);
-  assert.deepEqual(second.renamed, [{ key: 'k1', from: 'old-name', to: 'new-name' }]);
-  assert.deepEqual(configLib.readRepoNames(file), { k1: { name: 'new-name', former: ['old-name'] } });
+  write([paths.reposDir]); // the plugin's own folder is nobody's clone: taking the line out is enough
+  assert.equal(store.read().ok, false);
+  write([]);
+  assert.equal(store.read().ok, true);
+});
+
+test('openConfig compares the folders of the storage as it compares names', (t) => {
+  const dir = tmpDir();
+  t.after(() => rmDir(dir));
+  if (!caseInsensitive(dir)) {
+    t.skip('this folder tells names apart by their case');
+    return;
+  }
+  const paths = pathsLib.storagePaths(path.join(dir, 'data'));
+  const file = path.join(dir, 'team-plugins.json');
+  const store = configLib.openConfig({ file, paths });
+  const write = (localRepositories) => fs.writeFileSync(file, JSON.stringify({ localRepositories }));
+  fs.mkdirSync(paths.reposDir, { recursive: true });
+  write([path.join(paths.root, 'Repos')]); // the plugin's own folder under another case
+  assert.equal(store.read().ok, false);
+  write([]);
+  assert.equal(store.read().ok, true);
+  assert.equal(fs.existsSync(paths.userFoldersFile), false, 'nothing noted');
+
+  const inside = path.join(paths.root, 'snapshots', 'mine');
+  fs.mkdirSync(inside, { recursive: true });
+  write([inside]);
+  store.read();
+  write([path.join(paths.root, 'snapshots', 'Mine')]);
+  store.read();
+  assert.equal(JSON.parse(fs.readFileSync(paths.userFoldersFile, 'utf8')).folders.length, 1);
 });

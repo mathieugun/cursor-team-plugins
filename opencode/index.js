@@ -18,13 +18,69 @@ const { redactUrls } = require('../lib/remoteErrors');
 
 const PLUGIN_ID = 'team-plugins';
 const CONFIG_CHECK_MS = 1000;
+const WAITING_RETRY_MS = 5000; // between two publications while another process holds a checkout
+const EDIT_DELAY_MS = 300; // from the first event of a local clone to its check
+const CATCH_UP_MS = 2000; // from a watcher's start until it surely watches
 const INSTANCE_REGISTRY_KEY = Symbol.for('opencode.teamPlugins.instances');
+const WATCHING_KEY = Symbol.for('opencode.teamPlugins.watching');
 
 function getInstanceRegistry() {
   if (!globalThis[INSTANCE_REGISTRY_KEY]) {
     globalThis[INSTANCE_REGISTRY_KEY] = new Set();
   }
   return globalThis[INSTANCE_REGISTRY_KEY];
+}
+
+function instancesOf(dataDir) {
+  return [...getInstanceRegistry()].filter((entry) => entry.dataDir === dataDir);
+}
+
+// Runs `change` for each project open in this process. Returns the answers.
+function inInstances(dataDir, change) {
+  return Promise.all(
+    instancesOf(dataDir).map(async (entry) => {
+      try {
+        return await change(entry);
+      } catch (err) {
+        // It stays registered, and behind: its next reload or check tries again.
+        entry.log?.(`cannot reload a project's skills and commands: ${err?.message || err}`);
+        return true;
+      }
+    }),
+  );
+}
+
+// The watchers of the local clones of one data folder, shared by the projects of the process, on globalThis as the plugin
+// may be loaded more than once: { watched: folder -> { watcher, ino }, users: the instances that started watching,
+// editTimer, catchUpTimer }.
+function watchingMap() {
+  globalThis[WATCHING_KEY] ||= new Map();
+  return globalThis[WATCHING_KEY];
+}
+
+function unwatch(watching, dir) {
+  watching.watched.get(dir)?.watcher.close();
+  watching.watched.delete(dir);
+}
+
+const localDirs = (resolvedFile) => {
+  const { local } = resolved.readResolved(resolvedFile);
+  return new Set((Array.isArray(local) ? local : []).map((entry) => entry?.dir).filter((dir) => typeof dir === 'string'));
+};
+
+// Stops watching the folders that the published list no longer names, whoever published it.
+function closeLeft(watching, dirs) {
+  for (const dir of [...watching.watched.keys()].filter((d) => !dirs.has(d))) {
+    unwatch(watching, dir);
+  }
+}
+
+// Each open project reads the local clones again; then one of them, any that can, tells the windows.
+async function checkAll(dataDir) {
+  const changed = await inInstances(dataDir, (entry) => entry.check());
+  if (changed.includes(true)) {
+    await instancesOf(dataDir).find((entry) => entry.canEmit())?.emit();
+  }
 }
 
 function extractCommandArgsText(fullText, commandName) {
@@ -72,6 +128,7 @@ async function setup(ctx, options = {}) {
   const configFile = options.configFile || pathsLib.configFile({ env, home, platform });
   const dataDir = options.dataDir || pathsLib.dataDir({ env, home, platform });
   const paths = pathsLib.storagePaths(dataDir);
+  const store = configLib.openConfig({ file: configFile, paths });
   const projectDir = options.projectDir || projectDirFromCtx(ctx);
   const managedDir = options.managedDir;
 
@@ -86,6 +143,7 @@ async function setup(ctx, options = {}) {
   function refreshLocalState() {
     state = resolved.loadActiveFromResolved({
       resolvedFile: paths.resolvedFile,
+      storageRoot: paths.root,
       projectDir,
       builtins,
       env,
@@ -120,9 +178,10 @@ async function setup(ctx, options = {}) {
   refreshLocalState();
   let applied = loadedGeneration(); // the generation OpenCode's skills and commands were last loaded from
 
-  // -1 when a repository is missing from what was loaded: the next reload then tries again.
+  // -1 when a managed repository is missing from what was loaded: the next reload then tries again. A local clone is looked at
+  // by `check` instead.
   function loadedGeneration() {
-    return state.failed.length > 0 ? -1 : state.generation;
+    return state.failed.some((f) => !f.local) ? -1 : state.generation;
   }
 
   let rpcRegistration = null;
@@ -132,22 +191,13 @@ async function setup(ctx, options = {}) {
   const instanceEntry = {
     dataDir: path.resolve(dataDir),
     reload: (force) => reload(force),
+    check: () => check(),
+    canEmit: () => Boolean(rpcRegistration?.events),
+    emit: () => emitStateChanged(state.generation),
+    log: options.log,
   };
 
-  async function reloadAllInstances(force = false) {
-    const resolvedDir = path.resolve(dataDir);
-    const targets = [...registry].filter((entry) => entry.dataDir === resolvedDir);
-    await Promise.all(
-      targets.map(async (entry) => {
-        try {
-          await entry.reload(force);
-        } catch (err) {
-          // It stays registered, and behind: its next reload tries again.
-          options.log?.(`cannot reload a project's skills and commands: ${err?.message || err}`);
-        }
-      }),
-    );
-  }
+  const inAllInstances = (change) => inInstances(instanceEntry.dataDir, change);
 
   async function emitStateChanged(generation) {
     try {
@@ -168,7 +218,7 @@ async function setup(ctx, options = {}) {
     }
     let last = message;
     configTimer = setInterval(() => {
-      const { ok, error } = configLib.readConfig(configFile);
+      const { ok, error } = store.read();
       if (!ok && error === last) {
         return;
       }
@@ -183,11 +233,100 @@ async function setup(ctx, options = {}) {
     configTimer.unref?.();
   }
 
+  // Publishes again until no checkout is held by another process.
+  let waitingTimer = null;
+  function followWaiting() {
+    if (waitingTimer || disposed) {
+      return;
+    }
+    waitingTimer = setTimeout(async () => {
+      waitingTimer = null;
+      try {
+        await followed(getManager().rebuildAndPublish());
+      } catch {
+        followWaiting(); // another process publishes: it holds that lock too
+      }
+    }, options.waitingRetryMs || WAITING_RETRY_MS);
+    waitingTimer.unref?.();
+  }
+
+  // An edit in a local clone is loaded without a sync. An event only says "look again", as a system can also report a
+  // neighbour of the folder. A folder that can't be watched, or that was replaced, is tried again at the next call; Sync now
+  // makes the same check.
+  function onEdit(watching, name) {
+    if (watching.users.size === 0 || watching.editTimer || (name && /^\.git([\\/]|$)/.test(String(name)))) {
+      return; // later events don't move the check back: a busy folder would never have one
+    }
+    watching.editTimer = setTimeout(async () => {
+      watching.editTimer = null;
+      await checkAll(instanceEntry.dataDir);
+    }, options.editDelayMs || EDIT_DELAY_MS);
+    watching.editTimer.unref?.();
+  }
+
+  function watchClones() {
+    if (disposed) {
+      return;
+    }
+    let watching = watchingMap().get(instanceEntry.dataDir);
+    if (!watching) {
+      watching = { watched: new Map(), users: new Set(), editTimer: null, catchUpTimer: null };
+      watchingMap().set(instanceEntry.dataDir, watching);
+    }
+    watching.users.add(instanceEntry);
+    const dirs = localDirs(paths.resolvedFile);
+    closeLeft(watching, dirs);
+    for (const dir of dirs) {
+      try {
+        const { ino } = fs.statSync(dir);
+        if (watching.watched.get(dir)?.ino === ino) {
+          continue;
+        }
+        unwatch(watching, dir);
+        const watcher = fs.watch(dir, { recursive: true, persistent: false }, (_event, name) => onEdit(watching, name));
+        watcher.on('error', () => unwatch(watching, dir));
+        watching.watched.set(dir, { watcher, ino });
+        // On a busy machine, an edit made just after the start is never reported: look once more when it surely watches.
+        clearTimeout(watching.catchUpTimer);
+        watching.catchUpTimer = setTimeout(() => checkAll(instanceEntry.dataDir), options.catchUpMs || CATCH_UP_MS);
+        watching.catchUpTimer.unref?.();
+      } catch (err) {
+        unwatch(watching, dir);
+        options.log?.(`cannot watch a local clone: ${err.message}`);
+      }
+    }
+  }
+
+  function closeLeftClones() {
+    const watching = watchingMap().get(instanceEntry.dataDir);
+    if (watching) {
+      closeLeft(watching, localDirs(paths.resolvedFile));
+    }
+  }
+
+  // The last project that used the watchers closes them.
+  function stopWatching() {
+    const watching = watchingMap().get(instanceEntry.dataDir);
+    if (!watching || !watching.users.delete(instanceEntry) || watching.users.size > 0) {
+      return;
+    }
+    clearTimeout(watching.editTimer);
+    clearTimeout(watching.catchUpTimer);
+    closeLeft(watching, new Set());
+    watchingMap().delete(instanceEntry.dataDir);
+  }
+
+  // After a call that manages plugins. Only the desktop part makes one: a command-line session, which can receive `reload`
+  // alone, never gets a watcher or a timer.
   async function followed(pending) {
     const answer = await pending;
     if (answer?.configError) {
       followInvalidConfig(answer.configError.message);
     }
+    if (answer?.waiting?.length > 0) {
+      followWaiting();
+    }
+    watchClones();
     return answer;
   }
 
@@ -204,7 +343,9 @@ async function setup(ctx, options = {}) {
         log: options.log || (() => {}),
         onStateChanged: async (generation, { changed }) => {
           if (changed) {
-            await reloadAllInstances(true);
+            await inAllInstances((entry) => entry.reload(true));
+          } else {
+            await inAllInstances((entry) => entry.check());
           }
           await emitStateChanged(generation);
         },
@@ -213,20 +354,59 @@ async function setup(ctx, options = {}) {
     return managerInstance;
   }
 
-  async function reload(force = false) {
-    const manifest = resolved.readResolved(paths.resolvedFile);
-    if (!force && manifest.generation === applied) {
-      return { reloaded: false, generation: applied };
-    }
-    const { generation } = refreshLocalState();
+  // One reload or check of this project at a time: one that ended later would else hide that another failed meanwhile.
+  let turn = Promise.resolve();
+  function inTurn(task) {
+    const done = turn.then(task);
+    turn = done.catch(() => {});
+    return done;
+  }
+
+  function reload(force = false) {
+    return inTurn(async () => {
+      closeLeftClones();
+      const manifest = resolved.readResolved(paths.resolvedFile);
+      if (!force && !behind && manifest.generation === applied) {
+        return { reloaded: false, generation: applied };
+      }
+      const { generation } = refreshLocalState();
+      await giveToOpenCode();
+      return { reloaded: true, generation };
+    });
+  }
+
+  let behind = false; // OpenCode didn't take the last list
+
+  async function giveToOpenCode() {
+    behind = true;
     if (ctx?.skill?.reload) {
       await ctx.skill.reload();
     }
     if (ctx?.command?.reload) {
       await ctx.command.reload();
     }
+    behind = false;
     applied = loadedGeneration();
-    return { reloaded: true, generation };
+  }
+
+  // What is loaded, in order. The path counts: a skill moved with the same text would lose its other files.
+  const loadedList = () => JSON.stringify([...state.active.skills, ...state.active.commands, ...state.active.rules]
+    .map((item) => [item.id, item.kind, item.openCodeName, item.description, item.body, item.file]));
+
+  // Reads the local clones again, and reloads only what an edit changed. Returns whether the settings page has something new
+  // to show: also an item that isn't ticked, or a clone that can't be loaded any more.
+  function check() {
+    return inTurn(async () => {
+      closeLeftClones();
+      const before = loadedList();
+      const { listed, failed } = state;
+      refreshLocalState();
+      const reloads = behind || loadedList() !== before;
+      if (reloads) {
+        await giveToOpenCode();
+      }
+      return reloads || JSON.stringify([listed, failed]) !== JSON.stringify([state.listed, state.failed]);
+    });
   }
 
   if (ctx?.skill?.transform) {
@@ -295,9 +475,10 @@ async function setup(ctx, options = {}) {
         shadowedItems: state.shadowed,
       }),
     });
-    for (const method of ['getState', 'syncNow']) {
-      const handler = handlers[method];
-      handlers[method] = (...args) => followed(handler(...args));
+    for (const [method, handler] of Object.entries(handlers)) {
+      if (method !== 'reload') {
+        handlers[method] = (...args) => followed(handler(...args));
+      }
     }
     rpcRegistration = await ctx.rpc.register(rpcLib.RPC_DEFINITION, handlers);
   }
@@ -308,7 +489,9 @@ async function setup(ctx, options = {}) {
     dispose: () => {
       disposed = true;
       clearInterval(configTimer);
+      clearTimeout(waitingTimer);
       registry.delete(instanceEntry);
+      stopWatching();
       if (rpcRegistration && typeof rpcRegistration.dispose === 'function') {
         rpcRegistration.dispose();
       }

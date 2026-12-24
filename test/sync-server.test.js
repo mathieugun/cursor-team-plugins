@@ -142,6 +142,22 @@ test('writeState keeps the default branch across results that have none', (t) =>
   assert.equal(Object.hasOwn(read(), 'defaultBranch'), false);
 });
 
+test('writeState records when a sync last worked, and keeps it across failures', (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  const stateFile = path.join(root, 'state.json');
+  const worked = sync.writeState(stateFile, { kind: 'upToDate' });
+  assert.equal(worked.syncedAt, worked.at);
+  for (const kind of ['offline', 'error', 'conflict', 'offline']) {
+    assert.equal(sync.writeState(stateFile, { kind }).syncedAt, worked.syncedAt, kind);
+  }
+  // a state file written before `syncedAt`: the time of its result, when that one worked
+  fs.writeFileSync(stateFile, JSON.stringify({ kind: 'upToDate', at: '2026-01-02T03:04:05.000Z' }));
+  assert.equal(sync.writeState(stateFile, { kind: 'offline' }).syncedAt, '2026-01-02T03:04:05.000Z');
+  fs.writeFileSync(stateFile, JSON.stringify({ kind: 'error', at: '2026-01-02T03:04:05.000Z' }));
+  assert.equal(sync.writeState(stateFile, { kind: 'offline' }).syncedAt, undefined);
+});
+
 test('an offline sync returns the default branch recorded by the earlier one', async (t) => {
   const f = await setup(t);
   assert.equal((await sync.syncManaged(f.args)).defaultBranch, 'main');

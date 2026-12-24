@@ -39,6 +39,8 @@ const RPC_DEFINITION = {
     getState: METHOD_DEF,
     syncNow: METHOD_DEF,
     addRepository: METHOD_DEF,
+    addLocalRepository: METHOD_DEF,
+    setUpdateInterval: METHOD_DEF,
     removeRepository: METHOD_DEF,
     toggleItem: METHOD_DEF,
     getDiff: METHOD_DEF,
@@ -82,6 +84,8 @@ function createRpcHandlers({ getManager, reload, getContextInfo }) {
       const mgr = getManager();
       return mgr.addRepository({ url: input.url, branch: input.branch });
     }),
+    addLocalRepository: wrapHandler(async (input) => getManager().addLocalRepository({ path: input.path })),
+    setUpdateInterval: wrapHandler(async (input) => getManager().setUpdateInterval({ minutes: input.minutes })),
     removeRepository: wrapHandler(async (input) => {
       const mgr = getManager();
       return mgr.removeRepository({ key: input.key });

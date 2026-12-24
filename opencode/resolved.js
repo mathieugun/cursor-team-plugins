@@ -10,6 +10,7 @@ const { withLockRetry } = require('../lib/lock');
 const { noteReadError, readStrictly } = require('../lib/strictRead');
 const collisions = require('./collisions');
 const convert = require('./convert');
+const localClones = require('./localClones');
 
 const RESOLVED_VERSION = 1;
 const LOAD_ATTEMPTS = 4;
@@ -21,6 +22,7 @@ function emptyResolved() {
     generation: 0,
     updatedAt: null,
     items: [],
+    local: [],
   };
 }
 
@@ -66,14 +68,16 @@ function readForPublication(file) {
   }
 }
 
-// next: { items, snapshots, retired, errors }. snapshots: repository key -> the id of its current snapshot. retired: the
+// next: { items, local, snapshots, retired, errors }. local: the local clones in use (opencode/localClones.js), each with what
+// is ticked in it; their items are read from the clone by each session. snapshots: repository key -> the id of its current snapshot. retired: the
 // replaced snapshots still kept -> when they were replaced. errors: repository key -> why its items and snapshot are those of
-// an earlier publication. The generation moves, and sessions reload, only when the items or the snapshots do.
-async function writeResolved(file, lockFile, { items = [], snapshots = {}, retired = {}, errors = {} } = {}) {
+// an earlier publication. The generation moves, and sessions reload, only when the items, the local clones or the snapshots do.
+async function writeResolved(file, lockFile, { items = [], local = [], snapshots = {}, retired = {}, errors = {} } = {}) {
   const locked = await withLockRetry({ lockFile, attempts: 100, delayMs: 50 }, () => {
     const current = readForPublication(file).manifest;
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-    const sameContent = current.generation > 0 && same(current.items, items) && same(current.snapshots || {}, snapshots);
+    const sameContent = current.generation > 0 && same(current.items, items) && same(current.local || [], local)
+      && same(current.snapshots || {}, snapshots);
     if (sameContent && same(current.retired || {}, retired) && same(current.errors || {}, errors)) {
       return current;
     }
@@ -82,6 +86,7 @@ async function writeResolved(file, lockFile, { items = [], snapshots = {}, retir
       generation: sameContent ? current.generation : current.generation + 1,
       updatedAt: new Date().toISOString(),
       items,
+      ...(local.length > 0 ? { local } : {}),
       snapshots,
       ...(Object.keys(retired).length > 0 ? { retired } : {}),
       ...(Object.keys(errors).length > 0 ? { errors } : {}),
@@ -107,30 +112,25 @@ function readItems(manifest) {
     if (!entry || typeof entry !== 'object' || typeof entry.file !== 'string' || !entry.file || failed.has(entry.repoKey)) {
       continue;
     }
-    let content;
+    let item;
     try {
-      content = convert.readItemContent(entry.kind, entry.file);
+      item = convert.withContent(entry, fs.readFileSync(entry.file, 'utf8'));
     } catch (err) {
       failed.set(entry.repoKey, { repoKey: entry.repoKey, repoName: entry.repoName, message: err.message });
       continue;
     }
-    if ((entry.kind === 'rule' || entry.kind === 'command') && content.body === '') {
+    if ((entry.kind === 'rule' || entry.kind === 'command') && item.body === '') {
       continue;
     }
-    items.push({
-      ...entry,
-      openCodeName: entry.openCodeName || entry.name,
-      description: content.description || entry.description || '',
-      body: content.body,
-      ...(entry.kind === 'command' ? { hasShellBang: Boolean(content.hasShellBang) } : {}),
-    });
+    items.push(item);
   }
   return { items: items.filter((item) => !failed.has(item.repoKey)), failed: [...failed.values()] };
 }
 
 // Reads the list and its files without a lock. A publication may remove a snapshot meanwhile, and another program may hold a
-// file for a moment: everything is read again, from the list as it is then.
-function loadActiveFromResolved({ resolvedFile, projectDir = '', builtins = {}, env, home, platform, managedDir } = {}) {
+// file for a moment: everything is read again, from the list as it is then. The local clones come first, as in Cursor, and
+// are read once, from the last list. storageRoot: the plugin's storage, where no clone may be.
+function loadActiveFromResolved({ resolvedFile, storageRoot = path.dirname(resolvedFile), projectDir = '', builtins = {}, env, home, platform, managedDir } = {}) {
   let manifest;
   let read;
   for (let attempt = 1; attempt <= LOAD_ATTEMPTS; attempt++) {
@@ -148,11 +148,14 @@ function loadActiveFromResolved({ resolvedFile, projectDir = '', builtins = {}, 
       break;
     }
   }
+  const clones = localClones.readAll(manifest.local, storageRoot);
+  read = { items: [...clones.items, ...read.items], failed: [...clones.failed, ...read.failed] };
   const local = collisions.discoverLocalItems({ projectDir, env, home, platform, managedDir });
   const resolved = collisions.resolveCollisions({ items: read.items, builtins, local });
   return {
     generation: manifest.generation,
     failed: read.failed,
+    listed: clones.listed,
     active: resolved.active,
     collisions: resolved.collisions,
     shadowed: read.items.filter(({ id }) => resolved.collisions.has(id))

@@ -40,7 +40,25 @@ function itemsToLoad(items) {
   return items.filter((item) => item.supported && item.selected);
 }
 
+// Those items as the published list has them. one: an entry of `effectivePlugins`.
+function publishedItems({ plugin, items }) {
+  return itemsToLoad(items).map((item) => ({
+    id: item.id,
+    repoKey: plugin.repoKey,
+    repoName: plugin.repo,
+    pluginId: plugin.name,
+    pluginName: plugin.pluginName,
+    kind: item.kind,
+    name: item.name,
+    openCodeName: item.openCodeName,
+    description: item.description,
+    file: item.file,
+    ...(item.warnings.length > 0 ? { warnings: item.warnings } : {}),
+  }));
+}
+
 module.exports = {
   effectivePlugins,
   itemsToLoad,
+  publishedItems,
 };

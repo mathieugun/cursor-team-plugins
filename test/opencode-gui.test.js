@@ -41,6 +41,7 @@ function makeMockUi() {
     button: (props) => node('button', props),
     checkbox: (props) => node('checkbox', props),
     diffView: (props) => node('diffView', props),
+    select: (props) => node('select', props),
   };
 }
 
@@ -56,7 +57,7 @@ const settled = () => new Promise((resolve) => setTimeout(resolve, 10));
 // A window of OpenCode around the controller. rpc(method, input, options): the server's answer. Returns what was registered and
 // what the window was asked to do.
 function openWindow(rpc, { tabs = [], menuAnswer = null, stateChanged = makeEvent() } = {}) {
-  const win = { commands: {}, toasts: [], opened: [], menus: [], calls: [], stateChanged, menuAnswer };
+  const win = { commands: {}, toasts: [], opened: [], menus: [], calls: [], confirms: [], pickers: [], picked: null, stateChanged, menuAnswer };
   const services = {
     Server: {
       OnEvent: () => stateChanged,
@@ -65,7 +66,21 @@ function openWindow(rpc, { tabs = [], menuAnswer = null, stateChanged = makeEven
         return { json: { output: await rpc(method, input, options) } };
       },
     },
-    Dialog: { ConfirmAsync: async () => true, PromptAsync: async () => null, Open: () => {}, Close: () => {} },
+    Dialog: {
+      ConfirmAsync: async (spec) => {
+        win.confirms.push(spec);
+        return true;
+      },
+      PromptAsync: async () => null,
+      Open: () => {},
+      Close: () => {},
+    },
+    Workspace: {
+      PickDirectoryAsync: async (spec) => {
+        win.pickers.push(spec.title);
+        return win.picked;
+      },
+    },
     Diff: {},
     Layout: { OpenSettings: () => {}, OpenPanel: (id, options) => win.opened.push({ id, ...options }) },
     Menu: {
@@ -99,66 +114,131 @@ const item = (name, more) => ({
   id: `team:p/skills/${name}`, kind: 'skill', name, description: '', selected: true, published: true, loaded: true, collision: null, warnings: [], ...more,
 });
 const plugin = (more) => ({ id: 'team:p', name: 'p', displayName: 'P', repoKey: 'r1', checked: true, indeterminate: false, whole: true, items: [], pausedScripts: [], unsupported: [], ...more });
-const repository = (more) => ({ key: 'r1', name: 'team', url: 'https://example.com/team.git', branch: '', status: 'ok', error: '', ...more });
+const repository = (more) => ({ key: 'r1', name: 'team', url: 'https://example.com/team.git', branch: '', local: false, kind: 'ok', text: 'up to date', error: '', ...more });
 
-test('app.js triggers startup sync, schedules periodic timer and reacts to stateChanged', async () => {
-  const stateChanged = makeEvent();
-  const calls = [];
-  const intervals = [];
-  const timeouts = [];
-  let intervalMinutes = 30;
-  let repoStatus = 'offline';
+const MINUTE = 60 * 1000;
 
-  const ctx = {
-    GetService(name) {
+// The app half with its timers held: the delays it set, and `fire` to run one. answer(method, input): the server's.
+function openApp(answer, { onEvent } = {}) {
+  const app = { calls: [], intervals: [], timeouts: [], cleared: [] };
+  let next = 1;
+  const add = (list) => (fn, ms) => {
+    const timer = { id: next++, fn, ms };
+    list.push(timer);
+    return timer.id;
+  };
+  const remove = (list) => (id) => {
+    app.cleared.push(id);
+    const at = list.findIndex((t) => t.id === id);
+    if (at >= 0) {
+      list.splice(at, 1);
+    }
+  };
+  app.ctrl = appMod.createAppController({
+    GetService: (name) => {
       assert.equal(name, 'Server');
       return {
-        OnEvent: (id) => {
-          assert.equal(id, 'rpc.team-plugins.stateChanged');
-          return stateChanged;
-        },
-        RpcAsync: async (_rpcId, method, input) => {
-          calls.push({ method, input });
-          if (method === 'getState') {
-            return {
-              json: {
-                output: {
-                  updateIntervalMinutes: intervalMinutes,
-                  repositories: [{ key: 'r1', status: repoStatus }],
-                },
-              },
-            };
-          }
-          return { json: { output: { ok: true } } };
+        OnEvent: onEvent,
+        RpcAsync: async (_id, method, input) => {
+          app.calls.push(input.startup ? `${method}:startup` : input.timed ? `${method}:timed` : method);
+          const output = await answer(method, input);
+          return output.error ? output : { json: { output } };
         },
       };
     },
-  };
-
-  const ctrl = appMod.createAppController(ctx, {
-    setIntervalFn: (fn, ms) => {
-      intervals.push({ fn, ms });
-      return intervals.length;
-    },
-    clearIntervalFn: () => {},
-    setTimeoutFn: (fn, ms) => {
-      timeouts.push({ fn, ms });
-      return timeouts.length;
-    },
-    clearTimeoutFn: () => {},
+  }, {
+    setIntervalFn: add(app.intervals),
+    clearIntervalFn: remove(app.intervals),
+    setTimeoutFn: add(app.timeouts),
+    clearTimeoutFn: remove(app.timeouts),
   });
+  // Runs the pending timeout of that delay.
+  app.fire = async (ms) => {
+    const at = app.timeouts.findIndex((t) => t.ms === ms);
+    assert.ok(at >= 0, `no timeout of ${ms} ms in ${app.timeouts.map((t) => t.ms)}`);
+    const [timer] = app.timeouts.splice(at, 1);
+    app.calls.length = 0;
+    timer.fn();
+    await settled();
+  };
+  return app;
+}
 
-  await ctrl.startupPromise;
-  assert.deepEqual(calls[0], { method: 'syncNow', input: { startup: true } });
-  assert.equal(intervals[0].ms, 30 * 60 * 1000);
-  assert.equal(timeouts.length, 1);
+const stateOf = (more) => ({ configError: null, syncMs: 30 * MINUTE, checkMs: 5 * MINUTE, repositories: [{ key: 'r1', kind: 'ok' }], ...more });
 
-  intervalMinutes = 0;
-  repoStatus = 'ok';
+test('app.js syncs at startup, times the syncs as the server says, and reacts to stateChanged', async () => {
+  const stateChanged = makeEvent();
+  let state = stateOf({ repositories: [{ key: 'r1', kind: 'offline' }] });
+  const app = openApp((method) => (method === 'getState' ? state : { ok: true }), {
+    onEvent: (id) => {
+      assert.equal(id, 'rpc.team-plugins.stateChanged');
+      return stateChanged;
+    },
+  });
+  await app.ctrl.startupPromise;
+  assert.deepEqual(app.calls, ['syncNow:startup', 'getState']);
+  assert.deepEqual(app.intervals.map((t) => t.ms), [30 * MINUTE]);
+  assert.deepEqual(app.timeouts.map((t) => t.ms), [5 * MINUTE, 5 * MINUTE], 'the next question, and the offline retry');
+
+  state = stateOf({ syncMs: 0 });
   stateChanged.emit({ generation: 2 });
-  await new Promise((resolve) => setTimeout(resolve, 10));
-  assert.equal(ctrl.getIntervalMinutes(), 0);
-  ctrl.dispose();
+  await settled();
+  assert.equal(app.ctrl.getSyncMs(), 0);
+  assert.equal(app.intervals.length, 0);
+  assert.equal(app.timeouts.length, 1, 'only the next question');
+  app.ctrl.dispose();
+  assert.equal(app.timeouts.length, 0);
+});
+
+for (const [name, syncMs] of [['a week', 10080 * MINUTE], ['an hour', 60 * MINUTE]]) {
+  test(`app.js keeps a timer of ${name} through repeated questions, and replaces a changed one at once`, async () => {
+    let state = stateOf({ syncMs });
+    const app = openApp((method) => (method === 'getState' ? state : {}));
+    await app.ctrl.startupPromise;
+    const [first] = app.intervals;
+    for (let i = 0; i < 3; i++) {
+      await app.fire(5 * MINUTE);
+      assert.deepEqual(app.calls, ['getState']);
+    }
+    assert.deepEqual(app.intervals, [first]);
+    assert.ok(!app.cleared.includes(first.id));
+
+    state = stateOf({ syncMs: 15 * MINUTE });
+    await app.fire(5 * MINUTE);
+    assert.deepEqual(app.calls, ['getState', 'syncNow:timed', 'getState']);
+    assert.deepEqual(app.intervals.map((t) => t.ms), [15 * MINUTE]);
+    state = stateOf({ syncMs: 0 });
+    await app.fire(5 * MINUTE);
+    assert.deepEqual(app.calls, ['getState'], 'turned off: nothing to sync');
+    assert.equal(app.intervals.length, 0);
+    app.ctrl.dispose();
+  });
+}
+
+test('app.js keeps the time of the offline retry while a repository stays offline', async () => {
+  let kind = 'offline';
+  const app = openApp((method) => (method === 'getState' ? stateOf({ syncMs: 10080 * MINUTE, checkMs: 7, repositories: [{ kind }] }) : {}));
+  await app.ctrl.startupPromise;
+  const [check, retry] = app.timeouts;
+  assert.deepEqual([check.ms, retry.ms], [7, 7], 'the delay of the server');
+  app.timeouts.splice(0, 1);
+  check.fn();
+  await settled();
+  await app.ctrl.refreshSchedule();
+  assert.ok(app.timeouts.includes(retry), 'the same retry, not a later one');
+  assert.ok(!app.cleared.includes(retry.id));
+
+  // it runs, and since the repository is still offline, again later
+  app.timeouts.splice(app.timeouts.indexOf(retry), 1);
+  app.calls.length = 0;
+  retry.fn();
+  await settled();
+  assert.deepEqual(app.calls, ['syncNow:timed', 'getState']);
+  assert.equal(app.timeouts.length, 2);
+  kind = 'ok';
+  await app.ctrl.refreshSchedule();
+  assert.equal(app.timeouts.length, 1, 'nothing offline: no retry');
+  app.ctrl.dispose();
 });
 
 test('init.js registers settings page, command, dialog and drives RPC actions', async () => {
@@ -176,7 +256,7 @@ test('init.js registers settings page, command, dialog and drives RPC actions', 
     generation: 1,
     configError: null,
     configFile: '/cfg/team-plugins.json',
-    repositories: [{ key: 'r1', name: 'team', url: 'https://example.com/team.git', branch: 'main', status: 'ok', error: '' }],
+    repositories: [repository({ branch: 'main' })],
     pausedScripts: [
       {
         id: 'r1:review/script/scripts/a.sh',
@@ -438,154 +518,74 @@ test('init.js stops automatic retries after initial getState failure (P2)', asyn
 });
 
 test('app.js asks again after a failed startup, so automatic sync is not off for the session', async () => {
-  const calls = [];
-  const intervals = [];
-  let timeouts = [];
   let failing = ['syncNow', 'getState'];
-  const ctx = {
-    GetService: () => ({
-      RpcAsync: async (_rpcId, method, input) => {
-        calls.push({ method, input });
-        if (failing.includes(method)) {
-          return { error: 'server not ready' };
-        }
-        return { json: { output: { updateIntervalMinutes: 30, repositories: [{ key: 'r1', status: 'ok' }] } } };
-      },
-    }),
-  };
-  const ctrl = appMod.createAppController(ctx, {
-    setIntervalFn: (fn, ms) => intervals.push({ fn, ms }),
-    clearIntervalFn: () => {},
-    setTimeoutFn: (fn, ms) => timeouts.push({ fn, ms }),
-    clearTimeoutFn: () => {},
-  });
-  const fireRetry = async () => {
-    assert.equal(timeouts.length, 1);
-    const [{ fn, ms }] = timeouts;
-    assert.equal(ms, 5 * 60 * 1000);
-    timeouts = [];
-    calls.length = 0;
-    fn();
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  };
-  await ctrl.startupPromise;
-  assert.equal(intervals.length, 0);
+  const app = openApp((method) => (failing.includes(method) ? { error: 'server not ready' } : stateOf({ checkMs: 0 })));
+  await app.ctrl.startupPromise;
+  assert.equal(app.intervals.length, 0);
 
-  // The startup sync never went through: it is sent again.
+  // The startup sync never went through: it is sent again. Without an answer, the delay is the app's own.
   failing = ['getState'];
-  await fireRetry();
-  assert.deepEqual(calls.map((c) => c.method), ['syncNow', 'getState']);
-  assert.deepEqual(calls[0].input, { startup: true });
-  assert.equal(intervals.length, 0);
+  await app.fire(5 * MINUTE);
+  assert.deepEqual(app.calls, ['syncNow:startup', 'getState']);
+  assert.equal(app.intervals.length, 0);
 
   // Only the state is missing now.
   failing = [];
-  await fireRetry();
-  assert.deepEqual(calls.map((c) => c.method), ['getState']);
-  assert.equal(intervals.at(-1).ms, 30 * 60 * 1000);
-  assert.equal(timeouts.length, 0);
-  ctrl.dispose();
+  await app.fire(5 * MINUTE);
+  assert.deepEqual(app.calls, ['getState']);
+  assert.deepEqual(app.intervals.map((t) => t.ms), [30 * MINUTE]);
+  assert.equal(app.timeouts.length, 1);
+  app.ctrl.dispose();
 });
 
 test('app.js starts automatic sync once an invalid team-plugins.json is fixed', async () => {
-  const calls = [];
-  const intervals = [];
-  const cleared = [];
-  let timeouts = [];
   let invalid = true;
   const configError = { file: 'team-plugins.json', message: 'bad JSON' };
-  const ctx = {
-    GetService: () => ({
-      RpcAsync: async (_rpcId, method) => {
-        calls.push(method);
-        if (method === 'syncNow') {
-          return { json: { output: { results: [], configError: invalid ? configError : null } } };
-        }
-        const output = invalid
-          ? { configError, updateIntervalMinutes: 60, repositories: [] }
-          : { configError: null, updateIntervalMinutes: 30, repositories: [{ key: 'r1', status: 'ok' }] };
-        return { json: { output } };
-      },
-    }),
-  };
-  const ctrl = appMod.createAppController(ctx, {
-    setIntervalFn: (fn, ms) => intervals.push({ fn, ms }),
-    clearIntervalFn: (id) => cleared.push(id),
-    setTimeoutFn: (fn, ms) => timeouts.push({ fn, ms }),
-    clearTimeoutFn: () => {},
+  const app = openApp((method) => {
+    if (method === 'syncNow') {
+      return { results: [], configError: invalid ? configError : null };
+    }
+    return invalid ? { configError, checkMs: 5 * MINUTE, repositories: [] } : stateOf();
   });
-  const fireRetry = async () => {
-    const { fn, ms } = timeouts.at(-1);
-    assert.equal(ms, 5 * 60 * 1000);
-    timeouts = [];
-    calls.length = 0;
-    fn();
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  };
-  await ctrl.startupPromise;
-  await fireRetry(); // still invalid
-  assert.equal(intervals.length, 0);
+  await app.ctrl.startupPromise;
+  await app.fire(5 * MINUTE); // still invalid
+  assert.equal(app.intervals.length, 0);
 
   invalid = false;
-  await fireRetry();
-  assert.deepEqual(calls, ['syncNow', 'getState'], 'the startup sync was never done');
-  assert.equal(intervals.at(-1).ms, 30 * 60 * 1000);
-  assert.equal(timeouts.length, 0);
+  await app.fire(5 * MINUTE);
+  assert.deepEqual(app.calls, ['syncNow:startup', 'getState'], 'the startup sync was never done');
+  assert.deepEqual(app.intervals.map((t) => t.ms), [30 * MINUTE]);
 
-  // Broken later: the timer in place stays, and the state is asked for again.
+  // Broken later: the timer in place stays.
+  const [timer] = app.intervals;
   invalid = true;
-  await ctrl.refreshSchedule();
-  assert.deepEqual(cleared, []);
+  await app.ctrl.refreshSchedule();
   invalid = false;
-  await fireRetry();
-  assert.deepEqual(calls, ['getState']);
-  assert.equal(intervals.length, 2);
-  ctrl.dispose();
+  await app.fire(5 * MINUTE);
+  assert.deepEqual(app.calls, ['getState']);
+  assert.deepEqual(app.intervals, [timer]);
+  app.ctrl.dispose();
 });
 
 test('app.js starts the timer after the first repository is added, without an event', async () => {
-  const calls = [];
-  const intervals = [];
-  let timeouts = [];
-  let output = { configError: null, updateIntervalMinutes: 60, repositories: [] };
-  const ctx = {
-    GetService: () => ({
-      RpcAsync: async (_rpcId, method) => {
-        calls.push(method);
-        return { json: { output: method === 'syncNow' ? { results: [] } : output } };
-      },
-    }),
-  };
-  const ctrl = appMod.createAppController(ctx, {
-    setIntervalFn: (fn, ms) => intervals.push({ fn, ms }),
-    clearIntervalFn: () => {},
-    setTimeoutFn: (fn, ms) => timeouts.push({ fn, ms }),
-    clearTimeoutFn: () => {},
-  });
-  const fire = async () => {
-    const [{ fn, ms }] = timeouts;
-    assert.equal(ms, 5 * 60 * 1000);
-    timeouts = [];
-    calls.length = 0;
-    fn();
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    assert.deepEqual(calls, ['getState'], 'asks for the state only: no sync');
-  };
-  await ctrl.startupPromise;
-  await fire(); // still no repository
-  assert.equal(intervals.length, 0);
+  let state = stateOf({ syncMs: 0, repositories: [] });
+  const app = openApp((method) => (method === 'getState' ? state : {}));
+  await app.ctrl.startupPromise;
+  await app.fire(5 * MINUTE); // still no repository
+  assert.deepEqual(app.calls, ['getState'], 'asks for the state only: no sync');
+  assert.equal(app.intervals.length, 0);
 
-  output = { ...output, repositories: [{ key: 'r1', status: 'ok' }] };
-  await fire();
-  assert.deepEqual(intervals.map((i) => i.ms), [60 * 60 * 1000]);
-  assert.equal(timeouts.length, 0, 'the timer is enough from now on');
-  ctrl.dispose();
+  state = stateOf({ syncMs: 60 * MINUTE });
+  await app.fire(5 * MINUTE);
+  assert.deepEqual(app.calls, ['getState', 'syncNow:timed', 'getState']);
+  assert.deepEqual(app.intervals.map((t) => t.ms), [60 * MINUTE]);
+  app.ctrl.dispose();
 });
 
 test('init.js wraps long errors, and keeps a long reason in the tooltip', async () => {
   const long = 'x'.repeat(300);
   const answer = {
-    repositories: [repository({ status: 'error', error: `git failed: ${long}` })],
+    repositories: [repository({ kind: 'error', text: 'error', error: `git failed: ${long}` })],
     plugins: [plugin({ unsupported: [{ id: 'a', name: 'a', kind: 'agent', reason: long }] })],
   };
   const win = openWindow(async () => answer);
@@ -605,7 +605,7 @@ test('init.js wraps long errors, and keeps a long reason in the tooltip', async 
 
 test('the rows: repository, plugin, paused scripts, items, then what is not loaded', () => {
   const state = {
-    repositories: [repository({ branch: 'main' }), repository({ key: 'r2', name: 'other', status: 'error', error: 'no access' })],
+    repositories: [repository({ branch: 'main' }), repository({ key: 'r2', name: 'other', kind: 'error', text: 'error', error: 'no access' })],
     plugins: [
       plugin({
         pausedScripts: [{ id: 's', rel: 'scripts/a.sh', reason: 'added' }],
@@ -643,7 +643,84 @@ test('the rows: repository, plugin, paused scripts, items, then what is not load
     ['team', ['Sync', 'Remove']], ['scripts/a.sh', ['Show changes', 'Accept']], ['other', ['Sync', 'Remove']],
   ]);
   const folded = treeRows(state, { isOpen: () => false, isSyncing: (key) => key === 'r2' });
-  assert.deepEqual(folded.map((r) => r.detail), ['up to date · main · 1 paused', 'syncing…']);
+  assert.deepEqual(folded.map((r) => r.detail), ['up to date · main · 1 paused', 'updating…']);
+});
+
+test('the rows of repositories: when a managed one was synced, and a local clone with Remove only', () => {
+  const now = new Date(2026, 11, 24, 18, 0);
+  const at = (...args) => new Date(2026, ...args).toISOString();
+  const rows = treeRows({
+    repositories: [
+      repository({ syncedAt: at(11, 24, 9, 5) }),
+      repository({ key: 'r2', kind: 'offline', text: 'offline', syncedAt: at(10, 3, 9, 5), error: 'no network' }),
+      repository({ key: 'r3', local: true, url: undefined, path: '/home/me/team', kind: 'local', text: 'local clone' }),
+    ],
+    plugins: [],
+  }, { isOpen: () => false, now });
+  assert.deepEqual(rows.map((r) => [r.detail, r.tone]), [
+    ['up to date · synced 09:05', ''], ['offline · synced Nov 3', ''], ['local clone', ''],
+  ]);
+  assert.equal(rows[2].help, '/home/me/team');
+  assert.deepEqual(rows[2].actions.map((a) => a.id), ['remove']);
+});
+
+test('init.js adds a local clone with the folder picker, says a removal keeps the folder, and sets the interval', async () => {
+  const answer = {
+    configError: null,
+    updateIntervalMinutes: 45,
+    repositories: [repository({ local: true, path: '/home/me/team', kind: 'local', text: 'local clone' })],
+    plugins: [],
+  };
+  const win = openWindow(async (method) => (method === 'getState' ? answer : {}));
+  await win.ctrl.loadState();
+
+  const select = () => byKey(win.settings(), 'interval').props;
+  assert.equal(select().value, '45');
+  assert.deepEqual(select().options.map((o) => o.label), [
+    'Off', '5 minutes', '15 minutes', '30 minutes', '45 minutes', '1 hour', '4 hours', '1 day', '1 week',
+  ]);
+  assert.equal(byKey(win.side('/proj'), 'interval'), undefined);
+  await settled(); // the panel's own answer
+  assert.ok(byKey(win.side('/proj'), 'rows'));
+  assert.equal(byKey(win.side('/proj'), 'interval'), undefined, 'the list is in the settings page only');
+  await select().onChange({ value: '0' });
+  assert.deepEqual(win.calls.filter((c) => c.method === 'setUpdateInterval').map((c) => c.input), [{ minutes: 0 }]);
+  answer.updateIntervalMinutes = 60;
+  await win.ctrl.loadState();
+  assert.equal(select().options.length, 8, 'the usual choices alone');
+
+  const added = () => win.calls.filter((c) => c.method === 'addLocalRepository').map((c) => c.input);
+  const add = byKey(win.page.renderActions(), 'add-local-clone');
+  win.picked = null;
+  await add.props.onPress();
+  assert.deepEqual(added(), [], 'cancelled');
+  win.picked = '/home/me/other';
+  await add.props.onPress();
+  assert.deepEqual(added(), [{ path: '/home/me/other' }]);
+  assert.deepEqual(win.pickers, ['Add local clone', 'Add local clone']);
+
+  await win.ctrl.handleRemoveRepository(answer.repositories[0]);
+  assert.match(win.confirms.at(-1).body, /\/home\/me\/team.*stay on disk/);
+
+  answer.configError = { file: 'f', message: 'bad' };
+  await win.ctrl.loadState();
+  assert.equal(byKey(win.page.renderActions(), 'add-local-clone').props.disabled, true);
+  win.ctrl.dispose();
+});
+
+test('a local clone is never being updated, and a conflict is as visible as an error', () => {
+  const rows = treeRows({
+    repositories: [
+      repository({ key: 'r1', local: true, path: '/home/me/team', kind: 'local', text: 'local clone' }),
+      repository({ key: 'r2', kind: 'conflict', text: 'updates paused: conflict' }),
+      repository({ key: 'r3', kind: 'error', text: 'error' }),
+      repository({ key: 'r4', kind: 'hidden', text: 'same name: not loaded', problem: true }),
+    ],
+    plugins: [],
+  }, { isOpen: () => false, isSyncing: (key) => key === 'r1' });
+  assert.deepEqual(rows.map((r) => [r.detail, r.tone]), [
+    ['local clone', ''], ['updates paused: conflict', 'danger'], ['error', 'danger'], ['same name: not loaded', ''],
+  ]);
 });
 
 test('a row says when what is ticked is not what runs', () => {
@@ -745,10 +822,10 @@ test('the settings page and the panel share folding, and the panel asks for its 
 
 test('a change that comes while the state is read is read again', async () => {
   let release;
-  let status = 'idle';
+  let text = 'not synced yet';
   let held = true;
   const win = openWindow(async (method) => {
-    const answer = { repositories: [repository({ status })], plugins: [] };
+    const answer = { repositories: [repository({ text })], plugins: [] };
     if (method === 'getState' && held) {
       held = false;
       await new Promise((resolve) => { release = resolve; });
@@ -757,7 +834,7 @@ test('a change that comes while the state is read is read again', async () => {
   });
   win.settings();
   await settled();
-  status = 'ok';
+  text = 'up to date';
   win.stateChanged.emit({ generation: 2 });
   await settled();
   release();
@@ -834,7 +911,7 @@ test('the buttons of a row, its right-click menu, and the sync of one repository
 
   await win.ctrl.loadState();
   const syncing = byKey(win.settings(), 'repo:r1:sync').props.onPress();
-  assert.deepEqual(rowLabels(win.settings())[0], 'team, syncing… · 1 paused, open');
+  assert.deepEqual(rowLabels(win.settings())[0], 'team, updating… · 1 paused, open');
   assert.equal(byKey(win.settings(), 'repo:r1:sync').props.disabled, true);
   finish();
   await syncing;
@@ -927,34 +1004,21 @@ test('an empty list says so', async () => {
 });
 
 test('app.js sends a failed startup sync again after 5 minutes, whatever the interval', async () => {
-  for (const updateIntervalMinutes of [10080, 0]) {
+  for (const syncMs of [10080 * MINUTE, 0]) {
     let working = false;
-    const syncs = [];
-    const timeouts = [];
-    const ctx = {
-      GetService: () => ({
-        RpcAsync: async (_id, method, input) => {
-          if (method === 'syncNow') {
-            syncs.push(input);
-            if (!working) {
-              throw new Error('not ready');
-            }
-          }
-          return { json: { output: { updateIntervalMinutes, repositories: [{ key: 'r', status: 'ok' }] } } };
-        },
-      }),
-    };
-    const ctrl = appMod.createAppController(ctx, {
-      setIntervalFn: () => 1, clearIntervalFn: () => {}, clearTimeoutFn: () => {},
-      setTimeoutFn: (fn, ms) => timeouts.push({ fn, ms }),
+    const app = openApp((method) => {
+      if (method === 'syncNow' && !working) {
+        return { error: 'not ready' };
+      }
+      return method === 'getState' ? stateOf({ syncMs }) : {};
     });
-    await ctrl.startupPromise;
-    assert.deepEqual(timeouts.map((t) => t.ms), [5 * 60 * 1000]);
+    await app.ctrl.startupPromise;
+    assert.deepEqual(app.timeouts.map((t) => t.ms), [5 * MINUTE]);
     working = true;
-    timeouts[0].fn();
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    assert.deepEqual(syncs, [{ startup: true }, { startup: true }]);
-    assert.equal(timeouts.length, updateIntervalMinutes ? 1 : 2, 'with an interval, nothing more to retry');
-    ctrl.dispose();
+    await app.fire(5 * MINUTE);
+    assert.deepEqual(app.calls, ['syncNow:startup', 'getState']);
+    await app.fire(5 * MINUTE);
+    assert.deepEqual(app.calls, ['getState'], 'done once');
+    app.ctrl.dispose();
   }
 });

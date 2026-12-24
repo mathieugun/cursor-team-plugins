@@ -11,6 +11,16 @@ const SETTINGS_PAGE_ID = 'team-plugins';
 const DIFF_DIALOG_ID = 'script-diff';
 const START_RETRY_MS = 500;
 const START_RETRIES = 20;
+const INTERVALS = [
+  [0, 'Off'], [5, '5 minutes'], [15, '15 minutes'], [30, '30 minutes'], [60, '1 hour'], [240, '4 hours'],
+  [1440, '1 day'], [10080, '1 week'],
+];
+
+// The choices of the update interval. current: the one of team-plugins.json, listed too when it is none of them.
+function intervalOptions(current) {
+  const all = INTERVALS.some(([minutes]) => minutes === current) ? INTERVALS : [...INTERVALS, [current, `${current} minutes`]];
+  return [...all].sort((a, b) => a[0] - b[0]).map(([minutes, label]) => ({ value: String(minutes), label }));
+}
 
 function unwrapRpc(res) {
   if (!res) {
@@ -32,6 +42,7 @@ function createWindowController(ctx, ui) {
   const Layout = ctx.GetService('Layout');
   const Toast = ctx.GetService('Toast');
   const Menu = ctx.GetService('Menu');
+  const workspace = () => ctx.GetService('Workspace'); // asked only for the folder picker
   let Tabs = null;
   try {
     Tabs = ctx.GetService('Tabs');
@@ -247,10 +258,35 @@ function createWindowController(ctx, ui) {
     }
   }
 
+  async function handleAddLocalClone() {
+    try {
+      const folder = await workspace().PickDirectoryAsync({ title: 'Add local clone' });
+      if (!folder) {
+        return;
+      }
+      await rpc('addLocalRepository', { path: folder });
+      notifySuccess('Local clone added');
+      invalidate();
+    } catch (err) {
+      notifyError(err && err.message ? err.message : err);
+    }
+  }
+
+  async function handleSetInterval(value) {
+    try {
+      await rpc('setUpdateInterval', { minutes: Number(value) });
+    } catch (err) {
+      notifyError(err && err.message ? err.message : err);
+    }
+    invalidate();
+  }
+
   async function handleRemoveRepository(repo) {
     const confirmed = await Dialog.ConfirmAsync({
       title: `Remove ${repo.name}?`,
-      body: `Deletes the local clone and snapshots for ${repo.url}. Your enabled/excluded IDs are kept in team-plugins.json.`,
+      body: repo.local
+        ? `Forgets ${repo.path}. The folder and its files stay on disk. Your enabled/excluded IDs are kept in team-plugins.json.`
+        : `Deletes the local clone and snapshots for ${repo.url}. Your enabled/excluded IDs are kept in team-plugins.json.`,
       confirmLabel: 'Remove',
       destructive: true,
     });
@@ -499,10 +535,25 @@ function createWindowController(ctx, ui) {
     return [
       button('sync-now', 'Sync now', () => handleSync(), { loading: syncing.has('*') }),
       button('add-repository', 'Add repository', () => handleAddRepository(), { disabled: blocked }),
+      button('add-local-clone', 'Add local clone', () => handleAddLocalClone(), { disabled: blocked }),
     ];
   }
 
-  function drawTree(location) {
+  function drawInterval(minutes) {
+    return ui.row({ w: 'full', gap: 8, align: 'center' }, [
+      ui.text('Update interval', { color: 'text-weak' }),
+      ui.select({
+        key: 'interval',
+        label: 'Update interval',
+        value: String(minutes),
+        options: intervalOptions(minutes),
+        onChange: (event) => handleSetInterval(event.value),
+      }),
+    ]);
+  }
+
+  // interval: with the list of update intervals, which the settings page alone has
+  function drawTree(location, { interval = false } = {}) {
     const view = viewOf(location);
     if (view.stale && !view.loading) {
       load(location);
@@ -526,6 +577,9 @@ function createWindowController(ctx, ui) {
         isOpen: (key, byDefault) => folds.get(key) ?? byDefault,
         isSyncing: (key) => syncing.has('*') || syncing.has(key),
       });
+      if (interval) {
+        children.push(drawInterval(state.updateIntervalMinutes));
+      }
       children.push(rows.length > 0
         ? ui.frame({ key: 'rows', direction: 'col', w: 'full', role: 'list', label: 'Team plugins', focusGroup: true }, rows.map(drawRow))
         : ui.text('No repositories configured yet.', { color: 'text-weak' }));
@@ -540,7 +594,7 @@ function createWindowController(ctx, ui) {
     title: 'Team Plugins',
     description: 'Team plugin repositories and what is active.',
     icon: 'cube',
-    render: () => drawTree(''),
+    render: () => drawTree('', { interval: true }),
     renderActions: () => ui.row({ gap: 8 }, [...drawActions(''), button('open-panel', 'Open as panel', openPanel)]),
   });
 
@@ -574,6 +628,8 @@ function createWindowController(ctx, ui) {
     loadState,
     handleSync,
     handleAddRepository,
+    handleAddLocalClone,
+    handleSetInterval,
     handleRemoveRepository,
     handleToggleItem,
     handleAcceptPaused,

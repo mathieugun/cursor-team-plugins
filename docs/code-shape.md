@@ -614,8 +614,13 @@
     unseen. Events sent from a timer work too.
   - Server events reach windows (`init.js`) but never `app.js`, whatever the options of `Server.OnEvent` (`server: 'local'`,
     `'*'`, `allServers`, an empty prefix; probed 2026-12-23 in the sandboxed copy). So the sync after a fixed
-    `team-plugins.json` starts in `opencode/index.js`. `app.js` asks for the state every 5 minutes while it has
-    no timer, or the first repository added wouldn't be synced again until a restart. `app.js` also has no `globalThis`.
+    `team-plugins.json` starts in `opencode/index.js`. `app.js` asks for the state every `checkMs` (5 minutes) in every case,
+    so that a first repository or a new interval is noticed. It restarts its sync timer only when `syncMs` changed (restarted at
+    each question, a longer interval would never end), and an offline retry keeps its time for the same reason. Turning the
+    interval off takes effect at once, as the server part refuses a timed sync then. `app.js` also has no `globalThis`.
+  - The window can't load `lib/`: `require('../../lib/polling')` fails in `app.js` and `init.js` with `require path escapes
+    script folder` (2.6.7, probed 2026-12-23). The server part sends what the window needs (`syncMs`, `checkMs`, each
+    repository's `kind` and `text`).
   - Settings page: `ui.text` doesn't wrap by itself, whatever the type file says: it needs `wrap: true` and a box with a
     width (`w: 'full'`; in a row, a column with `grow: 1, minW: 0`), or a long path runs off the page.
   - Because OpenCode loads one server plugin instance per project directory in the same server process, RPC calls from
@@ -715,6 +720,30 @@
       it has a width of 16.
     - In the automation interface, `ui.focus` presses the element, `ui.state` gives places and the focus, `ui.mouse` is the one that
       hovers and right-clicks, and a menu's elements are replaced a moment after it opens: a click on the first ones only closes it.
+  - Local clones (request 78):
+    - A session reads a clone itself, at load: `resolved.json` lists its folder and ticks (`local`), not its items. Listed like
+      those of a managed repository, a renamed skill would be a missing file that skips the whole repository in every command-line
+      session until Desktop publishes again; reading `team-plugins.json` instead would lose the clones while it is invalid.
+    - What an item is and what it says come from one read of its file (`keepText` in `readCatalog`). With two, a rule made
+      manual in between was still loaded, with its new text, and nothing corrects that in a command-line session.
+    - A link in a plugin fails the whole clone (`linkOnDisk`): read in place, it has no snapshot to fall back on. Its catalog is
+      still read for its name, so that it keeps replacing the managed repository of the same name.
+    - A clone inside the plugin's storage pauses all updates (`openConfig`): git and the cleanups work there. The folder is noted
+      in `user-folders.json` before anything else, as taking its line out wouldn't protect it from the next cleanup. Real paths are
+      compared, as the storage folder may be a link; links that someone makes inside the storage aren't handled.
+    - `fs.watch(folder, { recursive: true })` in the server part (Bun 1.4.4, OpenCode 2.6.7, macOS, probed 2026-12-23) reports a
+      write, a rename over a file, a new nested folder and a write in it within about 50 ms, and still does after the folder was
+      moved away and back. It also reports neighbours whose name starts the same way, so an event only means "look again".
+      On a busy Mac an edit made just after the start can go unreported (up to 3 in 24 while the suite ran), so the clones are
+      checked once more 2 seconds after a watcher starts. Linux and Windows weren't probed: **Sync now** makes the same check.
+    - A checkout that another process holds no longer stops a publication: that repository keeps what it had and is published
+      again every 5 seconds. A repository that seems to have no active plugin any more is checked again under its lock, as a
+      catalog read during a checkout can list nothing without an error.
+  - The watchers of the local clones are one per folder for the whole process (`opencode/index.js`, on `globalThis` as the
+    instance registry): each project has its own instance, and one watcher each made one edit check every project several times,
+    and left those of the other projects open when a clone was removed. Only a call that manages plugins starts them; `reload` and
+    `check` close those of folders that left the published list; the last project that used them closes them. The `reload` and
+    `check` of one project run one after the other, or an earlier one would clear `behind` after a later one failed.
   - `Dialog.PromptAsync` resolves with text when submitted (`''` when blank) and `null` or `undefined` when cancelled.
   - `opencode/manager.js` passes `kinds: ['script']` to `lib/pausing.js` and keeps `lib/selection.js` on the full
     catalog so Request 70 → 75 can add `'mcp'` without auto-running existing MCP servers.

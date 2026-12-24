@@ -940,7 +940,7 @@ test('the cost lines come before the update lines', () => {
 test('repoStatus and buildRepoNode surface sibling clones on disk as a warning', () => {
   const state = { lastResult: { kind: 'upToDate' } };
   const one = { ...MANAGED, otherClones: ['/s/repos/a-old'] };
-  assert.deepEqual(repoStatus(one, state), { text: 'up to date', icon: 'warning', problem: true });
+  assert.deepEqual(repoStatus(one, state), { kind: 'ok', text: 'up to date', icon: 'warning', problem: true });
   const node = buildRepoNode(one, state, []);
   assert.equal(node.icon, 'warning');
   assert.equal(node.description, 'up to date · 1 other clone on disk');
@@ -1572,7 +1572,7 @@ test('a plugin paused as a whole is marked and its items are unticked', () => {
 
 test('a symbolic link is the state of its repository, whatever its kind, and keeps an empty drafts row', () => {
   const link = new Error('review/x is a symbolic link. Replace it with an ordinary file.');
-  const expected = { text: `error: ${link.message}`, icon: 'warning', problem: true };
+  const expected = { kind: 'error', text: `error: ${link.message}`, icon: 'warning', problem: true };
   const state = { link, lastResult: { kind: 'updated' } };
   for (const kind of ['managed', 'local', 'drafts']) {
     assert.deepEqual(repoStatus({ kind, key: 'k', source: 's' }, state), expected, kind);
