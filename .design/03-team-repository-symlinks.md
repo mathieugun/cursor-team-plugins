@@ -49,8 +49,9 @@ for reviewing updates. The same goes for templates and references.
 - **A commit with a link is never installed** (changed on 2026-12-24, before the first release with the rule). The managed clone
   stays on the commit it has, with an error that says why, and is made only once the repository has no link. So what is
   active stays active, edits go on being sent, and the commit that removes the link arrives like any other: the check is on the
-  commit that comes in. The same goes for a branch switch. What is checked is what would be installed, with the clone's own commits. Until then the clone moved to such a commit, for fear of refusing the
-  repair, and copies, pauses, marks and actions each needed a rule for a clone that was ahead of what was running.
+  commit that comes in. The same goes for a branch switch. What is checked is what would be installed, with the clone's own
+  commits. Until then the clone moved to such a commit, for fear of refusing the repair, and copies, pauses, marks and actions
+  each needed a rule for a clone that was ahead of what was running.
 - The repair is made with git by whoever pushed the link. The extension never pushes one, so it came from another tool.
 - **On disk, a link is made by the user**: in a local clone, the drafts, or by hand in the managed clone. The catalog is still
   read, so a local clone still replaces the managed repository of the same name. A plugin read in place isn't loaded, one that runs
@@ -59,7 +60,21 @@ for reviewing updates. The same goes for templates and references.
 
 ## Questions already answered (2026-12-24)
 
-How the code does it is in `docs/code-shape.md`, "Symbolic links in a team plugin".
+How the code does it is in `docs/code-shape.md`, "Symbolic links in a team plugin". The general rules behind these answers are in
+04-simple-rules.md.
+
+**Doesn't refusing a commit also refuse the one that repairs it?** No: the check is on the commit that arrives, and the repair has no
+link. It would only be so if the check were on what is installed.
+
+**Why try the rebase in a temporary folder, when `git merge-tree` is faster?** The two can differ. A rebase leaves out a commit whose
+change the team already made, also when the team undid it since: a plugin that the merge drops can then still be there, with its link.
+
+**What if there is no commit without a link to go back to?** Discard, and the reset after a push to a new branch, change nothing and say
+why. The clone stays on the version it has.
+
+**Is a link seen when Git wrote it as a text file outside the plugins, and an uncommitted edit of `marketplace.json` makes its folder a
+plugin?** No, and it is accepted: the copy holds a file with the link's target as its text, no link is followed, and the edit can't be
+pushed. Seeing it meant reading the commit's links at every refresh.
 
 **Should `CLAUDE.md` linked to `AGENTS.md` be accepted at the root of a plugin?** No. At the root of a repository with plugins in folders
 it is accepted already. In a plugin's folder the file has hardly any use: it isn't plugin content, so the team doesn't get it by

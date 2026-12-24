@@ -19,6 +19,9 @@ only the current version, with no history). Internals, platform notes, detailed 
 - The Cursor and OpenCode extensions share as much code as possible: a decision (what is active, paused or changed, and the
   order of the steps) goes in `lib/`, used by both. When OpenCode needs what `extension.js` already does, move it to `lib/`
   first, with Cursor using it from there. A wanted difference is explained in `docs/code-shape.md`. See `02-shared-code.md`.
+- Prefer a simple rule to a special case: refuse a bad state before it exists instead of handling it afterwards, and add no
+  exception or stored state before reading `04-simple-rules.md`, which has the reasons and what was tried. When a
+  change touches what a released version left (settings, ids, clones, copies), ask the user which releases must carry over.
 - Keep README (user documentation) in step with settings, commands and behaviour; implementation details, platform
   quirks and limits that only matter to developers go to `docs/development.md`, not the README.
 
