@@ -49,6 +49,18 @@ From 02-shared-code.md. Before the new behaviour, these move to `lib/`, used by 
   **Updated** although nothing that runs changed. That last case is 73's "Outdated" state, not a mark. Cursor keeps following its
   own files.
 - CLI sessions ignore `seen/` (no update marks or notices in the terminal).
+- **Local clones have marks too, by Cursor's rule** (the user's choice, 2026-12-24, after a file added to a local clone loaded without
+  opening its folded plugin). `tracksUpdates` (`extension.js`) covers them, and `computeMarks` compares what is committed at `HEAD`:
+  - commits of someone else that the user pulls into the clone are marked, and the tree opens at them;
+  - the user's own commits are recorded as seen, with no mark;
+  - an uncommitted new item or edit has no mark and doesn't open the tree, although it loads at once. The tree would otherwise
+    unfold while its user works in the clone;
+  - no summary banner or toast: a local clone is never synced, and Cursor's notice comes from a sync;
+  - a folder without git has no marks.
+
+  This needs git in the clone, which request 78 excluded (`opencode/README.md`: "the plugin never runs git in it"); the user agreed to it on 2026-12-24. Only the
+  Desktop part reads it, with commands that write nothing there (no fetch, no index refresh), and the README then says so. Sessions
+  still never run git, and a clone where git fails loads as before, without marks.
 - Once 79-refuse-team-symlinks.md is in place, keep the seen record unchanged for a rejected repository update.
   Test that it generates no new item marks or notice and that a valid update after repair is compared with the
   last seen version. If 76 lands first, include this test in 79.
@@ -92,6 +104,7 @@ From 02-shared-code.md. Before the new behaviour, these move to `lib/`, used by 
 - Unit tests cover seen baselining, a kind added to an existing record without marks, nothing marked for an agent or a server that
   doesn't load,
   marks on added/updated items (including skill files), own-commit skipping, cross-window `seen/` updates, `markSeen` RPC,
+  a local clone (a pulled commit marked, an own commit and an uncommitted item not, nothing written in the clone, no git),
   multi-window toast deduplication, the tree opening at a new and at an updated item but not again once folded, a row with both a
   mark and a warning, and the invariant that `markSeen` never modifies `accepted/<hash>.json`.
 - Verified live in OpenCode Desktop on macOS against `scripts/make-test-repo.js`: push a commit by another author (e.g.
