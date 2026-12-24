@@ -46,15 +46,16 @@ for reviewing updates. The same goes for templates and references.
 ## When there is a link
 
 - One check in `lib/` for both hosts, as in 02-shared-code.md. It never follows, replaces or repairs a link.
-- **The catalog is still read. What stops is copying, loading, publishing and pushing.** So the repository keeps its name, and a local
-  clone still replaces the managed repository of the same name. Rejecting the catalog would bring that one back, with the same ticks.
-- What is active stays active, ticks and edits are kept, other repositories go on, and the next refresh checks again. In Cursor, the
-  link is a problem of the repository's copies (`plan.problem` in `extension.js`), which keeps those that run. In OpenCode, the
-  previous snapshot is kept (`keepPrevious`). A plugin of a local clone read in
-  place has nothing to fall back on and isn't loaded; one that Cursor runs from a partial copy stays on that copy.
-- Nothing is special for a repository that had links before the upgrade: it gets the same error.
-- **The sync itself isn't refused**, nor the check of what an update would pause, which reads the current and the new commit. Refusing
-  there could block the very commit that removes the link.
+- **A commit with a link is never installed** (changed on 2026-12-24, before the first release with the rule). The managed clone
+  stays on the commit it has, with an error that says why, and is made only once the repository has no link. So what is
+  active stays active, edits go on being sent, and the commit that removes the link arrives like any other: the check is on the
+  commit that comes in. The same goes for a branch switch. Until then the clone moved to such a commit, for fear of refusing the
+  repair, and copies, pauses, marks and actions each needed a rule for a clone that was ahead of what was running.
+- The repair is made with git by whoever pushed the link. The extension never pushes one, so it came from another tool.
+- **On disk, a link is made by the user**: in a local clone, the drafts, or by hand in the managed clone. The catalog is still
+  read, so a local clone still replaces the managed repository of the same name. A plugin read in place isn't loaded, one that runs
+  from a copy stays on that copy, and nothing is sent to or from it before the link is gone.
+- Nothing is special for a repository that had links before the upgrade.
 
 ## Questions already answered (2026-12-24)
 

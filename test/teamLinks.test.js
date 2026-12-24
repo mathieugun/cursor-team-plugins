@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { SKIPPED, gitBlobOid, linkError, linkOnPath, linkOnDisk, linksInTree, inFolders, stillText, repoLink } = require('../lib/teamLinks');
+const { SKIPPED, linkError, linkOnPath, linkOnDisk, linksInTree, inFolders, repoLink } = require('../lib/teamLinks');
 const { makeGit } = require('../lib/git');
 const { tmpDir, rmDir, writeFile, makePlugin, git, commitAll } = require('./helpers');
 
@@ -151,36 +151,40 @@ test('a Python environment is skipped by its name only, also in a local clone', 
   assert.equal(linkOnDisk(f.repo, f.folders, { local: true }), null);
 });
 
-test('in a local clone, a folder is skipped only when nothing in it can be opened', async (t) => {
+test('in a local clone, a folder is skipped only when nothing in it can be opened', (t) => {
   if (process.platform === 'win32' || process.getuid() === 0) {
     t.skip('needs folders without permissions');
     return;
   }
   const f = setup(t);
   const skill = path.join(f.repo, 'review', 'skills', 'a');
-  const check = (local) => repoLink({ repoDir: f.repo, folders: ['review'], commit: '', cache: new Map(), local });
+  const check = (local) => repoLink({ repoDir: f.repo, folders: ['review'], local });
   fs.unlinkSync(path.join(skill, 'SKILL.md'));
   link(t, path.join(f.root, 'outside', 'x.txt'), path.join(skill, 'SKILL.md'), 'file');
   try {
     fs.chmodSync(skill, 0o000);
-    assert.equal(await check(true), null);
-    assert.equal((await check(false)).code, 'ELINKCHECK');
+    assert.equal(check(true), null);
+    assert.equal(check(false), null, 'syncCopy reports it');
     fs.chmodSync(skill, 0o111); // its files are still read by name
-    assert.equal((await check(true)).code, 'ELINKCHECK');
+    const failed = check(true);
+    assert.equal(failed.code, 'ELINKCHECK');
+    assert.equal(failed.linkPath, undefined);
+    assert.match(failed.message, /^cannot check for symbolic links: review\/skills\/a can't be read/);
     fs.chmodSync(skill, 0o000);
     link(t, path.join(f.root, 'outside'), path.join(f.repo, 'review', 'z-linked'));
-    assert.equal((await check(true)).linkPath, 'review/z-linked', 'the rest is still checked');
+    assert.equal(check(true).linkPath, 'review/z-linked', 'the rest is still checked');
+    assert.equal(check(false).code, 'ETEAMLINK');
   } finally {
     fs.chmodSync(skill, 0o755);
   }
 });
 
-test('in a local clone, any other error of a folder is a failed check', async (t) => {
+test('in a local clone, any other error of a folder is a failed check', (t) => {
   const f = setup(t);
   t.mock.method(fs, 'readdirSync', () => {
     throw Object.assign(new Error('failed'), { code: 'EMFILE' });
   });
-  const failed = await repoLink({ repoDir: f.repo, folders: ['review'], commit: '', cache: new Map(), local: true });
+  const failed = repoLink({ repoDir: f.repo, folders: ['review'], local: true });
   assert.equal(failed.code, 'ELINKCHECK');
 });
 
@@ -257,7 +261,7 @@ function textLinks(t, ...paths) {
   return f;
 }
 
-test('linksInTree and stillText find a link written as a text file, until it is edited or deleted', async (t) => {
+test('linksInTree finds a link written as a text file', async (t) => {
   const f = textLinks(t, 'review/rules/link.mdc', 'CLAUDE.md', 'review/node_modules/tool');
   const run = makeGit();
   const all = await linksInTree(run, f.repo, 'HEAD');
@@ -265,18 +269,12 @@ test('linksInTree and stillText find a link written as a text file, until it is 
   assert.equal(linkOnDisk(f.repo, f.folders), null, 'the disk shows no link');
   const covered = inFolders(all, f.folders);
   assert.deepEqual(covered.map((l) => l.path), ['review/rules/link.mdc']);
-  assert.equal(covered[0].oid, gitBlobOid('../../AGENTS.md'));
-  assert.deepEqual(stillText(f.repo, covered), covered);
-  writeFile(f.repo, 'review/rules/link.mdc', 'now a rule');
-  assert.deepEqual(stillText(f.repo, covered), []);
-  fs.rmSync(path.join(f.repo, 'review', 'rules', 'link.mdc'));
-  assert.deepEqual(stillText(f.repo, covered), []);
   await assert.rejects(linksInTree(run, f.repo, 'nothing'), /git ls-tree failed/);
 });
 
 test('inFolders covers a folder listed later, the way to it and marketplace.json', () => {
   const links = ['.cursor-plugin', '.cursor-plugin/marketplace.json', 'other/x', 'plugins', 'plugins/tools', 'plugins/tools/x',
-    'plugins/tools/.venv/x', 'pluginsX'].map((p) => ({ path: p, oid: '' }));
+    'plugins/tools/.venv/x', 'pluginsX'].map((p) => ({ path: p }));
   const covered = (folders) => inFolders(links, folders).map((l) => l.path);
   assert.deepEqual(covered([]), ['.cursor-plugin', '.cursor-plugin/marketplace.json']);
   assert.deepEqual(covered(['plugins/tools']),
@@ -292,18 +290,4 @@ test('a link git checks out is found on disk', { skip: process.platform === 'win
   fs.symlinkSync('../../AGENTS.md', path.join(f.repo, 'review', 'rules', 'link.mdc'));
   commitAll(f.repo, 'a link');
   assert.equal(linkOnDisk(f.repo, f.folders), 'review/rules/link.mdc');
-});
-
-test('repoLink tells a check that failed from a link', async (t) => {
-  const { root, repo, folders } = setup(t);
-  const check = (run) => repoLink({ run, repoDir: repo, folders, commit: 'abc', cache: new Map() });
-  const failing = async () => ({ code: 1, stdout: '', stderr: 'busy' });
-  const failed = await check(failing);
-  assert.equal(failed.code, 'ELINKCHECK');
-  assert.equal(failed.linkPath, undefined);
-  assert.match(failed.message, /^cannot check for symbolic links: git ls-tree failed: busy/);
-  link(t, path.join(root, 'outside'), path.join(repo, 'review', 'linked'));
-  const found = await check(failing);
-  assert.equal(found.code, 'ETEAMLINK');
-  assert.equal(found.linkPath, 'review/linked');
 });

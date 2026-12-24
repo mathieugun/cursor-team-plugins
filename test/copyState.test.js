@@ -6,7 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { withLockSync } = require('../lib/lock');
-const { createCopyState, selectionKey, catalogKey, nothingOff, keepsCopy, linkedSelection } = require('../lib/copyState');
+const { createCopyState, selectionKey, catalogKey, keepsCopy } = require('../lib/copyState');
 
 const enabled = selectionKey({ enabled: ['team:review'] });
 const unticked = selectionKey({ enabled: ['team:review'], excluded: ['team:review/skills/check'] });
@@ -177,26 +177,4 @@ test('keepsCopy keeps a plugin running only when its copy could not be updated s
     const input = { ...base, ...change };
     assert.equal(keepsCopy(input), expected, JSON.stringify(change));
   }
-});
-
-test('linkedSelection goes by the ticks of the first apply when the record of a copy has no selection', () => {
-  const ticked = { ids: ['a', 'b'], hooksDisabled: false };
-  const recorded = { ids: ['a'], hooksDisabled: true };
-  assert.equal(linkedSelection({ recorded, fresh: true, ticked }), recorded);
-  assert.equal(linkedSelection({ fresh: true, ticked }), ticked);
-  assert.equal(linkedSelection({ fresh: false, ticked }), undefined);
-  const last = { ...ticked, unknown: true, active: true };
-  const less = { ids: ['a'], hooksDisabled: false };
-  assert.deepEqual(linkedSelection({ last, fresh: false, ticked: less }), ticked, 'an item unticked later still counts');
-  assert.equal(linkedSelection({ last: { ...last, unknown: false }, fresh: false, ticked }), undefined);
-  assert.equal(linkedSelection({ recorded: null, fresh: true, ticked }), undefined, 'no usable record');
-  assert.equal(linkedSelection({ recorded: null, last, fresh: false, ticked }), undefined);
-});
-
-test('nothingOff says whether an item or the hooks went off', () => {
-  const both = { ids: ['a', 'b'], hooksDisabled: false };
-  assert.equal(nothingOff(both, { ids: ['b', 'c', 'a'], hooksDisabled: false }), true);
-  assert.equal(nothingOff(both, { ids: ['a'], hooksDisabled: false }), false);
-  assert.equal(nothingOff(both, { ids: ['a', 'b'], hooksDisabled: true }), false);
-  assert.equal(nothingOff({ ids: ['a'], hooksDisabled: true }, { ids: ['a'], hooksDisabled: true }), true);
 });

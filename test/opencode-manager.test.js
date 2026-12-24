@@ -1224,12 +1224,11 @@ test('a link keeps the previous snapshot of its repository until the repair, and
 
   const broken = await repoState(key);
   assert.equal(broken.kind, 'error');
-  assert.match(broken.error, /^(review\/commands\/linked\.md is a symbolic link|git records review\/commands\/linked\.md as a)/);
+  assert.match(broken.error, /^not updated: git records review\/commands\/linked\.md as a symbolic link/);
   assert.equal((await repoState(otherKey)).error, '');
   assert.equal(read('review', skill), before);
   assert.equal(readLf(path.join(pluginDirOf(mgr, otherKey, 'review'), skill)), `${before}other\n`);
   assert.deepEqual((await items()).sort(), published.sort());
-  assert.match(resolvedLib.readResolved(mgr.paths.resolvedFile).errors[key], /ordinary file\. Its last loaded version stays active\.$/);
 
   await mgr.toggleItem({ id: 'team-test:review/skills/code-review', checked: false });
   assert.ok(!(await items()).includes('team-test:review/skills/code-review'), 'an unticked item still goes away');
@@ -1243,7 +1242,7 @@ test('a link keeps the previous snapshot of its repository until the repair, and
   assert.equal(read('review', skill), `${before}changed\n`);
 });
 
-test('a repository added with a link: a script changed by the repair waits to be accepted', async (t) => {
+test('a repository added with a link is there after the repair', async (t) => {
   const { root, work, push, options, mgr } = await makeManager(t);
   pushLink(work, 'review/commands/linked.md', '../scripts/check.sh');
   const fresh = managerLib.createManager({
@@ -1251,19 +1250,16 @@ test('a repository added with a link: a script changed by the repair waits to be
   });
   const remote = (await mgr.getState()).repositories[0].url;
   const { key } = await fresh.addRepository({ url: remote });
-  await fresh.toggleItem({ id: 'team-test:review', checked: true });
   const repo = async () => (await fresh.getState()).repositories[0];
-  assert.match((await repo()).error, /linked\.md/);
-  assert.equal(resolvedLib.readResolved(fresh.paths.resolvedFile)?.snapshots[key], undefined, 'nothing is published');
+  assert.match((await repo()).error, /^not cloned: git records review\/commands\/linked\.md/);
 
   git(['rm', '-q', '--cached', 'review/commands/linked.md'], work);
   fs.rmSync(path.join(work, 'review/commands/linked.md'));
-  push({ 'review/scripts/check.sh': 'echo changed\n', 'review/scripts/new.sh': 'echo new\n' });
+  push({});
   await fresh.syncNow();
   assert.equal((await repo()).error, '');
-  const dir = path.join(pluginDirOf(fresh, key, 'review'), 'scripts');
-  assert.equal(readLf(path.join(dir, 'check.sh')), 'echo 1\n');
-  assert.equal(fs.existsSync(path.join(dir, 'new.sh')), false);
+  await fresh.toggleItem({ id: 'team-test:review', checked: true });
+  assert.ok(fs.existsSync(path.join(pluginDirOf(fresh, key, 'review'), 'scripts', 'check.sh')));
 });
 
 test('a plugin folder that becomes a link after the check publishes nothing from behind it', async (t) => {

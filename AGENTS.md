@@ -42,14 +42,14 @@ only the current version, with no history). Internals, platform notes, detailed 
   `matchesDeclaredComponent`, `manifestFromEntries`, `manifestOptions`, event validation and manifest filtering), `selection` (selection model, on the merged catalog, including `preserveBranchAliases`), `treeModel` (`isActive`, `isEmptyDrafts`, `buildTree`,
   `buildRepositoryTree`, `buildChangesNode`, `buildConflictsNode`, `repoStatus`, `buildRepoNode`, `buildMissingNodes`, `itemDecoration`, `rowsToShow`, `rowsNotShown`), `configured` (`readExistingClones`, `rememberRepoNames`, `nameAndMerge`, `selectionOf`: the
   steps from the settings to the merged catalog and selection, used by both extensions), `materialize`
-  (`holderName`, `legacyHolderName`, `resolveHolderDir`, `copyRootOf`, `builtWith`, `syncCopy`, `markCopySynced`, `resolveConflict`, `conflictVersions`, `readCopyConflicts`, `unsentEdits`, `checkLinkedCopy`, `gcFiltered`, `isTempBuildName`, `hashCache`, `syncCopyLocked`, `createCopyRetry`, `flushPartialEntries`, `flushBlockMessage`: managed plugin copies and partial local or draft copies kept
-  in sync both ways), `copyState` (`createCopyState` (`adoptAll`), `selectionKey`, `nothingOff`, `keepsCopy`, `linkedSelection`, `catalogKey`: managed copy selection revisions and checks across windows),
+  (`holderName`, `legacyHolderName`, `resolveHolderDir`, `copyRootOf`, `syncCopy`, `markCopySynced`, `resolveConflict`, `conflictVersions`, `readCopyConflicts`, `unsentEdits`, `gcFiltered`, `isTempBuildName`, `hashCache`, `syncCopyLocked`, `createCopyRetry`, `flushPartialEntries`, `flushBlockMessage`: managed plugin copies and partial local or draft copies kept
+  in sync both ways), `copyState` (`createCopyState` (`adoptAll`), `selectionKey`, `keepsCopy`, `catalogKey`: managed copy selection revisions and checks across windows),
   `reconcile` (`UNRESOLVED`, `decideFile`, `decideLeftOut`, `decideGenerated`, `pendingProjectionEdit`: copy decisions over
-  hashes), `fsUtil` (`removeTree`, `caseInsensitive`, `renameOver`, `writeFileAtomic`), `lock` (`acquireLock`, `releaseLock`,
+  hashes), `fsUtil` (`removeTree`, `caseInsensitive`, `renameOver`, `writeFileAtomic`, `isTempCloneName`), `lock` (`acquireLock`, `releaseLock`,
   `withLock`, `withLockSync`, `withLockRetry`: generic interprocess locks), `git` (`makeGit`, `cleanProgress`, `cleanGitEnv`), `refresh` (`syncAndApply` batches completed
   syncs), `checkout` (`verifyCheckout`, `readCommit`, `captureCheckout`, `validateCheckout` for managed checkouts, `headOf`),
-  `sync` (managed clone: `syncManaged`, `prepareDiscard`, `localChanges`, `checkConflicts`, `gitVersionOf`, `parseStatusZ`,
-  `discardLocalChanges`, `changedPaths`, `withCheckoutLock`, `removeStaleIndexLock`, `isTempCloneName`, `removeLeftovers`, `recentlySynced`,
+  `sync` (managed clone: `syncManaged`, `prepareDiscard`, `localChanges`, `checkConflicts`, `mergedTree`, `cleanTip`, `gitVersionOf`, `parseStatusZ`,
+  `discardLocalChanges`, `changedPaths`, `withCheckoutLock`, `removeStaleIndexLock`, `removeLeftovers`, `recentlySynced`,
   `revFileArgs`, `checkRemote`, `listRemoteBranches`, `blockingChanges`, `rememberUpstream`, `oldBranchRef`, `writeState`, `syncedAtOf`), `updates` (`parseLsTree`, `parseLog`, `parseIdent`, `withRoot`, `itemPath`, `pluginPath`,
   `updateItems`, `serverEntry`, `serverText`, `fingerprints`, `removalPaths`, `lastChanges`, `resolveMcpChanges`, `baselineRecord`,
   `computeMarks`, `entryOf`, `markSeen`, `mergeSeen`, `readSeen`, `writeSeen`, `updateSeen`, `mcpFilesOf`, `readHead`,
@@ -75,9 +75,9 @@ only the current version, with no history). Internals, platform notes, detailed 
   (`renamePlugin`, `renameItem`, `recordRename`: renaming a plugin or an item and recording it in `marketplace.json`),
   `presets` (`parsePresets`, `presetChanges`, `rowDetail`, `confirmText`, `presetOfSelection`, `renamePresetIds`,
   `editableMarketplace`, `savePreset`, `removePreset`: the repository's presets, `teamPresets` in `marketplace.json`),
-  `codeVersions` (`codeOf`, `keyAt`, `readCode`, `isScript`: the code a commit holds, keys from content only), `pausing` (`ALL_KINDS`, `recordFile`,
+  `codeVersions` (`codeOf`, `refusedLink` (no commit with a link is installed or pushed), `keyAt`, `readCode`, `isScript`: the code a commit holds, keys from content only), `pausing` (`ALL_KINDS`, `recordFile`,
   `readRecord`, `updateRecord`, `baselineRecord`, `accepting`, `recordingItems`, `pausedItems`, `applyPauses` (`raw`, `held`), `componentsToAccept`, `trustOwn`, `pausedBeyondOwn`, `commitOf`, `selfOf`, `codeAt`, `writeBaseline`, `changeRecord`, `loadPauses`, `acceptKeys`, `acceptPaused`, `acceptTurnedOn`, `pauseStateMatches`, the message texts: what an
-  update changed that runs code stays paused until accepted; optional `kinds` filter defaults to `ALL_KINDS`), `teamLinks` (`SKIPPED`, `gitBlobOid`, `linkError`, `linkOnPath`, `linkOnDisk`, `linksInTree`, `inFolders`, `stillText`, `repoLink`:
+  update changed that runs code stays paused until accepted; optional `kinds` filter defaults to `ALL_KINDS`), `teamLinks` (`SKIPPED`, `gitBlobOid`, `linkError`, `linkOnPath`, `linkOnDisk`, `linksInTree`, `inFolders`, `repoLink`:
   symbolic links in team plugins, an error in both hosts), `gitCheck` (`checkGit`, `gitCheckMessage`: the Check git command's check and message), `context` (`itemContext`,
   `splitGlobs`, `formatTokens`, `costOf`, `costLines`, `selectionCost`, `statusLines`, `viewDescription`, `itemLine`: the
   context cost estimate), `newRepo` (`scan`, `previewMarkdown`, `redactServer`, `stillSame`, `buildRepository`,
@@ -119,7 +119,7 @@ only the current version, with no history). Internals, platform notes, detailed 
   `scripts/test.js`. `live-test.test.js` runs the launcher against a fake Cursor (`fixtures/live-fake/`).
   `pausing.live.js`, `pausing-ask.live.js` and `pausing-commands.live.js` check pausing, the question before an automatic
   update that would pause, and the commands that don't ask.
-  `links.live.js` checks a symbolic link in a plugin, pushed or made on disk, and its repair.
+  `links.live.js` checks a symbolic link in a plugin, pushed (never installed) or made on disk, and its repair.
   `outside.live.js` checks the lazy view, opening, refresh, team marks and Share. `presets.live.js` checks presets
   (apply, save, remove, the invite link's preset and the picker after adding a repository); `open-git-server.js` serves
   a repository over http for it and for `invite-link.live.js`. `sample.live.js` checks the sample catalog and project

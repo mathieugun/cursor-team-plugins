@@ -583,8 +583,8 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     fs.symlinkSync('../scripts/check.sh', link);
     commitAndPush(work, { [skill]: text('TEXT BEHIND A LINK') }, 'add a link');
     await syncNow();
-    await until('the repository shows the link', async () => /linked\.md is a symbolic link/.test((await team()).error));
-    await drive.see('linked.md is a symbolic link');
+    await until('the repository shows the link', async () => /linked\.md as a symbolic link/.test((await team()).error));
+    await drive.see('linked.md as a symbolic link');
     assert.ok(await loads('UPDATED BODY'));
     assert.ok(!(await loads('TEXT BEHIND A LINK')));
     fs.rmSync(link);

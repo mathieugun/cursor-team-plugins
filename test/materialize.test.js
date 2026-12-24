@@ -10,7 +10,6 @@ const {
   holderName,
   legacyHolderName,
   resolveHolderDir,
-  builtWith,
   copyRootOf,
   syncCopy,
   markCopySynced,
@@ -18,7 +17,6 @@ const {
   conflictVersions,
   readCopyConflicts,
   unsentEdits,
-  checkLinkedCopy,
   gcFiltered,
   isTempBuildName,
   hashCache,
@@ -788,66 +786,6 @@ test('a repository folder reached through a link is copied as usual', (t) => {
   const plugin = readCatalog(reached).plugins[0];
   const r = syncCopy(plugin, IDS, holderFor(f, IDS));
   assert.ok(fs.existsSync(path.join(r.copyRoot, SKILL_A)));
-});
-
-test('a linked repository blocks an action only for a copy with something not sent', (t) => {
-  const f = buildCopy(setup(t));
-  const link = { message: 'x is a symbolic link.' };
-  assert.deepEqual(checkLinkedCopy(f, link), { conflicts: [] });
-  fs.writeFileSync(f.src(SKILL_A), 'team edit');
-  fs.writeFileSync(f.cp(SKILL_A), 'agent edit');
-  syncCopy(f.plugin, f.ids, f.holder);
-  assert.deepEqual(checkLinkedCopy(f, link), { conflicts: [SKILL_A] });
-  fs.writeFileSync(f.cp('rules/x.mdc'), 'agent rule');
-  assert.throws(() => checkLinkedCopy(f, link), {
-    code: 'ETEAMLINK',
-    message: 'rules/x.mdc edited in the copy and not sent. x is a symbolic link.',
-  });
-});
-
-test('a copy without a usable sync record blocks an action on a linked repository', (t) => {
-  const f = managedCopy(t);
-  const link = { message: 'x is a symbolic link.' };
-  const record = path.join(f.holder, RECORD);
-  const old = JSON.stringify({ syncedAt: Date.now(), files: [SKILL_A] });
-  for (const text of ['{', old, null]) {
-    fs.rmSync(record);
-    if (text !== null) {
-      fs.writeFileSync(record, text);
-    }
-    assert.throws(() => checkLinkedCopy(f, link), { code: 'ETEAMLINK', message: /^the sync record of the copy is missing or damaged/ });
-  }
-  fs.rmSync(f.copyRoot, { recursive: true });
-  assert.deepEqual(checkLinkedCopy(f, link), {}, 'no copy, nothing to lose');
-});
-
-test('a file that never reaches the repository does not block an action on a linked repository', (t) => {
-  const link = { message: 'x is a symbolic link.' };
-  const local = buildCopy(setup(t));
-  const managed = managedCopy(t);
-  managed.ids = managed.ids.filter((id) => id !== 'p/skills/b');
-  managed.sync(managed.ids);
-  for (const f of [local, managed]) {
-    writeFile(f.copyRoot, 'skills/b/SKILL.md', 'edited, then unticked');
-    writeFile(f.copyRoot, 'scripts/__pycache__/run.pyc', 'cache');
-    assert.deepEqual(checkLinkedCopy(f, link), { conflicts: [] });
-    writeFile(f.copyRoot, 'scripts/new.py', 'new');
-    assert.throws(() => checkLinkedCopy(f, link), { message: /^scripts\/new\.py edited in the copy/ });
-  }
-});
-
-test('an edit of a synced file blocks an action on a linked repository, also once its item has another id', (t) => {
-  const link = { message: 'x is a symbolic link.' };
-  const servers = (name, command) => JSON.stringify({ mcpServers: { [name]: { command } } });
-  const f = managedCopy(t, (dir) => writeFile(dir, 'mcp.json', servers('old', 'x')));
-  writeFile(f.plugin.dir, 'mcp.json', servers('renamed', 'x'));
-  const plugin = { ...readCatalog(f.plugin.repoDir).plugins[0], managed: true };
-  const entry = { ...f, plugin, ids: plugin.children.map((c) => c.id) };
-  assert.deepEqual(checkLinkedCopy(entry, link), { conflicts: [] });
-  fs.writeFileSync(f.cp('mcp.json'), servers('old', 'edited'));
-  assert.throws(() => checkLinkedCopy(entry, link), { code: 'ETEAMLINK', message: /^mcp\.json edited in the copy/ });
-  fs.rmSync(f.cp('mcp.json'));
-  assert.throws(() => checkLinkedCopy(entry, link), { code: 'ETEAMLINK', message: /^mcp\.json edited in the copy/ });
 });
 
 test('unsentEdits sees a change of the executable bit alone', { skip: process.platform === 'win32' && 'the executable bit is not synced on Windows' }, (t) => {
@@ -2735,67 +2673,6 @@ test('migration copies a locked holder under its new name and leaves the old one
   const result = syncCopy(managed, ids, canonical);
   assert.deepEqual(result.conflicts.map((c) => c.rel), [SKILL_A]);
   assert.equal(fs.readFileSync(path.join(plugin.dir, 'rules/x.mdc'), 'utf8'), 'pending rule edit');
-});
-
-test('a managed copy records what it was built with, and never less than it holds', (t) => {
-  const f = managedCopy(t, (dir) => writeFile(dir, 'skills/extra/SKILL.md', '---\nname: extra\ndescription: d\n---\nx'));
-  const all = [...f.ids].sort();
-  const extra = f.ids.find((id) => id.endsWith('/skills/extra'));
-  const less = all.filter((id) => id !== extra);
-  assert.deepEqual(builtWith(f.holder), { ids: all, hooksDisabled: false });
-  f.sync(less, true);
-  assert.deepEqual(builtWith(f.holder), { ids: less, hooksDisabled: true });
-  assert.equal(markCopySynced(f.holder), true);
-  assert.deepEqual(builtWith(f.holder), { ids: less, hooksDisabled: true });
-  assert.deepEqual(f.sync(less, true).actions, []);
-
-  // a sync that stops halfway: the item it was adding may be in the copy
-  const copy = fs.copyFileSync;
-  const mocked = t.mock.method(fs, 'copyFileSync', (from, to, ...rest) => {
-    copy(from, to, ...rest);
-    if (String(to).includes('extra')) {
-      throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
-    }
-  });
-  assert.throws(() => f.sync(all, false), /disk full/);
-  mocked.mock.restore();
-  assert.equal(fs.existsSync(f.cp('skills/extra/SKILL.md')), true);
-  assert.deepEqual(builtWith(f.holder), { ids: all, hooksDisabled: false });
-
-  f.sync(less, true);
-  assert.deepEqual(builtWith(f.holder), { ids: less, hooksDisabled: true });
-  const record = path.join(f.holder, RECORD);
-  const { selection, ...earlier } = JSON.parse(fs.readFileSync(record, 'utf8'));
-  assert.ok(selection);
-  fs.writeFileSync(record, JSON.stringify(earlier));
-  assert.equal(builtWith(f.holder), undefined, 'a record of an earlier version');
-  for (const text of ['{', JSON.stringify({ ...earlier, selection: {} }), JSON.stringify({ ...earlier, selection: null })]) {
-    fs.writeFileSync(record, text);
-    assert.equal(builtWith(f.holder), null, text);
-  }
-  assert.equal(builtWith(path.join(f.root, 'none')), null);
-});
-
-test('a sync replaces a damaged selection in the record and keeps its hashes and conflicts', (t) => {
-  for (const selection of [{}, null, 'x', { ids: null }, { ids: 'ab' }]) {
-    const f = managedCopy(t);
-    fs.writeFileSync(f.src(SKILL_A), 'team edit');
-    fs.writeFileSync(f.cp(SKILL_A), 'agent edit');
-    assert.deepEqual(f.sync().conflicts.map((c) => c.rel), [SKILL_A]);
-    const record = path.join(f.holder, RECORD);
-    const good = JSON.parse(fs.readFileSync(record, 'utf8'));
-    fs.writeFileSync(record, JSON.stringify({ ...good, selection }));
-    fs.writeFileSync(f.cp('rules/x.mdc'), 'agent rule');
-    const name = JSON.stringify(selection);
-    const r = f.sync();
-    assert.deepEqual(r.actions, [{ action: 'toSource', rel: 'rules/x.mdc' }], name);
-    assert.deepEqual(r.conflicts.map((c) => c.rel), [SKILL_A], name);
-    assert.equal(fs.readFileSync(f.src(SKILL_A), 'utf8'), 'team edit');
-    assert.equal(fs.readFileSync(f.cp(SKILL_A), 'utf8'), 'agent edit');
-    const now = JSON.parse(fs.readFileSync(record, 'utf8'));
-    assert.equal(now.files[SKILL_A], good.files[SKILL_A], name);
-    assert.deepEqual(now.selection, good.selection, name);
-  }
 });
 
 test('the executable bit goes both ways in a managed copy', { skip: process.platform === 'win32' && 'the executable bit is not synced on Windows' }, (t) => {

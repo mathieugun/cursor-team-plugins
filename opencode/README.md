@@ -100,8 +100,8 @@ are used from there, where you edit them. `localRepositories` in `team-plugins.j
   the path.
 - **Its scripts are never paused**: what is in the folder is what runs.
 - An edit is loaded by the open sessions of OpenCode Desktop without a sync. If that doesn't happen, **Sync now** looks again.
-- A symbolic link in one of its plugins fails the whole clone, as for a repository: replace it with an ordinary file. The links
-  that Python makes in an environment are fine, whatever its name, and a folder that you have no access to is skipped.
+- A symbolic link in one of its plugins fails the whole clone: replace it with an ordinary file. The links that Python makes in
+  an environment named `.venv` or `venv` are fine, and a folder that you have no access to is skipped.
 - A clone must not be inside the storage folder below. If one is, all updates stop, and the plugins loaded last stay active,
   until you move it (removing its line isn't enough, as the next cleanup would delete it).
 - OpenCode reads the files of the clone, outside your project. If your own `opencode.json` asks about folders outside the
@@ -137,8 +137,8 @@ When an update changes or adds a script (by extension or executable bit) from an
 Its row shows the error, and the version it last loaded stays active. The other repositories keep syncing. A local clone is
 read where it is, so it has no earlier version: nothing of it loads until it can be read again.
 
-A symbolic link in a plugin is such an error, as in the Cursor extension: a team plugin is made of ordinary files and
-folders. Replace the link in the repository. For a file that several skills use, keep it at the root of the plugin
+A commit with a symbolic link in a plugin is never installed, as in the Cursor extension: a team plugin is made of ordinary
+files and folders. Replace the link in the repository. For a file that several skills use, keep it at the root of the plugin
 (`scripts/analyze.py`) and refer to it from each skill (`../../scripts/analyze.py`). If the message says that git records
 the file as a link, delete it and commit, then add an ordinary file. `node_modules`, `__pycache__`, `.venv`, `venv` and
 `.direnv` may hold links: those aren't copied. A Python environment under another name is

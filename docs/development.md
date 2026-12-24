@@ -458,12 +458,13 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   `.txt` for commands. The catalog skips `.git` and link cycles and follows links inside the plugin. The files are
   sorted by their path relative to the kind folder, which also gives the flat row and update name after stripping
   the extension. Distinct logical paths keep their own IDs so users can choose which files reach a partial copy.
-- A symlink or junction in a team plugin is an error of its repository: `lib/teamLinks.js` looks in the plugin folders,
-  on the way to them and at `marketplace.json`, on disk and in the commit of a managed clone (all the links of a commit are
-  kept in memory). `SKIPPED` names the folders where links are allowed (the folder itself can't be one, and a `SKILL.md`
-  directly in it is refused like a link); a local clone and the drafts also skip a folder that can be neither listed nor
-  entered (`local`). In a copy such links are left out (see the log). Nothing is copied, published or pushed: `commitAndPush`, `createBranch` (when it carries changes) and `mergeDefault` check the
-  tree they push (`linkRefusal`). A file created in a copy at the
+- A symlink or junction in a team plugin is an error of its repository (`lib/teamLinks.js`). Every commit is checked before
+  the managed clone moves to it or it is pushed (`codeVersions.refusedLink`): in `syncManaged` (clone, update, switch),
+  `commitAndPush` (before its rebase), `createBranch` (when it carries changes) and `mergeDefault`. Discard and
+  `resetPushedCheckout` go back to the last commit without one (`cleanTip`). `repoLink` looks on disk, for a link made by
+  hand and for local clones and drafts. `SKIPPED` names the folders where links are allowed (the folder itself can't be one,
+  and a `SKILL.md` directly in it is refused like a link); a local clone and the drafts also skip a folder that can be
+  neither listed nor entered (`local`). In a copy such links are left out (see the log). A file created in a copy at the
   path of an excluded skill or rule never syncs automatically to the repository.
 - Windows with the same project overrides share a managed copy. Every open window marks the copies it uses
   hourly. Unused holders are eligible for cleanup after a week, except those that hold a
@@ -1056,7 +1057,7 @@ code a commit holds (`codeOf`: it writes the tree to `<storage>/incoming/<random
   revision differs.
 - **Asking** (`syncManaged`'s `prepare`): called under the checkout lock before the rebase and before a switch. With `ask`
   (activation, timer, offline retry, a changed source except a new URL or branch) it computes what the update would pause
-  (tree = the tip, or the first line of `git merge-tree --write-tree` when the clone is ahead; needs git 2.38) and a non-empty
+  (`tree`: the tip, or its merge with the clone's own commits, `mergedTree`; needs git 2.38) and a non-empty
   answer gives `{ kind: 'waiting', items }`: nothing changes, the row says `Update available`, one message a day per
   repository (`asked`) offers **Update now**. **Sync now**, Discard, Merge default and **Update now** never ask.
 - **Accepting** (`acceptPaused`, `acceptTurnedOn`) finishes before any settings write and is never called from a settings
@@ -1255,12 +1256,12 @@ code a commit holds (`codeOf`: it writes the tree to `<storage>/incoming/<random
   keeps it, and it syncs when that copy is used again.
 - A symlink or junction created inside a copy is left out of the sync (see the log), never followed. In a managed copy,
   one that stands where an unticked item, a generated file or turned off hooks would be fails the sync.
-- Symbolic links in a team plugin: a window opened after an update that brings a link and removes an item turns the
-  item's plugin off until the repair, as it can't tell a removed item from an unticked one. A local clone gets the check on disk only, so a link that git wrote as a text file
-  shows once the commit reaches the managed clones. `inFolders` compares paths with their exact case: a text link is
-  missed when `marketplace.json` spells the plugin folder with another case than git. Other ticks on a partial copy of a
-  local clone turn that plugin off until the repair, and an edit waiting in the former copy stays there: cleanup keeps
-  it, and it syncs when that copy is used again.
+- Symbolic links in a team plugin: a local clone gets the check on disk only, so a link that git wrote as a text file shows
+  once the commit is refused on the managed clones. `inFolders` compares paths with their exact case: a link is missed in a
+  commit when `marketplace.json` spells the plugin folder with another case than git. A plugin of a managed clone with a link
+  made by hand is off in a new window until it is removed, and most actions on the repository wait for it. Other ticks on a
+  partial copy of a local clone turn that plugin off until the repair, and an edit waiting in the former copy stays there:
+  cleanup keeps it, and it syncs when that copy is used again.
 - Case is compared with JavaScript's `toLowerCase`: equal to NTFS for ASCII names, approximate for some other characters
   (two names NTFS treats as one may still read as two).
 - Windows git (`core.ignorecase`) does not record a case-only rename: a spelling carried into the clone is not pushed

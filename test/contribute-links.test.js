@@ -1,6 +1,6 @@
 'use strict';
 
-// A push with a symbolic link in a team plugin is refused. The links are made in git's index, as text files
+// A commit with a symbolic link in a team plugin is neither pushed nor installed in the managed clone. The links are made in git's index, as text files
 // (core.symlinks=false), so the cases run on every platform.
 
 const test = require('node:test');
@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const sync = require('../lib/sync');
-const { commitAndPush, createBranch, mergeDefault } = require('../lib/contribute');
+const { commitAndPush, createBranch, mergeDefault, resetPushedCheckout } = require('../lib/contribute');
 const { writeFile, git, commitAll } = require('./helpers');
 const { fwd, OPTS, setup } = require('./contribute-helpers');
 
@@ -35,8 +35,10 @@ async function withPlugin(t) {
   writeFile(f.work, 'p/rules/a.mdc', 'a\n');
   commitAll(f.work, 'plugin p');
   git(['push', 'origin', 'main'], f.work);
-  assert.equal((await sync.syncManaged(f.sargs)).kind, 'updated');
-  const args = { ...f.args, repoUrl: fwd(f.origin), workRoot: path.join(f.root, 'incoming') };
+  const workRoot = path.join(f.root, 'incoming');
+  const sargs = { ...f.sargs, workRoot };
+  assert.equal((await sync.syncManaged(sargs)).kind, 'updated');
+  const args = { ...f.args, repoUrl: fwd(f.origin), workRoot };
   const teamLink = (rel = LINK) => {
     commitLink(f.work, rel, 'team link');
     git(['push', 'origin', 'main'], f.work);
@@ -47,7 +49,12 @@ async function withPlugin(t) {
     status: git(['status', '--porcelain', '-uall'], f.clone),
     branches: git(['for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads'], f.origin),
   });
-  return { ...f, args, teamLink, snapshot };
+  const repair = () => {
+    git(['rm', '-q', '-f', LINK], f.work);
+    git([...OPTS, 'commit', '-q', '-m', 'repair'], f.work);
+    git(['push', 'origin', 'main'], f.work);
+  };
+  return { ...f, sargs, args, teamLink, repair, snapshot };
 }
 
 test('a skill in a folder named venv is refused, committed or not', async (t) => {
@@ -108,18 +115,18 @@ test('a link only in an older commit is pushed', async (t) => {
   assert.equal((await commitAndPush(f.args)).kind, 'pushed');
 });
 
-test('a link that comes with the rebase is refused; editing its text is not a repair, deleting it is', async (t) => {
+test('a link that the team pushed refuses the push before the rebase, and not after the repair', async (t) => {
   const f = await withPlugin(t);
   f.teamLink();
   const teamHead = git(['rev-parse', 'main'], f.origin);
   writeFile(f.clone, 'g.md', 'mine\n');
   assert.deepEqual(await commitAndPush(f.args), REFUSED);
   assert.equal(git(['rev-parse', 'main'], f.origin), teamHead);
-  writeFile(f.clone, LINK, 'a real rule\n');
+  assert.equal(fs.existsSync(path.join(f.clone, LINK)), false, 'not installed');
   const before = f.snapshot();
   assert.deepEqual(await commitAndPush(f.args), REFUSED);
   assert.deepEqual(f.snapshot(), before);
-  fs.rmSync(path.join(f.clone, LINK));
+  f.repair();
   const r = await commitAndPush(f.args);
   assert.equal(r.kind, 'pushed', JSON.stringify(r));
   assert.equal(git(['show', 'main:g.md'], f.origin), 'mine');
@@ -142,18 +149,114 @@ test('a check that fails is an error, not a pass', async (t) => {
 
 test('createBranch refuses changes with a link, but not a new branch without changes', async (t) => {
   const f = await withPlugin(t);
-  f.teamLink();
-  assert.equal((await sync.syncManaged(f.sargs)).kind, 'updated');
-  writeFile(f.clone, 'g.md', 'mine\n');
+  commitLink(f.clone, LINK);
   const before = f.snapshot();
   for (const follow of [true, false]) {
     assert.deepEqual(await createBranch({ ...f.args, branch: 'team-plugins/x', message: 'm', follow }), REFUSED);
   }
   assert.deepEqual(f.snapshot(), before);
-  git(['restore', 'g.md'], f.clone);
+  git(['reset', '-q', '--hard', 'HEAD~1'], f.clone);
+  f.teamLink();
+  git(['fetch', '-q'], f.clone);
   const r = await createBranch({ ...f.args, branch: 'team-plugins/repair' });
   assert.equal(r.kind, 'created', JSON.stringify(r));
   assert.equal(r.carried, false);
+  assert.equal(fs.existsSync(path.join(f.clone, LINK)), false);
+});
+
+test('an update with a link is not installed, keeps the local work, and the repair arrives', async (t) => {
+  const f = await withPlugin(t);
+  writeFile(f.clone, 'p/rules/a.mdc', 'mine\n');
+  f.teamLink();
+  const before = f.snapshot();
+  let asked = 0;
+  const args = { ...f.sargs, prepare: async () => { asked++; return []; } };
+  const failed = { kind: 'error', message: `not updated: ${REFUSED.message}` };
+  for (let i = 0; i < 2; i++) {
+    const { kind, message } = await sync.syncManaged(args);
+    assert.deepEqual({ kind, message }, failed);
+  }
+  assert.equal(asked, 0, 'no question before a refusal');
+  assert.deepEqual(f.snapshot(), before);
+  f.repair();
+  assert.equal((await sync.syncManaged(args)).kind, 'updated');
+  assert.equal(fs.readFileSync(path.join(f.clone, 'p/rules/a.mdc'), 'utf8'), 'mine\n');
+});
+
+test('an update is checked as merged with the unpushed commits', async (t) => {
+  const f = await withPlugin(t);
+  writeFile(f.clone, '.cursor-plugin/marketplace.json', JSON.stringify({ name: 'team', plugins: [{ name: 'p', source: 'p' }, { name: 'extra', source: 'extra' }] }));
+  commitAll(f.clone, 'list extra');
+  f.teamLink('extra/link'); // no plugin folder for the team
+  const { head } = f.snapshot();
+  const r = await sync.syncManaged(f.sargs);
+  assert.match(r.message, /^not updated: git records extra\/link as a symbolic link/);
+  assert.equal(f.snapshot().head, head);
+});
+
+test('a check of an update that fails installs nothing', async (t) => {
+  const f = await withPlugin(t);
+  f.teamLink();
+  writeFile(f.root, 'not-a-folder', '');
+  const { head } = f.snapshot();
+  const r = await sync.syncManaged({ ...f.sargs, workRoot: path.join(f.root, 'not-a-folder') });
+  assert.match(r.message, /^not updated: cannot check for symbolic links: /);
+  assert.equal(f.snapshot().head, head);
+});
+
+test('a repository with a link is not cloned, until the repair', async (t) => {
+  const f = await withPlugin(t);
+  f.teamLink();
+  const managedRepo = path.join(f.root, 'fresh', 'repo');
+  const args = { ...f.sargs, managedRepo };
+  const r = await sync.syncManaged(args);
+  assert.equal(r.message, `not cloned: ${REFUSED.message}`);
+  assert.deepEqual(fs.readdirSync(path.dirname(managedRepo)), []);
+  f.repair();
+  assert.equal((await sync.syncManaged(args)).kind, 'cloned');
+});
+
+test('a switch to a branch with a link leaves the clone on its branch', async (t) => {
+  const f = await withPlugin(t);
+  git(['checkout', '-q', '-b', 'linked'], f.work);
+  commitLink(f.work, LINK);
+  git(['push', '-q', 'origin', 'linked'], f.work);
+  const before = f.snapshot();
+  const r = await sync.syncManaged({ ...f.sargs, branch: 'linked' });
+  assert.equal(r.message, `not switched to linked: ${REFUSED.message}`);
+  assert.deepEqual(f.snapshot(), before);
+  assert.equal((await sync.syncManaged(f.sargs)).kind, 'upToDate');
+});
+
+test('a discard goes back to the last team commit without a link', async (t) => {
+  const f = await withPlugin(t);
+  const installed = f.snapshot().head;
+  f.teamLink();
+  writeFile(f.clone, 'g.md', 'mine\n');
+  commitAll(f.clone, 'mine');
+  writeFile(f.clone, 'p/rules/a.mdc', 'mine\n');
+  assert.equal((await sync.syncManaged(f.sargs)).kind, 'error'); // it fetched the link
+  const args = { run: f.sargs.run, managedRepo: f.clone, lockFile: f.sargs.lockFile, workRoot: f.sargs.workRoot };
+  assert.equal((await sync.discardLocalChanges(args)).ok, true);
+  assert.deepEqual([f.snapshot().head, f.snapshot().status], [installed, '']);
+  f.repair();
+  assert.equal((await sync.syncManaged(f.sargs)).kind, 'updated');
+  writeFile(f.clone, 'g.md', 'mine\n');
+  assert.equal((await sync.discardLocalChanges(args)).ok, true);
+  assert.equal(f.snapshot().head, git(['rev-parse', 'main'], f.origin));
+});
+
+test('a checkout whose work went to a new branch goes back to the last team commit without a link', async (t) => {
+  const f = await withPlugin(t);
+  const installed = f.snapshot().head;
+  f.teamLink();
+  git(['fetch', '-q'], f.clone);
+  writeFile(f.clone, 'g.md', 'mine\n');
+  const r = await createBranch({ ...f.args, branch: 'team-plugins/x', message: 'm', follow: false });
+  assert.equal(r.kind, 'created', JSON.stringify(r));
+  const reset = await resetPushedCheckout({ ...f.args, baseHead: r.baseHead, pushedTree: r.pushedTree, checkout: r.checkout });
+  assert.equal(reset.kind, 'reset', JSON.stringify(reset));
+  assert.deepEqual([f.snapshot().head, f.snapshot().status], [installed, '']);
 });
 
 // `stable`, followed by the managed clone, gets `stableFiles`; main gets a link at `link`.

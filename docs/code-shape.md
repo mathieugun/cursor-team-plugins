@@ -157,36 +157,25 @@
   (`package.test.js` checks it).
 - Symbolic links in a team plugin are an error of its repository (`lib/teamLinks.js`, 03-team-repository-symlinks.md). A
   junction reads as `isSymbolicLink()`, never `isDirectory()`.
-  - The catalog is still read, and neither the sync nor `pauseCheck` refuses a link. Without its catalog a local clone
-    would lose its name, and the managed repository it replaces would come back; a refused sync would block the commit
-    that removes the link.
+  - A commit with a link is never installed (`refusedLink` in `lib/codeVersions.js`). The check is on the commit that arrives,
+    not on the one the clone is at, so the repair passes it. For a day the clone moved to such a commit, and everything that
+    reads it had to go on as before: an older catalog and older pauses, the ticks each copy was built with, a rule for
+    each action. All of that was only there because the clone had moved.
+  - The check is on the merge with the clone's own commits (`mergedTree`): the plugin folders come from the checked tree, as a
+    merge can list a folder that holds a link although neither branch breaks the rule. The commit is checked again before
+    the push, as a commit hook can add a link.
+  - A fetch still brings the refused commit into the clone's `@{u}`. Discard and `resetPushedCheckout` reset to `@{u}`, which would
+    install it: `cleanTip` goes back to the merge base then.
   - `readCatalog` returns `folders`, every plugin folder that `marketplace.json` names: a broken link is no plugin of the
     catalog, and a link to another plugin is dropped as a duplicate name.
-  - While there is a link, a Cursor window keeps the last catalog it read without one (`clean`), or what the link hides
-    would look removed. A window opened after a plugin folder became a broken link has none: that plugin is off.
-  - The pauses stay those from before the link too, or a plugin that the new commit pauses as a whole would go off. Nothing
-    of that commit is copied, so nothing of it can run; it shows as paused after the repair. A window opened meanwhile
-    reads the pauses once, or what was paused before would show as active: such a plugin is off in that window.
-  - A copy's record holds what it was built with (`builtWith`). A link lasts for days, also over restarts, and a holder's
-    name doesn't change with the global ticks: only the record tells a new window that an item it still holds was unticked,
-    which takes its plugin off. A sync that adds an item notes it first, so the record never says less than the copy
-    holds. It is compared with the ticks before the pauses (`ticked`): an item that the new commit pauses isn't unticked.
-    The record of a copy made by 1.1.0 or earlier doesn't say it: a window then goes by its ticks when it opens
-    (`linkedSelection`). A missing or damaged record is not taken for such a one: the plugin is off until the repair.
-  - A check that can't be done (a folder that is locked, a git error) stops the copies like a link, but it has its own code
-    (`ELINKCHECK`): it is tried again soon. A plugin read in place that runs stays on, a new one waits for a check that
-    passes. It can also last (a folder without read permission), so an item unticked meanwhile takes its plugin off as with
-    a link. In a local clone and the drafts (`local`), a folder that can be neither listed nor entered is skipped instead:
+  - On disk, only the user makes a link: in the managed clone, `syncCopy` fails for that plugin, as for any other error. The
+    catalog of a local clone is still read: without it the clone would lose its name, and the managed repository it replaces
+    would come back.
+  - The disk check of a local clone or the drafts that can't be done (a folder that is locked) stops the copies like a link,
+    but it has its own code (`ELINKCHECK`): it is tried again soon. A plugin read in place that runs stays on, a new one waits
+    for a check that passes. A folder that can be neither listed nor entered is skipped instead (`local`):
     no host can load from it, and it kept the clone's plugins off in every new window. One that can be entered still fails the
     check, as a file in it is read by its name (`hooks/hooks.json`). So does any on Windows, which doesn't tell the two apart.
-  - A window opened during a link keeps an entry for the copy of a plugin that is off: an edit in it, made before the
-    restart, would else be forgotten, and sent to another branch once the plugin is on again.
-  - The update marks, their baseline, the update notice and the notice of new pauses wait for the repair: the catalog and
-    the pauses in use are older than the clone's HEAD. For the same reason nothing new is written in the repository
-    (`refusedForLink`): it would not be in that catalog. The disk is looked at again under the lock (`withWriteLock`), as
-    a link can appear while a command asks its questions.
-  - OpenCode records the accepted versions of a new repository before it refuses it for a link. Else the commit that
-    removes the link would be the first one recorded, and the scripts it changes would be accepted unseen.
   - The questions that came up about the rule, with what was tried and declined, are in 03-team-repository-symlinks.md,
     "Questions already answered".
   - Folders are skipped by their name only, also in a local clone. Recognising a Python environment by its `pyvenv.cfg` was tried
@@ -198,18 +187,10 @@
     (`node_modules/<package>/SKILL.md`): the catalog lists one only for a path that `plugin.json` declares, and then drops a link
     that leaves the plugin. `shareItem` checks the copy it made, also for a new repository: what is pushed first there
     doesn't go through `linkRefusal`. A plugin can't be renamed to such a name either: with a `SKILL.md` at its root it would
-    be refused, and then not renamed back (`refusedForLink`).
+    be refused.
   - Links *in* `node_modules`, `.venv` and the like are fine, not one with such a name: `scripts/venv` can be a linked file.
-  - An action (commit, discard, branch switch, merge) is refused only when a copy holds something not sent
-    (`checkLinkedCopy`): a link can stay for days, and a switch or a merge can be the way out. A file that the selection
-    leaves out, or in `__pycache__`, doesn't count. A file that a sync recorded always does: the new commit can rename an
-    MCP server, and the recorded selection then seems to leave its file out. A copy without a usable record is refused: nothing tells what it holds, and a
-    discard would record its edits as synced.
-  - With `core.symlinks=false`, git writes a link as a text file, and records an edit of that file as a link again. An
-    untouched one has the blob id of the link (`stillText`); another content is a repair under way, which only the check
-    of the pushed tree can refuse. That check takes the plugin folders from the pushed tree: a merge can list a folder
-    that holds a link although neither branch breaks the rule.
-    The commit is checked again before the push, as a commit hook can add a link.
+  - With `core.symlinks=false`, git writes a link as a text file, and records an edit of that file as a link again: only the
+    check of the commit sees it, and the message says to delete the file first.
   - The check runs again in `syncCopy`, `conflictPaths` and `listSourceFiles`: a folder can become a link after its
     catalog was read, and a write or a listing would follow it.
   - `lib/catalog.js` still follows links, for the plugins from outside the team (`lib/outside.js`).

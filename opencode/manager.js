@@ -19,7 +19,6 @@ const { redactUrls, withoutCredentials } = require('../lib/remoteErrors');
 const repos = require('../lib/repos');
 const selection = require('../lib/selection');
 const sync = require('../lib/sync');
-const teamLinks = require('../lib/teamLinks');
 const { repoStatus } = require('../lib/treeModel');
 const updates = require('../lib/updates');
 const { readStrictly } = require('../lib/strictRead');
@@ -136,7 +135,6 @@ function createManager({
   const lastResults = new Map(); // key -> the result of the last sync of this instance
   const waiting = new Set(); // keys of the repositories whose checkout another process holds: published once it is done
   const cachedCodes = new Map();
-  const linksByCommit = new Map(); // commit -> every symbolic link it records (lib/teamLinks.js)
   let queue = Promise.resolve();
 
   function enqueue(fn) {
@@ -230,20 +228,13 @@ function createManager({
     return { descs, activeEntries, merged, user, rawEff, readErrors, checkouts };
   }
 
-  // The pauses of one repository. Throws when git or a file of the clone can't be read, and when a plugin of it holds a
-  // symbolic link: nothing new of it is published then. `folders`: its plugin folders, as its catalog says.
-  // The accepted versions of a new repository are recorded even with a link: else those of the commit that removes the
-  // link would be accepted instead, with the scripts it changes.
-  async function evaluateRepoPauses(desc, merged, rawEff, checkout, folders) {
+  // The pauses of one repository. Throws when git or a file of the clone can't be read.
+  async function evaluateRepoPauses(desc, merged, rawEff, checkout) {
     const recordFile = pausing.recordFile(paths.root, desc.normalized);
     const prefix = `${desc.name}:`;
     const cacheFile = path.join(paths.codeCacheDir, `${desc.key}.json`);
     const workRoot = paths.incomingDir;
     const commit = pausing.commitOf(checkout);
-    const link = await teamLinks.repoLink({ run, repoDir: desc.dir, folders, commit, cache: linksByCommit });
-    if (link && pausing.readRecord(recordFile)) {
-      throw link;
-    }
     let committed = cachedCodes.get(desc.key);
     if (commit && committed?.commit !== commit) {
       committed = { commit, code: await pausing.codeAt({ run, repoDir: desc.dir, commit, cacheFile, workRoot }) };
@@ -263,9 +254,6 @@ function createManager({
       kinds: OPENCODE_PAUSING_KINDS,
       cachedCode: commit ? { commit, code: withTreeNames(committed.code, plugins, desc.dir) } : null,
     });
-    if (link) {
-      throw link;
-    }
     const decided =
       loaded.code && loaded.record
         ? pausing.pausedItems({
@@ -300,7 +288,7 @@ function createManager({
     manifest = resolved.readResolved(paths.resolvedFile),
   }) {
     const pauseByRepo = new Map();
-    for (const { desc, catalog: disk } of activeEntries.filter((e) => repos.isManaged(e.desc))) {
+    for (const { desc } of activeEntries.filter((e) => repos.isManaged(e.desc))) {
       const unread = async (error) => ({
         checkout: '',
         commit: '',
@@ -324,11 +312,10 @@ function createManager({
       } else {
         try {
           const checkout = checkouts.get(desc.key);
-          pauseByRepo.set(desc.key, await evaluateRepoPauses(desc, merged, rawEff, checkout, disk.folders));
+          pauseByRepo.set(desc.key, await evaluateRepoPauses(desc, merged, rawEff, checkout));
         } catch (err) {
           safeLog(`cannot read ${desc.name}: ${err.message}`);
-          const error = err.linkPath ? err.message : `Cannot read this repository's clone: ${err.message}`;
-          pauseByRepo.set(desc.key, await unread(error));
+          pauseByRepo.set(desc.key, await unread(`Cannot read this repository's clone: ${err.message}`));
         }
       }
     }
@@ -791,6 +778,7 @@ function createManager({
             branch: desc.branch,
             lockFile: desc.lockFile,
             stateFile: desc.stateFile,
+            workRoot: paths.incomingDir,
             log: safeLog,
           }).catch((err) => ({ kind: 'error', message: err.message, at: new Date().toISOString() }));
           syncing.delete(desc.key);

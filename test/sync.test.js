@@ -8,6 +8,7 @@ const os = require('os');
 const path = require('path');
 const { makeGit } = require('../lib/git');
 const sync = require('../lib/sync');
+const { isTempCloneName } = require('../lib/fsUtil');
 const { withLockSync } = require('../lib/lock');
 const { tmpDir, rmDir, writeFile, git, IDENTITY } = require('./helpers');
 const { fwd, makeOrigin, setup, pushCommit, refsOf, pushDev, MIN2_AGO } = require('./sync-helpers');
@@ -758,9 +759,9 @@ test('P1.5: verifyCheckout rejects an outer parent repo and discardLocalChanges 
 });
 
 test('isTempCloneName and removeLeftovers ignore legal .tmp- clone names', (t) => {
-  assert.equal(sync.isTempCloneName('repo-12345678.tmp-42-1700000000000'), true);
-  assert.equal(sync.isTempCloneName('plugins.tmp-beta-12345678'), false);
-  assert.equal(sync.isTempCloneName('repo-12345678.tmp-custom'), false);
+  assert.equal(isTempCloneName('repo-12345678.tmp-42-1700000000000'), true);
+  assert.equal(isTempCloneName('plugins.tmp-beta-12345678'), false);
+  assert.equal(isTempCloneName('repo-12345678.tmp-custom'), false);
 
   const root = tmpDir();
   t.after(() => rmDir(root));
@@ -820,7 +821,7 @@ test('prepare gets the fetched tip, and the items it returns make the update wai
   assert.equal(r.upstream, tip);
   assert.equal(r.behind, 1);
   assert.deepEqual(r.items, items);
-  assert.deepEqual(calls, [{ head, tip, ahead: 0, switching: false }]);
+  assert.deepEqual(calls, [{ head, tip, tree: tip, switching: false }]);
   assert.equal(git(['rev-parse', 'HEAD'], args.managedRepo), head);
   assert.match(fs.readFileSync(path.join(args.managedRepo, 'p', 'skills', 's', 'SKILL.md'), 'utf8'), /local edit/);
   assert.equal(git(['stash', 'list'], args.managedRepo), stash);

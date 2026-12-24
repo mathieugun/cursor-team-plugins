@@ -37,10 +37,8 @@ const {
   holderName,
   resolveHolderDir,
   copyRootOf,
-  builtWith,
   readCopyConflicts,
   unsentEdits,
-  checkLinkedCopy,
   syncCopy,
   markCopySynced,
   resolveConflict,
@@ -148,10 +146,7 @@ let registrar = null;
 let api = null;
 let catalog = { plugins: [], warnings: [] }; // the merged catalog of the repositories that are loaded
 let descs = []; // assignNames(listRepos(...)) of the last apply: every configured repository
-// repo key -> readCatalog result (kept for repositories that are syncing; while a repository has a symbolic link, the
-// last one read without)
-let catalogs = new Map();
-const linksByCommit = new Map(); // commit -> every symbolic link it records (lib/teamLinks.js)
+let catalogs = new Map(); // repo key -> readCatalog result (kept for repositories that are syncing)
 // repo key -> { lastResult, lastCheck, syncing, syncs, changes, errorShown, updates, updateNotice, updatesBaseline }. syncs:
 // the number of this window's syncs of it that ended (an apply's catalog read before the last one is stale). lastResult
 // is the last sync (this window's or, from the state file, another window's); changes: { files, ahead } of a managed
@@ -160,8 +155,8 @@ const linksByCommit = new Map(); // commit -> every symbolic link it records (li
 // refreshUpdates (a new clone, a branch switch). code: { commit, code } of the commit the last apply read
 // (lib/codeVersions.js); record: the record of accepted versions it read; paused: what was paused then (id -> entry);
 // announcePauses: this window moved the clone, so the next refreshUpdates tells what it paused; knownPaused: the ids
-// paused after the last apply. link: the error of the symbolic link that stops its copies, or null; clean: the last
-// catalog read without one; pausesHeld: with a link, `code` and `record` are still those from before it.
+// paused after the last apply. link: the error of a symbolic link on disk in
+// one of its plugins (lib/teamLinks.js repoLink), or null.
 const repoStates = new Map();
 let missing = []; // repositories this project uses and the user doesn't follow (with where they are)
 let unlocated = []; // names of repositories this project uses and its settings don't locate
@@ -234,8 +229,6 @@ function stateOf(key) {
       announcePauses: false,
       knownPaused: new Set(),
       link: null,
-      clean: null,
-      pausesHeld: false,
     };
     repoStates.set(key, s);
   }
@@ -559,6 +552,7 @@ async function syncRepo(d, run, { userInitiated, check, ask = false }) {
           stateFile: d.stateFile,
           log,
           machine: remoteMachine(),
+          workRoot: path.join(storage, 'incoming'),
           prepare: pauseCheck(d, run, ask),
         }),
       );
@@ -725,15 +719,10 @@ function notifyAfterSync(result, d, { hadClone, userInitiated }) {
       break;
     case 'updated':
       // refreshUpdates says who changed what, in the apply that follows: it needs the marks
-      // (a notice still waiting, for the repair of a link, is said with this one)
-      s.updateNotice = {
-        from: s.updateNotice?.from ?? result.from, to: result.to,
-        commits: (s.updateNotice?.commits ?? 0) + result.commits, kept: result.kept,
-      };
+      s.updateNotice = { from: result.from, to: result.to, commits: result.commits, kept: result.kept };
       s.announcePauses = true;
       break;
     case 'switched':
-      s.updateNotice = null; // one still waiting is about the other branch
       s.announcePauses = true;
       break;
     case 'waiting':
@@ -965,18 +954,10 @@ async function acceptedBeforeWrite(step) {
 // (and a branch switch) gets []; otherwise the answer is the paused ids that aren't paused now, for the tree the update
 // would give (the tip, or the first line of `git merge-tree --write-tree` when the clone is ahead).
 function pauseCheck(d, run, ask) {
-  return async ({ head, tip, ahead, switching }) => {
+  return async ({ head, tip, tree, switching }) => {
     const record = pausing.readRecord(recordFileOf(d)) || (await writeBaseline(d, run));
     if (switching || !ask) {
       return [];
-    }
-    let tree = tip;
-    if (ahead > 0) {
-      const merged = await run(['merge-tree', '--write-tree', head, tip], d.dir);
-      if (merged.code !== 0) {
-        throw new Error(`git merge-tree failed: ${merged.stderr || merged.stdout}`);
-      }
-      tree = merged.stdout.split(/\r?\n/)[0].trim();
     }
     const repos = await reposAndCatalogs();
     const self = repos.find((r) => r.desc.key === d.key);
@@ -994,9 +975,7 @@ function pauseCheck(d, run, ask) {
     const now = await pausedBeyondOwn(d, run, {
       code: await codeAt(d, head, run), record, eff: selectionWith(readCatalog(d.dir)), prefix, revs: [head],
     });
-    // What a link holds back was never shown as paused: this update may be the repair that makes it so.
-    const { pausesHeld, paused: shown } = stateOf(d.key);
-    const known = pausesHeld ? new Map([...now.paused].filter(([id]) => shown.has(id))) : now.paused;
+    const known = now.paused;
     stateOf(d.key).knownPaused = new Set(known.keys());
     const incoming = await codeVersions.codeOf({ run, repoDir: d.dir, rev: tree, workRoot: path.join(storage, 'incoming') });
     const { paused } = await pausedBeyondOwn(d, run, {
@@ -1116,8 +1095,6 @@ function adoptCopySelection() {
   }
 }
 
-const LINK_CODES = ['ETEAMLINK', 'ELINKCHECK']; // lib/teamLinks.js repoLink: a link, or a check that failed
-
 function prepareManagedCopies({ plan, entries, settings, desired, copies, previous, oldPlan, readAt, filteredRoot }) {
   const { d } = plan;
   const lastOf = (entry) => {
@@ -1133,20 +1110,13 @@ function prepareManagedCopies({ plan, entries, settings, desired, copies, previo
     const { name } = entry.plugin;
     const last = lastOf(entry);
     // `unknown`: this window registered the copy without a sync, so what it holds was never checked
-    const known = last?.unknown ? undefined : last;
-    // A link lasts for days, also over restarts, and so can a check that fails (a folder that can't be read). Nothing
-    // syncs meanwhile: the copy's own record says what it holds.
-    const linked = LINK_CODES.includes(code);
-    const recorded = linked ? builtWith(entry.holder) : known;
-    const old = linked ? copyState.linkedSelection({ recorded, last, fresh: !oldPlan, ticked: entry.ticked }) : known;
+    const old = last?.unknown ? undefined : last;
     const running = registrar?.current.get(name) === entry.copyRoot;
-    const stays = linked
-      ? !!old && copyState.nothingOff(old, entry.ticked)
-      : copyState.keepsCopy({ entry, old, running, fresh: !oldPlan, code, lockedCodes: LOCKED_CODES });
-    if (entry.active && stays && fs.existsSync(entry.copyRoot)) {
-      copies.set(name, {
-        ...entry, ...known, ...old, active: true, unknown: !recorded, conflicts: known?.conflicts ?? [], revision: undefined,
-      });
+    if (
+      entry.active && copyState.keepsCopy({ entry, old, running, fresh: !oldPlan, code, lockedCodes: LOCKED_CODES }) &&
+      fs.existsSync(entry.copyRoot)
+    ) {
+      copies.set(name, { ...entry, ...old, active: true, unknown: !old, conflicts: old?.conflicts ?? [], revision: undefined });
       desired.set(name, entry.copyRoot);
       return;
     }
@@ -1154,16 +1124,11 @@ function prepareManagedCopies({ plan, entries, settings, desired, copies, previo
     const unsent = justUnticked(last);
     if (unsent || last?.conflicts.length > 0) {
       copies.set(name, { ...last, active: false, unsent, revision: undefined });
-    } else if (linked && !last && fs.existsSync(entry.copyRoot)) {
-      // A window opened during the link: the copy can hold an edit that no sync has sent, which must still stop a branch
-      // switch. Without a recorded selection, any file of the plugin counts.
-      const ids = recorded?.ids ?? entry.plugin.children.map((c) => c.id);
-      copies.set(name, { ...entry, ids, active: false, unsent: true, conflicts: [], revision: undefined });
     }
   };
   const keepAll = () => {
     for (const entry of entries) {
-      keep(entry, LINK_CODES.includes(plan.problem?.code) ? plan.problem.code : null);
+      keep(entry, null);
     }
   };
   try {
@@ -1221,8 +1186,7 @@ function prepareManagedCopies({ plan, entries, settings, desired, copies, previo
     }
   } catch (err) {
     plan.problem = err;
-    // no failed plugin for a link: the repository's row says it, and a failed one blocks every action (syncPartials)
-    if (!['ECOPYSELECTION', 'ESTALECOPY', 'ETEAMLINK'].includes(err.code)) {
+    if (err.code !== 'ECOPYSELECTION' && err.code !== 'ESTALECOPY') {
       for (const entry of entries.filter((e) => e.active)) {
         plan.failed.set(entry.plugin.name, err); // shown in the status bar
       }
@@ -1261,20 +1225,12 @@ async function doApply() {
         observeErrors.set(d.key, err);
       }
     }
-    const disk = readCatalog(d.dir);
+    const read = readCatalog(d.dir);
+    catalogs.set(d.key, read);
     if (!s.syncing) {
       readAt.set(d.key, s.syncs);
     }
-    // while there is a link, the catalog read before it stays: a plugin or an item the link hides is not unticked
-    // the folders of the catalog on disk are checked, whatever catalog is in use
-    s.link = d.duplicateOf ? null : await teamLinks.repoLink({
-      run: makeGit(gitPath()), repoDir: d.dir, folders: disk.folders, cache: linksByCommit,
-      commit: isManaged(d) ? pausing.commitOf(checkouts.get(d.key)) : '', local: !isManaged(d),
-    });
-    if (!s.link && !disk.missing) {
-      s.clean = disk;
-    }
-    catalogs.set(d.key, s.link && s.clean ? s.clean : disk);
+    s.link = teamLinks.repoLink({ repoDir: d.dir, folders: read.folders, local: !isManaged(d) });
   }
   for (const key of [...catalogs.keys()]) {
     if (!keys.has(key)) {
@@ -1326,11 +1282,7 @@ async function doApply() {
   const settings = copySettings(); // with them: the reads below take a while, and the plans say which ticks they are for
   const pauseProblems = new Map();
   for (const d of active.filter(isManaged)) {
-    // With a link, the pauses stay those from before it, like the catalog: nothing of the new commit is copied, and a
-    // plugin it pauses as a whole would go off. A window that has none yet reads them once.
-    const s = stateOf(d.key);
-    s.pausesHeld = !!(s.link && s.code);
-    if (!checkouts.has(d.key) || observeErrors.has(d.key) || s.pausesHeld) {
+    if (!checkouts.has(d.key) || observeErrors.has(d.key)) {
       continue;
     }
     try {
@@ -1366,7 +1318,6 @@ async function doApply() {
       partial: !raw.full || raw.hooksDisabled,
       held: held.get(plugin.name) || new Set(),
       frozen,
-      ticked: { ids: [...raw.included], hooksDisabled: raw.hooksDisabled }, // with what is paused
     });
   };
   let retry = '';
@@ -1431,16 +1382,16 @@ async function doApply() {
   }
   for (const plan of plans.values()) {
     const key = plan.d.key;
-    plan.problem = stateOf(key).link || observeErrors.get(key) || pauseProblems.get(key);
+    plan.problem = observeErrors.get(key) || pauseProblems.get(key);
     prepareManagedCopies({ plan, entries: entries.get(key), settings, desired, copies, previous, oldPlan: managedCopyPlans.get(key), readAt, filteredRoot });
-    const problem = plan.problem || [...plan.failed.values()][0];
     // nothing to retry for other ticks or a link: a change of the settings or a file, or the next refresh, looks again
-    if (problem && problem.code !== 'ECOPYSELECTION' && problem.code !== 'ETEAMLINK') {
+    const problem = plan.problem || [...plan.failed.values()].find((err) => err.code !== 'ETEAMLINK');
+    if (problem && problem.code !== 'ECOPYSELECTION') {
       retryApply = true;
       retry ||= problem.code || 'plugin copy build failed';
     }
   }
-  // a check that failed, in a managed or a local clone, may pass a moment later
+  // a check that failed in a local clone may pass a moment later
   const unchecked = active.map((d) => stateOf(d.key).link).find((link) => link && link.code !== 'ETEAMLINK');
   if (unchecked) {
     retryApply = true;
@@ -1665,26 +1616,17 @@ async function refreshUpdates(readAt) {
       // baseline would mix the old items with the new HEAD. The apply that follows that sync reads it again.
       continue;
     }
-    // With a link, the catalog in use is the one from before it: compared with the new HEAD, it would give wrong marks and a
-    // wrong baseline. The marks stay as they are, and a baseline or a notice waits for the repair.
-    const oldCatalog = !!s.link && catalogs.get(d.key) === s.clean;
-    if (!oldCatalog) {
-      try {
-        await updateRepo(d, s, run);
-      } catch (err) {
-        s.updates = null;
-        logOnce(`updates:${d.key}:${err.message}`, `cannot read the updates of ${labelOf(d)}: ${err.message}`);
-      }
+    try {
+      await updateRepo(d, s, run);
+    } catch (err) {
+      s.updates = null;
+      logOnce(`updates:${d.key}:${err.message}`, `cannot read the updates of ${labelOf(d)}: ${err.message}`);
     }
     // what this window's own move of the clone paused (a sync, a push, a merge, a switch): told once
-    // (what a link holds back is told after the repair)
-    const tell = s.announcePauses && !s.pausesHeld;
-    const newlyPaused = tell ? [...s.paused.values()].filter((p) => !s.knownPaused.has(p.id)) : [];
-    if (!s.pausesHeld) {
-      s.announcePauses = false;
-      s.knownPaused = new Set(s.paused.keys());
-    }
-    if (s.updateNotice && !oldCatalog) {
+    const newlyPaused = s.announcePauses ? [...s.paused.values()].filter((p) => !s.knownPaused.has(p.id)) : [];
+    s.announcePauses = false;
+    s.knownPaused = new Set(s.paused.keys());
+    if (s.updateNotice) {
       const notice = s.updateNotice;
       s.updateNotice = null;
       try {
@@ -2516,11 +2458,8 @@ function syncPartials() {
     lockedCodes: LOCKED_CODES,
     syncOne: (entry) => {
       const { repoKey } = entry.plugin;
-      // a link blocks an action only for a copy with something not sent (checkLinkedCopy); a guard entry has no copy
-      const linked = (link) => (entry.guardOnly ? {} : checkLinkedCopy(entry, link));
-      // a managed repository says it through its plan (checkManagedPlan)
       if (!entry.plugin.managed && stateOf(repoKey).link) {
-        return linked(stateOf(repoKey).link);
+        throw stateOf(repoKey).link;
       }
       if (entry.plugin.managed) {
         const plan = managedCopyPlans.get(repoKey);
@@ -2534,9 +2473,6 @@ function syncPartials() {
           }
         }
         const problem = checked.get(repoKey) || entryProblem(plan, entry);
-        if (problem?.code === 'ETEAMLINK') {
-          return linked(problem);
-        }
         if (problem) {
           needsApply = true;
           throw problem;
@@ -2549,15 +2485,7 @@ function syncPartials() {
           return { conflicts: entry.conflicts };
         }
       }
-      let res;
-      try {
-        res = syncCopy(entry.plugin, entry.ids, entry.holder, entry.hooksDisabled, entry.held);
-      } catch (err) {
-        if (err.code !== 'ETEAMLINK') {
-          throw err;
-        }
-        return linked(err); // a link made since the last apply
-      }
+      const res = syncCopy(entry.plugin, entry.ids, entry.holder, entry.hooksDisabled, entry.held);
       logCopyActions(entry.plugin, res.actions);
       logSkipped(entry.plugin, res.skipped);
       logNotes(entry.plugin, res.notes);
@@ -4645,6 +4573,7 @@ async function newBranchFlow(
               baseHead: result.baseHead,
               pushedTree: result.pushedTree,
               checkout: result.checkout,
+              workRoot: path.join(storage, 'incoming'),
               log,
             }),
           );
@@ -4711,26 +4640,6 @@ function targetPickItem(d) {
   };
 }
 
-// While a repository has a symbolic link, the view and the copies keep the catalog from before it: a plugin or an item
-// written now would not be loaded. True, with the message shown, when `d` has one. `action`: `move a plugin`...
-// `onDisk`: also looks for one that no apply has seen yet.
-function refusedForLink(d, action, { onDisk = false } = {}) {
-  let link = d && stateOf(d.key).link;
-  if (d && !link && onDisk) {
-    try {
-      const found = teamLinks.linkOnDisk(d.dir, readCatalog(d.dir).folders, { local: !isManaged(d) });
-      link = found === null ? null : teamLinks.linkError(found);
-    } catch (err) {
-      link = new Error(`cannot check for symbolic links: ${err.message}`);
-    }
-  }
-  if (!link) {
-    return false;
-  }
-  ui.showErrorMessage(`Team plugins: cannot ${action} in ${labelOf(d)}: ${link.message}`);
-  return true;
-}
-
 // Runs fn under the repository's lock (call it inside enqueue); null, with a warning, when another window holds it.
 function withRepoLock(d, fn) {
   const locked = lock.withLockSync(d.lockFile, fn);
@@ -4739,12 +4648,6 @@ function withRepoLock(d, fn) {
     return null;
   }
   return locked.value;
-}
-
-// withRepoLock for a command that writes plugins or presets in d: null too, with the message, when d has a link now (one can
-// appear while the command asks its questions).
-function withWriteLock(d, action, fn) {
-  return withRepoLock(d, () => (refusedForLink(d, action, { onDisk: true }) ? null : fn()));
 }
 
 // Call inside enqueue: unregister before a synchronous write to a folder Cursor watches. Apply again if it throws.
@@ -4969,7 +4872,7 @@ async function editMarketplace(d, file, edit) {
     return null;
   }
   return enqueue(() =>
-    withWriteLock(d, 'change the presets', () => {
+    withRepoLock(d, () => {
       try {
         const bad = authoring.destinationError(d.dir, file);
         if (bad) {
@@ -5010,9 +4913,6 @@ async function pickPresetRepo(arg, placeHolder) {
   const d = authoringTargets().find((t) => t.key === given.key);
   if (!d) {
     ui.showInformationMessage(`Team plugins: ${labelOf(given)} is not available yet (not cloned, listed twice or replaced).`);
-    return undefined;
-  }
-  if (refusedForLink(d, 'change the presets')) {
     return undefined;
   }
   const file = path.join(d.dir, '.cursor-plugin', 'marketplace.json');
@@ -5174,9 +5074,6 @@ async function createPluginFlow(arg) {
     }
     target = picked.d;
   }
-  if (refusedForLink(target || descs.find((d) => d.kind === 'drafts'), 'create a plugin')) {
-    return null;
-  }
   const name = await ui.showInputBox({
     prompt: 'Plugin name',
     placeHolder: 'my-plugin',
@@ -5198,9 +5095,7 @@ async function createPluginFlow(arg) {
     }
     const create = () => authoring.createPlugin(target ? target.dir : draftsRoot, { name: name.trim(), description });
     const repo = target || draftsDesc;
-    return repo
-      ? withWriteLock(repo, 'create a plugin', create)
-      : withRepoLock({ lockFile: path.join(storage, 'locks', 'drafts.lock') }, create);
+    return withRepoLock(repo || { lockFile: path.join(storage, 'locks', 'drafts.lock') }, create);
   });
   if (!result) {
     return null;
@@ -5262,7 +5157,7 @@ async function newItemCommand(kind, node) {
     return;
   }
   const repo = descs.find((d) => d.key === plugin.repoKey);
-  if (!repo || refusedForLink(repo, `create a ${K.label}`)) {
+  if (!repo) {
     return;
   }
   const name = await ui.showInputBox({
@@ -5332,7 +5227,7 @@ async function newItemCommand(kind, node) {
   }
   const itemName = name.trim();
   const result = await enqueue(() =>
-    withWriteLock(repo, `create a ${K.label}`, () =>
+    withRepoLock(repo, () =>
       kind === 'mcp'
         ? authoring.addMcpServer(plugin.dir, itemName, entry, repo.dir)
         : authoring.createItem(plugin.dir, kind, itemName, description, repo.dir),
@@ -5408,9 +5303,6 @@ async function moveDraftCommand(node) {
     return;
   }
   const target = picked.d;
-  if ([descs.find((d) => d.key === plugin.repoKey), target].some((d) => refusedForLink(d, 'move a plugin'))) {
-    return;
-  }
   const detail =
     target.kind === 'managed'
       ? 'The draft is deleted. In the managed clone the plugin is a local change: commit and push it to share it with the team.'
@@ -5430,10 +5322,7 @@ async function moveDraftCommand(node) {
   const draftsDesc = descs.find((d) => d.key === plugin.repoKey);
   const result = await enqueue(() =>
     withPluginUnregistered(plugin.name, () =>
-      withWriteLock(target, 'move a plugin', () => {
-        if (refusedForLink(draftsDesc, 'move a plugin', { onDisk: true })) {
-          return null;
-        }
+      withRepoLock(target, () => {
         const locked = lock.withLockSync(draftsDesc.lockFile, () =>
           authoring.movePlugin(plugin.dir, plugin.pluginName, plugin.description, target.dir),
         );
@@ -5498,7 +5387,7 @@ async function renameCommand(node) {
     child = plugin ? plugin.children.find((c) => c.id === target.key) : null;
   }
   const repo = plugin ? descs.find((d) => d.key === plugin.repoKey) : null;
-  if (!plugin || !repo || (target.kind !== 'plugin' && !child) || refusedForLink(repo, 'rename')) {
+  if (!plugin || !repo || (target.kind !== 'plugin' && !child)) {
     return;
   }
   // a renamed paused item would escape the pause: its new id, or the new path of its script, is not what the pause names
@@ -5559,7 +5448,7 @@ async function renameCommand(node) {
   }
   const result = await enqueue(() => {
     const renameLocked = () =>
-      withWriteLock(repo, 'rename', () => {
+      withRepoLock(repo, () => {
         const done = child
           ? rename.renameItem(
               { pluginDir: plugin.dir, pluginName: plugin.pluginName, kind: child.kind, name: child.name, file: child.file },
@@ -5708,7 +5597,7 @@ async function shareCommand(uri, uris) {
     }
   }
   const repo = descs.find((d) => d.key === plugin.repoKey);
-  if (!repo || refusedForLink(repo, 'share an item')) {
+  if (!repo) {
     return;
   }
   const chosen = new Set(); // `${kind}:${name}` of the names taken by this share
@@ -5738,7 +5627,7 @@ async function shareCommand(uri, uris) {
     names.push(name);
   }
   const results = await enqueue(() =>
-    withWriteLock(repo, 'share an item', () =>
+    withRepoLock(repo, () =>
       items.map((item, i) => {
         const snapshot = originals.snapshotOriginal(item);
         if (snapshot) {
@@ -7177,6 +7066,7 @@ function registerCommands(context) {
     const result = await enqueue(() => sync.discardLocalChanges({
       ...checkout,
       candidate: prepared.candidate,
+      workRoot: path.join(storage, 'incoming'),
       onReset: () => resetPartialCopies(d.key),
     }));
     log(`discard local changes of ${labelOf(d)}: ${result.message}`);
@@ -8226,14 +8116,13 @@ function testHook(context, uriHandler) {
         repoStates.clear();
         return doRefresh(true, false, null, null, true);
       }),
-    // what an apply does in a window that was just opened: no catalog read without a link yet, nothing known about the
+    // what an apply does in a window that was just opened: nothing known about the
     // copies and nothing registered
     newWindow: () =>
       enqueue(async () => {
         descs = [];
         catalogs = new Map();
         repoStates.clear();
-        linksByCommit.clear();
         partialCopies = new Map();
         managedCopyPlans = new Map();
         managedCopyState = copyState.createCopyState(path.join(storage, 'copy-selection'));
