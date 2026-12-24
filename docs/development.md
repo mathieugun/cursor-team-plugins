@@ -451,7 +451,7 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   `commitAndPush` (before its rebase; both check what a rebase in a temporary worktree gives, `rebasedTree`), `createBranch` (when it carries changes) and `mergeDefault`. Discard and
   `resetPushedCheckout` go back to the last commit without one (`cleanTip`), or stay when there is none. `repoLink` looks on disk, for a link made by
   hand and for local clones and drafts. `SKIPPED` names the folders where links are allowed (the folder itself can't be one,
-  and a `SKILL.md` directly in it is refused like a link); a local clone and the drafts also skip a folder that can be
+  and a `SKILL.md`, in any case, directly in it is refused like a link); a local clone and the drafts also skip a folder that can be
   neither listed nor entered (`local`). In a copy such links are left out (see the log). A file created in a copy at the
   path of an excluded skill or rule never syncs automatically to the repository.
 - Windows with the same project overrides share a managed copy. Every open window marks the copies it uses

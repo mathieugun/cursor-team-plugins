@@ -234,6 +234,15 @@ test('linksInTree and inFolders cover a skill in a folder with a skipped name', 
   assert.deepEqual(found.map((l) => l.path), ['review/skills/venv/SKILL.md']);
 });
 
+test('a skill file in a skipped folder is found on disk whatever its case', (t) => {
+  const f = setup(t);
+  writeFile(f.repo, 'review/skills/venv/skill.md', 'a skill');
+  assert.equal(linkOnDisk(f.repo, f.folders)?.toLowerCase(), 'review/skills/venv/skill.md');
+  makePlugin(f.repo, 'plugins/venv', { skills: ['a'] });
+  writeFile(f.repo, 'plugins/venv/Skill.md', 'a skill');
+  assert.equal(linkOnDisk(f.repo, ['plugins/venv'])?.toLowerCase(), 'plugins/venv/skill.md');
+});
+
 test('linkError says what to do', () => {
   for (const how of ['disk', 'git']) {
     assert.equal(linkError('a/skills/venv/SKILL.md', how).message,

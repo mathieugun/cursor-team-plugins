@@ -162,13 +162,16 @@
     reads it had to go on as before: an older catalog and older pauses, the ticks each copy was built with, a rule for
     each action. All of that was only there because the clone had moved.
   - When the clone has commits of its own, the check is on the files that the rebase gives (`rebasedTree`): the same rebase is done
-    first in a temporary worktree. The result can hold a link in a plugin although neither side breaks the rule. A merge
+    first in a temporary worktree, with the git hooks off: they would run for an update that is then refused or put off, and twice
+    for one that is installed. The result can hold a link in a plugin although neither side breaks the rule. A merge
     (`git merge-tree`, used for a day) can't stand in for it: the rebase leaves out a commit whose change the team already made, also
     when the team undid it since, so a plugin that the merge drops from `marketplace.json` can still be there. **Asking** about pauses
     uses the same tree. Commit and push does this after its commit, as a commit hook can add a link.
   - A fetch still brings the refused commit into the clone's `@{u}`. Discard and `resetPushedCheckout` reset to `@{u}`, which would
     install it: `cleanTip` goes back to the merge base then, checked too (after a force-push back to the refused commit, that
     commit is the merge base). With nothing safe to go back to, or a check that fails, the clone stays as it is.
+  - `codeOf` reads the catalog strictly (`lib/strictRead.js`): with a `marketplace.json` that can't be read for a moment (an
+    antivirus), `readCatalog` takes the folders at the root for the plugins, and a link in `plugins/p` was missed.
   - A new clone whose commit can't be read is not kept: only `rev-parse` failing without a message means an empty repository.
   - `readCatalog` returns `folders`, every plugin folder that `marketplace.json` names: a broken link is no plugin of the
     catalog, and a link to another plugin is dropped as a duplicate name.
@@ -185,7 +188,7 @@
   - Folders are skipped by their name only, also in a local clone. Recognising a Python environment by its `pyvenv.cfg` was tried
     and removed: it let linked skills through in three ways. Git's ignore rules aren't used: an OpenCode session never runs git
     in a local clone, and both hosts must agree.
-  - A `SKILL.md` directly in a folder with a skipped name (`skills/venv`) is refused like a link, although it may be an ordinary
+  - A `SKILL.md`, in any case (Windows and macOS open `skill.md` as `SKILL.md`; the rule is the same on Linux), directly in a folder with a skipped name (`skills/venv`) is refused like a link, although it may be an ordinary
     file: nothing there is checked, and OpenCode loaded a linked one from a local clone. `linkError` tells the two apart by the
     path alone, as nothing else is ever reported in such a folder. Deeper ones don't count, such as those of npm packages
     (`node_modules/<package>/SKILL.md`): the catalog lists one only for a path that `plugin.json` declares, and then drops a link

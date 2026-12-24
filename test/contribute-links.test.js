@@ -413,3 +413,62 @@ test('a clone whose commit can not be read is not kept', async (t) => {
   ]);
   assert.deepEqual(fs.readdirSync(path.dirname(managedRepo)), []);
 });
+
+test('a marketplace.json that can not be read stops the update, and a moment of it does not', async (t) => {
+  const f = await withPlugin(t);
+  writeFile(f.work, 'plugins/deep/.cursor-plugin/plugin.json', '{"name":"deep"}');
+  writeFile(f.work, MARKETPLACE, JSON.stringify({ name: 'team', plugins: [{ name: 'deep', source: './plugins/deep' }] }));
+  commitAll(f.work, 'a plugin that only marketplace.json tells');
+  const link = 'plugins/deep/rules/link.mdc';
+  commitLink(f.work, link);
+  git(['push', 'origin', 'main'], f.work);
+  const before = f.snapshot();
+  const { readFileSync } = fs;
+  let failures = Number.POSITIVE_INFINITY;
+  t.mock.method(fs, 'readFileSync', (file, ...rest) => {
+    if (String(file).startsWith(f.sargs.workRoot) && String(file).endsWith('marketplace.json') && failures-- > 0) {
+      throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+    }
+    return readFileSync(file, ...rest);
+  });
+  assert.deepEqual(outcome(await sync.syncManaged(f.sargs)), [
+    'error', 'not updated: cannot check for symbolic links: EACCES: permission denied',
+  ]);
+  assert.deepEqual(f.snapshot(), before);
+  failures = 1;
+  assert.deepEqual(outcome(await sync.syncManaged(f.sargs)), ['error', `not updated: ${recorded(link)}`]);
+  assert.deepEqual(f.snapshot(), before);
+});
+
+test('the check of an update runs no git hook', async (t) => {
+  const f = await withPlugin(t);
+  const log = path.join(f.root, 'hooks.log');
+  const hooks = path.join(f.root, 'hooks');
+  for (const name of ['post-checkout', 'pre-rebase', 'post-commit', 'post-rewrite']) {
+    writeFile(hooks, name, `#!/bin/sh\necho ${name} >> '${fwd(log)}'\n`);
+    fs.chmodSync(path.join(hooks, name), 0o755);
+  }
+  writeFile(f.clone, 'mine.md', 'mine\n');
+  commitAll(f.clone, 'mine');
+  f.teamPush('team.md', 'team\n', 'team');
+  git(['config', 'core.hooksPath', fwd(hooks)], f.clone);
+  assert.equal((await sync.syncManaged({ ...f.sargs, prepare: async () => ['an item'] })).kind, 'waiting');
+  assert.equal(fs.existsSync(log), false);
+  // the rebase of the clone itself runs them, once
+  assert.equal((await sync.syncManaged(f.sargs)).kind, 'updated');
+  const ran = fs.readFileSync(log, 'utf8').split('\n');
+  assert.equal(ran.filter((name) => name === 'pre-rebase').length, 1);
+  assert.equal(ran.filter((name) => name === 'post-rewrite').length, 1);
+});
+
+test('a skill file in a refused folder is found whatever its case, before it is installed', async (t) => {
+  const f = await withPlugin(t);
+  writeFile(f.work, 'p/skills/venv/skill.md', 'a skill');
+  commitAll(f.work, 'a skill named venv');
+  git(['push', 'origin', 'main'], f.work);
+  const before = f.snapshot();
+  assert.deepEqual(outcome(await sync.syncManaged(f.sargs)), [
+    'error', "not updated: p/skills/venv/skill.md: a skill's folder can't be named venv. Rename the folder.",
+  ]);
+  assert.deepEqual(f.snapshot(), before);
+});
