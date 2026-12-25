@@ -512,6 +512,9 @@ for (;;) {
 }
 `;
 
+// The node of this run, for a shell: a Linux host with only a Cursor server has none on PATH.
+const NODE = `ELECTRON_RUN_AS_NODE=1 "${process.execPath.replace(/\\/g, '/')}"`;
+
 test('codeOf runs a filter that is a script of the repository, the clone\'s and never the incoming commit\'s', async (t) => {
   const args = withFilter(t, 'mcp.json filter=rot\n');
   const { repoDir: root, workRoot } = args;
@@ -529,7 +532,7 @@ test('codeOf runs a filter that is a script of the repository, the clone\'s and 
     git(['config', 'filter.rot.smudge', 'sh ./bin/rot.sh'], root);
     assert.deepEqual(await servers(), [['tools/mcp/s', 1]], `smudge, required ${required}`);
     git(['config', 'filter.rot.smudge', 'false'], root);
-    git(['config', 'filter.rot.process', 'node ./bin/rot.js'], root);
+    git(['config', 'filter.rot.process', `${NODE} ./bin/rot.js`], root);
     assert.deepEqual(await servers(), [['tools/mcp/s', 1]], `process, required ${required}`);
     git(['config', '--unset', 'filter.rot.process'], root);
   }
