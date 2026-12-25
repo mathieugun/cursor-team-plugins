@@ -18,9 +18,8 @@ const {
   gcFiltered,
   isTempBuildName,
   hashCache,
-  syncCopyLocked,
   createCopyRetry,
-  flushPartialEntries,
+  flushCopyEntries,
   flushBlockMessage,
 } = require('../lib/materialize');
 const { removeTree, caseInsensitive } = require('../lib/fsUtil');
@@ -139,7 +138,7 @@ test('a failed atomic note write leaves a usable copy and retries on the next sy
     return rename(from, to);
   });
   buildCopy(f);
-  assert.deepEqual(f.first.notes, [{ rel: '', reason: `could not write the partial copy editing note at ${f.note}` }]);
+  assert.deepEqual(f.first.notes, [{ rel: '', reason: `could not write the plugin copy editing note at ${f.note}` }]);
   assert.ok(failNote.mock.calls.some(({ arguments: [from, to] }) =>
     path.basename(to) === 'README.md' && path.basename(from).startsWith('README.md.tmp-')
   ));
@@ -152,20 +151,6 @@ test('a failed atomic note write leaves a usable copy and retries on the next sy
   assert.deepEqual(r.actions, [{ action: 'toSource', rel: SKILL_A }]);
   assert.ok(fs.existsSync(f.note));
   assert.equal(fs.readFileSync(f.src(SKILL_A), 'utf8'), 'edit after note failed');
-});
-
-test('holderName depends on the plugin and the selection only', (t) => {
-  const { plugin } = setup(t);
-  const ids = ['p/skills/a', 'p/rules/x.mdc'];
-  const a = holderName(plugin, ids);
-  assert.match(a, /^p-[0-9a-f]{12}$/);
-  assert.equal(holderName(plugin, [...ids].reverse()), a);
-  assert.notEqual(holderName(plugin, ['p/skills/a']), a);
-  fs.appendFileSync(path.join(plugin.dir, 'skills', 'a', 'SKILL.md'), 'more text');
-  assert.equal(holderName(plugin, ids), a);
-  assert.equal(holderName({ ...plugin, folder: path.basename(plugin.dir) }, ids), a);
-  assert.notEqual(holderName({ ...plugin, folder: 'p-acme' }, ids), a);
-  assert.notEqual(holderName({ ...plugin, dir: path.join(path.dirname(plugin.dir), 'other', 'p') }, ids), a);
 });
 
 test('an edit of the copy goes to the repository', (t) => {
@@ -312,27 +297,23 @@ for (const deleted of ['source', 'copy']) {
   });
 }
 
-for (const managed of [false, true]) {
-  for (const deleted of ['source', 'copy']) {
-    test(`a file added on both sides stays in conflict when its ${deleted} file is deleted (${managed ? 'managed' : 'local'})`, (t) => {
-      const ref = 'skills/a/new.md';
-      const f = setup(t);
-      f.plugin.managed = managed;
-      buildCopy(f);
-      fs.writeFileSync(f.src(ref), 'team');
-      fs.writeFileSync(f.cp(ref), 'agent');
-      assert.deepEqual(syncCopy(f.plugin, f.ids, f.holder).conflicts.map((c) => c.rel), [ref]);
-      const [gone, kept] = deleted === 'source' ? [f.src(ref), f.cp(ref)] : [f.cp(ref), f.src(ref)];
-      fs.rmSync(gone);
-      for (let i = 0; i < 2; i += 1) {
-        const r = syncCopy(f.plugin, f.ids, f.holder);
-        assert.deepEqual(r.actions, []);
-        assert.deepEqual(r.conflicts.map((c) => c.rel), [ref]);
-        assert.ok(!fs.existsSync(gone));
-        assert.ok(fs.existsSync(kept));
-      }
-    });
-  }
+for (const deleted of ['source', 'copy']) {
+  test(`a file added on both sides stays in conflict when its ${deleted} file is deleted`, (t) => {
+    const ref = 'skills/a/new.md';
+    const f = setupCopy(t);
+    fs.writeFileSync(f.src(ref), 'team');
+    fs.writeFileSync(f.cp(ref), 'agent');
+    assert.deepEqual(syncCopy(f.plugin, f.ids, f.holder).conflicts.map((c) => c.rel), [ref]);
+    const [gone, kept] = deleted === 'source' ? [f.src(ref), f.cp(ref)] : [f.cp(ref), f.src(ref)];
+    fs.rmSync(gone);
+    for (let i = 0; i < 2; i += 1) {
+      const r = syncCopy(f.plugin, f.ids, f.holder);
+      assert.deepEqual(r.actions, []);
+      assert.deepEqual(r.conflicts.map((c) => c.rel), [ref]);
+      assert.ok(!fs.existsSync(gone));
+      assert.ok(fs.existsSync(kept));
+    }
+  });
 }
 
 test('resolveConflict keeps the repository version', (t) => {
@@ -388,7 +369,7 @@ test('a conflict side that can not be read is never taken for a deletion', (t) =
   unreadableFile(t, f.cp(SKILL_A));
   assert.throws(
     () => conflictVersions(f.plugin, f.holder, SKILL_A),
-    /the partial copy version of skills\/a\/SKILL\.md can't be read \(EACCES\)/,
+    /the plugin copy version of skills\/a\/SKILL\.md can't be read \(EACCES\)/,
   );
   t.mock.restoreAll();
   // unreadable between the dialog and the choice: Keep copy version refuses
@@ -490,56 +471,86 @@ function unreadable(t, dir, code = 'EACCES') {
   });
 }
 
-test('an unreadable folder of the copy deletes nothing in the repository', (t) => {
+// A local clone and the drafts: a folder of the source that can't be opened is left out.
+const LOCAL = { skipUnreadable: true };
+const syncLocal = (f) => syncCopy(f.plugin, f.ids, f.holder, false, undefined, LOCAL);
+
+test('a folder of the copy that can not be read fails the sync, with and without skipUnreadable', (t) => {
   const f = setupCopy(t);
-  const before = f.manifest().files;
-  unreadable(t, f.cp('skills'));
-  const r = syncCopy(f.plugin, f.ids, f.holder);
-  assert.deepEqual(r.actions, []);
-  assert.ok(fs.existsSync(f.src(SKILL_A)));
-  assert.deepEqual(r.skipped, [
-    { rel: 'skills', reason: "folder can't be read in the partial copy (EACCES)", unreadable: true },
-  ]);
-  assert.equal(f.manifest().files[SKILL_A], before[SKILL_A]);
-  t.mock.restoreAll();
+  const record = f.manifest();
+  for (const rel of ['skills', '']) {
+    unreadable(t, rel ? f.cp(rel) : f.copyRoot);
+    for (const options of [{}, LOCAL]) {
+      assert.throws(() => syncCopy(f.plugin, f.ids, f.holder, false, undefined, options), { code: 'EPROJECTION' });
+      // an unticked item too: the folder could hold its edit, which must not be recorded as deleted
+      assert.throws(() => syncCopy(f.plugin, ['p/rules/x.mdc'], f.holder, false, undefined, options), { code: 'EPROJECTION' });
+    }
+    t.mock.restoreAll();
+  }
+  for (const file of FOUR) {
+    assert.ok(fs.existsSync(f.src(file)), file);
+    assert.ok(fs.existsSync(f.cp(file)), file);
+  }
+  assert.deepEqual(f.manifest(), record);
   const again = syncCopy(f.plugin, f.ids, f.holder);
   assert.deepEqual(again.actions, []);
   assert.deepEqual(again.conflicts, []);
-  assert.equal(f.manifest().files[SKILL_A], before[SKILL_A]);
 });
 
 test('an unreadable folder of the repository deletes nothing in the copy', (t) => {
   const f = setupCopy(t);
   unreadable(t, f.src('skills'));
-  const r = syncCopy(f.plugin, f.ids, f.holder);
+  assert.throws(() => syncCopy(f.plugin, f.ids, f.holder), { code: 'EPROJECTION' });
+  const r = syncLocal(f);
   assert.deepEqual(r.actions, []);
   assert.ok(fs.existsSync(f.cp(SKILL_A)));
   assert.deepEqual(r.skipped, [
     { rel: 'skills', reason: "folder can't be read in the repository (EACCES)", unreadable: true },
   ]);
   t.mock.restoreAll();
-  assert.deepEqual(syncCopy(f.plugin, f.ids, f.holder).actions, []);
+  assert.deepEqual(syncLocal(f).actions, []);
 });
 
-test('an unreadable copy folder keeps everything', (t) => {
-  const f = setupCopy(t);
-  const before = f.manifest().files;
-  unreadable(t, f.copyRoot);
-  const r = syncCopy(f.plugin, f.ids, f.holder);
-  assert.deepEqual(r.actions, []);
-  for (const rel of FOUR) {
-    assert.ok(fs.existsSync(f.src(rel)), rel);
+test('skipUnreadable: a folder of the source that can not be read deletes and sends nothing, at the first build and later', (t) => {
+  const f = setup(t);
+  const ids = ['p/skills/a', 'p/rules/x.mdc'];
+  const holder = path.join(f.root, 'filtered', holderName(f.plugin));
+  const src = (rel) => path.join(f.plugin.dir, rel);
+  const source = contentsOf(f.plugin.dir);
+  // a ticked skill and an unticked one
+  for (const name of ['a', 'b']) {
+    unreadable(t, src(`skills/${name}`));
+    assert.throws(() => syncCopy(f.plugin, ids, holder), { code: 'EPROJECTION' });
+    assert.ok(!fs.existsSync(holder));
+    const first = syncCopy(f.plugin, ids, holder, false, undefined, LOCAL);
+    assert.equal(fs.existsSync(path.join(first.copyRoot, SKILL_A)), name !== 'a');
+    assert.ok(!fs.existsSync(path.join(first.copyRoot, 'skills/b')));
+    t.mock.restoreAll();
+    removeTree(holder);
   }
-  assert.deepEqual(r.skipped, [
-    { rel: '', reason: "folder can't be read in the partial copy (EACCES)", unreadable: true },
-  ]);
-  assert.deepEqual(f.manifest().files, before);
+  const { copyRoot } = syncCopy(f.plugin, ids, holder);
+  for (const name of ['a', 'b']) {
+    unreadable(t, src(`skills/${name}`));
+    assert.throws(() => syncCopy(f.plugin, ids, holder), { code: 'EPROJECTION' });
+    const r = syncCopy(f.plugin, ids, holder, false, undefined, LOCAL);
+    assert.deepEqual(r.actions, []);
+    assert.deepEqual(r.conflicts, []);
+    assert.ok(fs.existsSync(path.join(copyRoot, SKILL_A)));
+    t.mock.restoreAll();
+  }
+  // unticked while its source folder can't be read: it leaves the copy, and nothing is sent
+  unreadable(t, src('skills/a'));
+  const off = syncCopy(f.plugin, ['p/rules/x.mdc'], holder, false, undefined, LOCAL);
+  assert.deepEqual(off.actions, [{ action: 'deletedInCopy', rel: SKILL_A }]);
+  assert.deepEqual(off.conflicts, []);
+  t.mock.restoreAll();
+  assert.deepEqual(contentsOf(f.plugin.dir), source);
 });
 
 test('a plugin folder gone from the repository empties nothing', (t) => {
   const f = setupCopy(t);
   removeTree(f.plugin.dir);
-  const r = syncCopy(f.plugin, f.ids, f.holder);
+  const r = syncLocal(f);
   assert.deepEqual(r.actions, []);
   for (const rel of FOUR) {
     assert.ok(fs.existsSync(f.cp(rel)), rel);
@@ -556,7 +567,7 @@ test('an edit below an unreadable folder waits', (t) => {
   const original = S(f, SKILL_A);
   fs.writeFileSync(f.cp(SKILL_A), 'agent');
   unreadable(t, f.cp('skills'));
-  syncCopy(f.plugin, f.ids, f.holder);
+  assert.throws(() => syncCopy(f.plugin, f.ids, f.holder), { code: 'EPROJECTION' });
   assert.equal(S(f, SKILL_A), original);
   t.mock.restoreAll();
   assert.deepEqual(syncCopy(f.plugin, f.ids, f.holder).actions, [{ action: 'toSource', rel: SKILL_A }]);
@@ -598,21 +609,72 @@ test('markCopySynced keeps conflicts', (t) => {
   assert.equal(C(f, SKILL_A), 'agent');
 });
 
-test('the record is written atomically', (t) => {
-  const f = setupCopy(t);
+// An edit of the copy is synced while the record can't be replaced: `sync` runs that sync and returns its error, if any.
+function syncWithLockedRecord(f, sync) {
+  const record = path.join(f.holder, '.team-plugins-sync.json');
+  const before = fs.readFileSync(record, 'utf8');
+  const oldHash = f.manifest().files[SKILL_A];
   fs.writeFileSync(f.cp(SKILL_A), 'agent');
-  const fd = fs.openSync(path.join(f.holder, '.team-plugins-sync.json'), 'r');
-  try {
-    syncCopy(f.plugin, f.ids, f.holder);
-  } finally {
-    fs.closeSync(fd);
-  }
-  assert.doesNotThrow(() => f.manifest());
+  const newHash = conflictVersions(f.plugin, f.holder, SKILL_A).copy;
+  assert.notEqual(newHash, oldHash);
+  const err = sync(record);
+  assert.equal(fs.readFileSync(f.src(SKILL_A), 'utf8'), 'agent', 'the edit is in the source');
   assert.deepEqual(fs.readdirSync(f.holder).filter((n) => n.includes('.tmp-')), []);
-  // a stale record (the rename can fail on Windows while the record is open) is settled by content
+  if (err) {
+    assert.equal(err.code, 'EPERM');
+    assert.equal(err.syscall, 'rename');
+    assert.equal(err.dest, record);
+    assert.equal(fs.readFileSync(record, 'utf8'), before, 'the old record is intact');
+  } else {
+    assert.equal(f.manifest().files[SKILL_A], newHash);
+  }
   const r = syncCopy(f.plugin, f.ids, f.holder);
   assert.deepEqual(r.actions, []);
   assert.deepEqual(r.conflicts, []);
+  assert.equal(f.manifest().files[SKILL_A], newHash, 'the next sync records the edit');
+}
+
+const errorOf = (fn) => {
+  try {
+    fn();
+    return null;
+  } catch (err) {
+    return err;
+  }
+};
+
+test('the record is written atomically', (t) => {
+  const f = setupCopy(t);
+  syncWithLockedRecord(f, (record) => {
+    const fd = fs.openSync(record, 'r');
+    try {
+      const err = errorOf(() => syncCopy(f.plugin, f.ids, f.holder));
+      if (process.platform !== 'win32') {
+        assert.equal(err, null); // only Windows can refuse to replace an open file
+      }
+      return err;
+    } finally {
+      fs.closeSync(fd);
+    }
+  });
+});
+
+test('a record that cannot be replaced fails the sync, and the next one settles it', (t) => {
+  const f = setupCopy(t);
+  const { renameSync } = fs;
+  t.after(() => Object.assign(fs, { renameSync }));
+  syncWithLockedRecord(f, (record) => {
+    fs.renameSync = (from, to) => {
+      if (to === record) {
+        throw Object.assign(new Error('EPERM: locked by the test'), { code: 'EPERM', syscall: 'rename', path: from, dest: to });
+      }
+      return renameSync(from, to);
+    };
+    const err = errorOf(() => syncCopy(f.plugin, f.ids, f.holder));
+    fs.renameSync = renameSync;
+    assert.ok(err, 'the sync reports it');
+    return err;
+  });
 });
 
 test('gcFiltered removes only old unreferenced folders', (t) => {
@@ -702,6 +764,178 @@ test('conflict resolution refuses a dangling command link and preserves the copy
   assert.equal(fs.readFileSync(record, 'utf8'), before);
 });
 
+for (const keep of ['source', 'copy']) {
+  for (const where of ['copy', 'holder', 'plugin']) {
+    test(`keeping the ${keep} is refused while there is a link in the ${where}, and works once it is gone`, (t) => {
+      const f = setupCopy(t);
+      fs.writeFileSync(f.cp(SKILL_A), 'copy edit');
+      fs.writeFileSync(f.src(SKILL_A), 'repository edit');
+      syncCopy(f.plugin, f.ids, f.holder);
+      const shown = conflictVersions(f.plugin, f.holder, SKILL_A);
+      const record = JSON.stringify(f.manifest());
+      // the copy's folder, or the whole holder, moved outside with a link in its place
+      const outside = path.join(f.root, 'outside');
+      const link = { copy: path.dirname(f.cp(SKILL_A)), holder: f.holder, plugin: path.join(f.plugin.dir, 'linked') }[where];
+      const file = path.join(outside, path.relative(link, f.cp(SKILL_A)));
+      if (where === 'plugin') {
+        fs.mkdirSync(outside);
+      } else {
+        fs.renameSync(link, outside);
+      }
+      fs.symlinkSync(outside, link, 'junction');
+      if (where !== 'plugin') {
+        // refused before the file outside is read
+        const { openSync, readFileSync } = fs;
+        const reads = [];
+        const spy = (real) => (target, ...args) => {
+          if (String(target).endsWith('SKILL.md')) {
+            reads.push(target);
+          }
+          return real(target, ...args);
+        };
+        Object.assign(fs, { openSync: spy(openSync), readFileSync: spy(readFileSync) });
+        try {
+          assert.throws(() => conflictVersions(f.plugin, f.holder, SKILL_A), { code: 'ETEAMLINK' });
+          assert.throws(() => readCopyConflicts(f.plugin, f.holder), { code: 'ETEAMLINK' });
+        } finally {
+          Object.assign(fs, { openSync, readFileSync });
+        }
+        assert.deepEqual(reads, []);
+      }
+      assert.throws(() => resolveConflict(f.plugin, f.holder, SKILL_A, keep, shown), { code: 'ETEAMLINK' });
+      assert.equal(fs.readFileSync(f.src(SKILL_A), 'utf8'), 'repository edit');
+      fs.unlinkSync(link);
+      if (where !== 'plugin') {
+        assert.equal(fs.readFileSync(file, 'utf8'), 'copy edit');
+        fs.renameSync(outside, link);
+      }
+      assert.equal(JSON.stringify(f.manifest()), record);
+      resolveConflict(f.plugin, f.holder, SKILL_A, keep, conflictVersions(f.plugin, f.holder, SKILL_A));
+      const kept = keep === 'copy' ? 'copy edit' : 'repository edit';
+      assert.equal(fs.readFileSync(f.src(SKILL_A), 'utf8'), kept);
+      assert.equal(fs.readFileSync(f.cp(SKILL_A), 'utf8'), kept);
+    });
+  }
+}
+
+test('while the sync record is locked, what was just ticked does not go in the copy', (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  const repo = path.join(root, 'repo');
+  makePlugin(repo, 'p', { skills: ['a', 'b'], extra: { 'hooks/hooks.json': JSON.stringify({ version: 1, hooks: { stop: [{ command: 'echo hi' }] } }) } });
+  writeFile(path.join(repo, 'p'), 'mcp.json', JSON.stringify({ mcpServers: { one: { command: 'a' }, two: { command: 'b' } } }));
+  const [plugin] = readCatalog(repo).plugins;
+  const all = plugin.children.map((c) => c.id);
+  const holder = path.join(root, 'holder');
+  const { renameSync } = fs;
+  t.after(() => Object.assign(fs, { renameSync }));
+  const off = plugin.children.filter((c) => c.kind === 'hooks' || c.name === 'b' || c.name === 'two');
+  assert.equal(off.length, 3); // the hooks, a skill and an MCP server
+  for (const child of off) {
+    const ids = all.filter((id) => id !== child.id);
+    const { copyRoot } = syncCopy(plugin, ids, holder);
+    const files = () => fs.readdirSync(copyRoot, { recursive: true }).sort().map((rel) => {
+      const full = path.join(copyRoot, rel);
+      return [rel, fs.statSync(full).isFile() ? fs.readFileSync(full, 'utf8') : null];
+    });
+    syncCopy(plugin, ids, holder);
+    const record = fs.readFileSync(path.join(holder, '.team-plugins-sync.json'), 'utf8');
+    syncCopy(plugin, ids, holder);
+    assert.equal(fs.readFileSync(path.join(holder, '.team-plugins-sync.json'), 'utf8'), record, 'nothing to do, nothing written');
+    const before = files();
+    fs.renameSync = (from, to) => {
+      if (path.basename(String(to)) === '.team-plugins-sync.json') {
+        throw Object.assign(new Error('locked'), { code: 'EBUSY' });
+      }
+      return renameSync(from, to);
+    };
+    assert.throws(() => syncCopy(plugin, all, holder), { code: 'EBUSY' });
+    assert.deepEqual(files(), before, child.id);
+    try {
+      syncCopy(plugin, ids, holder);
+    } catch (err) {
+      assert.equal(err.code, 'EBUSY'); // it may still have something to record
+    }
+    assert.deepEqual(files(), before, `${child.id} unticked again`);
+    fs.renameSync = renameSync;
+    syncCopy(plugin, all, holder);
+    assert.notDeepEqual(files(), before, `${child.id} once the record is free`);
+  }
+});
+
+test('the same when the source changes with the tick: hooks moved into plugin.json, a server new in mcp.json', (t) => {
+  const { renameSync } = fs;
+  t.after(() => Object.assign(fs, { renameSync }));
+  const hooks = { version: 1, hooks: { stop: [{ command: 'echo hi' }] } };
+  const cases = [
+    ['p/hooks', '.cursor-plugin/plugin.json', { 'hooks/hooks.json': hooks }, { name: 'p', hooks }],
+    ['p/mcp/two', 'mcp.json', { 'mcp.json': { mcpServers: { one: { command: 'a' } } } }, { mcpServers: { one: { command: 'a' }, two: { command: 'b' } } }],
+  ];
+  for (const [id, rel, extra, changed] of cases) {
+    const root = tmpDir();
+    t.after(() => rmDir(root));
+    const repo = path.join(root, 'repo');
+    makePlugin(repo, 'p', { extra: Object.fromEntries(Object.entries(extra).map(([file, json]) => [file, JSON.stringify(json)])) });
+    const read = () => readCatalog(repo).plugins[0];
+    const without = (plugin) => plugin.children.map((c) => c.id).filter((other) => other !== id);
+    const holder = path.join(root, 'holder');
+    const { copyRoot } = syncCopy(read(), without(read()), holder);
+    const before = fs.readFileSync(path.join(copyRoot, rel), 'utf8');
+    fs.rmSync(path.join(repo, 'p', 'hooks'), { recursive: true, force: true });
+    writeFile(path.join(repo, 'p'), rel, JSON.stringify(changed));
+    const plugin = read();
+    const all = plugin.children.map((c) => c.id);
+    assert.ok(all.includes(id), id);
+    fs.renameSync = (from, to) => {
+      if (path.basename(String(to)) === '.team-plugins-sync.json') {
+        throw Object.assign(new Error('locked'), { code: 'EBUSY' });
+      }
+      return renameSync(from, to);
+    };
+    assert.throws(() => syncCopy(plugin, all, holder), { code: 'EBUSY' });
+    assert.equal(fs.readFileSync(path.join(copyRoot, rel), 'utf8'), before, id);
+    fs.renameSync = renameSync;
+    syncCopy(plugin, all, holder);
+    assert.equal(fs.readFileSync(path.join(copyRoot, rel), 'utf8'), JSON.stringify(changed));
+  }
+});
+
+test('the same for an item that was off when the copy was made', (t) => {
+  const f = setupCopy(t);
+  const fresh = path.join(f.root, 'fresh');
+  const { copyRoot } = syncCopy(f.plugin, f.ids.filter((id) => id !== 'p/skills/a'), fresh);
+  const { renameSync } = fs;
+  t.after(() => Object.assign(fs, { renameSync }));
+  fs.renameSync = (from, to) => {
+    if (path.basename(String(to)) === '.team-plugins-sync.json') {
+      throw Object.assign(new Error('locked'), { code: 'EBUSY' });
+    }
+    return renameSync(from, to);
+  };
+  assert.throws(() => syncCopy(f.plugin, f.ids, fresh), { code: 'EBUSY' });
+  assert.ok(!fs.existsSync(path.join(copyRoot, SKILL_A)));
+  fs.renameSync = renameSync;
+  syncCopy(f.plugin, f.ids, fresh);
+  assert.ok(fs.existsSync(path.join(copyRoot, SKILL_A)));
+});
+
+test('one conflict is found although another one cannot be read', (t) => {
+  const f = setupCopy(t);
+  const other = 'skills/a/other.md';
+  writeFile(f.plugin.dir, other, 'base');
+  syncCopy(f.plugin, f.ids, f.holder);
+  for (const rel of [SKILL_A, other]) {
+    fs.writeFileSync(f.cp(rel), 'copy edit');
+    fs.writeFileSync(f.src(rel), 'repository edit');
+  }
+  syncCopy(f.plugin, f.ids, f.holder);
+  const { conflicts } = syncCopy(f.plugin, f.ids.filter((id) => id !== 'p/skills/a'), f.holder);
+  fs.rmSync(conflicts.find((c) => c.rel === other).copy);
+  assert.throws(() => readCopyConflicts(f.plugin, f.holder));
+  assert.deepEqual(readCopyConflicts(f.plugin, f.holder, SKILL_A), conflicts.filter((c) => c.rel === SKILL_A));
+  assert.deepEqual(readCopyConflicts(f.plugin, f.holder, 'not/listed.md'), []);
+});
+
 function holderFor(f, ids) {
   return path.join(f.root, 'filtered', holderName(f.plugin, ids));
 }
@@ -725,30 +959,25 @@ for (const [what, make] of [
   });
 }
 
-// A managed plugin, and one of a local clone or of the drafts (which read the same here)
-for (const managed of [true, false]) {
-  test(`a plugin folder replaced by a link after loading writes nothing through it (managed: ${managed})`, (t) => {
-    const f = setup(t);
-    f.plugin = { ...f.plugin, managed };
-    buildCopy(f);
-    fs.writeFileSync(f.src(SKILL_A), 'team edit');
-    fs.writeFileSync(f.cp(SKILL_A), 'agent edit');
-    assert.deepEqual(syncCopy(f.plugin, f.ids, f.holder).conflicts.map((c) => c.rel), [SKILL_A]);
-    const shown = conflictVersions(f.plugin, f.holder, SKILL_A);
-    fs.writeFileSync(f.cp('rules/x.mdc'), 'agent rule');
-    const moved = path.join(f.root, 'moved');
-    fs.renameSync(f.plugin.dir, moved);
-    junction(moved, f.plugin.dir);
-    const record = fs.readFileSync(path.join(f.holder, '.team-plugins-sync.json'), 'utf8');
-    const rule = fs.readFileSync(path.join(moved, 'rules', 'x.mdc'), 'utf8');
-    assert.throws(() => syncCopy(f.plugin, f.ids, f.holder), { code: 'ETEAMLINK' });
-    assert.throws(() => resolveConflict(f.plugin, f.holder, SKILL_A, 'copy', shown), { code: 'ETEAMLINK' });
-    assert.equal(fs.readFileSync(path.join(moved, SKILL_A), 'utf8'), 'team edit');
-    assert.equal(fs.readFileSync(path.join(moved, 'rules', 'x.mdc'), 'utf8'), rule);
-    assert.equal(fs.readFileSync(f.cp('rules/x.mdc'), 'utf8'), 'agent rule');
-    assert.equal(fs.readFileSync(path.join(f.holder, '.team-plugins-sync.json'), 'utf8'), record);
-  });
-}
+test('a plugin folder replaced by a link after loading writes nothing through it', (t) => {
+  const f = setupCopy(t);
+  fs.writeFileSync(f.src(SKILL_A), 'team edit');
+  fs.writeFileSync(f.cp(SKILL_A), 'agent edit');
+  assert.deepEqual(syncCopy(f.plugin, f.ids, f.holder).conflicts.map((c) => c.rel), [SKILL_A]);
+  const shown = conflictVersions(f.plugin, f.holder, SKILL_A);
+  fs.writeFileSync(f.cp('rules/x.mdc'), 'agent rule');
+  const moved = path.join(f.root, 'moved');
+  fs.renameSync(f.plugin.dir, moved);
+  junction(moved, f.plugin.dir);
+  const record = fs.readFileSync(path.join(f.holder, '.team-plugins-sync.json'), 'utf8');
+  const rule = fs.readFileSync(path.join(moved, 'rules', 'x.mdc'), 'utf8');
+  assert.throws(() => syncCopy(f.plugin, f.ids, f.holder), { code: 'ETEAMLINK' });
+  assert.throws(() => resolveConflict(f.plugin, f.holder, SKILL_A, 'copy', shown), { code: 'ETEAMLINK' });
+  assert.equal(fs.readFileSync(path.join(moved, SKILL_A), 'utf8'), 'team edit');
+  assert.equal(fs.readFileSync(path.join(moved, 'rules', 'x.mdc'), 'utf8'), rule);
+  assert.equal(fs.readFileSync(f.cp('rules/x.mdc'), 'utf8'), 'agent rule');
+  assert.equal(fs.readFileSync(path.join(f.holder, '.team-plugins-sync.json'), 'utf8'), record);
+});
 
 test('a repository folder reached through a link is copied as usual', (t) => {
   const f = setup(t);
@@ -779,34 +1008,24 @@ test('a link inside the copy is never synced', (t) => {
   writeFile(f.root, 'outside/x.txt', 'outside');
   junction(path.join(f.root, 'outside'), path.join(first.copyRoot, 'extra'));
   const r = syncCopy(f.plugin, IDS, holder);
-  assert.ok(r.skipped.some((s) => s.rel === 'extra' && s.reason === 'link in the partial copy'));
+  assert.ok(r.skipped.some((s) => s.rel === 'extra' && s.reason === 'link in the plugin copy'));
   assert.ok(!fs.existsSync(path.join(f.plugin.dir, 'extra')));
   assert.deepEqual(r.actions, []);
 });
 
-const NOT_SELECTED = 'not in the selection: never copied to the repository';
-
 test('a file at an excluded path in the copy never reaches the repository', (t) => {
   const f = setupCopy(t);
-  const original = {
-    b: fs.readFileSync(f.src('skills/b/SKILL.md'), 'utf8'),
-    y: fs.readFileSync(f.src('rules/y.mdc'), 'utf8'),
-  };
-  fs.mkdirSync(path.dirname(f.cp('skills/b/SKILL.md')), { recursive: true });
-  fs.writeFileSync(f.cp('skills/b/SKILL.md'), 'AGENT');
-  fs.writeFileSync(f.cp('rules/y.mdc'), 'AGENT RULE');
+  const rels = ['rules/y.mdc', 'skills/b/SKILL.md'];
+  const original = rels.map((rel) => fs.readFileSync(f.src(rel), 'utf8'));
+  for (const rel of rels) {
+    writeFile(f.copyRoot, rel, 'AGENT');
+  }
   for (let i = 0; i < 2; i++) {
     const r = syncCopy(f.plugin, f.ids, f.holder);
-    assert.deepEqual(r.actions, []);
-    assert.deepEqual(r.conflicts, []);
-    assert.equal(fs.readFileSync(f.src('skills/b/SKILL.md'), 'utf8'), original.b);
-    assert.equal(fs.readFileSync(f.src('rules/y.mdc'), 'utf8'), original.y);
-    assert.equal(fs.readFileSync(f.cp('skills/b/SKILL.md'), 'utf8'), 'AGENT');
-    assert.equal(fs.readFileSync(f.cp('rules/y.mdc'), 'utf8'), 'AGENT RULE');
-    assert.ok(r.skipped.some((s) => s.rel === 'rules/y.mdc' && s.reason === NOT_SELECTED));
-    assert.ok(r.skipped.some((s) => s.rel === 'skills/b/SKILL.md' && s.reason === NOT_SELECTED));
-    assert.ok(!('skills/b/SKILL.md' in f.manifest().files));
-    assert.ok(!('rules/y.mdc' in f.manifest().files));
+    assert.deepEqual(r.conflicts.map((c) => c.rel), rels);
+    assert.deepEqual(r.conflicts.map((c) => fs.readFileSync(c.copy, 'utf8')), ['AGENT', 'AGENT']);
+    assert.deepEqual(rels.map((rel) => fs.readFileSync(f.src(rel), 'utf8')), original);
+    assert.ok(!rels.some((rel) => fs.existsSync(f.cp(rel)) || rel in f.manifest().files));
   }
 });
 
@@ -822,7 +1041,7 @@ test('a new skill of the copy goes to the repository, then leaves the copy when 
   assert.ok(!fs.existsSync(f.cp('skills/c/SKILL.md')));
 });
 
-test('a new skill of the copy edited after the sync stays in the copy when it is not selected', (t) => {
+test('a new skill of the copy edited after the sync is saved as a conflict when it is not selected', (t) => {
   const f = setupCopy(t);
   fs.mkdirSync(path.dirname(f.cp('skills/c/SKILL.md')), { recursive: true });
   fs.writeFileSync(f.cp('skills/c/SKILL.md'), '---\ndescription: C\n---\n');
@@ -830,10 +1049,10 @@ test('a new skill of the copy edited after the sync stays in the copy when it is
   fs.writeFileSync(f.cp('skills/c/SKILL.md'), 'EDIT2');
   const plugin = readCatalog(path.join(f.root, 'repo')).plugins[0];
   const r = syncCopy(plugin, f.ids, f.holder);
-  assert.deepEqual(r.actions, []);
   assert.equal(fs.readFileSync(f.src('skills/c/SKILL.md'), 'utf8'), '---\ndescription: C\n---\n');
-  assert.equal(fs.readFileSync(f.cp('skills/c/SKILL.md'), 'utf8'), 'EDIT2');
-  assert.ok(r.skipped.some((s) => s.rel === 'skills/c/SKILL.md' && s.reason === NOT_SELECTED));
+  assert.ok(!fs.existsSync(f.cp('skills/c/SKILL.md')));
+  assert.deepEqual(r.conflicts.map((c) => c.rel), ['skills/c/SKILL.md']);
+  assert.equal(fs.readFileSync(r.conflicts[0].copy, 'utf8'), 'EDIT2');
 });
 
 test('holderName makes a safe folder name', (t) => {
@@ -964,7 +1183,6 @@ test('copyRootOf uses the renamed folder', () => {
 
 // ---- MCP servers, commands and agents in a partial copy ----
 
-const MCP_REASON = 'MCP servers left out of the selection: an edit in the copy never reaches the repository';
 const MCP_SOURCE = '{"mcpServers":{"a":{"command":"x"},"b":{"command":"y"}}}';
 const ALL_IDS = ['p/skills/s', 'p/commands/c.md', 'p/agents/g.md', 'p/mcp/a', 'p/mcp/b'];
 const A_ONLY_IDS = ['p/skills/s', 'p/commands/c.md', 'p/agents/g.md', 'p/mcp/a'];
@@ -990,7 +1208,7 @@ function mcpSetup(t, ids) {
 
 const readJsonFile = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 
-test('the editing note omits a kept filtered MCP file whose source was deleted before the catalog refreshed', (t) => {
+test('the editing note omits a filtered MCP file whose source was deleted before the catalog refreshed', (t) => {
   const f = mcpSetup(t, ['p/mcp/a']);
   const note = path.join(f.holder, 'README.md');
   assert.ok(fs.readFileSync(note, 'utf8').includes('- `mcp.json`'));
@@ -998,8 +1216,8 @@ test('the editing note omits a kept filtered MCP file whose source was deleted b
   fs.unlinkSync(f.src('mcp.json'));
 
   const result = syncCopy(f.plugin, f.ids, f.holder);
-  assert.ok(result.skipped.some(({ rel }) => rel === 'mcp.json'));
-  assert.equal(fs.readFileSync(f.cp('mcp.json'), 'utf8'), 'local edit');
+  assert.ok(result.notes.some(({ rel }) => rel === 'mcp.json'), 'the edit is set aside');
+  assert.ok(!fs.existsSync(f.cp('mcp.json')));
   assert.ok(!fs.existsSync(f.src('mcp.json')));
   assert.ok(!fs.readFileSync(note, 'utf8').includes('- `mcp.json`'));
 });
@@ -1026,10 +1244,9 @@ test('the editing note lists the current one-way files and keeps their copy edit
   fs.writeFileSync(copyMcp, edited);
   sync();
   assert.deepEqual(generated(), ['- `.cursor-plugin/plugin.json`', '- `hooks/hooks.json`', '- `mcp.json`']);
-  assert.equal(fs.readFileSync(copyMcp, 'utf8'), edited);
+  assert.equal(fs.readFileSync(copyMcp, 'utf8'), filtered);
   assert.equal(fs.readFileSync(path.join(plugin.dir, 'mcp.json'), 'utf8'), MCP_SOURCE);
 
-  fs.writeFileSync(copyMcp, filtered);
   writeFile(plugin.dir, manifest, JSON.stringify({ name: 'p' }));
   writeFile(plugin.dir, hookFile, JSON.stringify(hookConfig));
   assert.equal(sync().copyRoot, copyRoot);
@@ -1081,15 +1298,16 @@ test('a source change regenerates the filtered file', (t) => {
 
 test('an edit of the filtered file in the copy never reaches the repository', (t) => {
   const f = mcpSetup(t, A_ONLY_IDS);
-  fs.writeFileSync(f.cp('mcp.json'), '{"mcpServers":{"a":{"command":"edited"}}}');
-  for (let i = 0; i < 2; i++) {
-    const r = syncCopy(f.plugin, f.ids, f.holder);
-    assert.equal(fs.readFileSync(f.src('mcp.json'), 'utf8'), MCP_SOURCE);
-    assert.equal(fs.readFileSync(f.cp('mcp.json'), 'utf8'), '{"mcpServers":{"a":{"command":"edited"}}}');
-    assert.deepEqual(r.skipped, [{ rel: 'mcp.json', reason: MCP_REASON }]);
-    assert.deepEqual(r.actions, []);
-    assert.deepEqual(r.conflicts, []);
-  }
+  const filtered = fs.readFileSync(f.cp('mcp.json'), 'utf8');
+  const edited = '{"mcpServers":{"a":{"command":"edited"}}}';
+  fs.writeFileSync(f.cp('mcp.json'), edited);
+  const r = syncCopy(f.plugin, f.ids, f.holder);
+  assert.equal(fs.readFileSync(f.src('mcp.json'), 'utf8'), MCP_SOURCE);
+  assert.equal(fs.readFileSync(f.cp('mcp.json'), 'utf8'), filtered);
+  assert.deepEqual(r.conflicts, []);
+  const [name] = fs.readdirSync(f.holder).filter((n) => n.startsWith('.team-plugins-displaced-'));
+  assert.equal(fs.readFileSync(path.join(f.holder, name), 'utf8'), edited);
+  assert.ok(r.notes.some(({ reason }) => reason.includes(name)));
 });
 
 test('a filtered file deleted in the copy is written again', (t) => {
@@ -1195,9 +1413,7 @@ test('an unreadable folder in another case deletes nothing, and the spelling is 
   const before = f.manifest().files['rules/x.mdc'];
   renameCase(f.cp('rules'), f.cp('Rules'));
   unreadable(t, f.cp('Rules'));
-  const r = syncCopy(f.plugin, f.ids, f.holder);
-  assert.deepEqual(r.actions, []);
-  assert.ok(r.skipped.some((s) => s.rel === 'Rules' && s.unreadable));
+  assert.throws(() => syncCopy(f.plugin, f.ids, f.holder), { code: 'EPROJECTION' });
   assert.equal(S(f, 'rules/x.mdc'), text);
   assert.equal(C(f, 'rules/x.mdc'), text);
   assert.equal(f.manifest().files['rules/x.mdc'], before);
@@ -1223,7 +1439,7 @@ test('a spelling that differs on both sides from the record is reported, not ren
   assert.deepEqual(r.notes, [
     {
       rel: 'Rules/x.mdc',
-      reason: 'spelled rules/X.mdc in the repository and Rules/x.mdc in the partial copy: rename one of them so both match',
+      reason: 'spelled rules/X.mdc in the repository and Rules/x.mdc in the plugin copy: rename one of them so both match',
     },
   ]);
   assert.deepEqual(names(f.src('rules')), ['X.mdc', 'y.mdc']);
@@ -1457,7 +1673,7 @@ test('a conflict below an unreadable folder stays in the record', (t) => {
   const f = setupCopy(t);
   makeConflict(f);
   unreadable(t, f.src('skills'));
-  const r = syncCopy(f.plugin, f.ids, f.holder);
+  const r = syncLocal(f);
   assert.deepEqual(r.actions, []);
   assert.deepEqual(f.manifest().conflicts, [SKILL_A]);
   t.mock.restoreAll();
@@ -1478,7 +1694,7 @@ test('a conflict below an unreadable folder stays in the record when the copy fo
   assert.deepEqual(syncCopy(f.plugin, f.ids, f.holder).conflicts.map((c) => c.rel), ['rules/x.mdc']);
   renameCase(f.cp('rules'), f.cp('Rules'));
   unreadable(t, f.src('rules'));
-  syncCopy(f.plugin, f.ids, f.holder);
+  syncLocal(f);
   assert.deepEqual(f.manifest().conflicts, ['rules/x.mdc']);
   t.mock.restoreAll();
   fs.writeFileSync(f.src('rules/x.mdc'), 'new team version');
@@ -1530,115 +1746,11 @@ test('an excluded prefix is compared without case where case does not count', (t
   writeFile(f.copyRoot, 'skills/B/SKILL.md', 'AGENT');
   for (let round = 1; round <= 2; round++) {
     const r = syncCopy(f.plugin, f.ids, f.holder);
-    assert.deepEqual(r.actions, []);
-    assert.deepEqual(r.conflicts, []);
+    assert.deepEqual(r.conflicts.map((c) => c.rel), ['skills/B/SKILL.md']);
     assert.equal(S(f, 'skills/b/SKILL.md'), original);
-    assert.ok(r.skipped.some((s) => s.rel === 'skills/B/SKILL.md' && s.reason === NOT_SELECTED));
+    assert.ok(!fs.existsSync(f.cp('skills/b/SKILL.md')));
     assert.deepEqual(names(f.src('skills')), ['a', 'b']);
   }
-});
-
-test('syncCopyLocked handles acquired, busy, and error cases for missing and existing copies', () => {
-  const copyRoot = '/filtered/p-123/p';
-  const lockFile = '/locks/k.lock';
-
-  let kept = 0;
-  let synced = 0;
-  const keep = () => {
-    kept++;
-    return copyRoot;
-  };
-  const syncOne = () => {
-    synced++;
-    return copyRoot;
-  };
-
-  // Acquired lock
-  let res = syncCopyLocked({
-    lockFile,
-    copyRoot,
-    syncOne,
-    keep,
-    withLockSync: (_lf, fn) => ({ kind: 'done', value: fn() }),
-    existsSync: () => false,
-  });
-  assert.deepEqual(res, { path: copyRoot, retry: '', retryApply: false, error: null });
-  assert.equal(synced, 1);
-  assert.equal(kept, 0);
-
-  // Busy lock + missing copyRoot
-  synced = 0;
-  kept = 0;
-  res = syncCopyLocked({
-    lockFile,
-    copyRoot,
-    syncOne,
-    keep,
-    withLockSync: () => ({ kind: 'busy' }),
-    existsSync: () => false,
-  });
-  assert.deepEqual(res, { path: null, retry: 'another window holds the sync lock', retryApply: true, error: null });
-  assert.equal(synced, 0);
-  assert.equal(kept, 0);
-
-  // Busy lock + existing copyRoot
-  synced = 0;
-  kept = 0;
-  res = syncCopyLocked({
-    lockFile,
-    copyRoot,
-    syncOne,
-    keep,
-    withLockSync: () => ({ kind: 'busy' }),
-    existsSync: () => true,
-  });
-  assert.deepEqual(res, { path: copyRoot, retry: 'another window holds the sync lock', retryApply: false, error: null });
-  assert.equal(synced, 0);
-  assert.equal(kept, 1);
-
-  // syncOne throws EBUSY + missing copyRoot
-  const ebusy = Object.assign(new Error('busy'), { code: 'EBUSY' });
-  res = syncCopyLocked({
-    lockFile,
-    copyRoot,
-    syncOne: () => {
-      throw ebusy;
-    },
-    keep,
-    withLockSync: (_lf, fn) => ({ kind: 'done', value: fn() }),
-    existsSync: () => false,
-  });
-  assert.deepEqual(res, { path: null, retry: 'EBUSY', retryApply: true, error: ebusy });
-
-  // syncOne throws non-lock error (EINVAL) + missing copyRoot
-  const einval = Object.assign(new Error('invalid'), { code: 'EINVAL' });
-  res = syncCopyLocked({
-    lockFile,
-    copyRoot,
-    syncOne: () => {
-      throw einval;
-    },
-    keep,
-    withLockSync: (_lf, fn) => ({ kind: 'done', value: fn() }),
-    existsSync: () => false,
-  });
-  assert.deepEqual(res, { path: null, retry: '', retryApply: false, error: einval });
-
-  // syncOne throws EPERM + existing copyRoot
-  kept = 0;
-  const eperm = Object.assign(new Error('perm'), { code: 'EPERM' });
-  res = syncCopyLocked({
-    lockFile,
-    copyRoot,
-    syncOne: () => {
-      throw eperm;
-    },
-    keep,
-    withLockSync: (_lf, fn) => ({ kind: 'done', value: fn() }),
-    existsSync: () => true,
-  });
-  assert.deepEqual(res, { path: copyRoot, retry: 'EPERM', retryApply: false, error: eperm });
-  assert.equal(kept, 1);
 });
 
 test('createCopyRetry schedules, escalates to onApply, preserves pending apply, caps retries, and stops', () => {
@@ -2095,53 +2207,13 @@ test('P2.4: isTempBuildName and gcFiltered distinguish legal .tmp- plugin names 
   assert.equal(fs.readFileSync(path.join(plugin.dir, 'skills/a/notes.tmp-draft.md'), 'utf8'), 'v2\n');
 });
 
-test('syncCopyLocked never registers a copy of another source, and a reset of the repository keeps an unsent edit', (t) => {
-  const root = tmpDir();
-  t.after(() => rmDir(root));
-  const managedRepo = path.join(root, 'managed');
-  const localRepo = path.join(root, 'local');
-  makePlugin(managedRepo, 'review', { skills: ['a', 'b'] });
-  makePlugin(localRepo, 'review', { skills: ['a', 'b'] });
-  const managedBase = readCatalog(managedRepo).plugins[0];
-  const localBase = readCatalog(localRepo).plugins[0];
-  const managedPlugin = {
-    ...managedBase,
-    name: 'team:review',
-    children: managedBase.children.map((c) => ({ ...c, id: `team:${c.id}` })),
-  };
-  const localPlugin = {
-    ...localBase,
-    name: 'team:review',
-    children: localBase.children.map((c) => ({ ...c, id: `team:${c.id}` })),
-  };
-  const ids = ['team:review/skills/a'];
-  const filtered = path.join(root, 'filtered');
-
-  const managedDir = path.join(filtered, holderName(managedPlugin, ids));
-  syncCopy(managedPlugin, ids, managedDir);
-  // syncCopyLocked never falls back to keep() on ESOURCEMISMATCH
-  let kept = false;
-  const lockedRes = syncCopyLocked({
-    lockFile: path.join(root, 'local.lock'),
-    copyRoot: copyRootOf(localPlugin, managedDir),
-    syncOne: () => syncCopy(localPlugin, ids, managedDir).copyRoot,
-    keep: () => {
-      kept = true;
-      return copyRootOf(localPlugin, managedDir);
-    },
-  });
-  assert.equal(lockedRes.path, null);
-  assert.equal(kept, false);
-  assert.equal(lockedRes.error.code, 'ESOURCEMISMATCH');
-
-  // M1: without markCopySynced, resetting the repo reverts unchanged copy files and turns an unsynced copy edit into a conflict
-  const hM1 = path.join(filtered, holderName(localPlugin, ids));
-  const m1 = syncCopy(localPlugin, ids, hM1);
-  fs.writeFileSync(path.join(localPlugin.dir, 'skills/a/SKILL.md'), 'reset to upstream');
-  fs.writeFileSync(path.join(m1.copyRoot, 'skills/a/SKILL.md'), 'unsynced copy edit');
-  const m1After = syncCopy(localPlugin, ids, hM1);
-  assert.deepEqual(m1After.conflicts.map((c) => c.rel), ['skills/a/SKILL.md']);
-  assert.equal(fs.readFileSync(path.join(m1.copyRoot, 'skills/a/SKILL.md'), 'utf8'), 'unsynced copy edit');
+test('after a reset of the repository, an unsent edit of the copy stays as a conflict', (t) => {
+  const f = setupCopy(t);
+  // without markCopySynced, unchanged copy files take the reset version and an unsynced copy edit becomes a conflict
+  fs.writeFileSync(f.src(SKILL_A), 'reset to upstream');
+  fs.writeFileSync(f.cp(SKILL_A), 'unsynced copy edit');
+  assert.deepEqual(syncCopy(f.plugin, f.ids, f.holder).conflicts.map((c) => c.rel), [SKILL_A]);
+  assert.equal(C(f, SKILL_A), 'unsynced copy edit');
 });
 
 function managedCopy(t, prepare) {
@@ -2160,7 +2232,7 @@ function managedCopy(t, prepare) {
   return f;
 }
 
-test('managed holder names stay stable across selection changes and distinguish sources, folders and project overrides', (t) => {
+test('holder names stay stable across selection changes and distinguish sources, folders and project overrides', (t) => {
   const { plugin } = setup(t);
   const managed = { ...plugin, managed: true, name: '../team:p' };
   const name = holderName(managed, []);
@@ -2288,13 +2360,13 @@ test('a failed managed record write leaves the edited ordinary file in the regis
   assert.ok(!fs.existsSync(f.cp(SKILL_A)));
 });
 
-test('P2.3: flushPartialEntries isolates busy locks, read errors, and conflicts per repository', () => {
+test('P2.3: flushCopyEntries isolates busy locks, read errors, and conflicts per repository', () => {
   const entryA = { plugin: { repoKey: 'repo-a', name: 'a:review', pluginName: 'review' }, ids: ['a:review/skills/x'], holder: '/h/a' };
   const entryB = { plugin: { repoKey: 'repo-b', name: 'b:docs', pluginName: 'docs' }, ids: ['b:docs/skills/y'], holder: '/h/b' };
 
   // One repo busy, another healthy: busy repo reports status 'busy', healthy repo still syncs.
   const synced = [];
-  const busyRes = flushPartialEntries({
+  const busyRes = flushCopyEntries({
     entries: [entryA, entryB],
     lockOf: (e) => e.plugin.repoKey,
     withLockSync: ({ lockFile }, fn) => (lockFile === 'repo-a' ? { kind: 'busy' } : { kind: 'done', value: fn() }),
@@ -2313,7 +2385,7 @@ test('P2.3: flushPartialEntries isolates busy locks, read errors, and conflicts 
 
   // File read error (EACCES): reports status 'error' with plugin name and error message; retry after fix succeeds.
   let failOnce = true;
-  const errRes = flushPartialEntries({
+  const errRes = flushCopyEntries({
     entries: [entryA],
     lockOf: () => 'repo-a',
     withLockSync: (_opts, fn) => ({ kind: 'done', value: fn() }),
@@ -2340,7 +2412,7 @@ test('P2.3: flushPartialEntries isolates busy locks, read errors, and conflicts 
   );
 
   // Retry after fixing succeeds and carries pending edit.
-  const fixedRes = flushPartialEntries({
+  const fixedRes = flushCopyEntries({
     entries: [entryA],
     lockOf: () => 'repo-a',
     withLockSync: (_opts, fn) => ({ kind: 'done', value: fn() }),
@@ -2351,7 +2423,7 @@ test('P2.3: flushPartialEntries isolates busy locks, read errors, and conflicts 
   assert.equal(flushBlockMessage(fixedRes.repos.get('repo-a'), { action: 'commit and push' }), null);
 
   // Conflicts block contribution/rename/move/branch/merge, but allow discard (allowConflicts: true).
-  const conflictRes = flushPartialEntries({
+  const conflictRes = flushCopyEntries({
     entries: [entryA],
     lockOf: () => 'repo-a',
     withLockSync: (_opts, fn) => ({ kind: 'done', value: fn() }),
@@ -2373,7 +2445,7 @@ test('P2.3: flushPartialEntries isolates busy locks, read errors, and conflicts 
   );
 });
 
-test('P2.3: flushPartialEntries with real syncCopy and real withLockSync carries edits on retry after busy lock', (t) => {
+test('P2.3: flushCopyEntries with real syncCopy and real withLockSync carries edits on retry after busy lock', (t) => {
   const root = tmpDir(t, 'flush-real');
   makePlugin(root, 'review', { skills: ['code-review'] });
   const cat = readCatalog(root);
@@ -2395,7 +2467,7 @@ test('P2.3: flushPartialEntries with real syncCopy and real withLockSync carries
   assert.equal(held, true);
   const entry = { plugin, ids, holder, hooksDisabled: false };
   const runFlush = () =>
-    flushPartialEntries({
+    flushCopyEntries({
       entries: [entry],
       lockOf: () => lockFile,
       withLockSync: ({ lockFile: lf }, fn) => withLockSync(lf, fn),
@@ -2905,35 +2977,16 @@ test('a managed manifest whose hooks were removed is an ordinary file again afte
   assert.deepEqual(leftovers(f), []);
 });
 
-test('a local copy syncs an edit of a hook file holding no hooks, and still drops hooks created in the copy', (t) => {
-  const { root, plugin: first } = setup(t);
+test('a hook file that exists only in the copy is saved as a conflict while hooks are off', (t) => {
+  const f = setup(t);
   const hooksFile = 'hooks/hooks.json';
-  writeFile(first.dir, '.cursor-plugin/plugin.json', JSON.stringify({ name: 'p', mcpServers: './hooks/hooks.json' }));
-  writeFile(first.dir, hooksFile, MCP_ONLY);
-  const plugin = readCatalog(first.repoDir).plugins[0];
-  const ids = ['p/skills/a', 'p/mcp/a'];
-  const holder = path.join(root, 'filtered', 'local');
-  const { copyRoot } = syncCopy(plugin, ids, holder, true);
-  assert.equal(readText(path.join(copyRoot, hooksFile)), MCP_ONLY);
-  fs.writeFileSync(path.join(copyRoot, hooksFile), '{"mcpServers":{"a":{"command":"edited"}}}\n');
-  syncCopy(plugin, ids, holder, true);
-  assert.equal(readText(path.join(plugin.dir, hooksFile)), '{"mcpServers":{"a":{"command":"edited"}}}\n');
-
-  // a hook file that exists only in the copy: kept and sent without hooks, deleted with them
-  const other = setup(t);
-  const otherHolder = path.join(other.root, 'filtered', 'local');
-  const built = syncCopy(other.plugin, ['p/skills/a'], otherHolder, true);
-  const created = path.join(built.copyRoot, hooksFile);
-  writeFile(built.copyRoot, hooksFile, MCP_ONLY);
-  syncCopy(other.plugin, ['p/skills/a'], otherHolder, true);
-  assert.equal(readText(path.join(other.plugin.dir, hooksFile)), MCP_ONLY);
-  assert.ok(fs.existsSync(created));
-  fs.rmSync(path.join(other.plugin.dir, hooksFile));
-  fs.rmSync(created);
-  writeFile(built.copyRoot, hooksFile, JSON.stringify({ hooks: HOOK_TABLE }));
-  syncCopy(other.plugin, ['p/skills/a'], otherHolder, true);
+  const holder = path.join(f.root, 'filtered', 'local');
+  const built = syncCopy(f.plugin, ['p/skills/a'], holder, true);
+  const created = writeFile(built.copyRoot, hooksFile, JSON.stringify({ hooks: HOOK_TABLE }));
+  const r = syncCopy(f.plugin, ['p/skills/a'], holder, true);
+  assert.deepEqual(r.conflicts.map((c) => c.rel), [hooksFile]);
   assert.ok(!fs.existsSync(created));
-  assert.ok(!fs.existsSync(path.join(other.plugin.dir, hooksFile)));
+  assert.ok(!fs.existsSync(path.join(f.plugin.dir, hooksFile)));
 });
 
 test('unsentEdits lists the edited, added and deleted files of a copy, sorted, without its conflicts', (t) => {
@@ -2965,13 +3018,13 @@ test('unsentEdits throws when the plugin folder can not be read', (t) => {
   assert.throws(() => unsentEdits(f.holder), /the plugin folder can't be read/);
 });
 
-test('flushPartialEntries flushes the entries of a repository under one lock and isolates their errors', () => {
+test('flushCopyEntries flushes the entries of a repository under one lock and isolates their errors', () => {
   const entry = (name) => ({ plugin: { repoKey: 'repo', name: `team:${name}`, pluginName: name }, ids: [], holder: `/h/${name}` });
   const entries = [entry('one'), entry('two'), entry('three')];
   let locks = 0;
   const synced = [];
   const run = (withLock, syncOne) =>
-    flushPartialEntries({ entries, lockOf: () => 'repo.lock', withLockSync: withLock, syncOne });
+    flushCopyEntries({ entries, lockOf: () => 'repo.lock', withLockSync: withLock, syncOne });
   const done = run(({ lockFile }, fn) => {
     assert.equal(lockFile, 'repo.lock');
     locks += 1;
@@ -2991,6 +3044,46 @@ test('flushPartialEntries flushes the entries of a repository under one lock and
   const busy = run(() => ({ kind: 'busy' }), () => assert.fail('the lock is busy'));
   assert.equal(busy.repos.get('repo').status, 'busy');
   assert.deepEqual(busy.repos.get('repo').busy, ['one', 'two', 'three']);
+});
+
+test('every item ticked keeps an edit and a conflict in the copy, then an unticked item follows the source', (t) => {
+  const f = managedCopy(t, (dir) => writeFile(dir, 'skills/a/ref.md', 'ref'));
+  const some = f.ids.filter((id) => id !== 'p/skills/a');
+  f.sync(some);
+  f.sync();
+  writeFile(f.copyRoot, 'rules/y.mdc', 'edited in the copy');
+  fs.writeFileSync(f.src('rules/x.mdc'), 'team');
+  fs.writeFileSync(f.cp('rules/x.mdc'), 'agent');
+  const all = f.sync();
+  assert.deepEqual(all.actions, [{ action: 'toSource', rel: 'rules/y.mdc' }]);
+  assert.deepEqual(all.conflicts.map((c) => c.rel), ['rules/x.mdc']);
+  // while the plugin is read in place, its source changes: the copy takes it, deletions included, without a conflict
+  fs.writeFileSync(f.src(SKILL_A), 'changed in the source');
+  fs.rmSync(f.src('skills/a/ref.md'));
+  writeFile(f.plugin.dir, 'rules/y.mdc', 'changed again');
+  const off = f.sync(some);
+  assert.deepEqual(off.conflicts.map((c) => c.rel), ['rules/x.mdc']);
+  assert.ok(!fs.existsSync(f.cp(SKILL_A)));
+  assert.ok(!fs.existsSync(f.cp('skills/a/ref.md')));
+  assert.equal(readText(f.cp('rules/y.mdc')), 'changed again');
+  assert.equal(readText(f.src(SKILL_A)), 'changed in the source');
+  assert.ok(!fs.existsSync(f.src('skills/a/ref.md')));
+});
+
+test('a draft re-created under its name takes nothing from the former copy, and an edit held before is a conflict', (t) => {
+  const f = setupCopy(t);
+  fs.writeFileSync(f.cp(SKILL_A), 'held edit');
+  const before = contentsOf(f.plugin.dir);
+  removeTree(f.plugin.dir);
+  for (const [rel, text] of Object.entries(before)) {
+    writeFile(f.plugin.dir, rel, rel === SKILL_A ? 'new draft' : text);
+  }
+  writeFile(f.plugin.dir, 'rules/x.mdc', 'new rule');
+  const r = syncCopy(f.plugin, f.ids, f.holder);
+  assert.deepEqual(r.conflicts.map((c) => c.rel), [SKILL_A]);
+  assert.equal(readText(f.src(SKILL_A)), 'new draft');
+  assert.equal(C(f, SKILL_A), 'held edit');
+  assert.equal(C(f, 'rules/x.mdc'), 'new rule');
 });
 
 // ---- held files (request 60): a paused item doesn't receive them yet ----------------------------------------------

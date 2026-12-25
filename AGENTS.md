@@ -45,9 +45,9 @@ only the current version, with no history). Internals, platform notes, detailed 
   `matchesDeclaredComponent`, `manifestFromEntries`, `manifestOptions`, event validation and manifest filtering), `selection` (selection model, on the merged catalog, including `preserveBranchAliases`), `treeModel` (`isActive`, `isEmptyDrafts`, `buildTree`,
   `buildRepositoryTree`, `buildChangesNode`, `buildConflictsNode`, `repoStatus`, `buildRepoNode`, `buildMissingNodes`, `itemDecoration`, `rowsToShow`, `rowsNotShown`), `configured` (`readExistingClones`, `rememberRepoNames`, `nameAndMerge`, `selectionOf`: the
   steps from the settings to the merged catalog and selection, used by both extensions), `materialize`
-  (`holderName`, `copyRootOf`, `syncCopy`, `markCopySynced`, `resolveConflict`, `conflictVersions`, `readCopyConflicts`, `unsentEdits`, `gcFiltered`, `isTempBuildName`, `hashCache`, `syncCopyLocked`, `createCopyRetry`, `flushPartialEntries`, `flushBlockMessage`: managed plugin copies and partial local or draft copies kept
-  in sync both ways), `copyState` (`createCopyState` (`adoptAll`), `selectionKey`, `keepsCopy`, `catalogKey`: managed copy selection revisions and checks across windows),
-  `reconcile` (`UNRESOLVED`, `decideFile`, `decideLeftOut`, `decideGenerated`, `pendingProjectionEdit`: copy decisions over
+  (`holderName`, `copyRootOf`, `syncCopy`, `markCopySynced`, `resolveConflict`, `conflictVersions`, `readCopyConflicts`, `unsentEdits`, `gcFiltered`, `isTempBuildName`, `hashCache`, `createCopyRetry`, `flushCopyEntries`, `flushBlockMessage`: the plugin copies, kept
+  in sync both ways), `copyState` (`createCopyState` (`adoptAll`), `selectionKey`, `keepsCopy`, `catalogKey`: copy selection revisions and checks across windows),
+  `reconcile` (`UNRESOLVED`, `decideFile`, `pendingProjectionEdit`: copy decisions over
   hashes), `fsUtil` (`removeTree`, `caseInsensitive`, `renameOver`, `writeFileAtomic`, `isTempCloneName`), `lock` (`acquireLock`, `releaseLock`,
   `withLock`, `withLockSync`, `withLockRetry`: generic interprocess locks), `git` (`makeGit`, `cleanProgress`, `cleanGitEnv`), `refresh` (`syncAndApply` batches completed
   syncs), `checkout` (`verifyCheckout`, `readCommit`, `captureCheckout`, `validateCheckout` for managed checkouts, `headOf`),
@@ -122,6 +122,7 @@ only the current version, with no history). Internals, platform notes, detailed 
   `scripts/test.js`. `live-test.test.js` runs the launcher against a fake Cursor (`fixtures/live-fake/`).
   `pausing.live.js`, `pausing-ask.live.js` and `pausing-commands.live.js` check pausing, the question before an automatic
   update that would pause, and the commands that don't ask.
+  `local-copies.live.js` checks partly ticked plugins of a local clone and of a draft.
   `links.live.js` checks a symbolic link in a plugin, pushed (never installed) or made on disk, and its repair.
   `outside.live.js` checks the lazy view, opening, refresh, team marks and Share. `presets.live.js` checks presets
   (apply, save, remove, the invite link's preset and the picker after adding a repository); `open-git-server.js` serves

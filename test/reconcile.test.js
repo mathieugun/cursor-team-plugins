@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { UNRESOLVED, decideFile, decideLeftOut, decideGenerated, pendingProjectionEdit } = require('../lib/reconcile');
+const { UNRESOLVED, decideFile, pendingProjectionEdit } = require('../lib/reconcile');
 
 const h1 = 'h1';
 const h2 = 'h2';
@@ -34,24 +34,6 @@ test('decideFile: the three-way decision of an ordinary file', () => {
       `source ${source}, copy ${copy}, base ${JSON.stringify(base)}`,
     );
   }
-});
-
-test('decideLeftOut: a copy file is deleted only while it is what the last sync wrote', () => {
-  assert.equal(decideLeftOut({ copy: h1, base: h1 }), 'delete');
-  assert.equal(decideLeftOut({ copy: h1, base: h2 }), 'keep');
-  assert.equal(decideLeftOut({ copy: h1, base: '' }), 'keep');
-  assert.equal(decideLeftOut({ copy: h1, base: undefined }), 'keep');
-  assert.equal(decideLeftOut({ copy: undefined, base: h1 }), 'keep');
-});
-
-test('decideGenerated: a generated copy file is replaced only while the user has not edited it', () => {
-  const g = 'generated';
-  assert.deepEqual(decideGenerated({ generated: g, copy: undefined, base: undefined }), { write: true, keep: false, base: g });
-  assert.deepEqual(decideGenerated({ generated: g, copy: g, base: h1 }), { write: false, keep: false, base: g });
-  assert.deepEqual(decideGenerated({ generated: g, copy: h1, base: h1 }), { write: true, keep: false, base: g });
-  assert.deepEqual(decideGenerated({ generated: g, copy: h1, base: h2 }), { write: false, keep: true, base: h2 });
-  assert.deepEqual(decideGenerated({ generated: g, copy: h1, base: '' }), { write: false, keep: true, base: '' });
-  assert.deepEqual(decideGenerated({ generated: g, copy: h1, base: undefined }), { write: false, keep: true, base: undefined });
 });
 
 test('a changing projection preserves only pending ordinary copy edits, including deletions', () => {

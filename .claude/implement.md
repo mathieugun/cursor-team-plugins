@@ -53,7 +53,7 @@ scenarios can't show.
   (`teamPlugins.repositories` is application scope: one list for every window, a project folder can't change it; each
   fixture its own `--name`), one project folder per project setup under the scratchpad (`projectEnabled` /
   `projectRepositories` in its `.vscode/settings.json`, the resource-scope settings; a test names the folder to open
-  with `Ctrl+R`), git identities in the test clones. The managed clone and partial copies are shared by every window:
+  with `Ctrl+R`), git identities in the test clones. The managed clone and plugin copies are shared by every window:
   tests that change them come last.
 - **Ping me** cases here: a teammate's push arriving, an edit of a registered copy or of the clone.
 - The user is almost always out of Cursor usage: never ask. A test that needs Cursor's own agent goes in the optional
@@ -88,7 +88,7 @@ without asking.
 - `git reset --hard @{u}` resets to the upstream as of the last fetch: a test expecting `updated` afterwards needs a
   new remote commit.
 
-- Partial copies sync both ways: Discard must also reset the copies (`resetPartialCopies` → `markCopySynced`), or
+- Plugin copies sync both ways: Discard must also reset the copies (`resetCopies` → `markCopySynced`), or
   their newer edits flow back into the clone. Push to a branch must not: since the v2 record (content hashes) a pushed
   file equals its record entry and takes the team version anyway, while `markCopySynced` would overwrite a copy edit
   saved after the commit (request 19, 2026-11-28; the 0.2.0 rule dated from the mtime-based v1 record).

@@ -3,16 +3,32 @@
 - `vscode.cursor.plugins` has only `addPlugin` and `removePlugin`, both taking `{ path }` (a plain string makes
   `removePlugin` throw); `registerPath` of Cursor's docs does not exist. One call registers one plugin root, named
   after its **folder** (not `plugin.json`'s `name`): filtered copies keep the plugin's folder name
-  (`filtered/<name>-<hash>/<folder>`). Every managed plugin needs a copy, even a text-only plugin, since
+  (`filtered/<name>-<hash>/<folder>`). Every plugin of a managed repository needs a copy, even a text-only plugin, since
   Git can add its first script or hook during a pull. Registering the clone would expose files as Git writes them.
-  The managed hash uses the plugin name, canonical source, registered folder and project overrides for the
+  The copy's hash uses the plugin name, canonical source, registered folder and project overrides for the
   plugin. A project pin already has its own clone. Every Cursor window has the same user ticks, so changing those ticks or the
-  catalog can update files in place while an agent keeps editing the same path. Local and draft partial
-  copies still depend on selection. `syncCopy` rejects a different source or a holder with another child
+  catalog can update files in place while an agent keeps editing the same path. `syncCopy` rejects a different source or a holder with another child
   instead of the expected plugin. `gcFiltered` matches temporary builds with `\.tmp-\d+-[0-9a-f]{8}$`. It renames a
   holder to such a name before deleting it, and keeps one that holds any saved edit: a deletion that stops half-way
   (a locked file) would leave a holder whose missing files the next sync reads as deleted by the user and carries to
   the clone, while a renamed leftover is only an unfinished build, removed later.
+- There is one set of rules for copies (request 80). A partly ticked plugin of a local clone or of the drafts used a
+  second one, with a folder for each selection: an edit not sent yet stayed in the former copy without a word, and was
+  sent by itself when the same items were ticked again. The only difference left is `skipUnreadable`: a local clone and
+  the drafts hold more than what the team gets, so a folder of the source that can't be opened is left out. A folder of
+  the copy that can't be opened always fails, or it would be saved as a deletion, and `syncCopies` tries again soon. A plugin that doesn't run from a copy,
+  off or read in place (fully ticked, local clone or drafts), has an inactive entry in `doApply`: if it ran from the copy
+  at the last apply, the copy is synced once with what is now included, which sends a waiting edit, and its conflicts
+  stay listed. A copy synced with every item ticked takes what changed in the source meanwhile at the next sync,
+  deletions included, so reading in place needs no state of its own. What only Git knows (pauses, the commit) is asked
+  of managed repositories alone (`planMatches`). A sync writes its record before it adds or removes what the ticks
+  changed: when only the files went in and the record was locked, every window took the copy as still without the hooks
+  just ticked, and kept it running after they were unticked. Four rare cases can lose a waiting change (`docs/development.md`,
+  limits). They were kept on purpose: telling a re-created draft apart takes the identity of its folder, which some Linux
+  file systems reuse at once; failing the sync for a locked folder would turn the plugin off; and a conflict on the executable bit
+  alone would have two versions with the same text. A sync that stops halfway doesn't save what it had done either, so a
+  source that goes back meanwhile can get the copy's version (same limits): it takes two quick branch switches, Git
+  restores the files, and saving the progress at every failure would add a second way to write the record.
 - Cursor watches registered folders and reloads plugins after additions and removals. A copy sync can
   therefore change the selection without registering again.
 - Registrations are per window and not persisted: register at every activation, which also makes the per-project
@@ -21,11 +37,11 @@
   the extension's global storage in `.cursor/plugins`.
 - Cursor reads a plugin's MCP servers from `.mcp.json` then `mcp.json` (first file wins per name; `plugin.json`'s
   `mcpServers` overrides) and drops a server as soon as it leaves the registered folder's file (probe, Cursor 3.31): a
-  partial copy holds a generated MCP file without the servers left out; it only goes repository -> copy (`syncCopy`'s
-  filtered branch); declared `skills`/`rules` are read the way Cursor's loader reads them (string vs array differ),
+  copy holds a generated MCP file without the servers left out; it only goes repository -> copy (`syncCopy`'s
+  projection); declared `skills`/`rules` are read the way Cursor's loader reads them (string vs array differ),
   through `hooks.manifestOptions` (the manifest Cursor picks); declared `commands`, `agents`, `mcpServers` are not
   selectable.
-- Partial copies pick the most specific owner of a path (a declared rule can live in a skill folder, a skill in
+- Copies pick the most specific owner of a path (a declared rule can live in a skill folder, a skill in
   another's). A file shared by a declared rule and an MCP file stays in the copy when either is ticked (filtering out
   unchecked MCP servers when only the rule is ticked; keeping the file intact when an MCP server is ticked, without
   rewriting `plugin.json`).
@@ -67,15 +83,16 @@
   can't tell which side changed when both did): `.team-plugins-sync.json` v2 holds each file's sha1 at the last sync (`""` =
   unknown, after a lost or old-format record) and the files in conflict. A file changed on both sides is a conflict and
   neither side is touched until the user picks one (`resolveConflict`). The three-way decisions are the pure
-  functions of `lib/reconcile.js` (`decideFile`, `decideLeftOut`, `decideGenerated`); the filesystem work stays in
+  functions of `lib/reconcile.js` (`decideFile`, `pendingProjectionEdit`); the filesystem work stays in
   `syncCopy`.
 - The editing README sits in the holder beside the registered plugin folder. That placement keeps it outside Cursor's
   registration and the two-way file scan. `syncCopy` builds its one-way file list from the MCP and hook projection
   branches, so it only suggests editing files that still have a source. It rewrites the note only when its text
   changes or the file is missing. A write failure reports the final holder path, including during initial staging.
   The v2 `source` and `note` fields point to the source folder and the note independently of the file hashes used for sync.
-- `listFiles` reports folders it can't list (`unreadable`, any error, `rel ''` for the start folder): `syncCopy` and
-  `markCopySynced` never decide anything below one (an incomplete listing read as 'deleted' would delete the other side).
+- `listFiles` reports folders it can't list (`unreadable`, any error, `rel ''` for the start folder). An incomplete
+  listing read as 'deleted' would delete the other side, so `syncCopy` fails (in the source with `skipUnreadable`, it
+  decides nothing below the folder) and `markCopySynced` keeps the record below it.
 - On Windows `fs.renameSync` over a file another process has open fails with EPERM: `writeManifest` retries, and a lost
   manifest write is harmless (files already equal on both sides are settled by content).
 - `syncLocked` switches the managed clone (URL or branch change) only after git confirmed it: a failed git command
@@ -134,8 +151,8 @@
   unregistering it would take its skills, rules and servers away from the agent for as long as another window
   holds the lock, and the copy still holds the last selection that was applied. It goes only when an item or the
   hooks had to go off, since that item could still be running from the old copy. The copies of a repository are
-  flushed and synced under one hold of the lock, with the catalog checked once (`flushPartialEntries`,
-  `syncPartials`): the check re-read the whole catalog for each plugin (175 ms each, about 3.5 s for 20 plugins of 10
+  flushed and synced under one hold of the lock, with the catalog checked once (`flushCopyEntries`,
+  `syncCopies`): the check re-read the whole catalog for each plugin (175 ms each, about 3.5 s for 20 plugins of 10
   skills), and one hold makes the check true for every entry.
 - `enqueue` returns the operation's promise. The queue logs and recovers from failures on a separate promise, and
   registered commands show the reason through `ui`. Move and Rename apply again if a write throws after unregistering
@@ -175,11 +192,11 @@
   - A new clone whose commit can't be read is not kept: only `rev-parse` failing without a message means an empty repository.
   - `readCatalog` returns `folders`, every plugin folder that `marketplace.json` names: a broken link is no plugin of the
     catalog, and a link to another plugin is dropped as a duplicate name.
-  - On disk, only the user makes a link: in the managed clone, `syncCopy` fails for that plugin, as for any other error. The
+  - On disk, only the user makes a link: `syncCopy` fails for that plugin, as for any other error. The
     catalog of a local clone is still read: without it the clone would lose its name, and the managed repository it replaces
     would come back.
-  - The disk check of a local clone or the drafts that can't be done (a folder that is locked) stops the copies like a link,
-    but it has its own code (`ELINKCHECK`): it is tried again soon. A plugin read in place that runs stays on, a new one waits
+  - The disk check of a local clone or the drafts that can't be done (a folder that is locked) acts on the plugins read in
+    place like a link, but it has its own code (`ELINKCHECK`): it is tried again soon. A plugin read in place that runs stays on, a new one waits
     for a check that passes. A folder that can be neither listed nor entered is skipped instead (`local`):
     no host can load from it, and it kept the clone's plugins off in every new window. One that can be entered still fails the
     check, as a file in it is read by its name (`hooks/hooks.json`). So does any on Windows, which doesn't tell the two apart.
@@ -208,10 +225,9 @@
 - Copy hashes are cached per window (`hashCache`, by full path): the key holds size, mtime, ctime, birthtime and
   ino because a copy keeps the source's mtime and ctime on Windows; a file changed less than 2 s ago is never cached
   (two writes in one clock tick share their timestamps); the module's own writes and deletions drop their entry.
-- An excluded file must leave the registered managed folder even when edited, since keeping it there
+- An excluded file must leave the registered folder even when edited, since keeping it there
   would leave the item enabled. Preserve pending edits separately so resolving a conflict remains possible.
-  Local and draft partial copies keep their previous behavior of reporting excluded edits in place. When the item is
-  ticked again, the saved edit goes back in place as an ordinary conflict: the copy then holds the user's text, so
+  When the item is ticked again, the saved edit goes back in place as an ordinary conflict: the copy then holds the user's text, so
   nothing else overwrites it, and `resolveConflict` needs no case of its own. Its record entry is `'unresolved'`, not
   `''`: an unknown base settles a deletion on one side by itself (`decideFile`), and the conflict would vanish. The
   repository's text copied back instead (1.0.19) made a later edit of the copy overwrite the clone and left the copy
@@ -223,7 +239,7 @@
   manifests that declare hooks. A file containing only default hooks is omitted. The holder stays filtered while a saved exclusion has no catalog item.
   A file with nothing to strip (a default hook file without `hooks`, a manifest without hooks) is an ordinary file:
   treated as generated, it listed one-way paths that were no different from the source and displaced the copy's edits.
-  In a managed copy the record's `projected` entry of such a file only tells the next sync to put the repository's text
+  The record's `projected` entry of such a file only tells the next sync to put the repository's text
   back, which it does in one sync without a backup.
 - Two plugins registered with the same folder name both load, and both are named after that folder (Cursor 3.31.15,
   probe with two extension plugins `a/same` and `b/same`): so `mergeCatalogs` gives a plugin whose folder name is taken
@@ -344,7 +360,7 @@
   and a stop kills the group; killing git alone leaves `git-remote-http`/`ssh` holding the stderr pipe and the command
   never ends.
 - On a Linux remote (Cursor 3.31 server) a recursive `createFileSystemWatcher` outside the workspace watches a new folder
-  but not the subfolders it already holds when it appears (`mkdir -p a/b`: files in `b` are never reported; a partial
+  but not the subfolders it already holds when it appears (`mkdir -p a/b`: files in `b` are never reported; a plugin
   copy is built aside and renamed into place, so none of it was watched). On Linux `lib/treeWatcher.js` restarts the
   watcher on every new folder (outside `.git`); a restarted watcher covers the whole tree as it is then. The old
   watcher must end first, with a gap: the window's `FileService` counts the watchers of one path and options
@@ -374,7 +390,7 @@
   `kind: 'drafts'` listed first when the folder exists, which never counts as a configured repository (`unconfigured`
   state, status text); the folder is never deleted (it is the parent of registered
   plugin folders, which Windows can't delete or rename); authoring writes go to the repository's folder under its lock,
-  never to a partial copy (the copy follows through `syncCopy`).
+  never to a plugin copy (the copy follows through `syncCopy`).
 - A registered plugin folder (and the items inside it) can be renamed in place with `fs.renameSync` (probe, Cursor
   3.32.4), but **Rename** unregisters the plugin first like Move does. `"renamed"` in `marketplace.json` is safe in a
   repository also imported as a Cursor marketplace: Cursor's schema ignores unknown keys. An id that exists in the
@@ -399,12 +415,12 @@
   (`hook.shutdown()`, the modules reloaded, `activate` with a substitute context). A registered plugin folder stays
   locked until Cursor exits, hence a storage folder per scenario (request 52 probes, Cursor 3.33.34).
 - The live runner shortens the watcher debounces through the hook (`debounce`: 200 ms before an apply, 100 ms before
-  a partial-copy sync; production keeps 1 s and 500 ms), after every start, since a restart reloads the module. The
+  a copy sync; production keeps 1 s and 500 ms), after every start, since a restart reloads the module. The
   hook's `idle` keeps its 300 ms quiet window. That window covers Cursor's file watcher, which delivers an event 77-160 ms
   after a write in the clone or in `state/`, both on an idle machine and beside the full suite with 5 workers (probe
   scenario, Cursor 3.33.34, 2026-12-09, request 53). `idle` also waits for `watchTree`'s pending restarts (Linux only
   now). When Windows restarted its watchers too, a write within about 70 ms of a restart was lost, which the 500 ms
-  copy debounce used to hide: with 100 ms `updates` failed 5 times in 18 runs (a deletion in a new partial copy never
+  copy debounce used to hide: with 100 ms `updates` failed 5 times in 18 runs (a deletion in a new plugin copy never
   reached the clone).
 - In `remote.test.js` the HTTP server runs in the test process, so a synchronous git against it deadlocks.
 - Walkthrough steps tick only from a change after Cursor registered the walkthrough (it puts an already-matching
@@ -449,7 +465,7 @@
 - The agent's `ReadLints` tool reads an extension's diagnostics of any file by absolute path (code reading, not seen
   live yet; only errors and warnings;
   markers older than an open document's version are dropped): `updateDiagnostics` runs at every apply, sets the
-  collection again when the problems or an open document's version changed, and mirrors them on the partial-copy file,
+  collection again when the problems or an open document's version changed, and mirrors them on the copy's file,
   which is the path the agent edits.
 - The update notification is shown by `refreshUpdates` (after the apply that follows the sync), not by
   `notifyAfterSync`: it needs the marks.
@@ -526,18 +542,17 @@
   `<canonical>+<sha8(projectBranch)>`. `+` is never emitted by `safeFs`, so global clone lookup excludes those keys.
   For bracketed IPv6 hosts and single-letter hosts on POSIX, `listRepos` also matches the normalized origin and
   branch suffix to reuse the old folder when the canonical project clone is absent. `holderName` in
-  `lib/materialize.js` appends `\0branch:<projectBranch>`, `\0folder:<folder>` (when colliding), and
-  `\0source:<canonicalSource>`, keeping checkouts and their two-way `syncCopy` separate.
+  `lib/materialize.js` hashes the source folder, so two checkouts keep separate copies and two-way `syncCopy`.
 - Project-branch renames (`renamed` in `marketplace.json`) are resolved dynamically in `userSelection` (`normalizeIds`
   without `skipRepos`), but never written back to global user settings: `migrateIds` skips `catalog.projectBranchRepos`,
   `renameCommand` skips `renameUserIds` on project-pinned branches, and `selection.preserveBranchAliases` restores raw
   global aliases before persisting selection updates.
-- Partial-copy flushes (`flushPartialEntries` / `flushBlockMessage` in `lib/materialize.js`) track status per repository
+- Copy flushes (`flushCopyEntries` / `flushBlockMessage` in `lib/materialize.js`) track status per repository
   (`ok`, `conflict`, `busy`, `error`) so a busy lock or read error on one repository blocks only commands targeting that
   repository without stalling unrelated repositories.
 - A branch switch (`switchBranchCommand`, `clearProjectBranch`, Switch to default branch) flushes the copies first
   (`flushedBeforeSwitch`): an edit still waiting for its debounce is not in the clone yet, so the check for local
-  changes would see a clean clone, switch it in place and carry the edit to another branch. `flushPartials` runs
+  changes would see a clean clone, switch it in place and carry the edit to another branch. `flushCopies` runs
   `applyIfStale` before it, because a flush that finds its plan outdated by a settings change, a catalog change or a
   commit would fail on what the next apply settles; an apply already waiting is run now rather than pushed back (a
   copy edit that needs an apply only schedules one when none is waiting, or frequent edits would starve it).

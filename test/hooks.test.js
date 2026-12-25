@@ -163,7 +163,6 @@ test('default hooks stay out of a partial copy across sync while scripts follow 
   const holderOf = (ids) => path.join(f.root, 'filtered', holderName(plugin, ids));
   const both = [SKILL, RULE];
   const holder = holderOf(both);
-  assert.notEqual(holderName({ ...plugin, children: plugin.children.slice(0, -1), hasHookConfig: false }, both), path.basename(holder));
   const { copyRoot } = syncCopy(plugin, both, holder);
   assert.ok(!fs.existsSync(path.join(copyRoot, DEFAULT)));
   assert.ok(fs.existsSync(path.join(copyRoot, 'rules/style.mdc')));

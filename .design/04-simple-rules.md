@@ -21,13 +21,25 @@ released version left.
    when they came out, and what someone who upgrades loses without it. The same goes before removing support for an old release.
    Propose to support the recent ones and to drop the very old ones. Never delete what an old release left on disk: it can hold an
    edit.
-6. **A rare gap can be documented instead of closed**, when nothing unsafe comes of it and closing it costs a check at every refresh or
+6. **A rare gap can be documented instead of closed**, when closing it costs a check at every refresh or
    a new state. Write the limit in `docs/development.md` and the reason in `docs/code-shape.md`.
 7. **Ask who has the problem.** "No team is known to do this" is a reason to refuse or to leave out. A case that a review can
    build isn't by itself a case that someone has.
 
 A finding of a review is real or not, and that is one question. How to answer it is another: fix it, change the rule so that it
 can't happen, or document it. Give the user these choices, with what each one costs.
+
+## What can be changed by hand
+
+Agreed with the user on 2026-12-24, about the extension's private storage:
+
+- **Supported:** editing, adding or deleting files inside a plugin, either in its live copy or in its source (the clone or draft).
+  Agents usually edit the live copy, and the sync carries the changes both ways.
+- **Not supported:** changing anything around those files. That means replacing the copy's folders with links, moving them, or
+  touching the sync record and the saved edits.
+
+A finding that needs the second kind is answered with this rule and gets no code. The checks that exist stay: they are small, and a link
+inside a plugin can come from ordinary editing. A file that another program locks for a moment is not a change by hand.
 
 ## Where they come from
 
@@ -67,8 +79,9 @@ Looked at in the same review (2026-12-24) and kept. Don't simplify these without
 - **The recovery of a lock** (`lib/lock.js`): a window can close at any moment. It is heavy, but in one file.
 - **A branch pinned for one project**: a documented feature with its own clone.
 
-Rules 1 to 7 never justify losing an edit, following a link or running code that wasn't accepted.
+**Data loss is always discussed with the user, but the rule against it is not absolute** (from the user, 2026-12-24). When a case can lose
+an edit or a file, say so, with how it happens and what each answer costs. The user may then decide to drop an improbable case whose fix
+would make the code convoluted: document it (rule 6). Never drop one without asking. The first four are under "Known gaps" in
+80-one-copy-system.md.
 
-## Still open
-
-- Local clones and drafts keep copies in an older way than managed repositories: 80-one-copy-system.md.
+Following a link, or running code that wasn't accepted, is still never the price of a simpler rule.

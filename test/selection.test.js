@@ -188,6 +188,17 @@ test('copy callback receives only this managed plugin’s normalized project ove
   assert.equal(cat.plugins[0].copyOverrides, undefined);
 });
 
+test('desiredRegistrations reads a full local plugin in place and copies a partial one with its project overrides', () => {
+  const project = { enabled: ['P2'], disabled: [S1] };
+  const seen = [];
+  const desired = desiredRegistrations(catalog, effective(catalog, { enabled: ['P1'] }, project), (p) => {
+    seen.push([p.name, p.copyOverrides]);
+    return '/copy';
+  }, project);
+  assert.deepEqual([...desired], [['P1', '/copy'], ['P2', '/repo/P2']]);
+  assert.deepEqual(seen, [['P1', { enabled: [], disabled: [S1] }]]);
+});
+
 test('desiredRegistrations registers a renamed plugin from a copy even when it is full', () => {
   const renamed = { plugins: [{ ...catalog.plugins[1], folder: 'review-two' }, catalog.plugins[2]], warnings: [] };
   const eff = effective(renamed, { enabled: ['P2', 'P3'], excluded: [] }, {});

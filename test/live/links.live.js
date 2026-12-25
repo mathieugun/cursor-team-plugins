@@ -2,8 +2,8 @@
 
 // A symbolic link in a team plugin (lib/teamLinks.js). One that a teammate pushes is never installed: the plugin keeps
 // running, an edit still reaches the clone, another repository goes on, a switch to a clean branch works and the switch
-// back waits for the repair. One made by hand in the managed clone stops the copies of its plugin, and a local clone's
-// plugin read in place is off while it has one.
+// back waits for the repair. One made by hand in the managed clone stops the copies of its plugin, and in a local clone a
+// plugin read in place is off while it has one, while the copy of another plugin still syncs.
 
 const fs = require('fs');
 const path = require('path');
@@ -163,15 +163,24 @@ module.exports = {
     await t.waitFor(() => read(cloneFile) === original, 'the clone back to the team text', 30000);
     await t.idle();
 
-    t.step('a local clone with a link: read in place is off, a partial copy stays');
+    t.step('a local clone with a link in one plugin: read in place is off, the copy of another still syncs');
     const localSkill = path.join(local, 'local-review', SKILL);
     const localCopy = path.join(localReview, SKILL);
     const localOriginal = read(localSkill);
     const localLink = path.join(local, 'local-docs', 'linked');
     const otherLink = path.join(local, 'local-review', 'linked');
     fs.symlinkSync(path.join(work, 'nowhere'), localLink, 'junction');
-    fs.symlinkSync(path.join(work, 'nowhere'), otherLink, 'junction');
     await t.waitFor(() => !registered('local-team:local-docs'), 'local docs off', 30000);
+    await t.idle();
+    assert.equal(registered('local-team:local-review'), localReview);
+    fs.writeFileSync(localCopy, `${localOriginal}\nEdit beside a link.\n`);
+    await t.waitFor(() => read(localSkill) === `${localOriginal}\nEdit beside a link.\n`, 'the edit in the local clone', 30000);
+    fs.writeFileSync(localCopy, localOriginal);
+    await t.waitFor(() => read(localSkill) === localOriginal, 'the local clone back', 30000);
+    await t.idle();
+
+    t.step('a link in the plugin of a copy: it keeps running, an edit waits');
+    fs.symlinkSync(path.join(work, 'nowhere'), otherLink, 'junction');
     await t.idle();
     assert.equal(registered('local-team:local-review'), localReview);
     fs.writeFileSync(localCopy, `${localOriginal}\nLocal edit.\n`);

@@ -231,7 +231,8 @@ If you change a repository URL while you have local edits, the extension may be 
 push destination. Restore the previous URL to push those edits first. If you no longer need the edits,
 **Discard local changes** still works on the existing checkout.
 
-Cursor runs each enabled plugin from a working copy when Team Plugins manages the clone. Opening an item in the
+Cursor runs each enabled plugin of a repository that you follow by URL from a working copy. A plugin of your own local
+clone or drafts normally runs from its own folder when every item is ticked, else from a copy too. Opening an item in the
 view opens the source file. An agent can edit ordinary files directly in the copy. Edit each file in one place
 and Team Plugins syncs it both ways while Cursor is open. A README beside the copy lists any generated files to
 edit only at the source. If an item is missing from the copy, edit it in the source folder named there. A tick made
@@ -246,7 +247,7 @@ missing descriptions, invalid JSON, conflict markers) and reports them in the vi
 Background updates keep your local changes on top of new team commits. If the same lines conflict, updates pause until
 you push to a new branch or discard. If you edit the same file differently in the copy and the repository before
 they sync, use **Conflicts** (in orange, `teamPlugins.conflictForeground`) to **Compare** and choose **Keep repository version** or **Keep copy version**.
-Unticking a conflicted item in a managed plugin keeps the pending edit outside the active copy. Ticking it again puts
+Unticking a conflicted item keeps the pending edit outside the active copy. Ticking it again puts
 your edit back in the copy, still in conflict. Commands that act on a
 repository (**Commit and push**, **Push to a new branch…**, **Merge default branch**, **Switch branch…**, **Use global
 branch**, **Rename**, **Move to a repository**, and preset edits) stop for that repository if its copies have unresolved conflicts, a busy sync

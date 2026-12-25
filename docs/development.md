@@ -179,7 +179,7 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   - Profile (2026-12-07, Cursor 3.33.23, `branches` and `updates`): `t.idle()` took 1.4-1.8 s per call (the watcher's
     1 s debounce, the apply, then 300 ms quiet in the hook's `idle`), 17 of the 31 s of `branches` and 12.5 of the 21 s
     of `updates`; `t.git` is at most 0.5 s per step. Since request 53 the runner sets the debounces to 200 ms (apply)
-    and 100 ms (partial copies) through the hook's `debounce`, and `idle` also waits for a pending watcher restart
+    and 100 ms (plugin copies) through the hook's `debounce`, and `idle` also waits for a pending watcher restart
     (docs/code-shape.md says why): an idle call now takes 0.3-1.1 s. Full suite with `--jobs 3` (Cursor 3.33.34,
     2026-12-09, 21/21 in every run): 84.4, 83.3 and 83.9 s before (88 s of the 175 s of summed step time in
     `t.idle()`), 70.1, 70.0 and 69.8 s after (51 of 136 s); 55.8 s with `--jobs 5` (62.7 s before).
@@ -295,7 +295,7 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   before the push). Not handled: the two `ls-remote` calls after a settings change (the check of `syncRepo` and the sync's
   own).
 - Each repository has its own lock (`locks/<key>.lock`) and its own state file (`state/<key>.json`), so repositories
-  sync in parallel and a long clone of one never blocks another. Local repositories have a lock too (the partial copies
+  sync in parallel and a long clone of one never blocks another. Local repositories have a lock too (the copies
   of their plugins are synced under it).
 - The names: a repository is named by the `name` of its `marketplace.json`, else the last part of its URL. The catalogs
   of the repositories that are loaded are merged (`mergeCatalogs`) into one: a plugin is `<repository>:<plugin>`, its
@@ -308,20 +308,20 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
 - If Cursor rejects a removal, `Registrar` keeps the registration, reports the error and retries on the next apply.
   A replacement for that name or resolved path waits for removal to succeed. Cursor deduplicates by real path
   (Cursor 3.32.10 agent host code, 2026-11-28). The registrar remembers that path when registering, so it can
-  remove the same folder if an alias disappears or is redirected. The old partial-copy holder stays protected
+  remove the same folder if an alias disappears or is redirected. The old copy's holder stays protected
   while the registration is tracked. Direct removal before Move or Rename rejects with Cursor's reason.
 - Cursor keys registrations by path but names a plugin after its folder (measured on Cursor 3.31.15: two plugins in
   folders of the same name, `a/same` and `b/same`, both load and both are named `same` for the agent). So no two
   registered plugins may have the same folder name: when a plugin's folder name is taken (compared without case) by an
   earlier plugin of the merged catalog, it gets the folder `<folder>-<repository>` (then `-2`, `-3`...) and is always
   registered from a copy under that name, even when fully selected.
-- Every active managed plugin runs from `.cursor/plugins/filtered/<name>-<hash>/<plugin folder>`.
+- Every active plugin of a managed repository, and a partly ticked one of a local clone or the drafts, runs from `.cursor/plugins/filtered/<name>-<hash>/<plugin folder>`.
   The view opens source files in the clone. Cursor sees changes when the extension syncs the copy.
   A full selection copies ordinary files including MCP and hook configs verbatim. Keep scripts and
   dependencies inside the plugin since paths to siblings of the plugin resolve against the holder.
-  Fully selected local plugins and drafts still run from source unless they need a different folder
-  name or a saved hook exclusion. Their filtered copies keep selection-based names.
-- A managed holder depends on the qualified plugin name, canonical source directory, registration folder
+  Fully selected local plugins and drafts run from source unless they need a different folder
+  name or a saved hook exclusion.
+- The name of a holder depends on the qualified plugin name, canonical source directory, registration folder
   and normalized project overrides for that plugin. A project branch has its own source directory.
   Global ticks, new items and hook state changes update the existing folder.
 - Each holder has a `README.md` beside the registered plugin folder. The note names the repository and the absolute
@@ -371,39 +371,34 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   removed once the record without it is written. While the repository's file is missing the edit stays saved aside,
   and a file written in the copy at that path is saved as displaced: it would otherwise reach the repository while the
   conflict is still listed.
-  `unsentEdits` (`lib/materialize.js`) lists the files of a managed copy that differ from its record, for a copy no
+  `unsentEdits` (`lib/materialize.js`) lists the files of a copy that differ from its record, for a copy no
   plugin of the catalog uses any more: the warning for such a copy counts them with its conflicts.
-- A damaged managed copy repairs itself at the next sync. A holder without its plugin folder is rebuilt in the same
+- A damaged copy repairs itself at the next sync. A holder without its plugin folder is rebuilt in the same
   holder, with its saved edits and their conflicts kept. A missing or damaged record leaves every base unknown: a file
   that differs between the sides becomes a conflict, except a file that already holds the generated text, and the
   edits saved earlier are named in the log. Once listed, such a conflict, or one on a file
-  added on both sides, has the base `"unresolved"` (in any partial copy): deleting one side leaves it listed, until the
+  added on both sides, has the base `"unresolved"` (in any copy): deleting one side leaves it listed, until the
   user picks a version. Cleanup (`gcFiltered`) renames a holder before deleting it and keeps one
   that holds any saved edit, or a plugin folder without its record.
-- The executable bit of a managed copy is synced (not on Windows): `executable` in the record lists the files that
+- The executable bit of a copy is synced (not on Windows): `executable` in the record lists the files that
   had it at the last sync. A change of it alone goes from the copy when the copy's differs from the record and the
-  repository's doesn't, else from the repository. Local and draft copies don't sync it.
+  repository's doesn't, else from the repository.
 - Commands and agents are owned by their exact file paths below `commands/` and `agents/`. Each can be left out of
   the copy without affecting siblings. MCP servers share a file (`.mcp.json`, `mcp.json`),
   so `readCatalog` records each plugin's `mcpFiles` (file name -> server names) and `mcpPlan` (in `lib/materialize.js`)
   tells what the selection does to each file: no server
   left out, the file is a normal two-way file; every server left out, the file is never copied (handled like an
   unselected rule); some left out, the copy holds a file generated by `filterMcpJson` (repository -> copy only, never
-  a conflict). For a managed copy the record tracks generated paths separately. Re-enabling a server restores
-  the source content without writing a filtered version back to the clone. The extension saves displaced
-  edits to generated files beside the registered tree and logs the location. For local plugins and drafts,
-  `syncCopy`'s filtered branch has three outcomes: the repository's file is gone (the copy's file is
-  deleted when unchanged since the last write, else kept and reported), the copy's file is missing, equal to the
-  generated content or equal to what was last written (the generated content is written, the record holds its hash),
-  or the copy's file was edited (kept and reported: `MCP servers left out of the selection: an edit in the copy never
-  reaches the repository`). `markCopySynced` needs nothing special: the next sync regenerates the file.
+  a conflict). The record tracks generated paths separately (`projected`). Re-enabling a server restores the source
+  content without writing a filtered version back to the clone. An edit of a generated file in a copy is saved beside
+  the registered tree, the location logged, and the generated text put back; `markCopySynced` needs nothing special.
 - Hooks (`lib/hooks.js`) are one selectable item at `<plugin>/hooks`. The catalog lists recognized, nonempty events
   from the default `hooks/hooks.json`, a manifest's relative hook path, or a manifest's inline hook configuration.
   The group and event rows open the original file. File rows list every file of a skill's folder but its `SKILL.md`
   (none for a root skill; a nested skill's folder is left out), plus a plugin's `scripts/` under a `scripts` folder
   row. They nest as folder rows, folders first; names starting with `.`, `node_modules` and `__pycache__` are skipped;
   links are followed inside the plugin only and cycles stop; after 500 files a `more files not shown` row ends the
-  list. They have no selection IDs and follow their owner (a partial copy already carries the whole skill folder).
+  list. They have no selection IDs and follow their owner (a copy already carries the whole skill folder).
   In a managed repository a plugin also lists the scripts of its other folders (`pluginFileRows`, from the code of the
   commit), so that a script an update can pause has its row before and after. What the listing skips has one only while paused.
   Hook rows stay out of the update summary because an inline hook can share a manifest with unrelated settings.
@@ -411,11 +406,9 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   exclusion. Candidates include declarations shadowed by another manifest. `syncCopy` strips the hook
   table from the default file so other data, such as MCP servers, stays available. Hook-only files are omitted.
   Manifest copies substitute `hooks: {}` for hook declarations. These generated files go from the repository to the copy.
-  A default hook file or a manifest with no hooks to strip is an ordinary file in a managed copy, and a default hook
-  file with none is one in local and draft copies too: an edit of it goes both ways, and hooks added in the copy reach
-  the repository before the next sync strips them from the copy. A file that was generated and has nothing to strip
-  any more is restored from the repository in one sync. Manifests of local and draft copies keep substituting
-  `hooks: {}`.
+  A default hook file or a manifest with no hooks to strip is an ordinary file: an edit of it goes both ways, and hooks
+  added in the copy reach the repository before the next sync strips them from the copy. A file that was generated and
+  has nothing to strip any more is restored from the repository in one sync.
   Custom hook files and scripts remain available according to their file or skill ownership. A selected custom hook file inside an omitted
   skill folder is copied on its own. A shared MCP config keeps its hook configuration while omitting unchecked servers.
   A saved hook exclusion continues to request a filtered copy while its hook configuration is temporarily absent.
@@ -445,7 +438,7 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
 - Default commands and agents use a recursive, case-sensitive extension check, including `.markdown` for both and
   `.txt` for commands. The catalog skips `.git` and link cycles and follows links inside the plugin. The files are
   sorted by their path relative to the kind folder, which also gives the flat row and update name after stripping
-  the extension. Distinct logical paths keep their own IDs so users can choose which files reach a partial copy.
+  the extension. Distinct logical paths keep their own IDs so users can choose which files reach a copy.
 - A symlink or junction in a team plugin is an error of its repository (`lib/teamLinks.js`). Every commit is checked before
   the managed clone moves to it or it is pushed (`codeVersions.refusedLink`): in `syncManaged` (clone, update, switch),
   `commitAndPush` (before its rebase; both check what a rebase in a temporary worktree gives, `rebasedTree`), `createBranch` (when it carries changes) and `mergeDefault`. Discard and
@@ -454,20 +447,20 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   and a `SKILL.md`, in any case, directly in it is refused like a link); a local clone and the drafts also skip a folder that can be
   neither listed nor entered (`local`). In a copy such links are left out (see the log). A file created in a copy at the
   path of an excluded skill or rule never syncs automatically to the repository.
-- Windows with the same project overrides share a managed copy. Every open window marks the copies it uses
+- Windows with the same project overrides share a copy. Every open window marks the copies it uses
   hourly. Unused holders are eligible for cleanup after a week, except those that hold a
-  conflict, a saved edit or an edit that never reached the repository. A managed copy whose plugin leaves the catalog,
+  conflict, a saved edit or an edit that never reached the repository. A copy whose plugin leaves the catalog,
   or runs from another copy, is never synced again: when the window drops it, a warning counts its conflicts and its
   edits that never reached the repository (`unsentEdits`) and offers to open the files.
   The holder's name uses the plugin name with characters other than letters,
   digits, `.`, `_` and `-` replaced by `_` (the plugin's own folder name, which Cursor uses, is unchanged).
-- `copy-selection/<key>.json` records a revision and a digest of the user selection for each managed clone.
+- `copy-selection/<key>.json` records a revision and a digest of the user selection for each repository.
   An apply under the lock can advance the revision when the window still has the last revision it observed.
   The last tick wins: a change of `teamPlugins.enabled` or `excluded` makes the window adopt the recorded revision
   (`adopt` in `lib/copyState.js`; `adoptAll` does it for every repository the window observed, not only the active
   ones), so its next apply may replace it, and a window whose settings agree with the
   record adopts it too. A missing or damaged record blocks nobody: the next apply writes a new one. A stale watcher
-  or queued flush must wait for a fresh apply. A flush made for a command (`flushPartials`) and a conflict choice
+  or queued flush must wait for a fresh apply. A flush made for a command (`flushCopies`) and a conflict choice
   first run the apply that is pending or outdated (`applyIfStale`: the debounce is waiting, or the settings, the catalog
   or the clone's commit moved since the last one), since the user is acting here. The commit is part of the check: `headOf` in
   `lib/checkout.js` reads it from the ref files. A copy edit that finds the plan outdated schedules an apply, unless one
@@ -478,8 +471,8 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   ticks too (the maintainer's choice, 2026-12-13). A window whose ticks were replaced keeps its plugins and logs why;
   it sends no copy edit until a tick, a reload or a command that flushes first (a commit) applies its own ticks.
 - Several windows share one clone: a lock file serialises every operation that changes it (sync, commit and push, push
-  to a new branch, discard, partial-copy syncs, which take the lock in local mode too since windows with the same selection
-  share a copy), and the other windows notice the new state through the files of `state/`. Discard resets this
+  to a new branch, discard, copy syncs, of local clones and drafts too, since windows share a copy), and the other
+  windows notice the new state through the files of `state/`. Discard resets this
   window's copies (`markCopySynced`) under that lock, in the `onReset` of `discardLocalChanges`, so no other window
   can send the copies' edits back in between. An edit in a managed clone
   (another window's copy, or by hand) normally reaches this window's copies and view within a second.
@@ -499,7 +492,7 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   carried commit via a temporary `GIT_INDEX_FILE` + `commit-tree`) so the shared project-branch checkout is never
   renamed or retargeted; after `.vscode/settings.json` is updated, `resetPushedCheckout` resets the old checkout only
   if `HEAD` and the working tree still match what was pushed (preserving any edits saved during the push), and a sync
-  activates the new branch through its own allocated checkout. Partial copies need no `markCopySynced`: normal three-way
+  activates the new branch through its own allocated checkout. Plugin copies need no `markCopySynced`: normal three-way
   sync reverts carried files and turns any unsynced copy edits into conflicts instead of overwriting them.
 - Push to a new branch returns the page from `pullRequest.pullRequestPage`: built from the repository URL for `github.com`
   (`compare/<target>...<branch>?quick_pull=1`), `gitlab.com`
@@ -539,7 +532,7 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   Request 63 measured simultaneous completions on Windows with Node 24.22.1 (2026-12-12). Two runs per
   version used separate copies of the team fixture and counted calls in catalog reads, change checks and
   update summaries. Git returned a fixed HEAD and an empty tree. Seen data stayed in memory. Counts below
-  exclude sync, UI and partial copies. They measure work for this burst, not elapsed time.
+  exclude sync, UI and plugin copies. They measure work for this burst, not elapsed time.
 
   | Repositories | Passes before → after | Catalog reads | Directory scans | Git calls at startup | Git calls on refresh |
   | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -604,13 +597,13 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   minutes. A background sync error is shown once, and again only after a sync succeeded (Sync now always shows it).
 - Drafts: `<storage>/.cursor/plugins/drafts` is a repository of `kind: 'drafts'` (key `drafts`, `listRepos`'s `drafts`
   argument), listed first when the folder exists and named `drafts` by `baseName`. It has no git and no sync
-  (`syncRepo` only records the check), its own lock (`locks/drafts.lock`, taken by the partial-copy syncs and the
+  (`syncRepo` only records the check), its own lock (`locks/drafts.lock`, taken by the copy syncs and the
   authoring writes like any repository's) and a plain folder watcher. The view hides it while it holds no plugin and
   no conflict (`isEmptyDrafts`). It is never deleted: it is the parent of the registered plugin folders, and Windows
   refuses to delete or rename that parent; only a draft plugin's own folder is removed (`movePlugin`). Another window
   starts watching a folder created elsewhere at its next apply (`draftsWatched`, checked at the end of `doApply`), not
   at once.
-- Authoring (`lib/authoring.js`): the files are written in the repository's folder (`plugin.dir`), never in a partial
+- Authoring (`lib/authoring.js`): the files are written in the repository's folder (`plugin.dir`), never in a plugin
   copy (the copy follows through `syncCopy`), under that repository's lock inside the operation queue. `createPlugin`
   and `movePlugin` add an entry to `marketplace.json` only when it has a `plugins` array (honouring
   `metadata.pluginRoot`), and refuse a folder or plugin name already taken. A new item is added to the selection
@@ -621,7 +614,7 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   EPERM) until that window unregisters it or reloads (seen live with 0.7.0 before this order). `movePlugin` then copies
   the folder (`fs.cpSync`), adds the marketplace entry and deletes the draft (a draft folder still listed afterwards,
   pending or not, is reported as `leftover`; another window that registered the draft lets go of it at its next apply,
-  when the renamed ids reach it); the partial copy of the draft is dropped from `partialCopies` so that it
+  when the renamed ids reach it); the plugin copy of the draft is dropped from `pluginCopies` so that it
   can't carry files back into the deleted folder, and the ids of the user's `enabled` and `excluded` lists are
   renamed (`renameIds`) before the next apply. Names follow Cursor's own rule for plugin names
   (`/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/`, at most 64 characters), used for skills, rules, commands and agents too.
@@ -665,8 +658,8 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   Every check comes before the first change and a failure
   puts back what was done. Measured in the isolated Cursor 3.32.4: a registered plugin folder and the items inside
   it can be renamed with `fs.renameSync`, registered or not, so there is no copy-and-delete; the plugin is still
-  unregistered first (like **Move to a repository**) and its partial copy is dropped from `partialCopies`, and
-  `flushPartials` runs before so pending copy edits reach the repository. The record is `"renamed": { "<old id>":
+  unregistered first (like **Move to a repository**) and its plugin copy is dropped from `pluginCopies`, and
+  `flushCopies` runs before so pending copy edits reach the repository. The record is `"renamed": { "<old id>":
   "<new id>" }` in the repository's `marketplace.json` (created as just that key when the file is missing: with no
   `plugins` and no `name` it changes neither the repository's name nor how its plugins are found), ids without the
   repository name, written for managed and local clones, never for drafts (only this user's lists hold their ids).
@@ -710,7 +703,7 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   that is fully ticked as its name, else its ticked items) with `savePreset` and **Remove preset...** with
   `removePreset`, which edit the file with `lib/jsonc.js` (`setMember` replaces a preset where it stands and keeps the
   comments, `addMember` adds one, removing the last one removes `teamPresets`; with two members of one name `setMember`
-  replaces the last, the one `JSON.parse` keeps) under the repository lock after `flushPartials`; a missing file is
+  replaces the last, the one `JSON.parse` keeps) under the repository lock after `flushCopies`; a missing file is
   created, one with conflict markers or invalid JSON is refused (`editableMarketplace`). `renamePlugin` and `renameItem`
   rewrite the ids of the presets in the same write as the `renamed` record (`renamePresetIds`).
 - Share with team (`lib/share.js`, `shareCommand`): copies a project's (or `~/.cursor`'s) rule, skill, command or agent
@@ -1196,7 +1189,7 @@ code a commit holds (`codeOf`: it writes the tree to `<storage>/incoming/<random
   selectable: their files always come with the plugin. Not handled for declared `skills`/`rules`: a root `SKILL.md` when
   `skills` is not declared; nested files of the default `rules/` folder (stay flat); links in the default
   `skills/`/`rules/` folders that point outside the plugin (still listed); `"skills": ["."]` with a root `SKILL.md`
-  unticked (the partial copy has no `SKILL.md`, so Cursor's fallback scans the root's subfolders); a file that is both a
+  unticked (the copy has no `SKILL.md`, so Cursor's fallback scans the root's subfolders); a file that is both a
   skill and a rule (kept in the copy when either is ticked); a declared `rules` entry pointing at an MCP file (`mcp.json`)
   when an MCP server in it is selected and the rule is unticked (the file stays in the copy for the server and `plugin.json`
   is not rewritten, so the rule stays active); a declared skill folder holding nested skill folders (its
@@ -1206,12 +1199,11 @@ code a commit holds (`codeOf`: it writes the tree to `<storage>/incoming/<random
   visiting files before descending into subfolders. The workbench also deduplicates commands by filename. The view
   keeps all paths selectable, including those Cursor shadows while another file is enabled.
 - The selector applies to the entire Hooks group. Plugin assets stay available whenever the plugin is registered.
-- An MCP file with some servers left out is generated in the partial copy (rewritten as `JSON.stringify(..., 2)`): it
-  only goes from the repository to the copy. Edits there never reach the repository. Managed copies save
-  displaced edits separately. Local and draft copies keep an edited file in place until removed.
+- An MCP file with some servers left out is generated in the copy (rewritten as `JSON.stringify(..., 2)`): it
+  only goes from the repository to the copy. Edits there never reach the repository and are saved aside.
   Deleting the generated copy causes the extension to regenerate it.
 - An MCP file is read as JSONC like Cursor (comments, trailing commas), so the servers of such a file are selectable
-  and a partial copy of it (generated) loses its comments. One that doesn't parse even so gives a warning and a
+  and a copy of it (generated) loses its comments. One that doesn't parse even so gives a warning and a
   problem; its servers are not selectable and the file always comes with the plugin.
 - Checks: the YAML checker flags only the forms it knows (a plain value with `: `, a value starting with `*`, `[`, `@`,
   `` ` ``, `%`, `!`, text after a closing quote or bracket, a quote or bracket never closed, a duplicate key, bad
@@ -1228,8 +1220,9 @@ code a commit holds (`codeOf`: it writes the tree to `<storage>/incoming/<random
   plugins.
 - A conflict between a working copy and the repository is resolved by keeping one of the two
   versions. A real conflict with the team's commits is never merged by the extension.
-- A file that can't be read makes the copy sync fail (`cannot sync the partial copy of ...` in the log, `plugin copy`
-  for a managed repository, where a folder that can't be read does it too). A copy edit made between Discard's confirmation and its reset is discarded with the rest.
+- A file that can't be read makes the copy sync fail (`cannot sync the plugin copy of ...` in the log), and so does a
+  folder that can't be read, except in the source of a local clone or the drafts, where it is left out.
+  A copy edit made between Discard's confirmation and its reset is discarded with the rest.
 - The warning for an unreadable folder shows once per folder and reason per window, not again after it recovers and
   fails later.
 - The commit includes every change of the managed clone (`git add -A`); there is no per-file choice.
@@ -1240,16 +1233,36 @@ code a commit holds (`codeOf`: it writes the tree to `<storage>/incoming/<random
 - Adding, changing or removing a project override of a plugin moves the window to another copy. An edit of the former
   copy not sent yet (made in the last half second, or while the lock was busy) stays there without a word. Cleanup
   keeps it, and it syncs when that copy is used again.
-- A symlink or junction created inside a copy is left out of the sync (see the log), never followed. In a managed copy,
-  one that stands where an unticked item, a generated file or turned off hooks would be fails the sync.
+- A symlink or junction created inside a copy is left out of the sync (see the log), never followed. One that stands
+  where an unticked item, a generated file or turned off hooks would be fails the sync.
 - Symbolic links in a team plugin: a local clone gets the check on disk only, so a link that git wrote as a text file shows
   once the commit is refused on the managed clones. In a managed clone, such a file outside the plugins isn't seen when an
   uncommitted edit of `marketplace.json` makes its folder a plugin: the copy gets a file holding the link's target, and Commit and
   push refuses the edit. `inFolders` compares paths with their exact case: a link is missed in a
-  commit when `marketplace.json` spells the plugin folder with another case than git. A plugin of a managed clone with a link
-  made by hand is off in a new window until it is removed, and most actions on the repository wait for it. Other ticks on a
-  partial copy of a local clone turn that plugin off until the repair, and an edit waiting in the former copy stays there:
-  cleanup keeps it, and it syncs when that copy is used again.
+  commit when `marketplace.json` spells the plugin folder with another case than git. A plugin with a link
+  made by hand is off in a new window until it is removed, and most actions on the repository wait for it. That is
+  so for every plugin that runs from a copy. In a local clone or the drafts, a link stops the copy of the plugin that
+  holds it: an unticked item turns that plugin off until the repair, more ticks leave it running as it was, and an edit
+  waits in the copy. A conflict choice is refused while the plugin, or the path of the copy's file, has a link.
+- In the extension's storage, only the files inside a plugin may be changed by hand (`04-simple-rules.md`). A copy's folder
+  replaced by a link isn't supported: the extension may read its record, list or hash its files, offer them as unsent
+  edits, or change the date of the link's target.
+- A sync that stops halfway (a locked file) can leave an item just ticked in the copy: unticked before a retry succeeds, it
+  stays on until then. A locked sync record is met first, before the copy changes.
+- A sync that stops halfway (a locked file in the copy, Cursor killed) has updated files that its record doesn't have yet. A
+  retry settles it. If the source goes back to its former version first (`git checkout other`, then `git checkout main`
+  before a retry succeeds), the next sync takes those files for edits of the copy: it writes the other branch's version in
+  the clone, or deletes a file there, without a conflict. Git doesn't fail, since the locked file isn't in the clone.
+  `git status` shows the changes and `git restore` undoes them: a branch switch only touches committed files. A plugin that
+  runs in place has no copy, so it isn't concerned.
+- Rare cases that can lose a change waiting in a copy (each needs it made before the sync, normally half a second):
+  - A draft deleted by hand, then created again with the same name, gets the former copy and what waits in it: a new file is
+    added to the draft, and a file deleted in the copy is deleted in the draft if it has exactly its former content. A managed
+    plugin that leaves the catalog and comes back does the same.
+  - A folder of a local clone or a draft that nobody can open, with a change waiting below it in the copy: when the last
+    item is ticked, the change stays in the copy until the plugin runs from it again. A file deleted there whose item is unticked comes
+    back when the item is ticked again.
+  - A change of the executable bit alone, in an item that is unticked before the sync, is forgotten.
 - Case is compared with JavaScript's `toLowerCase`: equal to NTFS for ASCII names, approximate for some other characters
   (two names NTFS treats as one may still read as two).
 - Windows git (`core.ignorecase`) does not record a case-only rename: a spelling carried into the clone is not pushed
@@ -1294,7 +1307,7 @@ code a commit holds (`codeOf`: it writes the tree to `<storage>/incoming/<random
   folder named by hand (`Review` -> `review` on Windows) is refused as "already exists". An editor open on a renamed file is not reopened on the new path. The F2 binding is not
   tested by the live scenarios (key presses can't be automated): without a tree element the command takes
   `treeView.selection[0]`.
-- `filterMcpJson` drops the comments of the generated partial-copy MCP file (it is never written back to the
+- `filterMcpJson` drops the comments of the generated MCP file (it is never written back to the
   repository).
 - A JSONC `mcp.json` that `parseJsonc` rejects is refused by Add MCP server and skipped by Rename.
 - Pull requests from a fork (a user with no write access at all) are not supported: the message says to ask for write

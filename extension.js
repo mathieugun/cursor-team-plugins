@@ -43,9 +43,8 @@ const {
   resolveConflict,
   conflictVersions,
   gcFiltered,
-  syncCopyLocked,
   createCopyRetry,
-  flushPartialEntries,
+  flushCopyEntries,
   flushBlockMessage,
 } = require('./lib/materialize');
 const polling = require('./lib/polling');
@@ -164,7 +163,7 @@ const pollController = polling.createPollingController();
 let watchers = [];
 const repoTrees = new Map(); // repository folder -> its watchTree
 let debounceTimer = null;
-// how long the watchers wait for more file events before an apply or a partial-copy sync; the live runner shortens
+// how long the watchers wait for more file events before an apply or a plugin copy sync; the live runner shortens
 // both through the test hook (`debounce`)
 let applyDebounceMs = 1000;
 let copyDebounceMs = 500;
@@ -173,9 +172,9 @@ let queue = Promise.resolve();
 let storage = '';
 let extensionRoot = ''; // the extension's folder: where resources/sample is
 let lastGitCheck = null; // the result of the last Check git (Test mode reads it)
-let partialCopies = new Map(); // plugin name -> { plugin, ids, hooksDisabled, holder, copyRoot, conflicts }
-let managedCopyState;
-let managedCopyPlans = new Map(); // repo key -> settings, catalog and revision used for its copies
+let pluginCopies = new Map(); // plugin name -> { plugin, ids, hooksDisabled, holder, copyRoot, conflicts }
+let copySelections;
+let copyPlans = new Map(); // repo key -> settings, catalog and revision used for its copies
 let copyConflicts = []; // the conflicts of all copies, as given to buildConflictsNode
 let diagnostics = null; // the DiagnosticCollection of the problems of lib/checks.js
 let diagnosticsKey = ''; // what it holds, to replace it only when that changes
@@ -184,13 +183,13 @@ let copyDebounce = null;
 const copyRetry = createCopyRetry({
   delayMs: COPY_RETRY_MS,
   maxRetries: COPY_RETRY_MAX,
-  onSync: () => enqueue(syncPartials),
+  onSync: () => enqueue(syncCopies),
   onApply: () => enqueue(doApply),
   log,
 });
 let checkboxChain = Promise.resolve();
 const conflictShown = new Set();
-const conflictsNotified = new Set(); // `${holder}|${rel}` of the partial-copy conflicts already announced
+const conflictsNotified = new Set(); // `${holder}|${rel}` of the plugin copy conflicts already announced
 const loggedWarnings = new Set();
 
 function log(message) {
@@ -1010,23 +1009,29 @@ function matchesCopyRepo(d, repos) {
   return repos.some((current) => current.key === d.key && current.branch === d.branch && samePath(current.dir, d.dir));
 }
 
-function checkManagedPlan(plan, settings) {
+// Whether the repository is still the one the plan was made for: configured, not syncing, with the same catalog and, where
+// Git runs, the same accepted versions (another window may have accepted more).
+function planMatches(plan, repos) {
+  const { d } = plan;
+  return matchesCopyRepo(d, repos) && !stateOf(d.key).syncing && copyState.catalogKey(readCatalog(d.dir)) === plan.catalog &&
+    (!isManaged(d) || pausing.pauseStateMatches({
+      repoDir: d.dir, checkout: plan.checkout, recordFile: recordFileOf(d), acceptedRevision: plan.accepted,
+    }));
+}
+
+function checkCopyPlan(plan, settings) {
   if (plan?.problem) {
     throw plan.problem;
   }
   if (
-    !plan || plan.user !== settings.user || plan.project !== settings.project || !matchesCopyRepo(plan.d, settings.repos) ||
-    !managedCopyState.matches(plan.d.key, plan.revision, plan.user) || stateOf(plan.d.key).syncing ||
-    copyState.catalogKey(readCatalog(plan.d.dir)) !== plan.catalog ||
-    !pausing.pauseStateMatches({
-      repoDir: plan.d.dir, checkout: plan.checkout, recordFile: recordFileOf(plan.d), acceptedRevision: plan.accepted,
-    })
+    !plan || plan.user !== settings.user || plan.project !== settings.project ||
+    !copySelections.matches(plan.d.key, plan.revision, plan.user) || !planMatches(plan, settings.repos)
   ) {
     throw staleCopyError();
   }
 }
 
-// Why this one copy can't be synced now although its repository can (checkManagedPlan), or null.
+// Why this one copy can't be synced now although its repository can (checkCopyPlan), or null.
 function entryProblem(plan, entry) {
   return entry.revision === plan.revision ? null : plan.failed.get(entry.plugin.name) || staleCopyError();
 }
@@ -1042,13 +1047,13 @@ function copySettings(repos = rawRepos()) {
 // The user's ticks have just changed, here or in another window of this computer: they may replace the recorded ones.
 // Every repository this window observed adopts them, not only the ones with a plan now.
 function adoptCopySelection() {
-  for (const { key, err } of managedCopyState.adoptAll()) {
-    const plan = managedCopyPlans.get(key);
+  for (const { key, err } of copySelections.adoptAll()) {
+    const plan = copyPlans.get(key);
     log(`cannot read plugin copy selection for ${plan ? labelOf(plan.d) : key}: ${err.message}`);
   }
 }
 
-function prepareManagedCopies({ plan, entries, settings, desired, copies, previous, oldPlan, readAt }) {
+function prepareCopies({ plan, entries, settings, desired, copies, previous, oldPlan, readAt }) {
   const { d } = plan;
   const lastOf = (entry) => {
     const last = previous.get(entry.plugin.name);
@@ -1090,18 +1095,10 @@ function prepareManagedCopies({ plan, entries, settings, desired, copies, previo
     }
     const locked = lock.withLockSync(d.lockFile, () => {
       // rememberRepoNames and migrateIds can both yield to a sync after the initial catalog read.
-      const state = stateOf(d.key);
-      if (
-        !matchesCopyRepo(d, settings.repos) || state.syncing || state.syncs !== readAt.get(d.key) ||
-        copyState.catalogKey(readCatalog(d.dir)) !== plan.catalog ||
-        // the pauses this apply decided by must still be the accepted versions (another window may have accepted more)
-        !pausing.pauseStateMatches({
-          repoDir: d.dir, checkout: plan.checkout, recordFile: recordFileOf(d), acceptedRevision: plan.accepted,
-        })
-      ) {
+      if (stateOf(d.key).syncs !== readAt.get(d.key) || !planMatches(plan, settings.repos)) {
         throw staleCopyError();
       }
-      plan.revision = managedCopyState.apply(d.key, plan.user);
+      plan.revision = copySelections.apply(d.key, plan.user);
       if (!plan.revision) {
         throw otherTicksError();
       }
@@ -1109,7 +1106,9 @@ function prepareManagedCopies({ plan, entries, settings, desired, copies, previo
         const { plugin, ids, hooksDisabled, held } = entry;
         try {
           if (!entry.frozen && (entry.active || (justUnticked(lastOf(entry)) && fs.existsSync(entry.copyRoot)))) {
-            const { actions, conflicts, skipped, notes } = syncCopy(plugin, ids, entry.holder, hooksDisabled, held);
+            const { actions, conflicts, skipped, notes } = syncCopy(plugin, ids, entry.holder, hooksDisabled, held, {
+              skipUnreadable: !plugin.managed,
+            });
             logCopyActions(plugin, actions);
             logSkipped(plugin, skipped);
             logNotes(plugin, notes);
@@ -1155,9 +1154,9 @@ async function doApply() {
   // last catalog read stays in use until its sync ends
   const list = rawRepos();
   const observeErrors = new Map();
-  for (const d of list.filter(isManaged)) {
+  for (const d of list.filter((x) => !x.duplicateOf)) {
     try {
-      managedCopyState.observe(d.key);
+      copySelections.observe(d.key);
     } catch (err) {
       observeErrors.set(d.key, err);
     }
@@ -1207,9 +1206,9 @@ async function doApply() {
     }
   }
   const rawSelection = copyState.selectionKey(rawUserSelection());
-  if (active.filter(isManaged).every((d) => {
+  if (active.every((d) => {
     try {
-      return !observeErrors.has(d.key) && managedCopyState.mayApply(d.key, rawSelection);
+      return !observeErrors.has(d.key) && copySelections.mayApply(d.key, rawSelection);
     } catch (err) {
       observeErrors.set(d.key, err);
       return false;
@@ -1239,9 +1238,9 @@ async function doApply() {
   }
   const { filteredRoot } = paths();
   const copies = new Map();
-  const previous = partialCopies;
+  const previous = pluginCopies;
   const plans = new Map();
-  for (const d of active.filter(isManaged)) {
+  for (const d of active) {
     plans.set(d.key, {
       d, user: settings.user, project: settings.project,
       catalog: copyState.catalogKey(catalogs.get(d.key)), checkout: checkouts.get(d.key),
@@ -1251,8 +1250,8 @@ async function doApply() {
   }
   const entries = new Map([...plans.keys()].map((key) => [key, []]));
   // held: the scripts a copy must not receive yet; frozen: the plugin is paused as a whole and its copy isn't touched
-  const addManagedCopy = (plugin, ids, hooksDisabled, active, frozen = false) => {
-    const holder = path.join(filteredRoot, holderName(plugin, ids, hooksDisabled));
+  const addCopy = (plugin, ids, hooksDisabled, active, frozen = false) => {
+    const holder = path.join(filteredRoot, holderName(plugin));
     const raw = eff.get(plugin.name).raw;
     entries.get(plugin.repoKey).push({
       plugin, ids, hooksDisabled, active, holder, copyRoot: copyRootOf(plugin, holder),
@@ -1264,67 +1263,31 @@ async function doApply() {
   let retry = '';
   let retryApply = false;
   const desired = selection.desiredRegistrations(catalog, eff, (plugin, ids, hooksDisabled) => {
-    if (plugin.managed) {
-      addManagedCopy(plugin, ids, hooksDisabled, true);
-      return null;
-    }
-    const d = active.find((x) => x.key === plugin.repoKey);
-    const holder = path.join(filteredRoot, holderName(plugin, ids, hooksDisabled));
-    const copyRoot = copyRootOf(plugin, holder);
-    const keep = () => {
-      const old = [...previous.values()].find((e) => e.holder === holder);
-      copies.set(plugin.name, { plugin, ids, hooksDisabled, holder, copyRoot, conflicts: old ? old.conflicts : [] });
-      return copyRoot;
-    };
-    const syncOne = () => {
-      const { link } = stateOf(plugin.repoKey);
-      if (link) {
-        throw link; // the copy stays as it is: nothing is written to it or from it
-      }
-      const { actions, conflicts, skipped, notes } = syncCopy(plugin, ids, holder, hooksDisabled);
-      logCopyActions(plugin, actions);
-      logSkipped(plugin, skipped);
-      logNotes(plugin, notes);
-      copies.set(plugin.name, { plugin, ids, hooksDisabled, holder, copyRoot, conflicts });
-      return copyRoot;
-    };
-    const res = syncCopyLocked({
-      lockFile: d.lockFile,
-      copyRoot,
-      syncOne,
-      keep,
-      lockedCodes: LOCKED_CODES,
-    });
-    if (res.error) {
-      log(`cannot build the filtered copy of ${plugin.name}: ${res.error.message}`);
-    }
-    if (res.retry) {
-      retry = res.retry;
-    }
-    if (res.retryApply) {
-      retryApply = true;
-    }
-    return res.path;
+    addCopy(plugin, ids, hooksDisabled, true);
+    return null;
   }, project);
-  // a plugin read in place from a repository with a link has nothing to fall back on: it isn't loaded. When the check only
-  // failed, one that runs stays, but a new one waits.
-  for (const plugin of catalog.plugins) {
-    const { link } = stateOf(plugin.repoKey);
-    if (!plugin.managed && link && desired.get(plugin.name) === plugin.dir &&
-      (link.code === 'ETEAMLINK' || registrar?.current.get(plugin.name) !== plugin.dir)) {
-      desired.delete(plugin.name);
-    }
-  }
+  // A plugin that doesn't run from a copy, off or read in place, has an inactive entry: an edit waiting in its copy is
+  // still sent, and its conflicts stay listed.
   for (const plugin of catalog.plugins) {
     const e = eff.get(plugin.name);
-    if (plugin.managed && !e.active) {
-      addManagedCopy(selection.withCopyOverrides(plugin, project), [], e.hooksDisabled, false, paused.get(plugin.name)?.whole === true);
+    const inPlace = desired.get(plugin.name) === plugin.dir;
+    if (inPlace || !e.active) {
+      addCopy(
+        selection.withCopyOverrides(plugin, project), inPlace ? [...e.included].sort() : [], e.hooksDisabled, false,
+        paused.get(plugin.name)?.whole === true,
+      );
+    }
+    // a plugin read in place from a repository with a link has nothing to fall back on: it isn't loaded. When the check
+    // only failed, one that runs stays, but a new one waits.
+    const { link } = stateOf(plugin.repoKey);
+    if (inPlace && link && (link.code === 'ETEAMLINK' || registrar?.current.get(plugin.name) !== plugin.dir)) {
+      desired.delete(plugin.name);
     }
   }
   for (const plan of plans.values()) {
     const key = plan.d.key;
     plan.problem = observeErrors.get(key) || pauseProblems.get(key);
-    prepareManagedCopies({ plan, entries: entries.get(key), settings, desired, copies, previous, oldPlan: managedCopyPlans.get(key), readAt });
+    prepareCopies({ plan, entries: entries.get(key), settings, desired, copies, previous, oldPlan: copyPlans.get(key), readAt });
     // nothing to retry for other ticks or a link: a change of the settings or a file, or the next refresh, looks again
     const problem = plan.problem || [...plan.failed.values()].find((err) => err.code !== 'ETEAMLINK');
     if (problem && problem.code !== 'ECOPYSELECTION') {
@@ -1338,10 +1301,10 @@ async function doApply() {
     retryApply = true;
     retry ||= unchecked.code;
   }
-  managedCopyPlans = plans;
+  copyPlans = plans;
   copyRetry.finishApply({ retry, retryApply });
-  warnDroppedCopies(partialCopies, copies, new Set([...entries.values()].flat().map((e) => e.holder)));
-  partialCopies = copies;
+  warnDroppedCopies(pluginCopies, new Set([...entries.values()].flat().map((e) => e.holder)));
+  pluginCopies = copies;
   updateConflicts();
   updateDiagnostics();
   for (const [name, p] of [...desired]) {
@@ -1356,7 +1319,7 @@ async function doApply() {
     lastApplyErrors = result.errors.length;
     const keep = new Set([...desired.values(), ...registrar.current.values()]);
     const holders = filteredHolders(filteredRoot, [...keep]);
-    holders.push(...[...copies.values()].filter((e) => e.plugin.managed && e.conflicts.length > 0).map((e) => e.holder));
+    holders.push(...[...copies.values()].filter((e) => e.conflicts.length > 0).map((e) => e.holder));
     touchFiltered(holders);
     gcFiltered(filteredRoot, holders, FILTERED_MAX_AGE_MS);
   }
@@ -1435,7 +1398,7 @@ function logCopyActions(plugin, actions) {
   }
 }
 
-// What a partial-copy sync left out (links that are not followed, and folders that can't be read), once per file and
+// What a copy sync left out (links that are not followed, and folders that can't be read), once per file and
 // reason.
 function logSkipped(plugin, skipped) {
   for (const s of skipped) {
@@ -1443,7 +1406,7 @@ function logSkipped(plugin, skipped) {
     if (!loggedWarnings.has(key)) {
       loggedWarnings.add(key);
       const where = s.rel ? `${plugin.name}/${s.rel}` : plugin.name;
-      log(`${where} left out of the ${plugin.managed ? 'plugin copy' : 'partial copy'}: ${s.reason}`);
+      log(`${where} left out of the plugin copy: ${s.reason}`);
       if (s.unreadable) {
         ui.showWarningMessage(`Team plugins: ${where}: ${s.reason}. Its files are not synced until it can be read again.`);
       }
@@ -1451,7 +1414,7 @@ function logSkipped(plugin, skipped) {
   }
 }
 
-// Nonfatal partial-copy issues (such as spelling differences or a failed holder note), once per location and reason.
+// Nonfatal copy issues (such as spelling differences or a failed holder note), once per location and reason.
 function logNotes(plugin, notes) {
   for (const n of notes || []) {
     const key = `note:${plugin.name}/${n.rel}:${n.reason}`;
@@ -2163,41 +2126,32 @@ async function showChangesCommand(node) {
   });
 }
 
-// A partial copy left behind (its plugin is now fully enabled, disabled or selected differently) is no longer synced:
-// its unresolved conflict versions would only wait for the cleanup, so say where they are. A managed copy whose plugin
-// left the catalog (`current`: the holders of the catalog just read), or runs from another copy now, is never synced
-// again either: the edits that never reached the repository are listed too.
-function warnDroppedCopies(before, after, current) {
-  const kept = new Set([...after.values()].map((e) => e.holder));
+// A copy whose plugin left the catalog, or runs from another copy now (`current`: the holders of the catalog just read),
+// is never synced again: its conflict versions would only wait for the cleanup and its unsent edits would be forgotten,
+// so say where they are.
+function warnDroppedCopies(before, current) {
   for (const entry of before.values()) {
-    if (kept.has(entry.holder)) {
-      continue;
-    }
-    const dropped = entry.plugin.managed && !current.has(entry.holder);
-    if (!dropped && entry.plugin.managed && managedCopyPlans.get(entry.plugin.repoKey)?.problem) {
+    if (current.has(entry.holder)) {
       continue;
     }
     let unsent = [];
-    if (dropped) {
-      try {
-        unsent = unsentEdits(entry.holder);
-      } catch (err) {
-        log(`cannot read the dropped plugin copy of ${entry.plugin.name}: ${err.message}`);
-      }
+    try {
+      unsent = unsentEdits(entry.holder);
+    } catch (err) {
+      log(`cannot read the dropped plugin copy of ${entry.plugin.name}: ${err.message}`);
     }
     const conflicts = entry.conflicts || [];
     if (conflicts.length === 0 && unsent.length === 0) {
       continue;
     }
-    const copy = entry.plugin.managed ? 'plugin copy' : 'partial copy';
     const withText = [
       ...(conflicts.length > 0 ? [`${conflicts.length} unresolved conflict(s)`] : []),
       ...(unsent.length > 0 ? [`${unsent.length} edit(s) that never reached the repository`] : []),
     ].join(' and ');
-    log(`${copy} of ${entry.plugin.name} dropped with ${withText}: ${entry.copyRoot}`);
+    log(`plugin copy of ${entry.plugin.name} dropped with ${withText}: ${entry.copyRoot}`);
     ui
       .showWarningMessage(
-        `Team plugins: the ${copy} of ${entry.plugin.name} is no longer used, with ${withText}. Its versions of those files stay in its folder.`,
+        `Team plugins: the plugin copy of ${entry.plugin.name} is no longer used, with ${withText}. Its versions of those files stay in its folder.`,
         'Open files',
       )
       .then(async (choice) => {
@@ -2207,7 +2161,7 @@ function warnDroppedCopies(before, after, current) {
         const files = [...conflicts.map((c) => c.copy), ...unsent.map((e) => e.copy)].filter((f) => fs.existsSync(f));
         if (files.length === 0) {
           ui.showInformationMessage(
-            `The ${copy} deleted these files: ${[...conflicts.map((c) => c.rel), ...unsent.map((e) => e.rel)].join(', ')}. Folder: ${entry.copyRoot}`,
+            `The plugin copy deleted these files: ${[...conflicts.map((c) => c.rel), ...unsent.map((e) => e.rel)].join(', ')}. Folder: ${entry.copyRoot}`,
           );
           return;
         }
@@ -2220,7 +2174,7 @@ function warnDroppedCopies(before, after, current) {
 }
 
 // Publishes the problems of the catalogs (lib/checks.js) as diagnostics: on the file in the repository and, for a
-// plugin that has a partial copy, on the same file in the copy (the one an agent edits). The collection is replaced only
+// plugin that has a copy, on the same file in the copy (the one an agent edits). The collection is replaced only
 // when its content changes.
 function updateDiagnostics() {
   if (!diagnostics) {
@@ -2255,7 +2209,7 @@ function updateDiagnostics() {
       add(p.file, p);
     }
   }
-  for (const { plugin, copyRoot, active } of partialCopies.values()) {
+  for (const { plugin, copyRoot, active } of pluginCopies.values()) {
     if (active === false) {
       continue;
     }
@@ -2305,12 +2259,12 @@ function updateDiagnostics() {
   );
 }
 
-// Rebuilds the list of partial-copy conflicts from partialCopies and announces the new ones. Returns whether the list
+// Rebuilds the list of plugin copy conflicts from pluginCopies and announces the new ones. Returns whether the list
 // changed.
 function updateConflicts() {
   const before = copyConflicts.map((c) => `${c.holder}|${c.rel}`).join('\n');
   const list = [];
-  for (const entry of partialCopies.values()) {
+  for (const entry of pluginCopies.values()) {
     for (const c of entry.conflicts || []) {
       list.push({
         plugin: entry.plugin.name,
@@ -2319,7 +2273,6 @@ function updateConflicts() {
         copy: c.copy,
         holder: entry.holder,
         repo: entry.plugin.repoKey,
-        managed: entry.plugin.managed,
       });
     }
   }
@@ -2340,9 +2293,7 @@ function updateConflicts() {
     const node = buildConflictsNode([c], c.repo).children[0];
     ui
       .showWarningMessage(
-        c.managed
-          ? `Team plugins: the plugin copy has an unresolved edit to ${c.plugin}/${c.rel}. Both versions are kept until you choose one.`
-          : `Team plugins: ${c.plugin}/${c.rel} was changed both in the repository and in a partial copy since the last sync. Both versions are kept until you choose one.`,
+        `Team plugins: the plugin copy has an unresolved edit to ${c.plugin}/${c.rel}. Both versions are kept until you choose one.`,
         'Compare',
         'Keep repository version',
         'Keep copy version',
@@ -2363,9 +2314,7 @@ function updateConflicts() {
   } else if (fresh.length > 1) {
     ui
       .showWarningMessage(
-        fresh.some((c) => c.managed)
-          ? `Team plugins: plugin copies have unresolved edits to ${fresh.length} files. Both versions are kept until you choose one in the Conflicts group.`
-          : `Team plugins: ${fresh.length} files were changed both in the repository and in a partial copy since the last sync. Both versions are kept until you choose one in the Conflicts group.`,
+        `Team plugins: plugin copies have unresolved edits to ${fresh.length} files. Both versions are kept until you choose one in the Conflicts group.`,
         'Show conflicts',
       )
       .then((choice) => (choice ? openView() : undefined))
@@ -2374,58 +2323,55 @@ function updateConflicts() {
   return before !== list.map((c) => `${c.holder}|${c.rel}`).join('\n');
 }
 
-// A change of a partial copy goes to the repository (and the other way); the view then shows it in Local changes.
-function syncPartials() {
-  const entries = [...partialCopies.values()].filter((e) => !!lockOf(e.plugin.repoKey));
-  for (const [repoKey, plan] of managedCopyPlans) {
+// A change of a plugin copy goes to the repository (and the other way); the view then shows it in Local changes.
+function syncCopies() {
+  const entries = [...pluginCopies.values()].filter((e) => !!lockOf(e.plugin.repoKey));
+  for (const [repoKey, plan] of copyPlans) {
     if (!entries.some((e) => e.plugin.repoKey === repoKey)) {
-      entries.push({ plugin: { repoKey, managed: true, name: labelOf(plan.d) }, revision: plan.revision, guardOnly: true });
+      entries.push({ plugin: { repoKey, name: labelOf(plan.d) }, revision: plan.revision, guardOnly: true });
     }
     // a plugin whose copy failed and was not kept can still hold an edit: it blocks a commit too
     for (const name of plan.failed.keys()) {
-      if (!partialCopies.has(name)) {
-        entries.push({ plugin: { repoKey, managed: true, name }, guardOnly: true });
+      if (!pluginCopies.has(name)) {
+        entries.push({ plugin: { repoKey, name }, guardOnly: true });
       }
     }
   }
   const settings = copySettings();
   const checked = new Map(); // repo key -> why its copies can't be flushed now, or null
   let needsApply = false;
-  const flushed = flushPartialEntries({
+  const flushed = flushCopyEntries({
     entries,
     lockOf: (e) => lockOf(e.plugin.repoKey),
     withLockSync: ({ lockFile }, fn) => lock.withLockSync(lockFile, fn),
-    lockedCodes: LOCKED_CODES,
+    lockedCodes: [...LOCKED_CODES, 'EPROJECTION'], // a folder of the copy that can't be opened may open a moment later
     syncOne: (entry) => {
       const { repoKey } = entry.plugin;
-      if (!entry.plugin.managed && stateOf(repoKey).link) {
-        throw stateOf(repoKey).link;
-      }
-      if (entry.plugin.managed) {
-        const plan = managedCopyPlans.get(repoKey);
-        if (!checked.has(repoKey)) {
-          // once per repository (it reads the whole catalog): its entries are flushed under one lock
-          checked.set(repoKey, null);
-          try {
-            checkManagedPlan(plan, settings);
-          } catch (err) {
-            checked.set(repoKey, err);
-          }
-        }
-        const problem = checked.get(repoKey) || entryProblem(plan, entry);
-        if (problem) {
-          needsApply = true;
-          throw problem;
-        }
-        if (entry.guardOnly) {
-          return;
-        }
-        if (!entry.active) {
-          entry.conflicts = readCopyConflicts(entry.plugin, entry.holder);
-          return { conflicts: entry.conflicts };
+      const plan = copyPlans.get(repoKey);
+      if (!checked.has(repoKey)) {
+        // once per repository (it reads the whole catalog): its entries are flushed under one lock
+        checked.set(repoKey, null);
+        try {
+          checkCopyPlan(plan, settings);
+        } catch (err) {
+          checked.set(repoKey, err);
         }
       }
-      const res = syncCopy(entry.plugin, entry.ids, entry.holder, entry.hooksDisabled, entry.held);
+      const problem = checked.get(repoKey) || entryProblem(plan, entry);
+      if (problem) {
+        needsApply = true;
+        throw problem;
+      }
+      if (entry.guardOnly) {
+        return;
+      }
+      if (!entry.active) {
+        entry.conflicts = readCopyConflicts(entry.plugin, entry.holder);
+        return { conflicts: entry.conflicts };
+      }
+      const res = syncCopy(entry.plugin, entry.ids, entry.holder, entry.hooksDisabled, entry.held, {
+        skipUnreadable: !entry.plugin.managed,
+      });
       logCopyActions(entry.plugin, res.actions);
       logSkipped(entry.plugin, res.skipped);
       logNotes(entry.plugin, res.notes);
@@ -2440,7 +2386,7 @@ function syncPartials() {
   });
   for (const r of flushed.repos.values()) {
     for (const e of r.errors) {
-      log(`cannot sync the ${r.managed ? 'plugin copy' : 'partial copy'} of ${e.plugin}: ${e.message}`);
+      log(`cannot sync the plugin copy of ${e.plugin}: ${e.message}`);
     }
   }
   copyRetry.finishSync({ retry: flushed.retry });
@@ -2462,7 +2408,7 @@ function syncPartials() {
 }
 
 // Copy edits still waiting for the watcher's debounce go to the repository first, so that a commit includes them.
-async function flushPartials() {
+async function flushCopies() {
   if (copyDebounce) {
     clearTimeout(copyDebounce);
     copyDebounce = null;
@@ -2470,7 +2416,7 @@ async function flushPartials() {
   return enqueue(async () => {
     // Another computer on this host applied other ticks. The user is acting here, so this window's ticks win, or its
     // copies could never be flushed. Checked before and after the apply that may be due: that apply is what finds out.
-    const otherTicks = () => [...managedCopyPlans.values()].some((plan) => plan.problem?.code === 'ECOPYSELECTION');
+    const otherTicks = () => [...copyPlans.values()].some((plan) => plan.problem?.code === 'ECOPYSELECTION');
     if (otherTicks()) {
       adoptCopySelection();
     }
@@ -2479,7 +2425,7 @@ async function flushPartials() {
       adoptCopySelection();
       await doApply();
     }
-    return syncPartials();
+    return syncCopies();
   });
 }
 
@@ -2487,9 +2433,9 @@ async function flushPartials() {
 // clone's commit moved since: a command must not fail on what the next apply settles. Only from the queue (`enqueue`).
 async function applyIfStale() {
   const settings = copySettings();
-  const stale = [...managedCopyPlans.values()].some((plan) => {
+  const stale = [...copyPlans.values()].some((plan) => {
     try {
-      checkManagedPlan(plan, settings);
+      checkCopyPlan(plan, settings);
       return false;
     } catch {
       return true;
@@ -2520,21 +2466,21 @@ async function flushedBeforeSwitch(d) {
   if (!fs.existsSync(path.join(d.dir, '.git'))) {
     return true;
   }
-  return ensureFlushed(await flushPartials(), d.key, { action: 'switch branches' });
+  return ensureFlushed(await flushCopies(), d.key, { action: 'switch branches' });
 }
 
-// After a clone was reset to the team version (discard), the partial copies of its plugins take the
+// After a clone was reset to the team version (discard), the copies of its plugins take the
 // clone's side at the next apply: left as they are, their edits (newer than the last sync) would be copied back into the
 // clone. They are updated in place (markCopySynced), not deleted: Windows refuses to delete a folder Cursor watches.
 // The caller holds the repository lock (discardLocalChanges' `onReset`).
-function resetPartialCopies(repoKey) {
-  const plan = managedCopyPlans.get(repoKey);
+function resetCopies(repoKey) {
+  const plan = copyPlans.get(repoKey);
   if (!plan) {
     return;
   }
   try {
     // Whatever the settings and catalog became meanwhile: this applies no selection, it only lets the clone win.
-    for (const entry of partialCopies.values()) {
+    for (const entry of pluginCopies.values()) {
       if (entry.plugin.repoKey === repoKey && entry.active) {
         markCopySynced(entry.holder);
       }
@@ -2550,7 +2496,7 @@ function startCopyWatcher() {
   const { filteredRoot } = paths();
   fs.mkdirSync(filteredRoot, { recursive: true });
   const onFile = (uri) => {
-    const inside = [...partialCopies.values()].some((e) => {
+    const inside = [...pluginCopies.values()].some((e) => {
       if (e.active === false) {
         return false;
       }
@@ -2567,7 +2513,7 @@ function startCopyWatcher() {
     }
     copyDebounce = setTimeout(() => {
       copyDebounce = null;
-      enqueue(syncPartials);
+      enqueue(syncCopies);
     }, copyDebounceMs);
   };
   copyWatcher = watchTree(filteredRoot, onFile, debouncedSync);
@@ -2593,7 +2539,7 @@ function updateStatus() {
   }
   const count = registrar ? registrar.current.size : 0;
   const states = descs.map((d) => [d, stateOf(d.key)]);
-  const failedCopies = [...managedCopyPlans.values()].flatMap((plan) => [...plan.failed.keys()]);
+  const failedCopies = [...copyPlans.values()].flatMap((plan) => [...plan.failed.keys()]);
   let text;
   if (states.some(([, s]) => s.syncing)) {
     text = '$(sync~spin) Team plugins';
@@ -2642,8 +2588,7 @@ function updateStatus() {
     lines.push('vscode.cursor.plugins is missing in this Cursor');
   }
   if (copyConflicts.length > 0) {
-    const type = copyConflicts.some((c) => c.managed) ? 'Plugin copy' : 'Partial copy';
-    lines.push(`${type} conflicts: ${copyConflicts.length} (see the Conflicts groups)`);
+    lines.push(`Plugin copy conflicts: ${copyConflicts.length} (see the Conflicts groups)`);
   }
   if (failedCopies.length > 0) {
     lines.push(`Plugin copies not updated: ${failedCopies.join(', ')} (see the log)`);
@@ -2660,8 +2605,8 @@ function updateStatus() {
   if (registrar) {
     const { filteredRoot } = paths();
     const names = [...registrar.current].map(([name, p]) => {
-      const entry = partialCopies.get(name);
-      const suffix = isFilteredPath(filteredRoot, p) && (!entry?.plugin.managed || entry.partial) ? ' (partial)' : '';
+      const entry = pluginCopies.get(name);
+      const suffix = isFilteredPath(filteredRoot, p) && entry?.partial ? ' (partial)' : '';
       return name + suffix;
     });
     lines.push(`Active: ${names.join(', ') || 'none'}`);
@@ -3469,7 +3414,7 @@ function startWatchers() {
   fs.mkdirSync(selections, { recursive: true });
   const selectionWatcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(selections), '*.json'));
   const onSelection = (uri) => {
-    if (managedCopyPlans.has(path.basename(uri.fsPath, '.json'))) {
+    if (copyPlans.has(path.basename(uri.fsPath, '.json'))) {
       debouncedApply();
     }
   };
@@ -3480,8 +3425,8 @@ function startWatchers() {
   watchRepositories();
 }
 
-// An edit inside a clone (an agent's, another window's partial copy, a direct edit) reaches this window's catalog,
-// partial copies and Local changes. Only what changed in the list starts or stops: a watcher stopped right after its
+// An edit inside a clone (an agent's, another window's copy, a direct edit) reaches this window's catalog,
+// copies and Local changes. Only what changed in the list starts or stops: a watcher stopped right after its
 // start is never released by Cursor (lib/treeWatcher.js). A missing clone is watched by the apply that follows its
 // creation; a missing local repository is watched at once, since Cursor polls for the folder and nothing else would
 // notice it.
@@ -4274,7 +4219,7 @@ async function switchBranchCommand(arg) {
     await newBranchFlow(targetDesc, {
       run,
       list,
-      flushCopies: !d.projectBranch,
+      flushFirst: !d.projectBranch,
       stillPinnedInProject: d.projectBranch,
       onUseGlobalBranch: () => clearProjectBranch(d),
     });
@@ -4341,7 +4286,7 @@ function newBranchPrompt(d, { carry, currentName, stillPinnedInProject }) {
 // when the caller has them. `wantsPage`: open the pull request page at once (Open a pull request).
 async function newBranchFlow(
   d,
-  { run, list = null, wantsPage = false, flushCopies = true, stillPinnedInProject = '', onUseGlobalBranch = null },
+  { run, list = null, wantsPage = false, flushFirst = true, stillPinnedInProject = '', onUseGlobalBranch = null },
 ) {
   if (!fs.existsSync(path.join(d.dir, '.git'))) {
     ui.showErrorMessage(`Team plugins: ${labelOf(d)} is not cloned yet: sync it first, then create the branch.`);
@@ -4354,8 +4299,8 @@ async function newBranchFlow(
       return '';
     }
   }
-  if (flushCopies) {
-    const flushed = await flushPartials();
+  if (flushFirst) {
+    const flushed = await flushCopies();
     if (!ensureFlushed(flushed, d.key, { action: 'create a branch' })) {
       return '';
     }
@@ -4804,7 +4749,7 @@ function readMarketplaceText(file) {
 // the file is read again here, as the user may have changed it while the questions were open. Returns { error } or {}
 // (written), null when another window holds the lock.
 async function editMarketplace(d, file, edit) {
-  const flushed = await flushPartials();
+  const flushed = await flushCopies();
   if (!ensureFlushed(flushed, d.key, { action: 'edit marketplace.json', allowConflicts: true })) {
     return null;
   }
@@ -5252,7 +5197,7 @@ async function moveDraftCommand(node) {
   if (choice !== 'Move') {
     return;
   }
-  const flushed = await flushPartials();
+  const flushed = await flushCopies();
   if (!ensureFlushed(flushed, plugin.repoKey, { action: 'move this draft' })) {
     return;
   }
@@ -5268,7 +5213,7 @@ async function moveDraftCommand(node) {
           return null;
         }
         if (!locked.value.error) {
-          partialCopies.delete(plugin.name); // its copy must not carry its files back into the deleted draft
+          pluginCopies.delete(plugin.name); // its copy must not carry its files back into the deleted draft
         }
         return locked.value;
       }),
@@ -5379,7 +5324,7 @@ async function renameCommand(node) {
   const newName = typed.trim();
   const newFullName = fullName.slice(0, leafAt) + newName;
   const record = repo.kind !== 'drafts';
-  const flushed = await flushPartials();
+  const flushed = await flushCopies();
   if (!ensureFlushed(flushed, repo.key, { action: 'rename' })) {
     return;
   }
@@ -5394,7 +5339,7 @@ async function renameCommand(node) {
             )
           : rename.renamePlugin({ dir: plugin.dir, pluginName: plugin.pluginName }, newName, { repoDir: repo.dir, record });
         if (!child && !done.error) {
-          partialCopies.delete(plugin.name); // its copy must not carry its files back into the old folder
+          pluginCopies.delete(plugin.name); // its copy must not carry its files back into the old folder
         }
         return done;
       });
@@ -6947,7 +6892,7 @@ function registerCommands(context) {
       ui.showInformationMessage(NO_CLONE);
       return;
     }
-    const flushed = await flushPartials();
+    const flushed = await flushCopies();
     await refreshChanges();
     const discardFlushOpts = { action: 'discard local changes', allowConflicts: true };
     const d = await pickRepo(arg, {
@@ -7004,7 +6949,7 @@ function registerCommands(context) {
       ...checkout,
       candidate: prepared.candidate,
       workRoot: path.join(storage, 'incoming'),
-      onReset: () => resetPartialCopies(d.key),
+      onReset: () => resetCopies(d.key),
     }));
     log(`discard local changes of ${labelOf(d)}: ${result.message}`);
     if (result.busy) {
@@ -7106,20 +7051,31 @@ async function openChangeCommand(node) {
   await vscode.commands.executeCommand('vscode.diff', left, right, `${path.basename(node.path)} (team ↔ yours)`);
 }
 
-// ---- partial-copy conflicts --------------------------------------------------------------------------------------------
+// ---- plugin copy conflicts ---------------------------------------------------------------------------------------------
 
 async function openConflictCommand(node) {
   if (!node || !node.rel) {
     return;
   }
-  const entry = [...partialCopies.values()].find((e) => e.holder === node.holder);
-  const copy = entry?.plugin.managed ? 'plugin copy' : 'partial copy';
+  // looked up now: a notification may be older than an untick, which moves the copy's version to a saved file
+  const entry = [...pluginCopies.values()].find((e) => e.holder === node.holder);
+  let conflict;
+  try {
+    conflict = entry && readCopyConflicts(entry.plugin, entry.holder, node.rel)[0];
+  } catch (err) {
+    ui.showErrorMessage(`Team plugins: ${err.message}`);
+    return;
+  }
+  if (!conflict) {
+    ui.showInformationMessage(`${node.plugin}/${node.rel} is no longer in conflict.`);
+    return;
+  }
   const side = (file) => (fs.existsSync(file) ? vscode.Uri.file(file) : gitUri('', '', node.rel));
   await vscode.commands.executeCommand(
     'vscode.diff',
-    side(node.source),
-    side(node.copy),
-    `${path.basename(node.rel)} (repository ↔ ${copy})`,
+    side(conflict.source),
+    side(conflict.copy),
+    `${path.basename(node.rel)} (repository ↔ plugin copy)`,
   );
 }
 
@@ -7127,7 +7083,7 @@ async function resolveConflictCommand(node, keep) {
   if (!node || !node.rel) {
     return;
   }
-  const shownEntry = [...partialCopies.values()].find((e) => e.holder === node.holder);
+  const shownEntry = [...pluginCopies.values()].find((e) => e.holder === node.holder);
   if (!shownEntry) {
     log(`conflict no longer tracked: ${node.rel}`);
     return;
@@ -7140,11 +7096,10 @@ async function resolveConflictCommand(node, keep) {
     ui.showErrorMessage(`Team plugins: ${err.message}`);
     return;
   }
-  const copy = shownEntry.plugin.managed ? 'plugin copy' : 'partial copy';
   const [message, detail, button] =
     keep === 'source'
-      ? [`Keep the repository version of ${node.plugin}/${node.rel}?`, `The ${copy}'s version is replaced.`, 'Keep repository version']
-      : [`Keep the ${copy} version of ${node.plugin}/${node.rel}?`, "The repository's version is replaced.", 'Keep copy version'];
+      ? [`Keep the repository version of ${node.plugin}/${node.rel}?`, "The plugin copy's version is replaced.", 'Keep repository version']
+      : [`Keep the plugin copy version of ${node.plugin}/${node.rel}?`, "The repository's version is replaced.", 'Keep copy version'];
   const choice = await ui.showWarningMessage(message, { modal: true, detail }, button);
   if (choice !== button) {
     return;
@@ -7152,10 +7107,8 @@ async function resolveConflictCommand(node, keep) {
   await enqueue(async () => {
     try {
       // a commit made in a terminal outdates the plan; `shown` still guards the choice
-      if (shownEntry.plugin.managed) {
-        await applyIfStale();
-      }
-      const entry = [...partialCopies.values()].find((e) => e.holder === node.holder);
+      await applyIfStale();
+      const entry = [...pluginCopies.values()].find((e) => e.holder === node.holder);
       if (!entry) {
         log(`conflict no longer tracked: ${node.rel}`);
         return;
@@ -7170,16 +7123,11 @@ async function resolveConflictCommand(node, keep) {
         return;
       }
       const locked = lock.withLockSync(lockFile, () => {
-        if (!entry.plugin.managed && stateOf(entry.plugin.repoKey).link) {
-          throw stateOf(entry.plugin.repoKey).link;
-        }
-        if (entry.plugin.managed) {
-          const plan = managedCopyPlans.get(entry.plugin.repoKey);
-          checkManagedPlan(plan, copySettings());
-          const problem = entryProblem(plan, entry);
-          if (problem) {
-            throw problem;
-          }
+        const plan = copyPlans.get(entry.plugin.repoKey);
+        checkCopyPlan(plan, copySettings());
+        const problem = entryProblem(plan, entry);
+        if (problem) {
+          throw problem;
         }
         return resolveConflict(entry.plugin, entry.holder, node.rel, keep, shown);
       });
@@ -7192,7 +7140,7 @@ async function resolveConflictCommand(node, keep) {
         ui.showWarningMessage(
           `Team plugins: ${node.plugin}/${node.rel} changed since you chose (another window resolved it, or a side was edited again): nothing was replaced.`,
         );
-        await syncPartials();
+        await syncCopies();
         return;
       }
       logCopyActions(entry.plugin, [a]);
@@ -7308,13 +7256,13 @@ function reportContribution(result, nothingText, d) {
 }
 
 // The managed repository a commit or push is for: the one invoked on, the only one with changes, or the user's pick.
-// Flushes the partial copies first, so that the changes include the edits still waiting for the watcher.
+// Flushes the plugin copies first, so that the changes include the edits still waiting for the watcher.
 async function pickToContribute(arg, { placeHolder, nothingText }) {
   if (!listConfigured().some(isManaged)) {
     ui.showInformationMessage(NOT_MANAGED);
     return undefined;
   }
-  const flushed = await flushPartials();
+  const flushed = await flushCopies();
   await refreshChanges();
   const contributeFlushOpts = { action: 'commit and push' };
   const d = await pickRepo(arg, {
@@ -7583,8 +7531,8 @@ async function mergeDefaultCommand(arg) {
   }
   const def = defaultBranchOf(d);
   const b = d.branch;
-  // edits waiting in partial copies reach the clone, so that the level check sees them
-  const flushed = await flushPartials();
+  // edits waiting in plugin copies reach the clone, so that the level check sees them
+  const flushed = await flushCopies();
   if (!ensureFlushed(flushed, d.key, { action: 'merge the default branch' })) {
     return;
   }
@@ -8025,9 +7973,9 @@ function testHook(context, uriHandler) {
         descs = [];
         catalogs = new Map();
         repoStates.clear();
-        partialCopies = new Map();
-        managedCopyPlans = new Map();
-        managedCopyState = copyState.createCopyState(path.join(storage, 'copy-selection'));
+        pluginCopies = new Map();
+        copyPlans = new Map();
+        copySelections = copyState.createCopyState(path.join(storage, 'copy-selection'));
         await registrar.apply(new Map());
         await doApply();
       }),
@@ -8050,7 +7998,7 @@ function activate(context) {
     ui = redactingUi(makeTestUi());
   }
   storage = context.globalStorageUri.fsPath;
-  managedCopyState = copyState.createCopyState(path.join(storage, 'copy-selection'));
+  copySelections = copyState.createCopyState(path.join(storage, 'copy-selection'));
   extensionRoot = context.extension.extensionPath; // the live runner's substitute context has only `extension`
   fs.mkdirSync(storage, { recursive: true });
 
