@@ -787,8 +787,10 @@
       in between, and a first record made from the old catalog would mark the rest as new.
     - A local clone without its own `.git` has no marks, unlike in Cursor: in a folder of a larger repository, `git log` gives paths from that
       one's root while the items have theirs from the folder, so no change has an author and the user's own are marked.
-    - Of the events in a clone's `.git`, only that of `logs/HEAD` counts: git writes it at each move of HEAD, after the files. A pull
-      that changes no loaded item would else leave the old marks on screen. A worktree's `.git` is a file: there, marks follow at the next change.
+    - An event in a clone's `.git` has its commit compared (`headOf`), whatever file it names. Waiting for the event of `logs/HEAD` worked on macOS and
+      Linux but not on Windows (CI run 51847740658), probably because
+      a commit writes many files at once: Windows then gives an event with no name. A
+      pull that changes no loaded item would else leave the old marks on screen. A worktree's `.git` is a file: there, marks follow at the next change.
     - Git in a local clone runs with `GIT_NO_LAZY_FETCH` (git 2.45 or later), or reading the history of a partial clone downloads it. Without its
       history a repository has no marks: the user's own commits would have some. `git log` has `--no-show-signature`, or a
       `log.showSignature` in the user's settings runs their `gpg.program` on up to 1000 commits.

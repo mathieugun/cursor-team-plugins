@@ -14,6 +14,7 @@ const managerLib = require('./manager');
 const pathsLib = require('./paths');
 const resolved = require('./resolved');
 const rpcLib = require('./rpc');
+const { headOf } = require('../lib/checkout');
 const { redactUrls } = require('../lib/remoteErrors');
 
 const PLUGIN_ID = 'team-plugins';
@@ -51,8 +52,8 @@ function inInstances(dataDir, change) {
 }
 
 // The watchers of the local clones of one data folder, shared by the projects of the process, on globalThis as the plugin
-// may be loaded more than once: { watched: folder -> { watcher, ino }, users: the instances that started watching,
-// editTimer, catchUpTimer }.
+// may be loaded more than once: { watched: folder -> { watcher, ino, head }, users: the instances that started watching,
+// editTimer, edited: whether something outside .git changed since the last check, catchUpTimer }.
 function watchingMap() {
   globalThis[WATCHING_KEY] ||= new Map();
   return globalThis[WATCHING_KEY];
@@ -61,6 +62,27 @@ function watchingMap() {
 function unwatch(watching, dir) {
   watching.watched.get(dir)?.watcher.close();
   watching.watched.delete(dir);
+}
+
+// The commit of a clone, or null when it can't be read now (git is writing it): that is another one than any.
+function commitAt(dir) {
+  try {
+    return headOf(dir);
+  } catch {
+    return null;
+  }
+}
+
+// Whether a watched clone is at another commit than when this was last asked. The commit itself is compared, as the names
+// of the events aren't reliable: Windows gives none when many files change at once.
+function headsMoved(watching) {
+  let moved = false;
+  for (const [dir, entry] of watching.watched) {
+    const head = commitAt(dir);
+    moved ||= head !== entry.head;
+    entry.head = head;
+  }
+  return moved;
 }
 
 const localDirs = (resolvedFile) => {
@@ -253,22 +275,24 @@ async function setup(ctx, options = {}) {
 
   // An edit in a local clone is loaded without a sync. An event only says "look again", as a system can also report a
   // neighbour of the folder. A folder that can't be watched, or that was replaced, is tried again at the next call; Sync now
-  // makes the same check. In .git, only the log of HEAD counts, which git writes at each move of it: a pull can change no
-  // loaded item and still change the marks. A worktree, whose .git is a file, isn't seen.
+  // makes the same check. Events in .git only have the clone's commit compared: a pull can change no loaded item and still
+  // change the marks. A worktree, whose .git is a file, isn't seen.
   function onEdit(watching, name) {
-    const moved = /^\.git[\\/]logs[\\/]HEAD$/.test(String(name));
-    if (watching.users.size === 0 || (!moved && name && /^\.git([\\/]|$)/.test(String(name)))) {
+    if (watching.users.size === 0) {
       return;
     }
-    watching.moved ||= moved;
+    watching.edited ||= !name || !/^\.git([\\/]|$)/.test(String(name));
     if (watching.editTimer) {
       return; // later events don't move the check back: a busy folder would never have one
     }
     watching.editTimer = setTimeout(async () => {
       watching.editTimer = null;
-      const told = watching.moved;
-      watching.moved = false;
-      await checkAll(instanceEntry.dataDir, told);
+      const edited = watching.edited;
+      watching.edited = false;
+      const moved = headsMoved(watching);
+      if (edited || moved) {
+        await checkAll(instanceEntry.dataDir, moved);
+      }
     }, options.editDelayMs || EDIT_DELAY_MS);
     watching.editTimer.unref?.();
   }
@@ -279,7 +303,7 @@ async function setup(ctx, options = {}) {
     }
     let watching = watchingMap().get(instanceEntry.dataDir);
     if (!watching) {
-      watching = { watched: new Map(), users: new Set(), editTimer: null, catchUpTimer: null };
+      watching = { watched: new Map(), users: new Set(), editTimer: null, edited: false, catchUpTimer: null };
       watchingMap().set(instanceEntry.dataDir, watching);
     }
     watching.users.add(instanceEntry);
@@ -294,10 +318,10 @@ async function setup(ctx, options = {}) {
         unwatch(watching, dir);
         const watcher = fs.watch(dir, { recursive: true, persistent: false }, (_event, name) => onEdit(watching, name));
         watcher.on('error', () => unwatch(watching, dir));
-        watching.watched.set(dir, { watcher, ino });
+        watching.watched.set(dir, { watcher, ino, head: commitAt(dir) });
         // On a busy machine, an edit made just after the start is never reported: look once more when it surely watches.
         clearTimeout(watching.catchUpTimer);
-        watching.catchUpTimer = setTimeout(() => checkAll(instanceEntry.dataDir), options.catchUpMs || CATCH_UP_MS);
+        watching.catchUpTimer = setTimeout(() => checkAll(instanceEntry.dataDir, headsMoved(watching)), options.catchUpMs || CATCH_UP_MS);
         watching.catchUpTimer.unref?.();
       } catch (err) {
         unwatch(watching, dir);
