@@ -52,7 +52,7 @@ const { createViewOpener } = require('./lib/openView');
 const { createRowRevealer } = require('./lib/revealRow');
 const { createTreeWatcher } = require('./lib/treeWatcher');
 const { syncAndApply } = require('./lib/refresh');
-const { makeGit } = require('./lib/git');
+const { makeGit, readOnlyGit } = require('./lib/git');
 const { redactUrls, redactingUi, projectBranchResult } = require('./lib/remoteErrors');
 const { checkGit, gitCheckMessage, DOWNLOAD_URL } = require('./lib/gitCheck');
 const sync = require('./lib/sync');
@@ -459,7 +459,7 @@ async function syncRepo(d, run, { userInitiated, check, ask = false }) {
     return;
   }
   if (d.kind === 'local') {
-    s.lastResult = await sync.localStatus({ run, repoDir: d.dir });
+    s.lastResult = await sync.localStatus({ run: gitIn(d), repoDir: d.dir });
     s.lastCheck = new Date();
     return;
   }
@@ -1481,6 +1481,12 @@ function seenFile(d) {
   return path.join(storage, 'seen', `${d.key}.json`);
 }
 
+// Git for the clone of d.
+function gitIn(d) {
+  const run = makeGit(gitPath());
+  return d.kind === 'local' ? readOnlyGit(run) : run;
+}
+
 // A repository the update summary follows: its plugins are loaded and it is a clone (the drafts are not tracked).
 function tracksUpdates(d) {
   return isActive(d) && (d.kind === 'managed' || d.kind === 'local');
@@ -1500,8 +1506,8 @@ function logOnce(key, message) {
 // The marks of every followed repository (after refreshChanges, in every apply), the notification of a sync, and the
 // number on the view's icon. readAt: doApply's map of the catalogs it read outside a sync (repo key -> `syncs` then).
 async function refreshUpdates(readAt) {
-  const run = makeGit(gitPath());
   for (const d of descs) {
+    const run = gitIn(d);
     const s = stateOf(d.key);
     if (!tracksUpdates(d) || s.syncing) {
       continue; // git is busy in that clone: the view keeps what it showed
@@ -1550,6 +1556,9 @@ async function updateRepo(d, s, run) {
   s.updates = await updates.readSummary({
     run, repoDir: d.dir, seenFile: seenFile(d), plugins: cat.plugins, baseline, previous: s.updates,
   });
+  if (d.kind === 'local' && s.updates && !s.updates.git.complete) {
+    s.updates = null; // a partial clone: without the history, the user's own commits would be marked
+  }
   if (s.updates && baseline) {
     s.updatesBaseline = false;
   }
@@ -1670,7 +1679,7 @@ async function markFilesSeen(d, u, item, rels) {
 
 // Writes seen-record changes ({ id, previous, entry }) if HEAD is still the one the summary was built on.
 async function writeSeenChanges(d, u, changes) {
-  const run = makeGit(gitPath());
+  const run = gitIn(d);
   try {
     await updates.acknowledge({ run, repoDir: d.dir, seenFile: seenFile(d), summary: u, changes });
   } catch (err) {
@@ -1732,7 +1741,7 @@ async function openItemDiff(d, item, { pairs, title }) {
 // The diff of a marked or removed item since the user last saw it; the item counts as seen once it is open.
 async function openSeenDiff(d, u, entry) {
   await openItemDiff(d, entry, {
-    pairs: await updates.seenPairs({ run: makeGit(gitPath()), repoDir: d.dir, summary: u, entry }),
+    pairs: await updates.seenPairs({ run: gitIn(d), repoDir: d.dir, summary: u, entry }),
     title: (label) => commitTitle(label, u.last.get(entry.id)),
   });
   await markItemsSeen(d, u, [entry]);
@@ -1847,16 +1856,8 @@ async function showFileChanges(node) {
     ui.showInformationMessage(`No commit of ${labelOf(d)} has changed ${label} yet.`);
     return;
   }
-  const parent = await makeGit(gitPath())(['rev-parse', `${commit.hash}^`], d.dir);
-  const full = `${item.path}/${rel}`;
   await openItemDiff(d, item, {
-    pairs: [
-      {
-        rel,
-        left: parent.code === 0 ? { rev: parent.stdout, path: full } : null,
-        right: { rev: u.git.head, path: full },
-      },
-    ],
+    pairs: await updates.lastChangePairs({ run: gitIn(d), repoDir: d.dir, summary: u, item, rel, commit }),
     title: (l) => `${l}: last change (${commit.author}, ${updates.ago(commit.date, new Date())})`,
   });
 }
@@ -1952,7 +1953,7 @@ async function showChangesCommand(node) {
     return;
   }
   const commit = u.last.get(item.id);
-  const pairs = await updates.lastChangePairs({ run: makeGit(gitPath()), repoDir: d.dir, summary: u, item });
+  const pairs = await updates.lastChangePairs({ run: gitIn(d), repoDir: d.dir, summary: u, item });
   if (!pairs) {
     ui.showInformationMessage(`No commit of ${labelOf(d)} has changed ${item.name} yet.`);
     return;
@@ -6847,9 +6848,11 @@ function registerCommands(context) {
           if (!args) {
             return '';
           }
-          const r = await makeGit(gitPath())(args, d.dir, undefined, { trim: false });
+          const r = await gitIn(d)(args, d.dir, undefined, { trim: false });
           if (r.code !== 0) {
-            return '';
+            // an empty side would say that the file didn't exist
+            const absent = await updates.isAbsent({ run: gitIn(d), repoDir: d.dir, rev: request.rev, path: request.path });
+            return absent ? '' : `(This version can't be read${d.kind === 'local' ? ': it is not in your local clone, where nothing is downloaded' : ''}.)\n`;
           }
           // an MCP server's diff shows its entry alone, not the whole file
           return typeof request.server === 'string' ? updates.serverText(r.stdout, request.server) : r.stdout;

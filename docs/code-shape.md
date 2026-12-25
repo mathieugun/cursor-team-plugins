@@ -452,6 +452,9 @@
 - A local clone can be a folder of a larger repository. There `git ls-tree <commit>` gives paths from the folder, but `git log --name-only` and
   `<commit>:<path>` count from the top of the repository, and `ls-tree <tree>` looks for the folder inside that tree. Hence `--relative`,
   `<commit>:./<path>` and `--full-tree` in `lib/updates.js`: without them own commits were marked, and diffs were empty.
+- Git in a local clone runs through `readOnlyGit` (`lib/git.js`), in Cursor as in OpenCode: reading the history of a partial clone would
+  download it into the user's folder. Without the history there are no marks, and a version that isn't there is said in the diff: an
+  empty side would mean that the file didn't exist (`isAbsent`).
 - What the user has seen is `<storage>/seen/<key>.json` (version 1, outside `state/`, watched across windows).
   Marks use fingerprints and removal or rename evidence from one resolved HEAD. All changes to the seen file use
   `updateSeen` under its `.json.lock`, and changed JSON is published by renaming a unique temporary file. The user's
@@ -802,7 +805,7 @@
       Linux but not on Windows (CI run 51847740658), probably because
       a commit writes many files at once: Windows then gives an event with no name. A
       pull that changes no loaded item would else leave the old marks on screen. A worktree's `.git` is a file: there, marks follow at the next change.
-    - Git in a local clone runs with `GIT_NO_LAZY_FETCH` (git 2.45 or later), or reading the history of a partial clone downloads it. Without its
+    - Git in a local clone runs with `GIT_NO_LAZY_FETCH` (`readOnlyGit`), or reading the history of a partial clone downloads it. Without its
       history a repository has no marks: the user's own commits would have some. `git log` has `--no-show-signature`, or a
       `log.showSignature` in the user's settings runs their `gpg.program` on up to 1000 commits.
     - `getState` reads marks with `prompt`: it takes the lock of `seen/` only to record something, and gives up soon. A lock left by a killed

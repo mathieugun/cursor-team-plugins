@@ -782,6 +782,29 @@ test('in a folder of a larger repository, own commits are not marked, and a team
     assert.deepEqual(await show(await updates.seenPairs({ ...about, summary, entry: { ...item, verb: 'updated' } })), versions);
     assert.deepEqual(await show(await updates.lastChangePairs({ ...about, summary, item })), versions);
   }
+  const skillItem = summary.items.find((i) => i.id === 'p/skills/t');
+  const [file, ...others] = await updates.lastChangePairs({ ...about, summary, item: skillItem, rel: 'SKILL.md', commit: summary.last.get('p/skills/t') });
+  assert.deepEqual([file.rel, others.length, await show([file])], ['SKILL.md', 0, ['1', '2']]);
+});
+
+test('the last change of an item that is one file has no version before when it was created, and one that can\'t be read stays', async (t) => {
+  const { dir, run, seenFile, commit } = summaryRepo(t);
+  commit('a/rules/r.mdc', 'rule', 'them');
+  const plugins = [{ name: 'a', dir: path.join(dir, 'a'), children: [{ id: 'a/rules/r', kind: 'rule', name: 'r', file: path.join(dir, 'a/rules/r.mdc') }] }];
+  const about = { run, repoDir: dir };
+  const summary = await updates.readSummary({ ...about, seenFile, plugins });
+  const [item] = summary.items;
+  const [created] = await updates.lastChangePairs({ ...about, summary, item });
+  assert.deepEqual([created.left, created.right], [null, { rev: summary.git.head, path: './a/rules/r.mdc' }]);
+  const lost = { ...summary, record: { items: { 'a/rules/r': { kind: 'rule', name: 'r', path: item.path, commit: 'c'.repeat(40) } } } };
+  const [unreadable] = await updates.seenPairs({ ...about, summary: lost, entry: { ...item, verb: 'updated' } });
+  assert.deepEqual(unreadable.left, { rev: 'c'.repeat(40), path: './a/rules/r.mdc' });
+  const absent = (rev, file) => updates.isAbsent({ ...about, rev, path: file });
+  const tree = git(['rev-parse', 'HEAD:a'], dir);
+  assert.deepEqual(
+    await Promise.all([absent('HEAD', './a/none'), absent('c'.repeat(40), './a/none'), absent(tree, 'rules/r.mdc'), absent(tree, 'none')]),
+    [true, false, false, true],
+  );
 });
 
 test('changedFiles lists the paths whose presence, object or mode differ', () => {

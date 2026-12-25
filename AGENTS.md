@@ -19,6 +19,7 @@ only the current version, with no history). Internals, platform notes, detailed 
 - The Cursor and OpenCode extensions share as much code as possible: a decision (what is active, paused or changed, and the
   order of the steps) goes in `lib/`, used by both. When OpenCode needs what `extension.js` already does, move it to `lib/`
   first, with Cursor using it from there. A wanted difference is explained in `docs/code-shape.md`. See `02-shared-code.md`.
+- Git in a user's own folder (a local clone) downloads, writes and runs nothing unasked: use `readOnlyGit` (`lib/git.js`).
 - Prefer a simple rule to a special case: refuse a bad state before it exists instead of handling it afterwards, and add no
   exception or stored state before reading `04-simple-rules.md`, which has the reasons and what was tried. When a
   change touches what a released version left (settings, ids, clones, copies), ask the user which releases must carry over.
@@ -36,7 +37,7 @@ only the current version, with no history). Internals, platform notes, detailed 
 - `lib/`: pure logic, never requires `vscode`, tested with node: `frontmatter` (`splitFrontmatter`, `stripComment`,
   `frontmatterFieldFromLines`, `frontmatterField`, `frontmatterDescription`), `catalog` (read one repository: `name`, `plugins`, `missing` (no folder yet),
   `folders` (the plugin folders it names), `renamed` (the `renamed` record of `marketplace.json`), `presets` (its valid `teamPresets`, see `presets` below), `catalogFolders`, `listPluginNames`, `readPlugin` (single plugin reader with `includeDeclared` and
-  `budget`), `mcpServerNames`, `filterMcpJson`, `frontmatterField`, `inside`;
+  `budget`), `mcpServerNames`, `filterMcpJson`, `inside`;
   `problems` on the catalog, its plugins and its items (see `checks`); declared `skills`/`rules` are read as Cursor does;
   its plugins carry `customPaths`, the kinds `plugin.json` declares, and `declaredPaths` for declared `skills`/`rules`;
   default `commands`/`agents` use full paths and their children carry `instructionChars` for the item tooltip),
@@ -61,7 +62,7 @@ only the current version, with no history). Internals, platform notes, detailed 
   `updateItems`, `serverEntry`, `serverText`, `fingerprints`, `removalPaths`, `lastChanges`, `resolveMcpChanges`, `baselineRecord`,
   `computeMarks`, `entryOf`, `markSeen`, `mergeSeen`, `readSeen`, `writeSeen`, `updateSeen`, `mcpFilesOf`, `readHead`,
   `noticeEntries`, `noticeText`, `noticeMessage`, `ago`, `shortDate`, `lastLine`, `readGitData`, `rangeHashes`, `readSummary`,
-  `treeEntries`, `skillFiles`, `changedFiles`, `fileChanges`, `seeFiles`, `pairsOfChanges`, `seenPairs`, `lastChangePairs`: the update summary), `contribute` (`commitAndPush`, `branchNameError`, `createBranch`, `resetPushedCheckout`, `mergeDefault`, `defaultBranchName`, `commitAll`, `IDENTITY_MESSAGE`), `pullRequest` (`parseRemote`,
+  `treeEntries`, `skillFiles`, `changedFiles`, `fileChanges`, `seeFiles`, `pairsOfChanges`, `seenPairs`, `lastChangePairs`, `isAbsent`: the update summary), `contribute` (`commitAndPush`, `branchNameError`, `createBranch`, `resetPushedCheckout`, `mergeDefault`, `defaultBranchName`, `commitAll`, `IDENTITY_MESSAGE`), `pullRequest` (`parseRemote`,
   `pullRequestPage`: the hosting service's new pull request page of a pushed branch), `cursorApi`,
   `registrar`, `remoteErrors` (`classify`, `remoteHost`, `describeRemote`, `remoteResult`, `projectBranchResult`, `withoutCredentials`, `redactUrls`,
   `redactingUi`: classified git failures with a message and the actions to offer, and the credentials of URLs removed
@@ -184,8 +185,6 @@ python scripts/live_check_test.py
 python scripts/check_vsix_test.py
 python scripts/release_test.py
 ```
-
-`live-test.js` runs the scenarios of `test/live/` in an isolated Cursor instance.
 
 The VSIX is written to `dist/cursor-team-plugins-<version>.vsix`. The runner passes explicit test files to
 `--test`: with Cursor's runtime (a Cursor server's node) a directory argument fails.

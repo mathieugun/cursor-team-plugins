@@ -6,7 +6,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const { catFiles } = require('../lib/git');
+const { catFiles, readOnlyGit } = require('../lib/git');
 const pausing = require('../lib/pausing');
 const { rowsNotShown, rowsToShow } = require('../lib/treeModel');
 const updates = require('../lib/updates');
@@ -54,9 +54,7 @@ function createMarks({ seenDir, run, log }) {
   const summaries = new Map(); // repository key -> its last summary
   const seenFile = (key) => path.join(seenDir, `${key}.json`);
 
-  // In a folder of the user's, git downloads nothing: in a partial clone, reading the history would.
-  const runIn = (desc) => (desc.kind !== 'local' ? run
-    : (args, cwd, ms, options) => run(args, cwd, ms, { ...options, env: { ...options?.env, GIT_NO_LAZY_FETCH: '1' } }));
+  const runIn = (desc) => (desc.kind === 'local' ? readOnlyGit(run) : run);
 
   // The summary of a repository (lib/updates.js readSummary), or null. A failure means no marks, never a broken
   // repository. catalog: its own, whose ids don't start with the repository's name. prompt: for a window that waits.
