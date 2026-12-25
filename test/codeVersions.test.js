@@ -465,10 +465,90 @@ test('codeOf uses .gitattributes of the incoming commit even when the working tr
   writeFile(root, 'packages/tools/mcp.json', JSON.stringify({ mcpServers: { s: { command: 'node' } } }));
   const incoming = commitAll(root, 'incoming adds filter');
   git(['checkout', '-q', 'main'], root);
-  assert.equal(fs.readFileSync(path.join(root, '.gitattributes'), 'utf8'), '# empty\n');
+  assert.equal(fs.readFileSync(path.join(root, '.gitattributes'), 'utf8').trim(), '# empty'); // CRLF on Windows
   const [{ items }] = (await codeOf({ ...args, rev: incoming })).code.plugins;
   assert.deepEqual(items.map((i) => [i.id, i.own.length]), [['tools/mcp/s', 1]]);
   assert.deepEqual(fs.readdirSync(workRoot), []);
+});
+
+// a filter of git's long-running protocol (`filter.<name>.process`) that decodes rot13
+const ROT_PROCESS = `
+const { readSync, writeSync } = require('fs');
+const read = (size) => {
+  const buf = Buffer.alloc(size);
+  for (let at = 0; at < size;) {
+    const n = readSync(0, buf, at, size - at);
+    if (n === 0) process.exit(0);
+    at += n;
+  }
+  return buf;
+};
+const list = () => {
+  const parts = [];
+  for (;;) {
+    const size = parseInt(read(4).toString(), 16);
+    if (size === 0) return parts;
+    parts.push(read(size - 4));
+  }
+};
+const send = (...lines) => {
+  for (const line of lines) {
+    const buf = Buffer.from(line);
+    writeSync(1, (buf.length + 4).toString(16).padStart(4, '0'));
+    writeSync(1, buf);
+  }
+  writeSync(1, '0000');
+};
+list();
+send('git-filter-server\\n', 'version=2\\n');
+list();
+send('capability=smudge\\n');
+for (;;) {
+  list();
+  const text = Buffer.concat(list()).toString();
+  send('status=success\\n');
+  send(text.replace(/[a-z]/gi, (c) => String.fromCharCode(c.charCodeAt(0) + (c.toLowerCase() < 'n' ? 13 : -13))));
+  send();
+}
+`;
+
+test('codeOf runs a filter that is a script of the repository, the clone\'s and never the incoming commit\'s', async (t) => {
+  const args = withFilter(t, 'mcp.json filter=rot\n');
+  const { repoDir: root, workRoot } = args;
+  writeFile(root, 'bin/rot.sh', "tr 'A-Za-z' 'N-ZA-Mn-za-m'\n");
+  writeFile(root, 'bin/rot.js', ROT_PROCESS);
+  const base = commitAll(root, 'base');
+  writeFile(root, 'packages/tools/mcp.json', JSON.stringify({ mcpServers: { s: { command: 'node' } } }));
+  writeFile(root, 'bin/rot.sh', 'echo {}\n');
+  writeFile(root, 'bin/rot.js', 'process.exit(1);\n');
+  const incoming = commitAll(root, 'incoming changes the scripts');
+  git(['reset', '-q', '--hard', base], root);
+  const servers = async () => (await codeOf({ ...args, rev: incoming })).code.plugins[0].items.map((i) => [i.id, i.own.length]);
+  for (const required of ['true', 'false']) {
+    git(['config', 'filter.rot.required', required], root);
+    git(['config', 'filter.rot.smudge', 'sh ./bin/rot.sh'], root);
+    assert.deepEqual(await servers(), [['tools/mcp/s', 1]], `smudge, required ${required}`);
+    git(['config', 'filter.rot.smudge', 'false'], root);
+    git(['config', 'filter.rot.process', 'node ./bin/rot.js'], root);
+    assert.deepEqual(await servers(), [['tools/mcp/s', 1]], `process, required ${required}`);
+    git(['config', '--unset', 'filter.rot.process'], root);
+  }
+  assert.deepEqual(fs.readdirSync(workRoot), []);
+});
+
+test('codeOf fails when the filter settings can\'t be read, and does not when there are none', async (t) => {
+  const args = withFilter(t, 'mcp.json filter=rot\n');
+  const { repoDir: root, workRoot } = args;
+  writeFile(root, 'packages/tools/mcp.json', JSON.stringify({ mcpServers: { s: { command: 'node' } } }));
+  const rev = commitAll(root, 'base');
+  git(['config', 'filter.rot.required', 'false'], root);
+  // what makeGit gives for a git that was killed: the code of a lookup that finds nothing, and no message
+  const killed = (gitArgs, ...rest) =>
+    gitArgs[0] === 'config' ? Promise.resolve({ code: 1, stdout: '', stderr: '' }) : run(gitArgs, ...rest);
+  await assert.rejects(() => codeOf({ ...args, run: killed, rev }), /git config .* failed/);
+  assert.deepEqual(fs.readdirSync(workRoot), []);
+  git(['config', '--remove-section', 'filter.rot'], root);
+  assert.deepEqual((await codeOf({ ...args, rev })).code.plugins.map((p) => p.id), ['tools']);
 });
 
 test('codeOf merges folders that differ in case and refuses two such files, as the disk would', async (t) => {

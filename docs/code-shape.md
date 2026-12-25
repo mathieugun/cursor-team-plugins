@@ -192,14 +192,17 @@
     Except with a git filter (`usesFilter`: git-crypt, not git-lfs, whose files are never downloaded here): the files read then
     go through `checkout-index` into `workRoot`. An encrypted `mcp.json` read as git stores it has no server, and nothing paused it.
     `cat-file --batch --filters` doesn't do: its header gives the size before the filter.
+    git takes the commit's own `.gitattributes` only with an empty work tree, and runs the filters there: `./bin/decrypt.sh` wasn't
+    found, and its server was missing again. `filtersFromClone` puts a `cd` to the clone before each configured command, so the
+    clone's script runs and never the incoming one. `git --attr-source` would do it too, but needs git 2.41 (2.38 is supported).
     The reader runs again with every file it asked for that wasn't loaded (`readTree`), until none is left, and a blob that git
     can't give is an error: a `marketplace.json` that can't be read must never pass for an absent one and fall back to
     top-level plugin folders. No list says which files a catalog reads: such a list missed the target of a link, and loading every text
     file at once failed on one over git's 16 MB output limit, in no plugin.
   - That tree finds names as the clone's disk does (`fsUtil.caseInsensitive`): on Windows and macOS `MCP.json` is loaded as
     `mcp.json`, so a tree that took them for two files left the server out of `codeOf`, and nothing paused it. Folders that
-    differ only in case are merged. `keyOfDisk` isn't plain `toUpperCase`, which takes `ı` for `i` (and on NTFS `ß` for `ss`): two
-    files that the disk keeps apart stopped every update. Two files that are one on the disk are an error, as they were for
+    differ only in case are merged. `keyOfDisk` isn't plain `toUpperCase`, which takes `ı` for `i` (and on NTFS `ß` for `ss`, `ς` for `σ`):
+    two files that the disk keeps apart stopped every update. Two files that are one on the disk are an error, as they were for
     `checkout-index`: only one would be there.
     Scripts are found in the tree, not by the catalog, so `componentsOfPlugin` compares their paths by the same rule: a plugin whose
     folder `marketplace.json` spells in another case had no script, and a changed one ran unpaused. Older releases never recorded
