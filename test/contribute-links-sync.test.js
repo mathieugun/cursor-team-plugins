@@ -10,6 +10,7 @@ const path = require('path');
 const sync = require('../lib/sync');
 const { commitAndPush, createBranch, resetPushedCheckout } = require('../lib/contribute');
 const { writeFile, git, commitAll } = require('./helpers');
+const { caseInsensitive } = require('../lib/fsUtil');
 const { fwd } = require('./contribute-helpers');
 const { REFUSED, LINK, commitLink, withPlugin } = require('./contribute-links-helpers');
 
@@ -67,9 +68,9 @@ test('an update is checked as merged with the unpushed commits', async (t) => {
 test('a check of an update that fails installs nothing', async (t) => {
   const f = await withPlugin(t);
   f.teamLink();
-  writeFile(f.root, 'not-a-folder', '');
   const { head } = f.snapshot();
-  const r = await sync.syncManaged({ ...f.sargs, workRoot: path.join(f.root, 'not-a-folder') });
+  const failing = (args, ...rest) => (args.includes('cat-file') ? { code: 1, stdout: '', stderr: 'boom' } : f.run(args, ...rest));
+  const r = await sync.syncManaged({ ...f.sargs, run: failing });
   assert.match(r.message, /^not updated: cannot check for symbolic links: /);
   assert.equal(f.snapshot().head, head);
 });
@@ -236,20 +237,15 @@ test('a marketplace.json that can not be read stops the update, and a moment of 
   commitLink(f.work, link);
   git(['push', 'origin', 'main'], f.work);
   const before = f.snapshot();
-  const { readFileSync } = fs;
-  let failures = Number.POSITIVE_INFINITY;
-  t.mock.method(fs, 'readFileSync', (file, ...rest) => {
-    if (String(file).startsWith(f.sargs.workRoot) && String(file).endsWith('marketplace.json') && failures-- > 0) {
-      throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
-    }
-    return readFileSync(file, ...rest);
-  });
-  assert.deepEqual(outcome(await sync.syncManaged(f.sargs)), [
-    'error', 'not updated: cannot check for symbolic links: EACCES: permission denied',
+  let failCat = true;
+  const flaky = (args, ...rest) =>
+    args.includes('cat-file') && failCat ? { code: 1, stdout: '', stderr: 'corrupt object' } : f.run(args, ...rest);
+  assert.deepEqual(outcome(await sync.syncManaged({ ...f.sargs, run: flaky })), [
+    'error', 'not updated: cannot check for symbolic links: git cat-file --batch failed: corrupt object',
   ]);
   assert.deepEqual(f.snapshot(), before);
-  failures = 1;
-  assert.deepEqual(outcome(await sync.syncManaged(f.sargs)), ['error', `not updated: ${recorded(link)}`]);
+  failCat = false;
+  assert.deepEqual(outcome(await sync.syncManaged({ ...f.sargs, run: flaky })), ['error', `not updated: ${recorded(link)}`]);
   assert.deepEqual(f.snapshot(), before);
 });
 
@@ -283,5 +279,21 @@ test('a skill file in a refused folder is found whatever its case, before it is 
   assert.deepEqual(outcome(await sync.syncManaged(f.sargs)), [
     'error', "not updated: p/skills/venv/skill.md: a skill's folder can't be named venv. Rename the folder.",
   ]);
+  assert.deepEqual(f.snapshot(), before);
+});
+
+test('a link in a plugin folder that marketplace.json spells in another case is refused before it is installed', async (t) => {
+  const f = await withPlugin(t);
+  if (!caseInsensitive(f.clone)) {
+    t.skip('needs a case-insensitive disk');
+    return;
+  }
+  writeFile(f.work, 'q/.cursor-plugin/plugin.json', '{"name":"q"}');
+  commitListed(f.work, 'plugin q', 'p', 'Q');
+  git(['push', 'origin', 'main'], f.work);
+  assert.equal((await sync.syncManaged(f.sargs)).kind, 'updated');
+  f.teamLink(QLINK);
+  const before = f.snapshot();
+  assert.deepEqual(outcome(await sync.syncManaged(f.sargs)), ['error', `not updated: ${recorded(QLINK)}`]);
   assert.deepEqual(f.snapshot(), before);
 });

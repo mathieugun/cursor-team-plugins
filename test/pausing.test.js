@@ -1185,3 +1185,38 @@ test('one-shot kinds iterables are normalized once across baselineRecord, paused
   assert.ok(updated.accepted['script:alpha0-2']);
   assert.equal(updated.items.c['tools/skills/alpha/s0.sh'].commit, 'c1');
 });
+
+test('a changed script is paused and held also when the plugin or skill folder is spelled in another case', async (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  git(['init', '-q', '-b', 'main'], root);
+  // On macOS, also test Unicode NFC vs NFD; on Windows NTFS, only ASCII case differs because NTFS keeps NFC/NFD apart.
+  const marketSource = process.platform === 'darwin' ? 'Caf\u00e9' : 'Tools';
+  const gitFolder = process.platform === 'darwin' ? 'cafe\u0301' : 'tools';
+  writeFile(root, '.cursor-plugin/marketplace.json', JSON.stringify({ name: 'acme', plugins: [{ name: 'tools', source: marketSource }] }));
+  writeFile(root, `${gitFolder}/.cursor-plugin/plugin.json`, JSON.stringify({ name: 'tools', skills: ['./Skills/a'] }));
+  writeFile(root, `${gitFolder}/skills/a/SKILL.md`, '---\nname: a\ndescription: d\n---\nbody\n');
+  const files = [`${gitFolder}/scripts/x.sh`, `${gitFolder}/skills/a/s.sh`];
+  const codeWith = async (text) => {
+    for (const file of files) {
+      writeFile(root, file, text);
+    }
+    git(['add', '-A'], root);
+    return (await codeOf({ run, repoDir: root, rev: git(['write-tree'], root) })).code;
+  };
+  const before = await codeWith('echo 1\n');
+  if (before.plugins.length === 0) {
+    t.skip('needs a disk that finds the folder in both spellings');
+    return;
+  }
+  const record = pausing.baselineRecord([{ cloneKey: 'c', commit: 'c1', code: before }]);
+  const same = pausing.pausedItems({ code: before, record, eff: rawAll(before), prefix: PREFIX });
+  assert.deepEqual([same.paused.size, same.held.size], [0, 0]);
+  const after = await codeWith('echo 2\n');
+  const { paused, held } = pausing.pausedItems({ code: after, record, eff: rawAll(after), prefix: PREFIX });
+  assert.deepEqual([...held.get(`${PREFIX}tools`)], ['scripts/x.sh', 'skills/a/s.sh']);
+  assert.deepEqual([...paused.values()].map((p) => [p.rel, p.skill, p.reason]), [
+    ['scripts/x.sh', null, 'changed'],
+    ['skills/a/s.sh', `${PREFIX}tools/skills/Skills/a`, 'changed'],
+  ]);
+});

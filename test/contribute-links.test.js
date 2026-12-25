@@ -97,8 +97,8 @@ test('a link outside the plugins is pushed', async (t) => {
 test('a check that fails is an error, not a pass', async (t) => {
   const f = await withPlugin(t);
   commitLink(f.clone, LINK);
-  writeFile(f.root, 'not-a-folder', '');
-  const r = await commitAndPush({ ...f.args, workRoot: path.join(f.root, 'not-a-folder') });
+  const failing = (args, ...rest) => (args.includes('cat-file') ? { code: 1, stdout: '', stderr: 'boom' } : f.run(args, ...rest));
+  const r = await commitAndPush({ ...f.args, run: failing });
   assert.equal(r.step, 'links');
   assert.match(r.message, /^cannot check for symbolic links: /);
 });

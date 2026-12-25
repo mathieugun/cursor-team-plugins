@@ -300,3 +300,10 @@ test('a link git checks out is found on disk', { skip: process.platform === 'win
   commitAll(f.repo, 'a link');
   assert.equal(linkOnDisk(f.repo, f.folders), 'review/rules/link.mdc');
 });
+
+test('inFolders takes two spellings for one folder only when the disk does', () => {
+  const links = ['tools/a', 'tools/venv/lib/b', '.Cursor-Plugin', 'other/c'].map((p) => ({ path: p }));
+  const covered = (...keyOf) => inFolders(links, ['Tools'], ...keyOf).map((l) => l.path);
+  assert.deepEqual(covered(), []);
+  assert.deepEqual(covered((p) => p.toUpperCase()), ['tools/a', '.Cursor-Plugin']);
+});

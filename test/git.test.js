@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { makeGit, cleanProgress } = require('../lib/git');
+const { makeGit, cleanProgress, catFiles } = require('../lib/git');
 const fs = require('fs');
 const path = require('path');
 const { tmpDir, rmDir, git, writeFile } = require('./helpers');
@@ -231,4 +231,47 @@ test('P1.5: makeGit strips inherited repo-redirecting env vars while keeping aut
   const envCheck = await fake(['-e', script], inner, 10000, { env: { GIT_INDEX_FILE: tmpIdx } });
   assert.equal(envCheck.code, 0);
   assert.deepEqual(JSON.parse(envCheck.stdout), { idx: tmpIdx });
+});
+
+test('catFiles reads multiple blobs (including multi-byte UTF-8) in one batch and omits missing objects', async (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  git(['init', '-q', '-b', 'main'], root);
+  const utf8Text = 'café ☕ — 日本語\nsecond line\n';
+  const asciiText = '{"ok":true}';
+  writeFile(root, 'a.txt', utf8Text);
+  writeFile(root, 'b.json', asciiText);
+  git(['add', '-A'], root);
+  git(['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'init'], root);
+  const oidA = git(['rev-parse', 'HEAD:a.txt'], root);
+  const oidB = git(['rev-parse', 'HEAD:b.json'], root);
+  const missingOid = '0'.repeat(40);
+
+  const base = makeGit('git');
+  let spawns = 0;
+  const counted = (...args) => {
+    spawns++;
+    return base(...args);
+  };
+  const blobs = await catFiles(counted, root, [oidA, oidB, oidA, missingOid]);
+  assert.equal(spawns, 1);
+  assert.equal(blobs.get(oidA).toString('utf8'), utf8Text);
+  assert.equal(blobs.get(oidB).toString('utf8'), asciiText);
+  assert.equal(blobs.has(missingOid), false);
+
+  // empty input spawns no git process
+  const empty = await catFiles(counted, root, []);
+  assert.equal(empty.size, 0);
+  assert.equal(spawns, 1);
+
+  // sizeOf splits batches when over 8 MB
+  const splitSize = new Map([[oidA, 5 * 1024 * 1024], [oidB, 5 * 1024 * 1024]]);
+  const split = await catFiles(counted, root, [oidA, oidB], splitSize);
+  assert.equal(spawns, 3);
+  assert.equal(split.get(oidA).toString('utf8'), utf8Text);
+  assert.equal(split.get(oidB).toString('utf8'), asciiText);
+
+  // non-zero exit throws
+  const failing = () => Promise.resolve({ code: 1, stdout: Buffer.alloc(0), stderr: 'bad object' });
+  await assert.rejects(() => catFiles(failing, root, [oidA]), /git cat-file --batch failed: bad object/);
 });

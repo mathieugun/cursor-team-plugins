@@ -101,10 +101,11 @@ function testEnv(base, globalConfig, xdgConfigHome) {
 }
 
 // The test-owned global config also points the ignore and attributes files away (at a file that is never created), in
-// case a test sets its own XDG_CONFIG_HOME. No identity, as on CI (the identity tests supply their own empty config).
+// case a test sets its own XDG_CONFIG_HOME. No background maintenance: a push or commit starts one that outlives it, and its
+// `objects/maintenance.lock` can vanish while copyFixture copies the repository, which fails the copy. No identity, as on CI (the identity tests supply their own empty config).
 function gitConfigText(dir) {
   const none = `${dir.split(path.sep).join('/')}/none`;
-  return `[core]\n\texcludesFile = "${none}"\n\tattributesFile = "${none}"\n`;
+  return `[core]\n\texcludesFile = "${none}"\n\tattributesFile = "${none}"\n[maintenance]\n\tauto = false\n`;
 }
 
 function main() {

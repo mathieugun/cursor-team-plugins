@@ -46,10 +46,10 @@
   unchecked MCP servers when only the rule is ticked; keeping the file intact when an MCP server is ticked, without
   rewriting `plugin.json`).
 - Default `commands/` and `agents/` discovery retains every logical path for selection.
-- The update summary reads each plugin's committed manifest at `HEAD` once in `readGitData` (keyed by catalog plugin
-  folders, not arbitrary nested `plugin.json` files) to confirm committed discovery for declared `skills`/`rules`, detect
-  manifest-only or parent-shadowed removals, and attribute those removals via `removalPaths` to the manifest or parent
-  `SKILL.md` commit.
+- The update summary reads each plugin's committed manifest, MCP files and `marketplace.json` at `HEAD` in one batched
+  `git cat-file --batch` call in `readGitData` (keyed by catalog plugin folders, not arbitrary nested `plugin.json`
+  files) to confirm committed discovery for declared `skills`/`rules`, detect manifest-only or parent-shadowed removals,
+  and attribute those removals via `removalPaths` to the manifest or parent `SKILL.md` commit.
 - Other `vscode.cursor.*` functions throw for a non-built-in extension: use nothing but `plugins`.
 - The exit code of `git rebase --autostash` can't be trusted (a stash that conflicts when re-applied exits 0, with
   conflict markers left in the files): `sync.checkConflicts` runs first.
@@ -187,8 +187,25 @@
   - A fetch still brings the refused commit into the clone's `@{u}`. Discard and `resetPushedCheckout` reset to `@{u}`, which would
     install it: `cleanTip` goes back to the merge base then, checked too (after a force-push back to the refused commit, that
     commit is the merge base). With nothing safe to go back to, or a check that fails, the clone stays as it is.
-  - `codeOf` reads the catalog strictly (`lib/strictRead.js`): with a `marketplace.json` that can't be read for a moment (an
-    antivirus), `readCatalog` takes the folders at the root for the plugins, and a link in `plugins/p` was missed.
+  - `codeOf` and `refusedLink` read commit trees directly from Git (`ls-tree -r -l -z` + `cat-file --batch`, request 81)
+    through an in-memory `fs` adapter passed to `readCatalog` / `catalogFolders`, with no temporary checkout on disk.
+    Except with a git filter (`usesFilter`: git-crypt, not git-lfs, whose files are never downloaded here): the files read then
+    go through `checkout-index` into `workRoot`. An encrypted `mcp.json` read as git stores it has no server, and nothing paused it.
+    `cat-file --batch --filters` doesn't do: its header gives the size before the filter.
+    The reader runs again with every file it asked for that wasn't loaded (`readTree`), until none is left, and a blob that git
+    can't give is an error: a `marketplace.json` that can't be read must never pass for an absent one and fall back to
+    top-level plugin folders. No list says which files a catalog reads: such a list missed the target of a link, and loading every text
+    file at once failed on one over git's 16 MB output limit, in no plugin.
+  - That tree finds names as the clone's disk does (`fsUtil.caseInsensitive`): on Windows and macOS `MCP.json` is loaded as
+    `mcp.json`, so a tree that took them for two files left the server out of `codeOf`, and nothing paused it. Folders that
+    differ only in case are merged. `keyOfDisk` isn't plain `toUpperCase`, which takes `ı` for `i` (and on NTFS `ß` for `ss`): two
+    files that the disk keeps apart stopped every update. Two files that are one on the disk are an error, as they were for
+    `checkout-index`: only one would be there.
+    Scripts are found in the tree, not by the catalog, so `componentsOfPlugin` compares their paths by the same rule: a plugin whose
+    folder `marketplace.json` spells in another case had no script, and a changed one ran unpaused. Older releases never recorded
+    those scripts as accepted, so they are paused once after the upgrade (agreed with the user, 2026-12-25): accepting them silently
+    could accept a changed one. `inFolders` compares by it too: a link in such a folder was only found on disk, after the clone had
+    moved to its commit.
   - A new clone whose commit can't be read is not kept: only `rev-parse` failing without a message means an empty repository.
   - `readCatalog` returns `folders`, every plugin folder that `marketplace.json` names: a broken link is no plugin of the
     catalog, and a link to another plugin is dropped as a duplicate name.
@@ -312,7 +329,8 @@
   section, so that only a blank view is still not visible 500 ms later (a healthy one takes up to 80 ms) and goes
   through the Explorer. Nothing repairs it at startup: the extension can't tell that the user has moved on to another
   view, and the view must not come up by itself.
-- `merge-tree --write-tree` needs git 2.38: `checkConflicts` checks `git version` first.
+- `merge-tree --write-tree` needs git 2.38: `checkConflicts` and `mergeDefault` call `ensureGitVersion`, which checks
+  `git version` once per underlying `run` function and caches a passing result.
 - git runs non-interactive and in the C locale: `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never` (GCM 2.6 then fails
   with "Cannot prompt because user interactivity has been disabled" instead of opening a window), `LC_ALL=C`, `LANG=C`
   (so English git output is parsed regardless of the user's locale), stdin closed. The status

@@ -2,10 +2,13 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
 const fs = require('fs');
 const path = require('path');
 const { makeGit } = require('../lib/git');
-const { isScript, codeOf, keyAt, readCode, CODE_VERSION } = require('../lib/codeVersions');
+const { readCatalog } = require('../lib/catalog');
+const { caseInsensitive } = require('../lib/fsUtil');
+const { isScript, keyOfDisk, codeOf, refusedLink, keyAt, readCode, CODE_VERSION } = require('../lib/codeVersions');
 const { tmpDir, rmDir, writeFile, git, commitAll } = require('./helpers');
 
 const run = makeGit('git');
@@ -253,8 +256,8 @@ test('codeOf of an incoming commit leaves the clone alone and removes its folder
   assert.equal(fs.readFileSync(path.join(repo.root, 'tools/notes.md'), 'utf8'), 'edited\n');
   assert.deepEqual(fs.readFileSync(path.join(repo.root, '.git', 'index')).equals(indexBefore), true);
   assert.deepEqual(fs.readdirSync(workRoot), []);
-  // a failing checkout-index throws and still removes its folder
-  const failing = (args, ...rest) => (args.includes('checkout-index') ? Promise.resolve({ code: 1, stdout: '', stderr: 'boom' }) : run(args, ...rest));
+  // a failing cat-file throws and leaves workRoot empty
+  const failing = (args, ...rest) => (args.includes('cat-file') ? Promise.resolve({ code: 1, stdout: Buffer.alloc(0), stderr: 'boom' }) : run(args, ...rest));
   await assert.rejects(() => codeOf({ run: failing, repoDir: repo.root, rev: incoming, workRoot }), /boom/);
   assert.deepEqual(fs.readdirSync(workRoot), []);
   // a folder left by a window that stopped half-way is removed after an hour
@@ -264,6 +267,299 @@ test('codeOf of an incoming commit leaves the clone alone and removes its folder
   fs.utimesSync(stale, old, old);
   await codeOf({ run, repoDir: repo.root, rev: incoming, workRoot });
   assert.deepEqual(fs.readdirSync(workRoot), []);
+});
+
+test('codeOf spawns at most 2 git calls in normal repos and writes nothing to workRoot', async (t) => {
+  const repo = build(t);
+  const workRoot = tmpDir();
+  t.after(() => rmDir(workRoot));
+  const calls = [];
+  const counted = (args, ...rest) => {
+    calls.push(args);
+    return run(args, ...rest);
+  };
+  const c = await codeOf({ run: counted, repoDir: repo.root, rev: repo.head, workRoot });
+  assert.ok(plugin(c));
+  assert.ok(calls.length <= 2, `expected <= 2 git calls, got ${calls.length}: ${JSON.stringify(calls)}`);
+  assert.equal(calls[0][0], 'ls-tree');
+  assert.equal(calls[1][0], 'cat-file');
+  assert.deepEqual(fs.readdirSync(workRoot), []);
+});
+
+test('refusedLink checks symlinks in memory with at most 2 git calls', async (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  git(['init', '-q', '-b', 'main'], root);
+  writeFile(
+    root,
+    '.cursor-plugin/marketplace.json',
+    JSON.stringify({ name: 'acme', metadata: { pluginRoot: 'packages' }, plugins: [{ name: 'tools', source: 'tools' }] }),
+  );
+  writeFile(root, 'packages/tools/.cursor-plugin/plugin.json', JSON.stringify({ name: 'tools' }));
+  writeFile(root, 'docs/target.txt', 'ok\n');
+  const hashText = (text) => {
+    const r = spawnSync('git', ['hash-object', '-w', '--stdin'], { cwd: root, input: text, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  const commit = (message) => {
+    git(['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', message], root);
+    return git(['rev-parse', 'HEAD'], root);
+  };
+  // Add a symlink outside the plugin folder via git hash-object + update-index so it works identically on Windows too.
+  git(['add', '-A'], root);
+  const outsideOid = hashText('docs/target.txt');
+  git(['update-index', '--add', '--cacheinfo', `120000,${outsideOid},outside-link`], root);
+  const cleanHead = commit('outside link');
+
+  const calls = [];
+  const counted = (args, ...rest) => {
+    calls.push(args);
+    return run(args, ...rest);
+  };
+  assert.equal(await refusedLink({ run: counted, repoDir: root, treeish: cleanHead }), null);
+  assert.ok(calls.length <= 2, `expected <= 2 git calls, got ${calls.length}: ${JSON.stringify(calls)}`);
+  assert.ok(!calls.some((args) => args.includes('checkout-index') || args.includes('read-tree')));
+
+  // Add a symlink inside packages/tools (custom pluginRoot).
+  const insideOid = hashText('target.txt');
+  git(['update-index', '--add', '--cacheinfo', `120000,${insideOid},packages/tools/bad-link`], root);
+  const badHead = commit('inside link');
+
+  const calls2 = [];
+  const counted2 = (args, ...rest) => {
+    calls2.push(args);
+    return run(args, ...rest);
+  };
+  const err = await refusedLink({ run: counted2, repoDir: root, treeish: badHead });
+  assert.ok(err);
+  assert.equal(err.code, 'ETEAMLINK');
+  assert.match(err.message, /packages\/tools\/bad-link/);
+  assert.ok(calls2.length <= 2, `expected <= 2 git calls, got ${calls2.length}: ${JSON.stringify(calls2)}`);
+});
+
+// what codeOf lists must be what the same files give on this computer's disk, whatever its case rule
+async function assertAsOnDisk(root, rev) {
+  const { code: { plugins } } = await codeOf({ run, repoDir: root, rev });
+  const ids = (list, key) => list.map((p) => [p.name ?? p.id, p[key].map((i) => i.id)]);
+  assert.deepEqual(ids(plugins, 'items'), ids(readCatalog(root).plugins, 'children'));
+  return plugins;
+}
+
+test('codeOf finds names in another case exactly when the disk does', async (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  git(['init', '-q', '-b', 'main'], root);
+  writeFile(root, '.cursor-plugin/marketplace.json', JSON.stringify({
+    name: 'acme', plugins: [{ name: 'tools', source: 'tools' }, { name: 'other', source: 'Other' }],
+  }));
+  writeFile(root, 'tools/.cursor-plugin/plugin.json', JSON.stringify({ name: 'tools' }));
+  writeFile(root, 'tools/MCP.json', JSON.stringify({ mcpServers: { s: { command: 'node' } } }));
+  writeFile(root, 'tools/hooks/Hooks.json', JSON.stringify({ version: 1, hooks: { stop: [{ command: 'echo' }] } }));
+  writeFile(root, 'tools/skills/a/Skill.md', SKILL('a'));
+  writeFile(root, 'other/mcp.json', JSON.stringify({ mcpServers: { o: { command: 'node' } } }));
+  const plugins = await assertAsOnDisk(root, commitAll(root, 'names in another case'));
+  const own = plugins.flatMap((p) => p.items).filter((i) => i.kind !== 'skill').map((i) => i.own.length);
+  assert.deepEqual(own, caseInsensitive(root) ? [1, 1, 1] : [], 'each server and hook group has the component that pauses it');
+});
+
+test('keyOfDisk takes two names for one exactly when the disk does', (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  const letters = ['ss', 'fi', 'ﬁ', 'ẞ', 'e\u0301', 'E\u0301'];
+  // Latin, Greek and Cyrillic
+  for (const [from, to] of [[0x41, 0x5a], [0x61, 0x7a], [0xc0, 0x17f], [0x391, 0x3c9], [0x400, 0x45f]]) {
+    for (let code = from; code <= to; code++) {
+      letters.push(String.fromCharCode(code));
+    }
+  }
+  const names = letters.filter((letter) => /\p{L}/u.test(letter)).map((letter) => `x${letter}y`);
+  for (const name of names) {
+    fs.writeFileSync(path.join(root, name), '');
+  }
+  const keyOf = keyOfDisk(root);
+  const pairs = (idOf) => {
+    const first = new Map();
+    return names.flatMap((name) => {
+      const id = idOf(name);
+      if (!first.has(id)) {
+        first.set(id, name);
+      }
+      return first.get(id) === name ? [] : [`${first.get(id)} = ${name}`];
+    });
+  };
+  assert.deepEqual(pairs(keyOf), pairs((name) => fs.statSync(path.join(root, name), { bigint: true }).ino));
+});
+
+test('codeOf reads a repository with two names that only toUpperCase takes for one', async (t) => {
+  const repo = build(t);
+  writeFile(repo.root, 'docs/sinir.md', 'a\n');
+  writeFile(repo.root, 'docs/sınır.md', 'b\n');
+  assert.ok(plugin(await codeOf({ run, repoDir: repo.root, rev: commitAll(repo.root, 'two names') })));
+});
+
+// the clone has a filter (as git-crypt's) that encodes the files `attributes` names; returns the args of codeOf
+function withFilter(t, attributes) {
+  const root = tmpDir();
+  const workRoot = tmpDir();
+  t.after(() => [root, workRoot].forEach(rmDir));
+  git(['init', '-q', '-b', 'main'], root);
+  for (const side of ['clean', 'smudge']) {
+    git(['config', `filter.rot.${side}`, "tr 'A-Za-z' 'N-ZA-Mn-za-m'"], root);
+  }
+  git(['config', 'filter.rot.required', 'true'], root);
+  writeFile(root, '.gitattributes', attributes);
+  writeFile(root, '.cursor-plugin/marketplace.json', JSON.stringify({ name: 'acme', plugins: [{ name: 'tools', source: 'packages/tools' }] }));
+  writeFile(root, 'packages/tools/.cursor-plugin/plugin.json', JSON.stringify({ name: 'tools' }));
+  return { run, repoDir: root, workRoot };
+}
+
+test('codeOf reads a filtered file as the disk holds it, so that a change of its server has another key', async (t) => {
+  const args = withFilter(t, 'mcp.json filter=rot\n');
+  const { repoDir: root, workRoot } = args;
+  const codeWith = async (command) => {
+    writeFile(root, 'packages/tools/mcp.json', JSON.stringify({ mcpServers: { s: { command } } }));
+    const rev = commitAll(root, command);
+    assert.doesNotMatch(git(['show', `${rev}:packages/tools/mcp.json`], root), /mcpServers/);
+    const [{ items }] = (await codeOf({ ...args, rev })).code.plugins;
+    assert.deepEqual(items.map((i) => [i.id, i.own.length]), [['tools/mcp/s', 1]]);
+    return items[0].own[0].key;
+  };
+  assert.notEqual(await codeWith('one'), await codeWith('two'));
+  assert.deepEqual(fs.readdirSync(workRoot), []);
+  assert.equal(git(['status', '--porcelain'], root), '');
+  // the filter can't run: an error, never a server that isn't listed
+  git(['config', 'filter.rot.smudge', 'false'], root);
+  await assert.rejects(() => codeOf({ ...args, rev: 'HEAD' }), /checkout-index/);
+  assert.deepEqual(fs.readdirSync(workRoot), []);
+});
+
+test('refusedLink finds the plugin folders of a filtered marketplace.json', async (t) => {
+  const args = withFilter(t, 'marketplace.json filter=rot\n');
+  const { repoDir: root } = args;
+  commitAll(root, 'base');
+  const oid = git(['rev-parse', 'HEAD:.gitattributes'], root);
+  git(['update-index', '--add', '--cacheinfo', `120000,${oid},packages/tools/link`], root);
+  const err = await refusedLink({ ...args, treeish: git(['write-tree'], root) });
+  assert.match(err.message, /packages\/tools\/link/);
+});
+
+test('files of git-lfs and commented-out filters cost no other git call', async (t) => {
+  const args = withFilter(t, '*.png filter=lfs diff=lfs merge=lfs -text\n# mcp.json filter=rot\n');
+  const rev = commitAll(args.repoDir, 'lfs and comment');
+  const calls = [];
+  const counted = (gitArgs, ...rest) => {
+    calls.push(gitArgs[0]);
+    return run(gitArgs, ...rest);
+  };
+  await codeOf({ ...args, run: counted, rev });
+  assert.deepEqual(calls, ['ls-tree', 'cat-file']);
+});
+
+test('codeOf uses .gitattributes of the incoming commit even when the working tree has another', async (t) => {
+  const args = withFilter(t, '# empty\n');
+  const { repoDir: root, workRoot } = args;
+  commitAll(root, 'base without filter');
+  git(['checkout', '-q', '-b', 'incoming'], root);
+  writeFile(root, '.gitattributes', 'mcp.json filter=rot\n');
+  writeFile(root, 'packages/tools/mcp.json', JSON.stringify({ mcpServers: { s: { command: 'node' } } }));
+  const incoming = commitAll(root, 'incoming adds filter');
+  git(['checkout', '-q', 'main'], root);
+  assert.equal(fs.readFileSync(path.join(root, '.gitattributes'), 'utf8'), '# empty\n');
+  const [{ items }] = (await codeOf({ ...args, rev: incoming })).code.plugins;
+  assert.deepEqual(items.map((i) => [i.id, i.own.length]), [['tools/mcp/s', 1]]);
+  assert.deepEqual(fs.readdirSync(workRoot), []);
+});
+
+test('codeOf merges folders that differ in case and refuses two such files, as the disk would', async (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  git(['init', '-q', '-b', 'main'], root);
+  writeFile(root, 'tools/.cursor-plugin/plugin.json', JSON.stringify({ name: 'tools' }));
+  writeFile(root, 'servers.json', JSON.stringify({ mcpServers: { s: { command: 'node' } } }));
+  commitAll(root, 'base');
+  const oid = git(['rev-parse', 'HEAD:servers.json'], root);
+  // the index can hold both names on every system
+  const treeWith = (...files) => {
+    for (const file of files) {
+      git(['-c', 'core.ignorecase=false', 'update-index', '--add', '--cacheinfo', `100644,${oid},${file}`], root);
+    }
+    return git(['write-tree'], root);
+  };
+  const folded = caseInsensitive(root);
+  const merged = await codeOf({ run, repoDir: root, rev: treeWith('Tools/mcp.json') });
+  assert.deepEqual(plugin(merged).items.map((i) => i.id), folded ? ['tools/mcp/s'] : []);
+  const both = codeOf({ run, repoDir: root, rev: treeWith('tools/mcp.json') });
+  if (folded) {
+    await assert.rejects(both, /have the same name on this computer/);
+  } else {
+    assert.deepEqual(plugin(await both).items.map((i) => i.id), ['tools/mcp/s']);
+  }
+});
+
+test('codeOf reads text files over the git output limit only when a plugin has them', async (t) => {
+  const repo = build(t);
+  const big = 'x'.repeat(17 * 1024 * 1024);
+  writeFile(repo.root, 'docs/big.txt', big);
+  const outside = commitAll(repo.root, 'big file outside the plugins');
+  const inputs = [];
+  const seen = (args, cwd, timeout, options) => {
+    inputs.push(options?.input ?? '');
+    return run(args, cwd, timeout, options);
+  };
+  assert.ok(plugin(await codeOf({ run: seen, repoDir: repo.root, rev: outside })));
+  assert.ok(!inputs.join('').includes(git(['rev-parse', `${outside}:docs/big.txt`], repo.root)));
+  writeFile(repo.root, 'tools/commands/big.md', big);
+  const inside = commitAll(repo.root, 'big command');
+  assert.ok(plugin(await codeOf({ run, repoDir: repo.root, rev: inside })).items.some((i) => i.id === 'tools/commands/big.md'));
+});
+
+test('codeOf reads what a committed link names', async (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  git(['init', '-q', '-b', 'main'], root);
+  writeFile(root, 'p/.cursor-plugin/plugin.json', JSON.stringify({ name: 'p' }));
+  writeFile(root, 'p/shared/x.tmpl', SKILL('x'));
+  writeFile(root, 'p/shared/servers.json', JSON.stringify({ mcpServers: { s: { command: 'node' } } }));
+  commitAll(root, 'base');
+  for (const [file, target] of [['p/skills/x/SKILL.md', '../../shared/x.tmpl'], ['p/mcp.json', 'shared/servers.json']]) {
+    const r = spawnSync('git', ['hash-object', '-w', '--stdin'], { cwd: root, input: target, encoding: 'utf8' });
+    git(['update-index', '--add', '--cacheinfo', `120000,${r.stdout.trim()},${file}`], root);
+  }
+  const { code: { plugins } } = await codeOf({ run, repoDir: root, rev: git(['write-tree'], root) });
+  assert.deepEqual(plugins[0].items.map((i) => [i.id, i.own.length]), [['p/skills/x', 0], ['p/mcp/s', 1]]);
+});
+
+test('codeOf loads declared custom hooks and rule paths on demand', async (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  git(['init', '-q', '-b', 'main'], root);
+  writeFile(
+    root,
+    'custom/.cursor-plugin/plugin.json',
+    JSON.stringify({ name: 'custom', hooks: './cfg/my-hooks.json', rules: ['./notes/rule.custom'] }),
+  );
+  writeFile(
+    root,
+    'custom/cfg/my-hooks.json',
+    JSON.stringify({ version: 1, hooks: { stop: [{ command: 'echo done' }] } }),
+  );
+  writeFile(root, 'custom/notes/rule.custom', '---\ndescription: Custom rule\n---\nrule body\n');
+  const head = commitAll(root, 'custom paths');
+
+  const workRoot = tmpDir();
+  t.after(() => rmDir(workRoot));
+  const c = await codeOf({ run, repoDir: root, rev: head, workRoot });
+  const p = c.code.plugins.find((x) => x.id === 'custom');
+  assert.ok(p);
+  const rule = p.items.find((i) => i.kind === 'rule');
+  assert.ok(rule, 'custom rule file was read on demand');
+  assert.equal(rule.path, 'custom/notes/rule.custom');
+  const hooks = p.items.find((i) => i.kind === 'hooks');
+  assert.ok(hooks, 'custom hooks file was read on demand');
+  assert.equal(hooks.path, 'custom/cfg/my-hooks.json');
+  assert.equal(hooks.own.length, 1);
+  assert.equal(hooks.own[0].type, 'hooks');
 });
 
 test('codeOf of a tree equals codeOf of its commit', async (t) => {

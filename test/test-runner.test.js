@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { parseArgs, testEnv, gitConfigText, UsageError } = require('../scripts/test');
-const { tmpDir, rmDir } = require('./helpers');
+const { tmpDir, rmDir, writeFile, git, commitAll } = require('./helpers');
 
 const REPO = path.resolve(__dirname, '..');
 const OPTS = { cwd: REPO, testDir: path.join(REPO, 'test') };
@@ -90,12 +90,12 @@ test('the test environment drops every GIT_ variable and sets the global config'
   });
 });
 
-test('the test git config points the ignore and attributes files at a missing file', () => {
+test('the test git config points the ignore and attributes files at a missing file and turns maintenance off', () => {
   const dir = path.join(path.parse(REPO).root, 'a b');
   const fwd = dir.split(path.sep).join('/');
   assert.equal(
     gitConfigText(dir),
-    `[core]\n\texcludesFile = "${fwd}/none"\n\tattributesFile = "${fwd}/none"\n`,
+    `[core]\n\texcludesFile = "${fwd}/none"\n\tattributesFile = "${fwd}/none"\n[maintenance]\n\tauto = false\n`,
   );
 });
 
@@ -116,6 +116,24 @@ test('the runner exits with a message when git is missing', () => {
   } finally {
     rmDir(empty);
   }
+});
+
+test('a push starts no background maintenance, which could change a fixture while it is copied', (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  git(['init', '-q', '--bare', 'team.git'], root);
+  git(['init', '-q', '-b', 'main', 'work'], root);
+  const work = path.join(root, 'work');
+  writeFile(work, 'a.md', 'a\n');
+  commitAll(work, 'a');
+  const trace = path.join(root, 'trace');
+  const r = spawnSync('git', ['push', '-q', '../team.git', 'main'], {
+    cwd: work, encoding: 'utf8', env: { ...process.env, GIT_TRACE: trace },
+  });
+  assert.equal(r.status, 0, r.stderr);
+  const text = fs.readFileSync(trace, 'utf8');
+  assert.match(text, /receive-pack/);
+  assert.doesNotMatch(text, /maintenance run/);
 });
 
 test('the suite runs isolated from the git setup of the machine', () => {

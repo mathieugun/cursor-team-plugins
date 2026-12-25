@@ -90,8 +90,9 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   under ~1,000 Git spawns); split by topic before one file becomes the critical-path bottleneck on Windows.
   `scripts/test.js` is the only entry point (full and focused runs, CI and `live_check.py test`). It requires git (it
   exits 1 with a message otherwise, so no test skips for a missing git) and runs the files with a test-owned global git
-  config and without any inherited `GIT_*` variable. The config holds only `core.excludesFile` and
-  `core.attributesFile`, pointed at a missing file, because git reads the XDG `ignore` and `attributes` files whatever
+  config and without any inherited `GIT_*` variable. The config holds only `maintenance.auto = false` (a push starts a
+  background maintenance whose `objects/maintenance.lock` could vanish while `copyFixture` copies the repository), and
+  `core.excludesFile` and `core.attributesFile`, pointed at a missing file, because git reads the XDG `ignore` and `attributes` files whatever
   `GIT_CONFIG_GLOBAL` says; `XDG_CONFIG_HOME` is also set to a missing folder, so a test that supplies its own global
   config (the identity tests, `test/remote-helpers.js`) doesn't read them either. It has no identity, as on CI; the
   system config stays, as users have it. `node scripts/test.js contribute sync --test-name-pattern=push` runs two
@@ -1010,8 +1011,10 @@ interface to maintain for a one-off command).
 ### Pausing
 
 Request 60. What an update changed that runs code does not run until the user accepts it. `lib/codeVersions.js` reads the
-code a commit holds (`codeOf`: it writes the tree to `<storage>/incoming/<random>/` with a temporary index and
-`checkout-index`, reads the catalog and removes the folder; `readCode` keeps the last 8 commits in `<storage>/code/<key>.json`).
+code a commit holds (`codeOf`: reads the commit tree with `git ls-tree -r -l -z` and fetches the needed metadata and item
+blobs with `git cat-file --batch` into an in-memory `fs` passed to `readCatalog`, with no temporary checkout on disk unless
+`.gitattributes` names a git filter;
+`readCode` keeps the last 8 commits in `<storage>/code/<key>.json`).
 `lib/pausing.js` decides and holds the record.
 
 - **Components and keys**, from content only: `server:` (sha1 of the entry), `hooks:` (sha1 of version and hooks; a manifest
@@ -1244,11 +1247,12 @@ code a commit holds (`codeOf`: it writes the tree to `<storage>/incoming/<random
   keeps it, and it syncs when that copy is used again.
 - A symlink or junction created inside a copy is left out of the sync (see the log), never followed. One that stands
   where an unticked item, a generated file or turned off hooks would be fails the sync.
+- A git filter is seen when a `.gitattributes` of the commit or the clone's `.git/info/attributes` names it, not when only the
+  user's global attributes file does: a server in such a file is then read as git stores it.
 - Symbolic links in a team plugin: a local clone gets the check on disk only, so a link that git wrote as a text file shows
   once the commit is refused on the managed clones. In a managed clone, such a file outside the plugins isn't seen when an
   uncommitted edit of `marketplace.json` makes its folder a plugin: the copy gets a file holding the link's target, and Commit and
-  push refuses the edit. `inFolders` compares paths with their exact case: a link is missed in a
-  commit when `marketplace.json` spells the plugin folder with another case than git. A plugin with a link
+  push refuses the edit. A plugin with a link
   made by hand is off in a new window until it is removed, and most actions on the repository wait for it. That is
   so for every plugin that runs from a copy. In a local clone or the drafts, a link stops the copy of the plugin that
   holds it: an unticked item turns that plugin off until the repair, more ticks leave it running as it was, and an edit

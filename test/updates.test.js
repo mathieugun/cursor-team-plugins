@@ -1447,3 +1447,63 @@ test('P2.6: mergeSeen merges compatible per-file skill acknowledgements across w
   const rSkipped = updates.mergeSeen(superseded, [makeChange(['a.md'])]);
   assert.equal(rSkipped, superseded);
 });
+
+test('readGitData batches MCP, manifest and marketplace reads into one cat-file call', async (t) => {
+  const ALICE = ['-c', 'user.name=Alice', '-c', 'user.email=alice@example.com'];
+  const repo = tmpDir(t, 'updates-batch');
+  writeFile(repo, '.cursor-plugin/marketplace.json', JSON.stringify({
+    name: 'team',
+    plugins: [{ name: 'alpha', source: './alpha' }, { name: 'beta', source: './beta' }],
+    renamed: { 'old/a': 'alpha/a' },
+  }));
+  writeFile(repo, 'alpha/.cursor-plugin/plugin.json', JSON.stringify({ name: 'alpha', description: 'Alpha plugin' }));
+  writeFile(repo, 'alpha/mcp.json', JSON.stringify({ mcpServers: { s1: { command: 'node' } } }));
+  writeFile(repo, 'beta/.cursor-plugin/plugin.json', JSON.stringify({ name: 'beta', description: 'Beta plugin' }));
+  writeFile(repo, 'beta/mcp.json', JSON.stringify({ mcpServers: { s2: { command: 'node' } } }));
+  git(['init', '-q', '-b', 'main'], repo);
+  git(['add', '.'], repo);
+  git([...ALICE, 'commit', '-q', '-m', 'init'], repo);
+  const head = git(['rev-parse', 'HEAD'], repo);
+
+  const calls = [];
+  const realRun = makeGit('git');
+  const countingRun = async (args, ...rest) => {
+    calls.push(args[0]);
+    return realRun(args, ...rest);
+  };
+  const data = await updates.readGitData({
+    run: countingRun,
+    repoDir: repo,
+    head,
+    mcpFiles: ['alpha/mcp.json', 'beta/mcp.json'],
+    pluginDirs: ['alpha', 'beta'],
+  });
+  assert.equal(data.complete, true);
+  assert.deepEqual(data.renamed, { 'old/a': 'alpha/a' });
+  assert.equal(data.mcpTexts.size, 2);
+  assert.equal(data.activeManifests.get('alpha')?.name, 'alpha');
+  assert.equal(data.activeManifests.get('beta')?.name, 'beta');
+  assert.equal(calls.filter((c) => c === 'cat-file').length, 1);
+  assert.equal(calls.filter((c) => c === 'show').length, 0);
+  assert.ok(calls.length <= 4, `expected <= 4 git calls, got ${calls.length}: ${calls.join(', ')}`);
+
+  // A failing cat-file marks the read incomplete and clears rename evidence.
+  const failingRun = async (args, ...rest) => {
+    if (args[0] === 'cat-file') {
+      return { code: 1, stdout: '', stderr: 'fatal: corrupt object' };
+    }
+    return realRun(args, ...rest);
+  };
+  const failed = await updates.readGitData({
+    run: failingRun,
+    repoDir: repo,
+    head,
+    mcpFiles: ['alpha/mcp.json', 'beta/mcp.json'],
+    pluginDirs: ['alpha', 'beta'],
+  });
+  assert.equal(failed.complete, false);
+  assert.equal(failed.renamed, null);
+  assert.equal(failed.mcpTexts.size, 0);
+  assert.equal(failed.activeManifests.get('alpha'), undefined);
+  assert.equal(failed.activeManifests.get('beta'), undefined);
+});

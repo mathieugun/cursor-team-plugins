@@ -59,7 +59,38 @@ test('ordinary Commit and push batches checkout reads at mutation boundaries', a
   };
   const pushed = await commitAndPush({ ...f.args, run, beforeCommit: async () => ({ ok: true }) });
   assert.equal(pushed.kind, 'pushed', pushed.message);
-  assert.ok(calls <= 40, `expected at most 40 calls after batching, got ${calls}`);
+  assert.ok(calls <= 35, `expected at most 35 calls after batching, got ${calls}`);
+});
+
+test('the checks before a commit are told of a file saved while the tree was built', async (t) => {
+  const f = await setup(t);
+  writeFile(f.clone, 'g.md', 'mine\n');
+  let saved = false;
+  const run = (args, ...rest) => {
+    if (args[0] === 'read-tree' && !saved) {
+      saved = true;
+      writeFile(f.clone, 'late.md', 'late\n');
+    }
+    return f.run(args, ...rest);
+  };
+  let told;
+  const r = await commitAndPush({ ...f.args, run, beforeCommit: async ({ changed: paths }) => { told = paths; return { ok: true }; } });
+  assert.equal(r.kind, 'pushed', r.message);
+  assert.deepEqual(told, ['g.md', 'late.md']);
+  assert.equal(git(['show', 'main:late.md'], f.origin), 'late');
+});
+
+test('captureCheckout reads a concrete ref inside for-each-ref without an extra rev-parse', async (t) => {
+  const f = await setup(t);
+  let calls = 0;
+  const run = (args, ...rest) => {
+    calls++;
+    return f.run(args, ...rest);
+  };
+  const r = await captureCheckout({ run, repo: f.clone, ref: 'refs/remotes/origin/main', bindUpstream: true });
+  assert.equal(r.ok, true, r.message);
+  assert.equal(r.candidate.tip, r.candidate.upstreamHead);
+  assert.equal(calls, 4, `expected 4 calls (no separate rev-parse for concrete ref), got ${calls}`);
 });
 
 for (const change of ['edit', 'delete', 'new file only']) {
@@ -160,7 +191,7 @@ test('switch refuses when the fetched switch ref moves before checkout', async (
   f.teamPush('team.md', 'team\n', 'team change');
   git(['push', 'origin', 'main:refs/heads/next'], f.work);
   const ref = 'refs/team-plugins/switch';
-  const run = afterCommand(f, (args) => args.includes(`${ref}^{commit}`), () => {
+  const run = afterCommand(f, (args) => args.includes('for-each-ref') && args.includes(ref), () => {
     git(['update-ref', ref, head], f.clone);
   });
   const r = await syncManaged({ ...f.sargs, branch: 'next', run });
