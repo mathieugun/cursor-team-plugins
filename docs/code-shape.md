@@ -738,7 +738,7 @@
       drawn: a panel that isn't on screen costs nothing, and a change that comes during a read isn't lost.
     - The panel of a project that was just opened gets `rpc.unavailable` first: it asks again every 500 ms, 20 times, before it
       shows an error.
-    - The rows above what becomes marked (a warning color, or a paused script) are unfolded, as `PluginTree` does in Cursor
+    - The rows above what becomes marked (new, updated, a warning, or a paused script) are unfolded, as `PluginTree` does in Cursor
       (`markedRows`, `openMarked`): one that the user closed stays closed until something else is marked below it. The settings
       page and the panel share their folds, so a mark that one already shows isn't new in the other. No scroll to it: the
       interface only scrolls lists of its own.
@@ -775,6 +775,9 @@
     `check` of one project run one after the other, or an earlier one would clear `behind` after a later one failed.
   - `Dialog.PromptAsync` resolves with text when submitted (`''` when blank) and `null` or `undefined` when cancelled.
   - Update marks and the message (OpenCode 2.6.7, request 76, probed 2026-12-25):
+    - Colors follow Cursor's: new green, updated yellow, paused blue, on the name and the letter. Cursor takes the first two from the git colors
+      of the theme; OpenCode's theme has none, so `status-success`, `status-warning` and `status-info` stand for them. A
+      warning is yellow too, on the detail only, as Cursor has it on the icon only.
     - A toast from `app.js` shows, but its button fails (`function belongs to a previous VM`), and `app.js` has no `Layout`. So
       `app.js` sets a `Store.Memory` value and a window shows the toast. `ctx.FocusChanged` tells a window that it gained the focus: that one
       shows it at once, any other after 300 ms if nobody did, so a window that is gone never keeps a message from showing.

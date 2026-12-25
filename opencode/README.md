@@ -45,15 +45,15 @@ keeps running when you quit the app, with the old version in memory. The restart
 - **A plugin's checkbox** is ticked when you chose the whole plugin: its future items come on by themselves. A dash means that
   you left some items out, or ticked items one by one; its tooltip says whether new items will come on. Click a dash to choose the
   whole plugin.
-- **P**, in the warning color: an update changed a script, which is paused. **Show changes** and **Accept** are on its row.
-- **N** (new) and **M** (updated): what others added or changed since you last looked, ticked or not, their name in the color of the letter. The tooltip says who and when. The
+- **P**, in blue: an update changed a script, which is paused. **Show changes** and **Accept** are on its row.
+- **N** (new, green) and **M** (updated, yellow): what others added or changed since you last looked, ticked or not, their name in the color of the letter. The tooltip says who and when. The
   line above the tree counts them, with what was removed, and **Mark all seen** clears them. It never accepts a paused script. When
   a plugin has a paused script, its row shows **P** instead. Your own commits aren't marked, nor is what is there when you add a repository.
 - When an update comes by itself, a message says what changed, in the window you used last. It stays until you close it or the next one
   comes.
 - **Faint rows** aren't loaded in OpenCode. The tooltip says why.
 - A row also says when what you ticked isn't what runs: not published yet, or not loaded in this project.
-- The tree opens by itself at an item that needs attention (one in the warning color, new or updated). Fold it, and it stays folded until another does.
+- The tree opens by itself at an item that needs attention (paused, new, updated, or with a warning). Fold it, and it stays folded until another does.
 - **Sync** and **Remove** show when the pointer is on a repository, and in its right-click menu. A local clone has **Remove** only.
 - A repository's row says whether it is up to date, offline or in error, and when it was last synced.
 - **Update interval**, above the tree in the settings page (the panel doesn't have it): how often repositories are synced while OpenCode Desktop runs, from 5 minutes to a week, or

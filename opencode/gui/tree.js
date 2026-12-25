@@ -83,7 +83,9 @@ function pluginBox(plugin) {
 }
 
 const MARK_LETTERS = { new: 'N', updated: 'M' };
-const LETTER_COLORS = { N: 'status-success', M: 'status-info', P: 'status-warning' };
+// As in Cursor (package.json, teamPlugins.*ItemForeground): green, the yellow of a modified file, and blue. A warning has
+// the same yellow, but on the detail: the name and the letter only tell the mark.
+const LETTER_COLORS = { N: 'status-success', M: 'status-warning', P: 'status-info' };
 const MARK_LINES = { new: 'New since you last looked', updated: 'Updated since you last looked' };
 
 const letterOf = (letter) => (letter ? { letter, letterColor: LETTER_COLORS[letter] } : {});

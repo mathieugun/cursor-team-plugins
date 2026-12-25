@@ -516,9 +516,9 @@ function createWindowController(ctx, ui) {
     refreshViews();
   }
 
-  const NAME_COLORS = { paused: 'status-warning', danger: 'text-strong', faint: 'text-weaker' };
-  const DETAIL_COLORS = { paused: 'status-warning', warning: 'status-warning', danger: 'status-danger', faint: 'text-weaker' };
-  const ICON_COLORS = { paused: 'status-warning', danger: 'status-danger', faint: 'icon-weaker' };
+  const NAME_COLORS = { paused: 'status-info', danger: 'text-strong', faint: 'text-weaker' };
+  const DETAIL_COLORS = { paused: 'status-info', warning: 'status-warning', danger: 'status-danger', faint: 'text-weaker' };
+  const ICON_COLORS = { paused: 'status-info', danger: 'status-danger', faint: 'icon-weaker' };
 
   function drawRow(row) {
     const foldable = row.open !== undefined;

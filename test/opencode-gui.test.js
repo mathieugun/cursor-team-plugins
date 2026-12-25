@@ -1082,7 +1082,7 @@ test('a marked row has a letter with its color, says who changed it, and keeps w
   const row = (key) => rows.find((r) => r.key === key);
   assert.deepEqual(['plugin:team:p', 'script:s', 'item:team:p/skills/n', 'item:team:p/skills/m', 'item:team:p/skills/plain']
     .map((key) => [row(key).letter || '', row(key).letterColor]), [
-    ['P', 'status-warning'], ['P', 'status-warning'], ['N', 'status-success'], ['M', 'status-info'], ['', undefined],
+    ['P', 'status-info'], ['P', 'status-info'], ['N', 'status-success'], ['M', 'status-warning'], ['', undefined],
   ]);
   assert.deepEqual([row('item:team:p/skills/m').tone, row('item:team:p/skills/m').detail], ['warning', 'skill · warning']);
   assert.match(row('item:team:p/skills/n').help, /New since you last looked\nLast changed by Alice, \d\d:\d\d: the subject/);
