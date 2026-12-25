@@ -9,7 +9,7 @@ const path = require('path');
 const sync = require('../lib/sync');
 const resolvedLib = require('../opencode/resolved');
 const opencodePlugin = require('../opencode/index');
-const { writeFile } = require('./helpers');
+const { writeFile, git, commitAll } = require('./helpers');
 const { SKILL, RULE, ruleText, makeBase, publishedIds, rows } = require('./opencode-helpers');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -248,6 +248,36 @@ test('two projects share one watcher per folder, which whoever publishes closes'
   const [added] = (await first.handlers.getState({}, {})).repositories;
   await first.handlers.removeRepository({ key: added.key }, {});
   assert.equal(watchers.open, 0);
+});
+
+test('a pull that loads nothing new still tells the windows, as the marks moved, and nothing else in .git does', async (t) => {
+  const base = makeBase(t);
+  const mine = base.clone();
+  const mgr = base.manager();
+  await mgr.addLocalRepository({ path: mine });
+  await mgr.toggleItem({ id: 'team-test:review', checked: true });
+  const project = await openProject(t, base, { catchUpMs: 60000 });
+  await project.handlers.getState({}, {});
+  await sleep(500); // the watcher surely watches
+
+  git(['branch', 'other'], mine);
+  git(['config', 'team-plugins.test', 'x'], mine);
+  await sleep(500);
+  assert.deepEqual(project.events, []);
+
+  // a commit of an item that isn't ticked, then one of nothing at all: only the log of HEAD says so for that one
+  writeFile(mine, 'docs/skills/write-readme/SKILL.md', '---\nname: write-readme\ndescription: d\n---\nnew\n');
+  commitAll(mine, 'unticked');
+  await until(() => project.events.includes('stateChanged'), 'the window is told');
+  await sleep(500);
+  project.events.length = 0;
+  git(['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'empty'], mine);
+  await until(() => project.events.includes('stateChanged'), 'the window is told of the empty commit');
+  await sleep(500);
+  project.events.length = 0;
+  git(['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'again'], mine);
+  writeFile(mine, 'unrelated.txt', 'x'); // an event right after that one doesn't cancel it
+  await until(() => project.events.includes('stateChanged'), 'the window is told, whatever comes after');
 });
 
 test('one edit is told once, and the watchers stay until the last project that used them is disposed', async (t) => {

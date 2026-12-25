@@ -474,6 +474,30 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     assert.equal(resolved().generation, generation);
   });
 
+  const marked = (name, mark) => until(`${name} marked ${mark}`, async () => (
+    (await labels()).some((l) => l.startsWith(`${name}, `) && new RegExp(`\\b${mark}\\b`).test(l))
+  ));
+  const markAllSeen = async () => {
+    await drive.click('Mark all seen');
+    await gone('Mark all seen');
+  };
+
+  await step('what a teammate added and changed is marked, with its plugin open, until it is marked as seen', async () => {
+    assert.ok(!(await labels()).some((l) => l === 'Mark all seen' || l.startsWith('write-readme, ')), 'nothing is marked, Docs is folded');
+    commitAndPush(work, {
+      'docs/skills/triage/SKILL.md': '---\nname: triage\ndescription: Sort issues.\n---\nTRIAGE\n',
+      'docs/skills/write-readme/SKILL.md': '---\nname: write-readme\ndescription: Edited.\n---\nEDITED\n',
+    }, 'add triage and edit write-readme');
+    await syncNow();
+    await marked('triage', 'new');
+    await marked('write-readme', 'updated');
+    await drive.see('1 new, 1 updated');
+    assert.ok(!(await labels()).some((l) => l.includes('Team plugins updated')), 'no message for a sync that was clicked');
+    await drive.screenshot(path.join(root, 'marks.png'));
+    await markAllSeen();
+    assert.ok((await labels()).some((l) => l.startsWith('triage, ') && !/\bnew\b/.test(l)), 'the row stays, without its mark');
+  });
+
   await step('a changed script stays paused until accepted, while the text of a skill updates', async () => {
     assert.equal(script(), 'echo 1\n');
     commitAndPush(work, {
@@ -485,7 +509,11 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
       syncNow,
     )}`);
     await drive.see('scripts/check.sh, script · paused');
-    await drive.see('team, up to date · 1 paused, open');
+    await drive.see('team, up to date · 1 paused · 1 updated, open');
+    assert.equal(script(), 'echo 1\n');
+    await markAllSeen(); // accepts nothing
+    await drive.see('scripts/check.sh, script · paused');
+    assert.equal((await service().rpc('getState', first)).pausedScripts.length, 1);
     assert.equal(script(), 'echo 1\n');
     await drive.click('Show changes');
     const dialogOpen = async () => (await drive.nodes()).some((n) => n.role === 'button' && n.label === 'Close');
@@ -615,6 +643,13 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     fs.writeFileSync(localSkill, noteSkill('LOCAL EDITED TEXT'));
     await until('both projects have the new text', () => inBoth('local-note', 'LOCAL EDITED TEXT'));
     note(`an edit is in both projects after ${Date.now() - from} ms`);
+    // pulled by the user, in a plugin that isn't ticked: only the marks say so
+    const theirs = path.join(root, 'their-mine');
+    run('git', ['clone', '-q', path.join(root, 'mine.git'), theirs]);
+    commitAndPush(theirs, { 'review/skills/pulled/SKILL.md': '---\nname: pulled\ndescription: P.\n---\nP\n' }, 'add pulled');
+    run('git', ['pull', '-q', '--ff-only'], { cwd: localDir });
+    await marked('pulled', 'new');
+    await markAllSeen();
   });
 
   await step('a new update interval takes effect without waiting for the old one, and off stops the timed syncs', async () => {
@@ -623,10 +658,25 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     const loads = async (body) => (await teamItems(first)).text.some((t) => t.includes(body));
     assert.equal(configured().updateIntervalMinutes, 60);
     await service().rpc('setUpdateInterval', first, { minutes: 0.1 }); // 6 s
+    await drive.press('escape');
+    await gone('Update interval');
+    while ((await labels()).includes('Dismiss')) {
+      await drive.click('Dismiss'); // an error message stays until then, and could hide a second one
+      await delay(500);
+    }
     push('TIMED BODY');
     const from = Date.now();
     await until('a timed sync brings it', () => loads('TIMED BODY'), 30000);
     note(`with 6 s instead of an hour, a push was loaded after ${Date.now() - from} ms`);
+    await drive.see('Team plugins updated');
+    await delay(6000); // a message closes after 5 s, unless it is made to stay
+    await drive.see('Team plugins updated');
+    await drive.screenshot(path.join(root, 'message.png'));
+    await drive.click('Open Team Plugins'); // the message's button, which closes it
+    await gone('Dismiss'); // no other one was behind it
+    await drive.see('Update interval');
+    await marked('code-review', 'updated');
+    await markAllSeen();
 
     // chosen in the page's list
     await drive.pointer('interval', 'left');

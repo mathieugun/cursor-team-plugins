@@ -126,7 +126,9 @@ repositories, local clones and drafts. On a plugin it converts everything that n
 ## Update marks
 
 If 76-opencode-update-notices.md is done first, this request adds the marks of agents: they follow `opencode/agents/`, not Cursor's
-file, and the agents already there are recorded as seen, so that they aren't all marked as new. 76 has the details.
+file, and the agents already there are recorded as seen, so that they aren't all marked as new. For that, the
+seen record gets a field with the kinds it covers; a record without it covers skills, rules and commands. `computeMarks` and `mergeSeen`
+(`lib/updates.js`) build a new record each time: they must keep the field.
 
 ## What this changes in other requests
 

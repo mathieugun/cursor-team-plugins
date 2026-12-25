@@ -1486,14 +1486,6 @@ function tracksUpdates(d) {
   return isActive(d) && (d.kind === 'managed' || d.kind === 'local');
 }
 
-function updateCounts(marks, removed) {
-  const counts = { new: 0, updated: 0, removed: removed.length };
-  for (const mark of marks.values()) {
-    counts[mark]++;
-  }
-  return counts;
-}
-
 function countTotal(counts) {
   return counts.new + counts.updated + counts.removed;
 }
@@ -1554,122 +1546,11 @@ async function updateRepo(d, s, run) {
     s.updates = null;
     return;
   }
-  const items = updates.updateItems(cat.plugins, d.dir);
-  let summary = null;
-  await updates.updateSeen(seenFile(d), async (latest) => {
-    const record = s.updatesBaseline ? null : latest;
-    const head = await updates.readHead({ run, repoDir: d.dir });
-    if (!head) {
-      return undefined;
-    }
-    const mcpFiles = updates.mcpFilesOf([...items, ...Object.values(record?.items || {})]);
-    const pluginDirs = [...new Set(cat.plugins.map((p) => updates.pluginPath(p, d.dir)))].sort();
-    const gitKey = JSON.stringify([mcpFiles, pluginDirs]);
-    const cached = s.updates && s.updates.git;
-    const git =
-      cached && cached.complete && cached.head === head && cached.gitKey === gitKey
-        ? cached
-        : await updates.readGitData({ run, repoDir: d.dir, head, mcpFiles, pluginDirs });
-    if (!git) {
-      return undefined;
-    }
-    git.gitKey = gitKey;
-    const fps = updates.fingerprints(items, git.tree, git.mcpTexts, git);
-    const paths = new Map(items.map((i) => [i.id, i.path]));
-    for (const p of cat.plugins) {
-      paths.set(p.name, updates.pluginPath(p, d.dir));
-    }
-    for (const [id, entry] of Object.entries(record?.items || {})) {
-      if (!paths.has(id) && entry && typeof entry.path === 'string') {
-        paths.set(id, updates.removalPaths(entry, git)); // a removed item: its last change is the one that removed it
-      }
-    }
-    const last = updates.lastChanges(paths, git.commits);
-    if (record && git.commits.length > 0) {
-      const mcpItems = [
-        ...items
-          .filter((i) => i.kind === 'mcp' && fps.has(i.id) && record.items[i.id]?.oid !== fps.get(i.id))
-          .map((i) => ({ ...i, stopAt: record.items[i.id]?.commit || '' })),
-        ...Object.entries(record.items || {})
-          .filter(([id, entry]) => !items.some((i) => i.id === id) && entry && entry.kind === 'mcp' && typeof entry.path === 'string')
-          .map(([id, entry]) => ({ id, kind: 'mcp', path: entry.path, name: entry.name, stopAt: entry.commit || '' })),
-      ];
-      if (mcpItems.length > 0) {
-        const mcpLastKey = JSON.stringify(mcpItems.map((i) => [i.id, i.path, i.name, i.stopAt]).sort());
-        if (!git.mcpLast || git.mcpLastKey !== mcpLastKey) {
-          git.mcpLast = await updates.resolveMcpChanges({ run, repoDir: d.dir, mcpItems, commits: git.commits });
-          git.mcpLastKey = mcpLastKey;
-        }
-        for (const item of mcpItems) {
-          if (git.mcpLast.has(item.id)) {
-            last.set(item.id, git.mcpLast.get(item.id));
-          } else {
-            last.delete(item.id);
-          }
-        }
-      }
-    }
-    const result = updates.computeMarks({
-      items,
-      fps,
-      record,
-      last,
-      self: git.self,
-      head: git.head,
-      git,
-      renamed: git.renamed,
-      plugins: cat.plugins,
-    });
-    // The files of each updated skill that differ from what the user saw (a skill with a root SKILL.md is one unit)
-    const trees = new Map(); // tree id -> treeEntries, for this pass
-    const files = new Map(); // local id -> fileChanges
-    for (const item of items) {
-      if (item.kind !== 'skill' || item.root || result.marks.get(item.id) !== 'updated') {
-        continue;
-      }
-      const entry = result.record.items[item.id];
-      if (typeof entry.oid !== 'string' || entry.oid === '') {
-        continue; // not a tree id: treeEntries would refuse it anyway
-      }
-      let seen = trees.get(entry.oid) ?? s.updates?.trees?.get(entry.oid);
-      if (!seen) {
-        seen = await updates.treeEntries({ run, repoDir: d.dir, treeish: entry.oid });
-      }
-      if (!seen) {
-        continue; // git cannot list it: no file marks, the skill stays one unit
-      }
-      trees.set(entry.oid, seen);
-      const changes = updates.fileChanges({
-        seen,
-        seenTree: entry.oid,
-        head: updates.skillFiles(git.tree, git.modes, item.path),
-        files: entry.files,
-      });
-      if (changes.size === 0) {
-        // every file was already seen one by one: the entry folds back into a plain one
-        result.marks.delete(item.id);
-        result.record.items[item.id] = updates.entryOf(item, fps.get(item.id), git.head);
-        result.changed = true;
-        continue;
-      }
-      files.set(item.id, changes);
-    }
-    summary = {
-      git,
-      items,
-      fps,
-      last,
-      marks: result.marks,
-      removed: result.removed,
-      record: result.record,
-      files,
-      trees,
-      counts: updateCounts(result.marks, result.removed),
-    };
-    return result.changed ? result.record : undefined;
+  const baseline = s.updatesBaseline;
+  s.updates = await updates.readSummary({
+    run, repoDir: d.dir, seenFile: seenFile(d), plugins: cat.plugins, baseline, previous: s.updates,
   });
-  s.updates = summary;
-  if (summary) {
+  if (s.updates && baseline) {
     s.updatesBaseline = false;
   }
 }
@@ -1746,15 +1627,7 @@ function updateBadge() {
 
 // Acknowledge the entries from the displayed summary. Other windows refresh through the seen/ watcher.
 async function markItemsSeen(d, u, entries) {
-  await writeSeenChanges(
-    d,
-    u,
-    entries.map((item) => ({
-      id: item.id,
-      previous: u.record.items[item.id],
-      entry: item.verb === 'removed' ? null : updates.entryOf(item, u.fps.get(item.id), u.git.head),
-    })),
-  );
+  await writeSeenChanges(d, u, updates.seenChanges(u, entries));
 }
 
 // Acknowledge the files rels of an updated skill (u.files: the changed ones); the skill stays marked while any file of
@@ -1799,10 +1672,7 @@ async function markFilesSeen(d, u, item, rels) {
 async function writeSeenChanges(d, u, changes) {
   const run = makeGit(gitPath());
   try {
-    await updates.updateSeen(seenFile(d), async (latest) => {
-      const head = await updates.readHead({ run, repoDir: d.dir });
-      return head === u.git.head ? updates.mergeSeen(latest, changes) : undefined;
-    });
+    await updates.acknowledge({ run, repoDir: d.dir, seenFile: seenFile(d), summary: u, changes });
   } catch (err) {
     const message = `Cannot mark changes in ${labelOf(d)} as seen: ${err.message}`;
     log(message);

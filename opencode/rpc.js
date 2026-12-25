@@ -45,6 +45,7 @@ const RPC_DEFINITION = {
     toggleItem: METHOD_DEF,
     getDiff: METHOD_DEF,
     acceptPaused: METHOD_DEF,
+    markSeen: METHOD_DEF,
     reload: METHOD_DEF,
   },
 };
@@ -67,10 +68,10 @@ function wrapHandler(fn) {
 
 function createRpcHandlers({ getManager, reload, getContextInfo }) {
   return {
-    getState: wrapHandler(async (_input) => {
+    getState: wrapHandler(async (input) => {
       const mgr = getManager();
       const info = typeof getContextInfo === 'function' ? await getContextInfo() : {};
-      return mgr.getState(info);
+      return mgr.getState({ ...info, shown: input.shown });
     }),
     syncNow: wrapHandler(async (input) => {
       const mgr = getManager();
@@ -102,6 +103,7 @@ function createRpcHandlers({ getManager, reload, getContextInfo }) {
       const mgr = getManager();
       return mgr.acceptPaused({ ids: input.ids, expectedKeys: input.expectedKeys });
     }),
+    markSeen: wrapHandler(async (input) => getManager().markSeen({ seen: input.seen })),
     reload: wrapHandler(async (input) => reload(Boolean(input.force))),
   };
 }

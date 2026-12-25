@@ -3,7 +3,7 @@
 // OpenCode Desktop per-window UI half (contract 1.23).
 // Self-contained: never requires files outside opencode/gui/ so it runs cleanly inside Desktop's sandbox.
 
-const { markedRows, treeRows } = require('./tree');
+const { countsText, treeRows } = require('./tree');
 
 const RPC_ID = 'team-plugins';
 const PANEL_ID = 'tree';
@@ -11,6 +11,7 @@ const SETTINGS_PAGE_ID = 'team-plugins';
 const DIFF_DIALOG_ID = 'script-diff';
 const START_RETRY_MS = 500;
 const START_RETRIES = 20;
+const FRONT_WAIT_MS = 300; // the head start of the window that had the focus last
 const INTERVALS = [
   [0, 'Off'], [5, '5 minutes'], [15, '15 minutes'], [30, '30 minutes'], [60, '1 hour'], [240, '4 hours'],
   [1440, '1 day'], [10080, '1 week'],
@@ -59,6 +60,51 @@ function createWindowController(ctx, ui) {
   let panel = null;
   let activeDiff = null;
   let disposed = false;
+  // Shared by the app half and every window (the host's Store). Without them there is no message.
+  let message = null; // { id, lines } of the last update that app.js synced
+  let shownMessage = null; // the id of the one that a window showed
+  let frontWindow = null; // the id of the window that had the focus last
+  let messageTimer = null;
+  let toast = null; // the message that this window shows
+  const windowId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const connections = [];
+  try {
+    const Store = ctx.GetService('Store');
+    message = Store.Memory('update-message', null);
+    shownMessage = Store.Memory('update-message-shown', '');
+    frontWindow = Store.Memory('front-window', '');
+  } catch {
+    message = null;
+  }
+
+  // Claimed and shown with nothing awaited between, so that one window shows it.
+  function showMessage() {
+    const value = message.Get();
+    if (disposed || !value || shownMessage.Get() === value.id) {
+      return;
+    }
+    shownMessage.Set(value.id);
+    // It stays until the user closes it: an update comes when it comes, often while nobody looks at this window.
+    toast = Toast.Show({
+      persistent: true,
+      title: 'Team plugins updated',
+      description: value.lines.join('\n'),
+      actions: [{ label: 'Open Team Plugins', run: () => Layout.OpenSettings(SETTINGS_PAGE_ID) }],
+    });
+  }
+
+  // The window that had the focus last shows it at once. Another one does a moment later, if none did: that window may
+  // be closed by now.
+  function onMessage() {
+    toast?.Dismiss(); // there is one message at a time, whichever window shows it
+    toast = null;
+    if (frontWindow.Get() === windowId) {
+      showMessage();
+      return;
+    }
+    clearTimeout(messageTimer);
+    messageTimer = setTimeout(showMessage, FRONT_WAIT_MS);
+  }
 
   function closeActiveDiff() {
     if (activeDiff && activeDiff.doc && typeof activeDiff.doc.Close === 'function') {
@@ -127,17 +173,18 @@ function createWindowController(ctx, ui) {
 
   function viewOf(location) {
     if (!views.has(location)) {
-      views.set(location, { state: null, error: '', stale: true, loading: null, retries: 0, marked: new Map() });
+      views.set(location, { state: null, error: '', stale: true, loading: null, retries: 0, marked: {} });
     }
     return views.get(location);
   }
 
-  // Opens the rows above what became marked since the last time, so that a row the user closed stays closed until something
-  // else is marked below it. A mark that the other place already shows is not new: both share their folds.
+  // The server names what became marked since the last time, so that a row the user closed stays closed until something
+  // else is marked below it. A mark that the other place already shows, maybe since the question was sent, is not new:
+  // both share their folds.
   function openMarked(view) {
-    const marked = markedRows(view.state);
-    for (const [key, above] of marked) {
-      if (![...views.values()].some((v) => (v === view || !v.stale) && v.marked.has(key))) {
+    const marked = view.state.marked || {};
+    for (const [key, above] of Object.entries(view.state.open || {})) {
+      if (![...views.values()].some((v) => v !== view && !v.stale && v.marked[key] === marked[key])) {
         for (const parent of above) {
           folds.set(parent, true);
         }
@@ -154,7 +201,8 @@ function createWindowController(ctx, ui) {
     view.stale = false;
     view.loading = (async () => {
       try {
-        view.state = await rpc('getState', {}, location ? { directory: location } : undefined);
+        const shown = [...views.values()].filter((v) => v === view || !v.stale).map((v) => v.marked);
+        view.state = await rpc('getState', { shown }, location ? { directory: location } : undefined);
         view.error = '';
         if (!view.state?.configError) {
           openMarked(view);
@@ -300,6 +348,15 @@ function createWindowController(ctx, ui) {
     } catch (err) {
       notifyError(err && err.message ? err.message : err);
     }
+  }
+
+  async function handleMarkSeen(seen) {
+    try {
+      await rpc('markSeen', { seen });
+    } catch (err) {
+      notifyError(err && err.message ? err.message : err);
+    }
+    invalidate();
   }
 
   async function handleToggleItem(id, checked) {
@@ -481,7 +538,7 @@ function createWindowController(ctx, ui) {
     }
     children.push(
       slot(ui.icon(row.icon, { size: 16, color: ICON_COLORS[row.tone] || 'icon-base' })),
-      ui.text(row.name, { truncate: true, shrink: true, minW: 0, color: NAME_COLORS[row.tone] || 'text-strong' }),
+      ui.text(row.name, { truncate: true, shrink: true, minW: 0, color: NAME_COLORS[row.tone] || row.letterColor || 'text-strong' }),
       ui.text(row.detail || '', { truncate: true, grow: 1, minW: row.detail ? 32 : 0, size: 12, color: DETAIL_COLORS[row.tone] || 'text-weak' }),
     );
     if (row.actions.length > 0) {
@@ -496,7 +553,7 @@ function createWindowController(ctx, ui) {
       }))));
     }
     if (row.letter) {
-      children.push(ui.text(row.letter, { w: 12, shrink: false, textAlign: 'center', weight: 'semibold', size: 12, color: 'status-warning' }));
+      children.push(ui.text(row.letter, { w: 12, shrink: false, textAlign: 'center', weight: 'semibold', size: 12, color: row.letterColor }));
     }
     const line = ui.frame({
       key: row.key,
@@ -512,7 +569,7 @@ function createWindowController(ctx, ui) {
       hoverGroup: true,
       focusable: true,
       role: foldable ? 'button' : 'listitem',
-      label: [row.name, row.detail, foldable && (row.open ? 'open' : 'folded')].filter(Boolean).join(', '),
+      label: [row.name, [row.detail, row.mark].filter(Boolean).join(' · '), foldable && (row.open ? 'open' : 'folded')].filter(Boolean).join(', '),
       help: [[row.name, row.detail].filter(Boolean).join(' · '), row.help].filter(Boolean).join('\n'), // a narrow panel shortens both
       ...(foldable ? {
         onPress: () => setOpen(row.key, !row.open),
@@ -552,6 +609,26 @@ function createWindowController(ctx, ui) {
     ]);
   }
 
+  // What updates brought in every repository, and the button that marks it all as seen; nothing when there is none. It
+  // is where removed items show.
+  function drawBanner(repositories) {
+    const total = { new: 0, updated: 0, removed: 0 };
+    const seen = {};
+    for (const { key, updates } of repositories || []) {
+      if (updates && updates.new + updates.updated + updates.removed > 0) {
+        total.new += updates.new;
+        total.updated += updates.updated;
+        total.removed += updates.removed;
+        seen[key] = updates.head; // what was shown: a repository that moved since keeps its marks
+      }
+    }
+    const text = countsText(total);
+    return text && ui.row({ w: 'full', gap: 8, align: 'center' }, [
+      ui.col({ grow: 1, minW: 0 }, [longText(text)]),
+      button('mark-seen', 'Mark all seen', () => handleMarkSeen(seen)),
+    ]);
+  }
+
   // interval: with the list of update intervals, which the settings page alone has
   function drawTree(location, { interval = false } = {}) {
     const view = viewOf(location);
@@ -579,6 +656,10 @@ function createWindowController(ctx, ui) {
       });
       if (interval) {
         children.push(drawInterval(state.updateIntervalMinutes));
+      }
+      const banner = drawBanner(state.repositories);
+      if (banner) {
+        children.push(banner);
       }
       children.push(rows.length > 0
         ? ui.frame({ key: 'rows', direction: 'col', w: 'full', role: 'list', label: 'Team plugins', focusGroup: true }, rows.map(drawRow))
@@ -624,6 +705,18 @@ function createWindowController(ctx, ui) {
     }
   }
 
+  if (message) {
+    connections.push(message.Changed.Connect(() => onMessage()));
+    if (ctx.FocusChanged) {
+      connections.push(ctx.FocusChanged.Connect((focused) => {
+        if (focused) {
+          frontWindow.Set(windowId);
+        }
+      }));
+    }
+    onMessage(); // one that came before this window did
+  }
+
   return {
     loadState,
     handleSync,
@@ -632,6 +725,7 @@ function createWindowController(ctx, ui) {
     handleSetInterval,
     handleRemoveRepository,
     handleToggleItem,
+    handleMarkSeen,
     handleAcceptPaused,
     handleShowDiff,
     openPanel,
@@ -639,6 +733,10 @@ function createWindowController(ctx, ui) {
     dispose: () => {
       disposed = true;
       closeActiveDiff();
+      clearTimeout(messageTimer);
+      for (const connection of connections) {
+        connection.Disconnect();
+      }
       if (eventSub && typeof eventSub.Disconnect === 'function') {
         eventSub.Disconnect();
       }

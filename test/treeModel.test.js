@@ -1530,6 +1530,18 @@ test('rowsToShow: the paused and marked rows with what is above them; only what 
   assert.equal(rowsToShow([scriptTree([]).root]).size, 0);
 });
 
+test('rowsToShow, rowsNotShown: a warned row opens, and again when it is marked, then paused', () => {
+  const node = (more) => [{ id: 'repo', children: [{ id: 'item', ...more }] }];
+  const stateOf = (more) => rowsToShow(node(more)).get('item')?.state;
+  assert.deepEqual(
+    [stateOf({ warning: true }), stateOf({ warning: true, mark: 'new' }), stateOf({ warning: true, mark: 'new', paused: true }), stateOf({})],
+    ['warning', 'new', 'paused', undefined],
+  );
+  const order = ['warning', 'new', 'updated', 'paused'];
+  const again = order.map((state) => order.filter((was) => rowsNotShown(new Map([['item', { state }]]), new Map([['item', was]])).length > 0));
+  assert.deepEqual(again, [[], ['warning'], ['warning'], ['warning', 'new', 'updated']]);
+});
+
 test('itemDecoration: the colour of a pause wins, the badge stays', () => {
   const color = 'teamPlugins.pausedItemForeground';
   assert.deepEqual(itemDecoration(null, null, true), { badge: '', color });

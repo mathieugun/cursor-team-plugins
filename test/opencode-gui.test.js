@@ -7,6 +7,7 @@ const path = require('path');
 const appMod = require('../opencode/gui/app');
 const initMod = require('../opencode/gui/init');
 const { treeRows } = require('../opencode/gui/tree');
+const { rowsToOpen } = require('../opencode/marks');
 const managerLib = require('../opencode/manager');
 const { makeTestRepo } = require('../scripts/make-test-repo');
 const { tmpDir, rmDir } = require('./helpers');
@@ -52,18 +53,47 @@ function allNodes(tree) {
 
 const byKey = (tree, key) => allNodes(tree).find((n) => n.props.key === key);
 const rowLabels = (tree) => byKey(tree, 'rows').children.map((n) => (n.type === 'frame' ? n : n.children[0]).props.label);
+// The rows to open are the server's: it adds them to every state, as manager.js does.
+const served = (method, input, output) => (method === 'getState' && !output?.configError
+  ? { ...output, ...rowsToOpen(output, input?.shown) }
+  : output);
 const settled = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+// What the app and every window of one OpenCode share: a set value is told to all who listen.
+function makeStore() {
+  const values = new Map();
+  return {
+    Memory: (name, initial) => {
+      if (!values.has(name)) {
+        const changed = makeEvent();
+        const value = { current: initial };
+        values.set(name, {
+          Get: () => value.current,
+          Set: (next) => {
+            value.current = next;
+            changed.emit(next);
+          },
+          Changed: changed,
+        });
+      }
+      return values.get(name);
+    },
+  };
+}
 
 // A window of OpenCode around the controller. rpc(method, input, options): the server's answer. Returns what was registered and
 // what the window was asked to do.
-function openWindow(rpc, { tabs = [], menuAnswer = null, stateChanged = makeEvent() } = {}) {
+function openWindow(rpc, { tabs = [], menuAnswer = null, stateChanged = makeEvent(), store = null } = {}) {
   const win = { commands: {}, toasts: [], opened: [], menus: [], calls: [], confirms: [], pickers: [], picked: null, stateChanged, menuAnswer };
+  win.focus = makeEvent();
+  win.dismissed = [];
+  win.shown = []; // the toasts with a title, as ctx.GetService('Toast').Show gets them
   const services = {
     Server: {
       OnEvent: () => stateChanged,
       RpcAsync: async (_id, method, input, options) => {
         win.calls.push({ method, input, location: options?.directory || '' });
-        return { json: { output: await rpc(method, input, options) } };
+        return { json: { output: served(method, input, await rpc(method, input, options)) } };
       },
     },
     Dialog: {
@@ -82,7 +112,11 @@ function openWindow(rpc, { tabs = [], menuAnswer = null, stateChanged = makeEven
       },
     },
     Diff: {},
-    Layout: { OpenSettings: () => {}, OpenPanel: (id, options) => win.opened.push({ id, ...options }) },
+    Layout: {
+      OpenSettings: (id) => win.opened.push({ settings: id }),
+      OpenPanel: (id, options) => win.opened.push({ id, ...options }),
+    },
+    Store: store,
     Menu: {
       OpenAsync: async (spec) => {
         win.menus.push(spec);
@@ -90,7 +124,10 @@ function openWindow(rpc, { tabs = [], menuAnswer = null, stateChanged = makeEven
       },
     },
     Tabs: { List: () => tabs, Focus: (id) => win.opened.push({ focused: id }) },
-    Toast: { Error: (text) => win.toasts.push(text), Success: () => {} },
+    Toast: { Error: (text) => win.toasts.push(text), Success: () => {}, Show: (spec) => {
+      win.shown.push(spec);
+      return { Dismiss: () => win.dismissed.push(spec) };
+    } },
   };
   const place = (name) => (spec) => {
     win[name] = spec;
@@ -98,6 +135,7 @@ function openWindow(rpc, { tabs = [], menuAnswer = null, stateChanged = makeEven
   };
   win.ctrl = initMod.createWindowController({
     GetService: (name) => services[name],
+    FocusChanged: win.focus,
     AddCommand: (cmd) => {
       win.commands[cmd.id] = cmd;
     },
@@ -119,7 +157,7 @@ const repository = (more) => ({ key: 'r1', name: 'team', url: 'https://example.c
 const MINUTE = 60 * 1000;
 
 // The app half with its timers held: the delays it set, and `fire` to run one. answer(method, input): the server's.
-function openApp(answer, { onEvent } = {}) {
+function openApp(answer, { onEvent, store } = {}) {
   const app = { calls: [], intervals: [], timeouts: [], cleared: [] };
   let next = 1;
   const add = (list) => (fn, ms) => {
@@ -136,6 +174,9 @@ function openApp(answer, { onEvent } = {}) {
   };
   app.ctrl = appMod.createAppController({
     GetService: (name) => {
+      if (name === 'Store') {
+        return store;
+      }
       assert.equal(name, 'Server');
       return {
         OnEvent: onEvent,
@@ -303,7 +344,7 @@ test('init.js registers settings page, command, dialog and drives RPC actions', 
           RpcAsync: async (_rpcId, method, input, options) => {
             rpcCalls.push({ method, input, options });
             if (method === 'getState') {
-              return { json: { output: sampleState } };
+              return { json: { output: served(method, input, sampleState) } };
             }
             if (method === 'getDiff') {
               return {
@@ -1021,4 +1062,197 @@ test('app.js sends a failed startup sync again after 5 minutes, whatever the int
     assert.deepEqual(app.calls, ['getState'], 'done once');
     app.ctrl.dispose();
   }
+});
+
+const marked = (name, mark, more) => item(name, {
+  mark, last: { author: 'Alice', date: new Date().toISOString(), subject: 'the subject' }, ...more,
+});
+const updates = (counts, head = 'a'.repeat(40)) => ({ new: 0, updated: 0, removed: 0, head, ...counts });
+
+test('a marked row has a letter with its color, says who changed it, and keeps what a warning says; a pause wins', () => {
+  const rows = treeRows({
+    repositories: [repository()],
+    plugins: [plugin({
+      mark: 'updated',
+      last: { author: 'Bob', date: '2026-01-02T10:00:00Z', subject: 'all of it' },
+      items: [marked('n', 'new'), marked('m', 'updated', { warnings: ['Shell syntax'] }), item('plain')],
+      pausedScripts: [{ id: 's', rel: 'a.sh', reason: 'changed' }],
+    })],
+  }, { isOpen: () => true, now: new Date() });
+  const row = (key) => rows.find((r) => r.key === key);
+  assert.deepEqual(['plugin:team:p', 'script:s', 'item:team:p/skills/n', 'item:team:p/skills/m', 'item:team:p/skills/plain']
+    .map((key) => [row(key).letter || '', row(key).letterColor]), [
+    ['P', 'status-warning'], ['P', 'status-warning'], ['N', 'status-success'], ['M', 'status-info'], ['', undefined],
+  ]);
+  assert.deepEqual([row('item:team:p/skills/m').tone, row('item:team:p/skills/m').detail], ['warning', 'skill · warning']);
+  assert.match(row('item:team:p/skills/n').help, /New since you last looked\nLast changed by Alice, \d\d:\d\d: the subject/);
+  assert.match(row('plugin:team:p').help, /Updated since you last looked\nLast changed by Bob, Jan 2: all of it/);
+  assert.doesNotMatch(row('item:team:p/skills/plain').help, /last/i);
+});
+
+test('the tree opens at new and updated rows, not again once folded, again when paused, and Mark all seen folds nothing', async () => {
+  let items = [marked('a', 'new'), item('b')];
+  let scripts = [];
+  let counts = { new: 1 };
+  const win = openWindow(async () => ({
+    repositories: [repository({ updates: updates(counts) }), repository({ key: 'r2', name: 'other', updates: null })],
+    plugins: [plugin({ items, pausedScripts: scripts })],
+  }));
+  const isOpen = (tree = win.settings()) => rowLabels(tree).some((l) => l.startsWith('P') && l.endsWith(', open'));
+  const press = () => byKey(win.settings(), 'plugin:team:p').props.onPress();
+  const banner = (tree = win.settings()) => allNodes(tree).find((n) => n.type === 'text' && / (new|updated|removed)\b/.test(n.props.content))?.props.content;
+  await win.ctrl.loadState();
+  assert.equal(isOpen(), true);
+  assert.ok(rowLabels(win.settings()).includes('a, skill · new'), 'the label ends with the mark');
+  assert.equal(rowLabels(win.settings())[0], 'team, up to date · 1 new, open');
+  const colorOf = (name) => allNodes(win.settings()).find((n) => n.type === 'text' && n.props.content === name).props.color;
+  assert.deepEqual([colorOf('a'), colorOf('b')], ['status-success', 'text-strong'], 'the name has the color of its mark, as in Cursor');
+  assert.equal(banner(), '1 new');
+  press();
+  await win.ctrl.loadState();
+  assert.equal(isOpen(), false, 'folded by the user');
+  win.side('/proj');
+  await settled();
+  assert.equal(isOpen(win.side('/proj')), false, 'the panel shows what the settings page showed');
+  assert.equal(banner(win.side('/proj')), '1 new');
+
+  items = [marked('a', 'new'), marked('b', 'updated')];
+  counts = { new: 1, updated: 1, removed: 1 };
+  await win.ctrl.loadState();
+  assert.equal(isOpen(), true, 'something else is marked');
+  assert.equal(banner(), '1 new, 1 updated, 1 removed');
+
+  press();
+  scripts = [{ id: 's', rel: 'a.sh', reason: 'changed' }];
+  await win.ctrl.loadState();
+  assert.equal(isOpen(), true, 'paused');
+
+  await byKey(win.settings(), 'mark-seen').props.onPress();
+  assert.deepEqual(win.calls.find((c) => c.method === 'markSeen').input, { seen: { r1: 'a'.repeat(40) } });
+  items = [item('a'), item('b')];
+  counts = {};
+  await win.ctrl.loadState();
+  assert.equal(isOpen(), true, 'nothing folds');
+  assert.equal(banner(), undefined);
+  assert.equal(byKey(win.settings(), 'mark-seen'), undefined);
+  win.ctrl.dispose();
+});
+
+test('app.js leaves the message of an update to the windows, another one each time', async () => {
+  const store = makeStore();
+  const value = store.Memory('update-message', null);
+  let notices = [];
+  const app = openApp((method) => (method === 'getState' ? stateOf() : { notices }), { store });
+  await app.ctrl.startupPromise;
+  assert.equal(value.Get(), null, 'nothing came');
+  notices = [{ repoKey: 'a', text: 'one' }, { repoKey: 'b', text: 'two' }];
+  await app.ctrl.runSync({ timed: true });
+  const first = value.Get();
+  assert.deepEqual(first.lines, ['one', 'two']);
+  await app.ctrl.runSync({ timed: true });
+  assert.notEqual(value.Get().id, first.id);
+  app.ctrl.dispose();
+});
+
+const answerNothing = () => ({ repositories: [], plugins: [] });
+const FRONT = 350; // longer than the head start of the window in front
+const later = () => new Promise((resolve) => setTimeout(resolve, FRONT));
+
+test('one window shows the message of an update: the one that had the focus last', async () => {
+  const store = makeStore();
+  const value = store.Memory('update-message', null);
+  const wins = [1, 2, 3].map(() => openWindow(answerNothing, { store }));
+  const [one, two, three] = wins;
+  const counts = () => wins.map((w) => w.shown.length);
+  one.focus.emit(true);
+  two.focus.emit(true);
+  one.focus.emit(false); // losing the focus says nothing
+
+  value.Set({ id: '1', lines: ['a', 'b'] });
+  assert.deepEqual(counts(), [0, 1, 0], 'at once, in the one in front');
+  await later();
+  assert.deepEqual(counts(), [0, 1, 0]);
+  const toast = two.shown[0];
+  assert.deepEqual([toast.title, toast.description, toast.actions.map((a) => a.label)], ['Team plugins updated', 'a\nb', ['Open Team Plugins']]);
+  assert.equal(toast.persistent, true, 'it waits for the user');
+  toast.actions[0].run();
+  assert.deepEqual(two.opened, [{ settings: 'team-plugins' }]);
+
+  // the window in front is gone: another one shows it, a moment later
+  two.ctrl.dispose();
+  value.Set({ id: '2', lines: ['c'] });
+  assert.deepEqual(counts(), [0, 1, 0]);
+  await later();
+  assert.deepEqual(counts(), [1, 1, 0]);
+
+  const opened = openWindow(answerNothing, { store });
+  await later();
+  assert.equal(opened.shown.length, 0, 'one opened afterwards does not show it again');
+  three.focus.emit(true);
+  value.Set({ id: '3', lines: ['d'] });
+  assert.deepEqual(counts(), [1, 1, 1]);
+  assert.deepEqual([one.dismissed.length, three.dismissed.length], [1, 0], 'the next one replaces it, in any window');
+  for (const win of [one, three, opened]) {
+    win.ctrl.dispose();
+  }
+});
+
+test('a message that came before any window is shown by the first one', async () => {
+  const store = makeStore();
+  store.Memory('update-message', null).Set({ id: '1', lines: ['a'] });
+  const win = openWindow(answerNothing, { store });
+  await later();
+  assert.equal(win.shown.length, 1);
+  win.ctrl.dispose();
+});
+
+test('without a Store there is no message and no error', async () => {
+  const app = openApp((method) => (method === 'getState' ? stateOf() : { notices: [{ text: 'x' }] }));
+  await app.ctrl.startupPromise;
+  const win = openWindow(answerNothing);
+  await settled();
+  assert.equal(win.shown.length, 0);
+  app.ctrl.dispose();
+  win.ctrl.dispose();
+});
+
+test('a row folded while another place loads stays folded, and Mark all seen asks for the state again', async () => {
+  const waiting = [];
+  let slow = false;
+  const answer = { repositories: [repository({ updates: updates({ new: 1 }) })], plugins: [plugin({ items: [marked('a', 'new')] })] };
+  const win = openWindow(async (method, _input, options) => {
+    if (slow && method === 'getState' && options?.directory) {
+      await new Promise((resolve) => waiting.push(resolve));
+    }
+    return answer;
+  });
+  const isOpen = () => rowLabels(win.settings()).some((l) => l.startsWith('P') && l.endsWith(', open'));
+  slow = true;
+  win.side('/proj'); // asks before the settings page showed anything
+  await win.ctrl.loadState();
+  assert.equal(isOpen(), true);
+  byKey(win.settings(), 'plugin:team:p').props.onPress();
+  assert.equal(waiting.length, 1);
+  waiting[0]();
+  await settled();
+  assert.equal(isOpen(), false);
+
+  slow = false;
+  const asked = () => win.calls.filter((c) => c.method === 'getState').length;
+  const before = asked();
+  await byKey(win.settings(), 'mark-seen').props.onPress();
+  win.settings();
+  await settled();
+  assert.ok(asked() > before);
+  win.ctrl.dispose();
+});
+
+test('a closed window shows no message, even one it was about to show', async () => {
+  const store = makeStore();
+  const win = openWindow(answerNothing, { store });
+  store.Memory('update-message', null).Set({ id: '1', lines: ['a'] });
+  win.ctrl.dispose();
+  store.Memory('update-message', null).Set({ id: '2', lines: ['b'] });
+  await later();
+  assert.equal(win.shown.length, 0);
 });

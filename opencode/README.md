@@ -14,6 +14,9 @@ opencode plugin add @mathieugun/opencode-team-plugins
 Or unpack the tarball into `~/.config/opencode/plugins/team-plugins/` and enable both exports (`.` and
 `./gui-experimental`).
 
+To update an unpacked copy, replace its files, then run `opencode service restart` and restart OpenCode Desktop. Its background server
+keeps running when you quit the app, with the old version in memory. The restart interrupts chats that are still working.
+
 > **Approval note:** OpenCode loads the server plugin immediately on install, while OpenCode Desktop prompts for
 > approval for the `./gui-experimental` desktop extension. All mutable state lives outside the plugin folder, so syncs
 > never trigger re-approval (only plugin upgrades do).
@@ -43,9 +46,14 @@ Or unpack the tarball into `~/.config/opencode/plugins/team-plugins/` and enable
   you left some items out, or ticked items one by one; its tooltip says whether new items will come on. Click a dash to choose the
   whole plugin.
 - **P**, in the warning color: an update changed a script, which is paused. **Show changes** and **Accept** are on its row.
+- **N** (new) and **M** (updated): what others added or changed since you last looked, ticked or not, their name in the color of the letter. The tooltip says who and when. The
+  line above the tree counts them, with what was removed, and **Mark all seen** clears them. It never accepts a paused script. When
+  a plugin has a paused script, its row shows **P** instead. Your own commits aren't marked, nor is what is there when you add a repository.
+- When an update comes by itself, a message says what changed, in the window you used last. It stays until you close it or the next one
+  comes.
 - **Faint rows** aren't loaded in OpenCode. The tooltip says why.
 - A row also says when what you ticked isn't what runs: not published yet, or not loaded in this project.
-- The tree opens by itself at an item that needs attention (one in the warning color). Fold it, and it stays folded until another does.
+- The tree opens by itself at an item that needs attention (one in the warning color, new or updated). Fold it, and it stays folded until another does.
 - **Sync** and **Remove** show when the pointer is on a repository, and in its right-click menu. A local clone has **Remove** only.
 - A repository's row says whether it is up to date, offline or in error, and when it was last synced.
 - **Update interval**, above the tree in the settings page (the panel doesn't have it): how often repositories are synced while OpenCode Desktop runs, from 5 minutes to a week, or
@@ -73,7 +81,7 @@ overridable via `OPENCODE_TEAM_PLUGINS_CONFIG`):
 
 Runtime storage lives at `$XDG_DATA_HOME/opencode/team-plugins/` (default `~/.local/share/opencode/team-plugins/`,
 overridable via `OPENCODE_TEAM_PLUGINS_DATA`): `repos/`, `snapshots/`, `resolved.json`, `locks/`, `state/`, `accepted/`,
-`code-cache/`, `incoming/`, `repo-names.json`, `user-folders.json`, and `load-errors.log`.
+`code-cache/`, `incoming/`, `seen/`, `repo-names.json`, `user-folders.json`, and `load-errors.log`.
 
 Each update of a repository gets a new folder under `snapshots/`, so an open chat keeps the files it started with. A replaced
 one is deleted after 7 days, except the latest. After an update, start a new chat (Desktop) or a new session (CLI).
@@ -96,8 +104,9 @@ IDs in `team-plugins.json`.
 are used from there, where you edit them. `localRepositories` in `team-plugins.json` lists these folders, as absolute paths.
 
 - A local clone replaces the configured repository of the same name (its row says "replaced by your local clone").
-- The folder is yours: the plugin never runs git in it, syncs it, or writes or deletes a file there. **Remove** only forgets
-  the path.
+- The folder is yours: the plugin never syncs it, or writes or deletes a file there. **Remove** only forgets the path.
+- OpenCode Desktop reads its git history to mark what you pulled from others (**N** and **M**). What you haven't committed has no
+  mark. Switching to another branch there marks the differences too. There are no marks without git, or when the folder is only a part of a larger repository. Command-line sessions never run git.
 - **Its scripts are never paused**: what is in the folder is what runs.
 - An edit is loaded by the open sessions of OpenCode Desktop without a sync. If that doesn't happen, **Sync now** looks again.
 - A symbolic link in one of its plugins fails the whole clone: replace it with an ordinary file. The links that Python makes in

@@ -75,10 +75,11 @@ function closeLeft(watching, dirs) {
   }
 }
 
-// Each open project reads the local clones again; then one of them, any that can, tells the windows.
-async function checkAll(dataDir) {
+// Each open project reads the local clones again; then one of them, any that can, tells the windows. moved: tell them in
+// any case, as a clone's commit moved and its marks with it.
+async function checkAll(dataDir, moved = false) {
   const changed = await inInstances(dataDir, (entry) => entry.check());
-  if (changed.includes(true)) {
+  if (moved || changed.includes(true)) {
     await instancesOf(dataDir).find((entry) => entry.canEmit())?.emit();
   }
 }
@@ -252,14 +253,22 @@ async function setup(ctx, options = {}) {
 
   // An edit in a local clone is loaded without a sync. An event only says "look again", as a system can also report a
   // neighbour of the folder. A folder that can't be watched, or that was replaced, is tried again at the next call; Sync now
-  // makes the same check.
+  // makes the same check. In .git, only the log of HEAD counts, which git writes at each move of it: a pull can change no
+  // loaded item and still change the marks. A worktree, whose .git is a file, isn't seen.
   function onEdit(watching, name) {
-    if (watching.users.size === 0 || watching.editTimer || (name && /^\.git([\\/]|$)/.test(String(name)))) {
+    const moved = /^\.git[\\/]logs[\\/]HEAD$/.test(String(name));
+    if (watching.users.size === 0 || (!moved && name && /^\.git([\\/]|$)/.test(String(name)))) {
+      return;
+    }
+    watching.moved ||= moved;
+    if (watching.editTimer) {
       return; // later events don't move the check back: a busy folder would never have one
     }
     watching.editTimer = setTimeout(async () => {
       watching.editTimer = null;
-      await checkAll(instanceEntry.dataDir);
+      const told = watching.moved;
+      watching.moved = false;
+      await checkAll(instanceEntry.dataDir, told);
     }, options.editDelayMs || EDIT_DELAY_MS);
     watching.editTimer.unref?.();
   }

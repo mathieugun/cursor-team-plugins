@@ -73,7 +73,8 @@ From 02-shared-code.md. Finding the version accepted before, for a diff, moves t
 - MCP servers, their name collisions and the paused ones are rows of the tree of 72-opencode-tree-view.md, so also in the side
   panel.
 - If 76-opencode-update-notices.md is done first, this request adds the marks of servers: they follow `opencode/mcp.json`, not
-  Cursor's file, and the servers already there are recorded as seen. 76 has the details.
+  Cursor's file, and the servers already there are recorded as seen, with the field that
+  73-convert-to-opencode.md describes (whichever of the two comes first adds it).
 
 ## Done when
 

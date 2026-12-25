@@ -10,6 +10,27 @@ const { tmpDir, rmDir, writeFile, git, commitAll } = require('./helpers');
 
 const ALICE = ['-c', 'user.name=Alice', '-c', 'user.email=alice@example.com', '-c', 'commit.gpgsign=false'];
 
+// A repository with one skill, whose user is me@example.com, and readSummary on it.
+function summaryRepo(t) {
+  const dir = tmpDir();
+  t.after(() => rmDir(dir));
+  git(['init', '-q', '-b', 'main'], dir);
+  git(['config', 'user.name', 'Me'], dir);
+  git(['config', 'user.email', 'me@example.com'], dir);
+  const commit = (rel, text, who) => {
+    writeFile(dir, rel, text);
+    git(['add', '-A'], dir);
+    git(['-c', 'commit.gpgsign=false', 'commit', '-qm', rel, `--author=${who} <${who}@example.com>`], dir);
+  };
+  commit('a/skills/one/SKILL.md', 'one', 'them');
+  const run = makeGit();
+  const seenFile = path.join(dir, '..', `${path.basename(dir)}-seen.json`);
+  t.after(() => fs.rmSync(seenFile, { force: true }));
+  const children = [{ id: 'a/skills/one', kind: 'skill', name: 'one', file: path.join(dir, 'a/skills/one/SKILL.md') }];
+  const plugins = [{ name: 'a', dir: path.join(dir, 'a'), children }];
+  return { dir, run, seenFile, commit, read: (more) => updates.readSummary({ run, repoDir: dir, seenFile, plugins, ...more }) };
+}
+
 test('parseLsTree reads files and trees', () => {
   const text = [
     '040000 tree 7b6c0000000000000000000000000000000000aa\treview/skills/code-review',
@@ -1506,4 +1527,37 @@ test('readGitData batches MCP, manifest and marketplace reads into one cat-file 
   assert.equal(failed.mcpTexts.size, 0);
   assert.equal(failed.activeManifests.get('alpha'), undefined);
   assert.equal(failed.activeManifests.get('beta'), undefined);
+});
+
+test('acknowledge records nothing once HEAD moved', async (t) => {
+  const { dir, run, seenFile, read, commit } = summaryRepo(t);
+  await read();
+  commit('a/skills/one/SKILL.md', 'two', 'them');
+  const summary = await read();
+  assert.deepEqual([...summary.marks], [['a/skills/one', 'updated']]);
+  const changes = updates.seenChanges(summary, [{ ...summary.items[0], verb: 'updated' }]);
+  commit('other', 'x', 'them');
+  assert.equal(await updates.acknowledge({ run, repoDir: dir, seenFile, summary, changes }), false);
+  assert.equal((await read()).marks.size, 1);
+  const now = await read();
+  assert.equal(await updates.acknowledge({ run, repoDir: dir, seenFile, summary: now, changes }), true);
+  assert.equal((await read()).marks.size, 0);
+});
+
+test('readSummary drops the mark of a skill whose files were all seen one by one, and reads incomplete git data again', async (t) => {
+  const { read, commit, seenFile } = summaryRepo(t);
+  await read();
+  commit('a/skills/one/SKILL.md', 'two', 'them');
+  let summary = await read();
+  const [item] = summary.items;
+  const changes = summary.files.get(item.id);
+  const entry = summary.record.items[item.id];
+  const files = Object.fromEntries([...changes].map(([rel, c]) => [rel, { oid: c.oid, mode: c.mode, tree: summary.fps.get(item.id) }]));
+  updates.writeSeen(seenFile, { ...summary.record, items: { [item.id]: { ...entry, files } } });
+  summary = await read();
+  assert.deepEqual([summary.marks.size, summary.counts.updated], [0, 0]);
+  const again = await read({ previous: summary });
+  assert.equal(again.git, summary.git, 'the same HEAD is read once');
+  const incomplete = { ...summary, git: { ...summary.git, complete: false } };
+  assert.notEqual((await read({ previous: incomplete })).git, incomplete.git);
 });

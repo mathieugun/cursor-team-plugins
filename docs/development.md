@@ -977,7 +977,7 @@ interface to maintain for a one-off command).
   If the content changed, the record's optional `seenPath` and `seenName` carry the location and name at the last-seen
   commit. The latest path and name are retained for checking removals. For a moved skill, the diff pairs files by
   their relative path inside each version's skill folder.
-- A non-root skill keeps a per-file seen state. `updateRepo` runs `fileChanges` for each `updated` skill: the seen
+- A non-root skill keeps a per-file seen state. `readSummary` runs `fileChanges` for each `updated` skill: the seen
   tree (listed with `git ls-tree -r -z <oid>`, cached per tree id for one pass in `summary.trees`) against HEAD's
   files (`skillFiles`, from `git.tree`). The entry's optional `files` holds overrides `{ oid, mode, tree }` written
   by `seeFiles` when the user sees some of the changed files (`oid` and `mode` are `null` for a deleted file); the
@@ -1358,7 +1358,7 @@ blobs with `git cat-file --batch` into an in-memory `fs` passed to `readCatalog`
   sandbox without the window server, the Keychain, the internet or the user's OpenCode files. It covers an invalid
   `team-plugins.json` and its recovery, adding and removing a repository, the tree (dash, folding, keyboard, hover buttons,
   right-click menu, the panel in a session), loading, pausing and accepting a script, an unreadable clone, two projects open
-  at once, a local clone (added through RPC, as the folder picker is a system dialog), and a new update interval then turned
+  at once, a local clone (added through RPC, as the folder picker is a system dialog), update marks and their message, and a new update interval then turned
   off. The installed copy has shorter limits in its `lib/polling.js`, so that this takes seconds. Then it stops the app and starts the app's command-line program: its skills and
   commands, a rule and a command's arguments in the requests to a fake model on this machine, and a repository that can't be
   read. A failure keeps the run's folder (log, screenshot, elements on screen). The run's
@@ -1370,7 +1370,13 @@ blobs with `git cat-file --batch` into an in-memory `fs` passed to `readCatalog`
   of `getState` into rows, as plain data; `init.js` draws them the same way in both places.
 - Local clones are read where they are by each session (`opencode/localClones.js`); the steps from the settings to the merged
   catalog and selection are shared with Cursor (`lib/configured.js`).
-- By hand before a release: the folder picker of **Add local clone**, once, in the real app.
+- Update marks (`opencode/marks.js`): `readSummary` (`lib/updates.js`) gives both extensions the marks of a repository. OpenCode passes the
+  items that it can load only, and keeps its records in its own `seen/<key>.json`. `getState` reads them, sends each repository's counts
+  with their commit, and says which rows to open (`rowsToOpen`, with `rowsToShow` and `rowsNotShown` of `lib/treeModel.js`) from what the
+  window's views opened themselves at (`shown`). `markSeen` takes the commits that were shown. `syncNow` answers with `notices`; `app.js`
+  passes those of a sync that nobody clicked to the windows, and one of them shows the message.
+- By hand before a release, in the real app: the folder picker of **Add local clone**, once; and with two windows open, a timed
+  update shows its message once, in the window used last.
 - Build and verify the self-contained npm tarball:
   `node scripts/package-opencode.js` (writes `dist/opencode-team-plugins-<version>.tgz` with `package/opencode/` and
   `package/lib/` side by side) and `node scripts/package-opencode.js --verify <tgz>`.

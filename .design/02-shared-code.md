@@ -37,7 +37,7 @@ The rows done by request 78 are marked; Cursor's behaviour was kept where the tw
 | From the settings to the merged catalog and the selection (done) | `doApply`, `reposAndCatalogs` | `loadCatalogsAndSelection` | Same order of steps. OpenCode reads strictly, Cursor skips a repository that is syncing: both wanted |
 | Find the version accepted before, for a diff | `recordedCommit` | `findAcceptedCommit` | Yes: Cursor checks that Git still has the commit and tries the other clones, OpenCode takes the first and shows an empty "before" if it is gone |
 | The state of a repository (done) | `repoStatus` (`lib/treeModel.js`) | `statusFromSyncResult`, `STATUS_TEXT` | Yes: a sync held by another process is normal in Cursor, an error in OpenCode |
-| Which rows the tree opens itself at | `rowsToShow`, `rowsNotShown` | `markedRows`, `openMarked` | Same rule, different rows |
+| Which rows the tree opens itself at (done, request 76) | `rowsToShow`, `rowsNotShown` | `markedRows`, `openMarked` | Same rule, different rows |
 | Limits of the update interval (done) | `lib/polling.js` | copied in `opencode/gui/app.js` | No |
 
 The four differences on clones, names, accepted versions and repository state don't look deliberate: nothing in
@@ -80,8 +80,7 @@ Rule 6 is confirmed by a probe (OpenCode 2.6.7, 2026-12-23): in `app.js` and `in
 
 ## What it means for the open requests
 
-77-show-during-refresh.md, 78-opencode-local-clones.md and 79-refuse-team-symlinks.md are done. Next are 73 and 75. Request 76 can still be done at
-any time after 77. The shared repository check in 03-team-repository-symlinks.md applies to both hosts.
+77-show-during-refresh.md, 78-opencode-local-clones.md and 79-refuse-team-symlinks.md are done. So is 76-opencode-update-notices.md. Next are 73 and 75. The shared repository check in 03-team-repository-symlinks.md applies to both hosts.
 
 | Request | Move to `lib/` first | Why there |
 | --- | --- | --- |
@@ -89,7 +88,7 @@ any time after 77. The shared repository check in 03-team-repository-symlinks.md
 | 78-opencode-local-clones.md | Listing the clones, remembering names, the steps from settings to selection, the state of a repository | `opencode/manager.js` calls `listRepos` in four places, each with `localRepositories: []`. One place to change instead of four, and "local clone" and "offline" already have their text in `repoStatus` |
 | 73-convert-to-opencode.md | Nothing: its states are already planned in `lib/` | Conversion and the reading of converted files belong there too |
 | 75-opencode-mcp-and-desktop.md | Finding the accepted version for a diff | Servers add a second kind of diff to `getDiff` |
-| 76-opencode-update-notices.md | `updateRepo` (`extension.js`, 127 lines) and the rule for opening rows | The request reuses the parts in `lib/updates.js`, but the steps that join them are only in `extension.js`: they would be written a second time. **The largest risk of duplication** |
+| 76-opencode-update-notices.md (done) | `updateRepo` (`extension.js`, 127 lines) and the rule for opening rows | The request reuses the parts in `lib/updates.js`, but the steps that join them are only in `extension.js`: they would be written a second time. **The largest risk of duplication** |
 
 The copied interval limits can go in request 78, which adds the choice of an interval: the server sends the delay, ready to use.
 

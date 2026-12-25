@@ -64,16 +64,10 @@ function difference(item, repo) {
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-// When a repository was last synced: a time of day, or a day. Not an age, which would be wrong by the next drawing.
+// When a repository was last synced.
 function syncedText(at, now) {
-  const date = new Date(at || NaN);
-  if (Number.isNaN(date.getTime())) {
-    return '';
-  }
-  const two = (n) => String(n).padStart(2, '0');
-  return date.toDateString() === now.toDateString()
-    ? `synced ${two(date.getHours())}:${two(date.getMinutes())}`
-    : `synced ${MONTHS[date.getMonth()]} ${date.getDate()}`;
+  const day = dayText(at, now);
+  return day && `synced ${day}`;
 }
 
 function pluginBox(plugin) {
@@ -88,7 +82,39 @@ function pluginBox(plugin) {
   };
 }
 
-function itemRow(item, repo) {
+const MARK_LETTERS = { new: 'N', updated: 'M' };
+const LETTER_COLORS = { N: 'status-success', M: 'status-info', P: 'status-warning' };
+const MARK_LINES = { new: 'New since you last looked', updated: 'Updated since you last looked' };
+
+const letterOf = (letter) => (letter ? { letter, letterColor: LETTER_COLORS[letter] } : {});
+
+// A day or a time of day, not an age, which would be wrong by the next drawing.
+function dayText(at, now) {
+  const date = new Date(at || NaN);
+  if (Number.isNaN(date.getTime())) {
+    return '';
+  }
+  const two = (n) => String(n).padStart(2, '0');
+  return date.toDateString() === now.toDateString()
+    ? `${two(date.getHours())}:${two(date.getMinutes())}`
+    : `${MONTHS[date.getMonth()]} ${date.getDate()}`;
+}
+
+// '1 new, 2 updated, 1 removed', without what is 0; '' for none.
+function countsText(counts) {
+  return ['new', 'updated', 'removed'].filter((what) => counts?.[what] > 0).map((what) => `${counts[what]} ${what}`).join(', ');
+}
+
+// What the tooltip of a marked row says.
+function markHelp({ mark, last }, now) {
+  if (!mark) {
+    return '';
+  }
+  const when = last && dayText(last.date, now);
+  return lines(MARK_LINES[mark], last && `Last changed by ${last.author}${when ? `, ${when}` : ''}: ${last.subject}`);
+}
+
+function itemRow(item, repo, now) {
   const differs = difference(item, repo);
   const warnings = item.warnings || [];
   return {
@@ -97,10 +123,12 @@ function itemRow(item, repo) {
     box: { id: item.id, checked: Boolean(item.selected), indeterminate: false, help: '' },
     icon: KIND_ICONS[item.kind],
     name: item.name,
+    mark: item.mark || '',
+    ...letterOf(MARK_LETTERS[item.mark]),
     detail: joined(kindName(item.kind), differs?.text, item.collision && differs?.text !== 'name already used' && 'name already used', warnings.length > 0 && 'warning'),
     tone: differs || item.collision || warnings.length > 0 ? 'warning' : '',
     // A tooltip is plain text, with no bold: what to do comes first.
-    help: lines(differs?.why, item.collision && differs?.text !== 'name already used' && `${item.collision.winner} has the same name.`, ...warnings, item.description),
+    help: lines(differs?.why, item.collision && differs?.text !== 'name already used' && `${item.collision.winner} has the same name.`, ...warnings, markHelp(item, now), item.description),
     actions: [],
   };
 }
@@ -126,7 +154,7 @@ function scriptRow(script) {
     name: script.rel,
     detail: 'script · paused',
     tone: 'paused',
-    letter: 'P',
+    ...letterOf('P'),
     help: `${script.reason === 'added' ? 'Added' : 'Changed'} by an update: ${script.reason === 'added' ? 'it is left out' : 'the version accepted before is used'} until you accept it.`,
     alwaysShowActions: true,
     actions: [
@@ -155,6 +183,7 @@ function treeRows(state, { isOpen, isSyncing = () => false, now = new Date() }) 
         repo.branch,
         !repo.local && !syncing && syncedText(repo.syncedAt, now),
         paused > 0 && `${paused} paused`,
+        countsText(repo.updates),
       ),
       tone: !syncing && (repo.kind === 'error' || repo.kind === 'conflict') ? 'danger' : '',
       help: repo.local ? repo.path : repo.url,
@@ -183,32 +212,18 @@ function treeRows(state, { isOpen, isSyncing = () => false, now = new Date() }) 
         name: nameOf(plugin),
         detail: joined(sameName && plugin.name, plugin.indeterminate && `${items.filter((i) => i.selected).length}/${items.length}`),
         tone: scripts.length > 0 ? 'paused' : '',
-        letter: scripts.length > 0 ? 'P' : '',
-        help: lines(plugin.id, plugin.description, scripts.length > 0 && `${scripts.length} paused ${scripts.length > 1 ? 'scripts' : 'script'}`),
+        mark: plugin.mark || '',
+        ...letterOf(scripts.length > 0 ? 'P' : MARK_LETTERS[plugin.mark]),
+        help: lines(plugin.id, plugin.description, scripts.length > 0 && `${scripts.length} paused ${scripts.length > 1 ? 'scripts' : 'script'}`, markHelp(plugin, now)),
         actions: [],
       };
       rows.push(row);
       if (row.open) {
-        rows.push(...scripts.map(scriptRow), ...items.map((i) => itemRow(i, repo)), ...(plugin.unsupported || []).map(unloadedRow));
+        rows.push(...scripts.map(scriptRow), ...items.map((i) => itemRow(i, repo, now)), ...(plugin.unsupported || []).map(unloadedRow));
       }
     }
   }
   return rows;
 }
 
-// The rows the tree opens itself at, as lib/treeModel.js rowsToShow does in Cursor: Map key -> the keys of the rows above, of
-// the items and scripts shown in a warning color.
-function markedRows(state) {
-  const found = new Map();
-  const above = [];
-  for (const row of treeRows(state, { isOpen: () => true })) {
-    above.length = row.depth;
-    if (row.depth === 2 && (row.tone === 'warning' || row.tone === 'paused')) {
-      found.set(row.key, [...above]);
-    }
-    above.push(row.key);
-  }
-  return found;
-}
-
-module.exports = { treeRows, markedRows };
+module.exports = { treeRows, countsText };

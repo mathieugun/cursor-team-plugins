@@ -30,6 +30,12 @@ function createAppController(
   } = {},
 ) {
   const Server = ctx.GetService('Server');
+  let message = null; // what a window shows of the last update: a button in a toast of this half fails
+  try {
+    message = ctx.GetService('Store').Memory('update-message', null);
+  } catch {
+    message = null;
+  }
   let timer = null; // the timed syncs
   let offlineTimer = null;
   let checkTimer = null;
@@ -135,6 +141,13 @@ function createAppController(
     }
   }
 
+  // id: another one each time, so that the windows show the same text again.
+  function announce(notices) {
+    if (message && notices?.length > 0) {
+      message.Set({ id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, lines: notices.map((n) => n.text) });
+    }
+  }
+
   async function runSync(input) {
     if (disposed) {
       return null;
@@ -144,6 +157,7 @@ function createAppController(
       if (!(result && result.configError)) {
         started = true;
       }
+      announce(result?.notices);
     } catch (err) {
       console.warn('[team-plugins] sync failed:', err && err.message ? err.message : err);
     }

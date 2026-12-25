@@ -774,5 +774,29 @@
     `check` close those of folders that left the published list; the last project that used them closes them. The `reload` and
     `check` of one project run one after the other, or an earlier one would clear `behind` after a later one failed.
   - `Dialog.PromptAsync` resolves with text when submitted (`''` when blank) and `null` or `undefined` when cancelled.
+  - Update marks and the message (OpenCode 2.6.7, request 76, probed 2026-12-25):
+    - A toast from `app.js` shows, but its button fails (`function belongs to a previous VM`), and `app.js` has no `Layout`. So
+      `app.js` sets a `Store.Memory` value and a window shows the toast. `ctx.FocusChanged` tells a window that it gained the focus: that one
+      shows it at once, any other after 300 ms if nobody did, so a window that is gone never keeps a message from showing.
+      A toast closes after about 5 s whatever its `duration`, unless it is `persistent`. The message is: timed updates come while nobody looks,
+      and at the first real try it was gone before it was seen. Each window closes its own when the next one comes.
+    - No notice is stored: the banner is worked out from the marks. The sync that the server part starts after a fixed
+      `team-plugins.json` has no message, only marks: `app.js` doesn't see its answer.
+    - `markSeen` takes the commit that was on screen, or an update that came meanwhile would be marked as seen without a look.
+      `readSummary` takes the commit that the catalog was read at (`expectedHead`): another project's instance can move the clone
+      in between, and a first record made from the old catalog would mark the rest as new.
+    - A local clone without its own `.git` has no marks, unlike in Cursor: in a folder of a larger repository, `git log` gives paths from that
+      one's root while the items have theirs from the folder, so no change has an author and the user's own are marked.
+    - Of the events in a clone's `.git`, only that of `logs/HEAD` counts: git writes it at each move of HEAD, after the files. A pull
+      that changes no loaded item would else leave the old marks on screen. A worktree's `.git` is a file: there, marks follow at the next change.
+    - Git in a local clone runs with `GIT_NO_LAZY_FETCH` (git 2.45 or later), or reading the history of a partial clone downloads it. Without its
+      history a repository has no marks: the user's own commits would have some. `git log` has `--no-show-signature`, or a
+      `log.showSignature` in the user's settings runs their `gpg.program` on up to 1000 commits.
+    - `getState` reads marks with `prompt`: it takes the lock of `seen/` only to record something, and gives up soon. A lock left by a killed
+      OpenCode counts as held for 10 minutes, and each opening of the page waited 5 s for it. Marks that can't be read now stay as they were:
+      a row that loses its mark and gets it back would open again.
+    - An item of a local clone that isn't recorded, and whose file has an uncommitted edit, isn't marked: that edit may be why it loads.
+    - A branch switched by hand in a local clone is compared with the old one, as in Cursor: nothing tells it from a pull.
+    - A script outside a skill's folder isn't an item: in a local clone, where nothing is paused, nothing says that a pull changed it.
   - `opencode/manager.js` passes `kinds: ['script']` to `lib/pausing.js` and keeps `lib/selection.js` on the full
     catalog so Request 70 → 75 can add `'mcp'` without auto-running existing MCP servers.

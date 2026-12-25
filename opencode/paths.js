@@ -40,6 +40,7 @@ function storagePaths(root) {
     locksDir: path.join(base, 'locks'),
     stateDir: path.join(base, 'state'),
     acceptedDir: path.join(base, 'accepted'),
+    seenDir: path.join(base, 'seen'),
     codeCacheDir: path.join(base, 'code-cache'),
     incomingDir: path.join(base, 'incoming'),
     repoNamesFile: path.join(base, 'repo-names.json'),
