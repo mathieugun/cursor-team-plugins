@@ -243,7 +243,8 @@ module.exports = {
       'the rule removal diff',
     );
     assert.ok(input instanceof vscode.TabInputTextDiff);
-    assert.equal(JSON.parse(decodeURIComponent(input.original.query)).path, oldRule);
+    assert.equal(input.original.path, `/${oldRule}`);
+    assert.equal(JSON.parse(decodeURIComponent(input.original.query)).path, `./${oldRule}`);
     const original = await vscode.workspace.openTextDocument(input.original);
     assert.equal(original.getText().replace(/\r\n/g, '\n'), originalText.replace(/\r\n/g, '\n'));
 

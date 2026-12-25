@@ -449,6 +449,9 @@
   activation, and the other steps tick on `onSettingChanged`. `onCommand` of an extension's own command fires only
   through the workbench, so it is not used. Right after startup `Get started` opens the generic Welcome page until
   Cursor has registered the walkthrough (a few seconds).
+- A local clone can be a folder of a larger repository. There `git ls-tree <commit>` gives paths from the folder, but `git log --name-only` and
+  `<commit>:<path>` count from the top of the repository, and `ls-tree <tree>` looks for the folder inside that tree. Hence `--relative`,
+  `<commit>:./<path>` and `--full-tree` in `lib/updates.js`: without them own commits were marked, and diffs were empty.
 - What the user has seen is `<storage>/seen/<key>.json` (version 1, outside `state/`, watched across windows).
   Marks use fingerprints and removal or rename evidence from one resolved HEAD. All changes to the seen file use
   `updateSeen` under its `.json.lock`, and changed JSON is published by renaming a unique temporary file. The user's
@@ -794,8 +797,7 @@
     - `markSeen` takes the commit that was on screen, or an update that came meanwhile would be marked as seen without a look.
       `readSummary` takes the commit that the catalog was read at (`expectedHead`): another project's instance can move the clone
       in between, and a first record made from the old catalog would mark the rest as new.
-    - A local clone without its own `.git` has no marks, unlike in Cursor: in a folder of a larger repository, `git log` gives paths from that
-      one's root while the items have theirs from the folder, so no change has an author and the user's own are marked.
+    - A local clone without its own `.git` has no marks, unlike in Cursor: only a `.git` in the folder tells the watcher that a commit came.
     - An event in a clone's `.git` has its commit compared (`headOf`), whatever file it names. Waiting for the event of `logs/HEAD` worked on macOS and
       Linux but not on Windows (CI run 51847740658), probably because
       a commit writes many files at once: Windows then gives an event with no name. A

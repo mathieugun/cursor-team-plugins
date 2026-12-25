@@ -741,6 +741,49 @@ test('skillFiles lists the files below one folder, relative to it', () => {
   assert.deepEqual(files.get('sub/x.md'), { oid: 'X', mode: '100755' });
 });
 
+test('in a folder of a larger repository, own commits are not marked, and a teammate\'s have their author and their diff', async (t) => {
+  const top = tmpDir();
+  t.after(() => rmDir(top));
+  git(['init', '-q', '-b', 'main'], top);
+  git(['config', 'user.name', 'Me'], top);
+  git(['config', 'user.email', 'me@example.com'], top);
+  const dir = path.join(top, 'team', 'plugins');
+  const mcp = (command) => JSON.stringify({ mcpServers: { m: { command } } });
+  const commit = (files, who) => {
+    for (const [rel, text] of Object.entries(files)) {
+      writeFile(dir, rel, text);
+    }
+    git(['add', '-A'], top);
+    git(['-c', 'commit.gpgsign=false', 'commit', '-qm', 'x', `--author=${who} <${who}@example.com>`], top);
+  };
+  const skill = (name) => ({ id: `p/skills/${name}`, kind: 'skill', name, file: path.join(dir, `p/skills/${name}/SKILL.md`) });
+  const plugins = [{
+    name: 'p', dir: path.join(dir, 'p'), children: [skill('s'), skill('t'), { id: 'p/mcp/m', kind: 'mcp', name: 'm', file: path.join(dir, 'p/mcp.json') }],
+  }];
+  // the same path at the top: another file, never read
+  writeFile(top, 'p/skills/t/SKILL.md', 'at the top');
+  commit({ 'p/skills/s/SKILL.md': '1', 'p/skills/t/SKILL.md': '1', 'p/mcp.json': mcp('a') }, 'alice');
+  const run = makeGit();
+  const about = { run, repoDir: dir };
+  const read = () => updates.readSummary({ ...about, seenFile: path.join(top, '.git', 'seen.json'), plugins });
+  await read();
+  commit({ 'p/skills/s/SKILL.md': 'mine', 'p/mcp.json': mcp('mine') }, 'me');
+  assert.deepEqual([...(await read()).marks], []);
+
+  commit({ 'p/skills/t/SKILL.md': '2', 'p/mcp.json': mcp('b') }, 'alice');
+  const summary = await read();
+  assert.deepEqual([...summary.marks], [['p/skills/t', 'updated'], ['p/mcp/m', 'updated']]);
+  const show = async (pairs) => Promise.all(pairs.flatMap((p) => [p.left, p.right]).map(async (side) => (
+    (await run(['show', `${side.rev}:${side.path}`], dir)).stdout
+  )));
+  for (const [id, versions] of [['p/skills/t', ['1', '2']], ['p/mcp/m', [mcp('mine'), mcp('b')]]]) {
+    const item = summary.items.find((i) => i.id === id);
+    assert.equal(summary.last.get(id).author, 'alice');
+    assert.deepEqual(await show(await updates.seenPairs({ ...about, summary, entry: { ...item, verb: 'updated' } })), versions);
+    assert.deepEqual(await show(await updates.lastChangePairs({ ...about, summary, item })), versions);
+  }
+});
+
 test('changedFiles lists the paths whose presence, object or mode differ', () => {
   const f = (oid, mode = '100644') => ({ oid, mode });
   const left = new Map([['a', f('A')], ['b', f('B')], ['c', f('C')], ['gone', f('G')]]);

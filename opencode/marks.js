@@ -22,8 +22,8 @@ function loadableItems(plugins, repoDir) {
   return updates.updateItems(loadable, repoDir).map((item, i) => ({ ...item, file: files[i] }));
 }
 
-// Whether the repository has marks at all. A local folder needs its own .git (a file in a worktree): in a larger
-// repository, git gives paths from that one's root, and the user's own commits would be marked.
+// Whether the repository has marks at all. A local folder needs its own .git (a file in a worktree): the
+// watcher of a folder in a larger repository doesn't see its commits (opencode/index.js).
 function canMark(desc, catalog, readErrors) {
   if (readErrors.has(desc.key) || catalog.missing) {
     return false;

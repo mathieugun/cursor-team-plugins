@@ -6872,7 +6872,7 @@ function gitUri(repo, rev, file, server) {
   const request = server === undefined ? { repo, rev, path: file } : { repo, rev, path: file, server };
   return vscode.Uri.from({
     scheme: GIT_SCHEME,
-    path: `/${file}`,
+    path: `/${path.posix.normalize(file)}`, // without the ./ of lib/updates.js itemPairs
     query: encodeURIComponent(JSON.stringify(request)),
   });
 }
