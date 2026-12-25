@@ -45,6 +45,8 @@ const RPC_DEFINITION = {
     toggleItem: METHOD_DEF,
     getDiff: METHOD_DEF,
     acceptPaused: METHOD_DEF,
+    getItemFile: METHOD_DEF,
+    getItemChanges: METHOD_DEF,
     markSeen: METHOD_DEF,
     reload: METHOD_DEF,
   },
@@ -103,7 +105,9 @@ function createRpcHandlers({ getManager, reload, getContextInfo }) {
       const mgr = getManager();
       return mgr.acceptPaused({ ids: input.ids, expectedKeys: input.expectedKeys });
     }),
-    markSeen: wrapHandler(async (input) => getManager().markSeen({ seen: input.seen })),
+    markSeen: wrapHandler(async (input) => getManager().markSeen({ seen: input.seen, id: input.id })),
+    getItemFile: wrapHandler(async (input) => getManager().getItemFile({ id: input.id })),
+    getItemChanges: wrapHandler(async (input) => getManager().getItemChanges({ id: input.id })),
     reload: wrapHandler(async (input) => reload(Boolean(input.force))),
   };
 }

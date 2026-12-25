@@ -697,6 +697,7 @@ function createManager({
       };
       const summary = summaries.get(plugin.repoKey);
       const localId = (id) => id.slice(id.indexOf(':') + 1);
+      const withFile = new Set(plugin.children.filter((c) => c.file).map((c) => c.id));
       const items = all.filter((item) => item.supported).map((item) => ({
         id: item.id,
         mark: summary?.marks.get(localId(item.id)) || null,
@@ -709,6 +710,7 @@ function createManager({
         ...heldOf(item),
         collision: collisionOf(item),
         warnings: item.warnings,
+        openable: withFile.has(item.id),
       }));
       const unsupported = all.filter((item) => !item.supported).map((item) => ({
         id: item.id,
@@ -717,6 +719,7 @@ function createManager({
         ...statesOf(item),
         ...(item.state ? { state: item.state } : {}),
         reason: item.reason,
+        openable: withFile.has(item.id),
       }));
       // What the user chose, not what adds up: items ticked one by one never make a ticked plugin.
       const whole = user.enabled.includes(plugin.name);
@@ -783,12 +786,59 @@ function createManager({
     return out;
   }
 
+  // The item of a plugin by its id, with its repository.
+  async function findItem(id) {
+    const loaded = await loadCatalogsAndSelection(validConfig());
+    for (const plugin of loaded.merged.plugins) {
+      const child = plugin.children.find((c) => c.id === id);
+      const entry = child && loaded.activeEntries.find(({ desc }) => desc.key === plugin.repoKey);
+      if (entry) {
+        return { ...loaded, ...entry, child, title: `${entry.desc.name} / ${plugin.pluginName}: ${child.name}` };
+      }
+    }
+    throw codedError('not_found', `Not found: ${id}. It may have been removed since.`);
+  }
+
+  // The file of an item, as it is on disk. Like getItemChanges, not queued: it opens during a sync too.
+  async function getItemFile({ id } = {}) {
+    const { desc, child, title } = await findItem(id);
+    if (!child.file) {
+      throw codedError('not_found', `${child.name} has no file`);
+    }
+    let blob;
+    try {
+      blob = fs.readFileSync(child.file);
+    } catch (err) {
+      throw codedError('not_found', `Cannot read ${child.name}: ${err.message}`);
+    }
+    return { title, about: path.relative(desc.dir, child.file).split(path.sep).join('/'), text: marksLib.shownText(blob) };
+  }
+
+  // What changed in an item: since the user last looked, else its last change. seen: what markSeen takes once it is on
+  // screen, null for an item without a mark.
+  async function getItemChanges({ id } = {}) {
+    const { desc, catalog: cat, title, readErrors, checkouts } = await findItem(id);
+    const expectedHead = repos.isManaged(desc) ? pausing.commitOf(checkouts.get(desc.key)) : undefined;
+    const summary = marksLib.canMark(desc, cat, readErrors)
+      ? await marks.read(desc, cat, { expectedHead, prompt: true }) || marks.last(desc.key)
+      : null;
+    const changes = summary && await marks.changes(desc, summary, id.slice(id.indexOf(':') + 1));
+    if (!changes) {
+      throw codedError('not_found', `No change is known of ${id}`);
+    }
+    const { mark, ...shown } = changes;
+    return { title, ...shown, seen: mark ? { [desc.key]: summary.git.head } : null };
+  }
+
   // Marks as seen what the window showed. seen: repository key -> the commit it showed; a repository that moved since
-  // keeps its marks. Not queued behind a sync: the commit guards it.
-  async function markSeen({ seen } = {}) {
+  // keeps its marks. id: only this item. Not queued behind a sync: the commit guards it.
+  async function markSeen({ seen, id = null } = {}) {
     const commits = seen && typeof seen === 'object' && !Array.isArray(seen) ? Object.values(seen) : null;
     if (!commits || !commits.every((c) => typeof c === 'string' && /^[0-9a-f]{40,64}$/.test(c))) {
       throw codedError('validation', 'Provide the commit that was shown for each repository');
+    }
+    if (id !== null && typeof id !== 'string') {
+      throw codedError('validation', 'The id of an item is a text');
     }
     const { activeEntries, readErrors, checkouts } = await loadCatalogsAndSelection(validConfig());
     for (const { desc, catalog: cat } of activeEntries) {
@@ -799,7 +849,7 @@ function createManager({
       }
       const summary = await marks.read(desc, cat, { expectedHead: head, prompt: true });
       if (summary) {
-        await marks.acknowledge(desc, summary);
+        await marks.acknowledge(desc, summary, id === null ? null : id.slice(id.indexOf(':') + 1));
       }
     }
     const { generation } = resolved.readResolved(paths.resolvedFile);
@@ -1256,6 +1306,8 @@ function createManager({
     toggleItem,
     getDiff,
     acceptPaused,
+    getItemFile,
+    getItemChanges,
     markSeen,
     rebuildAndPublish,
   };

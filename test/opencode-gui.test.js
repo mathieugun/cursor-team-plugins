@@ -42,6 +42,7 @@ function makeMockUi() {
     button: (props) => node('button', props),
     checkbox: (props) => node('checkbox', props),
     diffView: (props) => node('diffView', props),
+    code: (props) => node('code', props),
     select: (props) => node('select', props),
   };
 }
@@ -87,6 +88,7 @@ function openWindow(rpc, { tabs = [], menuAnswer = null, stateChanged = makeEven
   const win = { commands: {}, toasts: [], opened: [], menus: [], calls: [], confirms: [], pickers: [], picked: null, stateChanged, menuAnswer };
   win.focus = makeEvent();
   win.dismissed = [];
+  win.closedDiffs = [];
   win.shown = []; // the toasts with a title, as ctx.GetService('Toast').Show gets them
   const services = {
     Server: {
@@ -102,8 +104,8 @@ function openWindow(rpc, { tabs = [], menuAnswer = null, stateChanged = makeEven
         return true;
       },
       PromptAsync: async () => null,
-      Open: () => {},
-      Close: () => {},
+      Open: (id) => win.opened.push({ dialog: id }),
+      Close: () => win.opened.push({ dialog: '' }),
     },
     Workspace: {
       PickDirectoryAsync: async (spec) => {
@@ -111,7 +113,7 @@ function openWindow(rpc, { tabs = [], menuAnswer = null, stateChanged = makeEven
         return win.picked;
       },
     },
-    Diff: {},
+    Diff: { FromFiles: (files) => ({ files, Close: () => win.closedDiffs.push(files) }) },
     Layout: {
       OpenSettings: (id) => win.opened.push({ settings: id }),
       OpenPanel: (id, options) => win.opened.push({ id, ...options }),
@@ -139,7 +141,7 @@ function openWindow(rpc, { tabs = [], menuAnswer = null, stateChanged = makeEven
     AddCommand: (cmd) => {
       win.commands[cmd.id] = cmd;
     },
-    AddDialog: () => {},
+    AddDialog: place('dialog'),
     AddSettingsPage: place('page'),
     AddPanel: place('panel'),
   }, makeMockUi());
@@ -440,17 +442,16 @@ test('init.js registers settings page, command, dialog and drives RPC actions', 
   // Verify diff dialog renders ui.diffView with full-height layout, cached DiffDocument, repo title, and bound Accept key.
   await ctrl.handleShowDiff(sampleState.pausedScripts[0]);
   assert.equal(openedDialogs.length, 1);
-  assert.equal(openedDialogs[0].id, 'script-diff');
+  assert.equal(openedDialogs[0].id, 'viewer');
   const diffTree = diffDialog.render({}, { data: openedDialogs[0].data });
   assert.equal(diffTree.props.w, 'full');
   assert.equal(diffTree.props.h, 'full');
-  assert.equal(diffTree.children[0].props.content, 'team / review: scripts/a.sh');
+  assert.equal(diffTree.children[0].children[0].props.content, 'team / review: scripts/a.sh');
   const diffNode = diffTree.children.find((c) => c.type === 'diffView');
   assert.ok(diffNode);
-  assert.equal(diffNode.props.file, 'scripts/a.sh');
+  assert.equal(diffDialog.render({}, {}).children.find((c) => c.type === 'diffView').props.diff, diffNode.props.diff, 'the same document at each drawing');
   assert.equal(diffNode.props.grow, 1);
   assert.equal(diffNode.props.diff.files[0].before, 'old');
-  assert.equal(diffNode.props.diff.focused, 'scripts/a.sh');
   const actionsRow = diffTree.children.find((c) => c.type === 'row');
   const acceptBtn = actionsRow.children.find((c) => c.props.text === 'Accept');
   await acceptBtn.props.onPress();
@@ -1135,6 +1136,63 @@ test('the tree opens at new and updated rows, not again once folded, again when 
   assert.equal(isOpen(), true, 'nothing folds');
   assert.equal(banner(), undefined);
   assert.equal(byKey(win.settings(), 'mark-seen'), undefined);
+  win.ctrl.dispose();
+});
+
+test('a click on a row opens its changes when it is marked, else its file; the changes stay within reach', async () => {
+  const last = { author: 'Alice', date: '2026-01-02T10:00:00Z', subject: 'x' };
+  const files = [{ path: 'm/SKILL.md', before: 'a', after: 'b', status: 'modified' }];
+  let fail = false;
+  const win = openWindow(async (method, input) => {
+    if (fail && method.startsWith('getItem')) {
+      throw new Error('it is gone');
+    }
+    return {
+      getState: {
+        repositories: [repository()],
+        plugins: [plugin({
+          items: [item('m', { mark: 'updated', last, openable: true }), item('s', { last, openable: true }), item('u', { openable: true })],
+          unsupported: [{ id: 'team:p/agents/r', kind: 'agent', name: 'r', reason: 'x', openable: true }, { id: 'team:p/hooks', kind: 'hooks', name: 'h', reason: 'x' }],
+        })],
+      },
+      getItemChanges: { title: 'T', about: 'A', note: 'N', files, seen: input?.id?.endsWith('/m') ? { r1: 'a'.repeat(40) } : null },
+      getItemFile: { title: 'T', about: 'review/rules/style.mdc', text: 'content' },
+    }[method] || {};
+  });
+  await win.ctrl.loadState();
+  const row = (name) => byKey(win.settings(), `item:team:p/${name}`);
+  const actions = (name) => allNodes(row(name)).filter((n) => n.type === 'iconButton').map((n) => n.props.label);
+  const done = (method) => win.calls.filter((c) => c.method === method).map((c) => c.input);
+  assert.deepEqual(['skills/m', 'skills/s', 'skills/u', 'agents/r', 'hooks'].map(actions), [
+    ['Show changes', 'Open file'], ['Show last change', 'Open file'], ['Open file'], ['Open file'], [],
+  ]);
+  const hidden = (name) => allNodes(row(name)).find((n) => 'revealOnHover' in n.props).props.revealOnHover;
+  assert.deepEqual([hidden('skills/m'), hidden('skills/s')], [false, true]);
+  assert.deepEqual([row('skills/m').props.role, row('hooks').props.role, row('hooks').props.onPress], ['button', 'listitem', undefined]);
+
+  await row('skills/m').props.onPress();
+  assert.deepEqual(win.opened, [{ dialog: 'viewer' }]);
+  assert.deepEqual(done('markSeen'), [{ seen: { r1: 'a'.repeat(40) }, id: 'team:p/skills/m' }]);
+  const drawn = win.dialog.render({}, {});
+  assert.deepEqual(allNodes(drawn).filter((n) => n.type === 'text').map((n) => n.props.content), ['T', 'A', 'N']);
+  assert.deepEqual(allNodes(drawn).find((n) => n.type === 'diffView').props.diff.files, files);
+  assert.deepEqual(allNodes(drawn).filter((n) => n.type === 'button').map((n) => n.props.text), ['Close']);
+  allNodes(drawn).find((n) => n.type === 'button').props.onPress();
+  assert.deepEqual([win.opened.at(-1), win.closedDiffs], [{ dialog: '' }, [files]]);
+
+  await row('skills/u').props.onPress();
+  assert.deepEqual(done('getItemFile'), [{ id: 'team:p/skills/u' }]);
+  const code = allNodes(win.dialog.render({}, {})).find((n) => n.type === 'code').props;
+  assert.deepEqual([code.content, code.language], ['content', 'md'], 'a rule is colored as Markdown');
+  win.dialog.onDismiss();
+  assert.doesNotThrow(() => win.dialog.render({}, {}));
+  await win.ctrl.handleShowChanges({ id: 'team:p/skills/s' });
+  assert.equal(done('markSeen').length, 1, 'nothing to mark for a last change');
+
+  fail = true;
+  const opened = win.opened.length;
+  await row('skills/m').props.onPress();
+  assert.deepEqual([win.toasts, win.opened.length, done('markSeen').length], [['it is gone'], opened, 1]);
   win.ctrl.dispose();
 });
 

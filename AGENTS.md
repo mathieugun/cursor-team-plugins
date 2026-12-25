@@ -61,7 +61,7 @@ only the current version, with no history). Internals, platform notes, detailed 
   `updateItems`, `serverEntry`, `serverText`, `fingerprints`, `removalPaths`, `lastChanges`, `resolveMcpChanges`, `baselineRecord`,
   `computeMarks`, `entryOf`, `markSeen`, `mergeSeen`, `readSeen`, `writeSeen`, `updateSeen`, `mcpFilesOf`, `readHead`,
   `noticeEntries`, `noticeText`, `noticeMessage`, `ago`, `shortDate`, `lastLine`, `readGitData`, `rangeHashes`, `readSummary`,
-  `treeEntries`, `skillFiles`, `changedFiles`, `fileChanges`, `seeFiles`: the update summary), `contribute` (`commitAndPush`, `branchNameError`, `createBranch`, `resetPushedCheckout`, `mergeDefault`, `defaultBranchName`, `commitAll`, `IDENTITY_MESSAGE`), `pullRequest` (`parseRemote`,
+  `treeEntries`, `skillFiles`, `changedFiles`, `fileChanges`, `seeFiles`, `pairsOfChanges`, `seenPairs`, `lastChangePairs`: the update summary), `contribute` (`commitAndPush`, `branchNameError`, `createBranch`, `resetPushedCheckout`, `mergeDefault`, `defaultBranchName`, `commitAll`, `IDENTITY_MESSAGE`), `pullRequest` (`parseRemote`,
   `pullRequestPage`: the hosting service's new pull request page of a pushed branch), `cursorApi`,
   `registrar`, `remoteErrors` (`classify`, `remoteHost`, `describeRemote`, `remoteResult`, `projectBranchResult`, `withoutCredentials`, `redactUrls`,
   `redactingUi`: classified git failures with a message and the actions to offer, and the credentials of URLs removed

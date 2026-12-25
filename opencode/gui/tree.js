@@ -116,6 +116,20 @@ function markHelp({ mark, last }, now) {
   return lines(MARK_LINES[mark], last && `Last changed by ${last.author}${when ? `, ${when}` : ''}: ${last.subject}`);
 }
 
+// What can be opened of an item. As in Cursor, what changed stays within reach once the mark is gone. press: the action
+// of a click on the row.
+function openActions(item) {
+  const changed = item.mark || item.last;
+  return {
+    press: item.mark ? 'changes' : 'file',
+    alwaysShowActions: Boolean(item.mark),
+    actions: [
+      ...(changed ? [{ id: 'changes', title: item.mark ? 'Show changes' : 'Show last change', icon: 'eye', item }] : []),
+      ...(item.openable ? [{ id: 'file', title: 'Open file', icon: 'file-document', item }] : []),
+    ],
+  };
+}
+
 function itemRow(item, repo, now) {
   const differs = difference(item, repo);
   const warnings = item.warnings || [];
@@ -131,7 +145,7 @@ function itemRow(item, repo, now) {
     tone: differs || item.collision || warnings.length > 0 ? 'warning' : '',
     // A tooltip is plain text, with no bold: what to do comes first.
     help: lines(differs?.why, item.collision && differs?.text !== 'name already used' && `${item.collision.winner} has the same name.`, ...warnings, markHelp(item, now), item.description),
-    actions: [],
+    ...openActions(item),
   };
 }
 
@@ -144,7 +158,7 @@ function unloadedRow(item) {
     detail: joined(kindName(item.kind), item.loaded ? 'its previous version is loaded' : shortReason(item)),
     tone: 'faint',
     help: lines(`${item.state ? `${item.state}. ` : ''}${item.reason}`, item.loaded && 'Its previous version is still loaded.'),
-    actions: [],
+    ...openActions(item),
   };
 }
 
@@ -159,6 +173,7 @@ function scriptRow(script) {
     ...letterOf('P'),
     help: `${script.reason === 'added' ? 'Added' : 'Changed'} by an update: ${script.reason === 'added' ? 'it is left out' : 'the version accepted before is used'} until you accept it.`,
     alwaysShowActions: true,
+    press: 'diff',
     actions: [
       { id: 'diff', title: 'Show changes', icon: 'eye', script },
       { id: 'accept', title: 'Accept', icon: 'check', script },
@@ -167,7 +182,8 @@ function scriptRow(script) {
 }
 
 // state: the answer of getState. isOpen(key, byDefault): whether a row is unfolded. isSyncing(repository key): a sync that this
-// window started. Returns the rows to show, in order. A row with `open` folds; one with `error` has a line of text under it.
+// window started. Returns the rows to show, in order. A row with `open` folds; one with `press` does
+// that action; one with `error` has a line of text under it.
 function treeRows(state, { isOpen, isSyncing = () => false, now = new Date() }) {
   const rows = [];
   for (const repo of state.repositories || []) {

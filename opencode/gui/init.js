@@ -8,7 +8,7 @@ const { countsText, treeRows } = require('./tree');
 const RPC_ID = 'team-plugins';
 const PANEL_ID = 'tree';
 const SETTINGS_PAGE_ID = 'team-plugins';
-const DIFF_DIALOG_ID = 'script-diff';
+const VIEWER_DIALOG_ID = 'viewer';
 const START_RETRY_MS = 500;
 const START_RETRIES = 20;
 const FRONT_WAIT_MS = 300; // the head start of the window that had the focus last
@@ -16,6 +16,12 @@ const INTERVALS = [
   [0, 'Off'], [5, '5 minutes'], [15, '15 minutes'], [30, '30 minutes'], [60, '1 hour'], [240, '4 hours'],
   [1440, '1 day'], [10080, '1 week'],
 ];
+
+// The language to color a file in, from its extension: a rule (.mdc) is Markdown.
+function languageOf(file) {
+  const extension = /\.([^./]+)$/.exec(file)?.[1].toLowerCase() || '';
+  return extension === 'mdc' ? 'md' : extension;
+}
 
 // The choices of the update interval. current: the one of team-plugins.json, listed too when it is none of them.
 function intervalOptions(current) {
@@ -58,7 +64,7 @@ function createWindowController(ctx, ui) {
   const syncing = new Set(); // keys of the repositories that this window syncs, '*' for all
   let settingsPage = null;
   let panel = null;
-  let activeDiff = null;
+  let viewer = null; // what the dialog shows: { title, about, note, doc, text, accept }
   let disposed = false;
   // Shared by the app half and every window (the host's Store). Without them there is no message.
   let message = null; // { id, lines } of the last update that app.js synced
@@ -106,15 +112,13 @@ function createWindowController(ctx, ui) {
     messageTimer = setTimeout(showMessage, FRONT_WAIT_MS);
   }
 
-  function closeActiveDiff() {
-    if (activeDiff && activeDiff.doc && typeof activeDiff.doc.Close === 'function') {
-      try {
-        activeDiff.doc.Close();
-      } catch {
-        // ignored
-      }
+  function closeViewer() {
+    try {
+      viewer?.doc?.Close();
+    } catch {
+      // ignored
     }
-    activeDiff = null;
+    viewer = null;
   }
 
   function notifyError(message) {
@@ -350,9 +354,10 @@ function createWindowController(ctx, ui) {
     }
   }
 
-  async function handleMarkSeen(seen) {
+  // id: only this item
+  async function handleMarkSeen(seen, id) {
     try {
-      await rpc('markSeen', { seen });
+      await rpc('markSeen', id ? { seen, id } : { seen });
     } catch (err) {
       notifyError(err && err.message ? err.message : err);
     }
@@ -385,26 +390,42 @@ function createWindowController(ctx, ui) {
     }
   }
 
+  // what: { title, about, note } with the text of a file, or `files` for their changes; accept: of a paused script
+  function openViewer({ files, ...what }) {
+    closeViewer();
+    viewer = { ...what, doc: files ? Diff.FromFiles(files) : null }; // one document for every drawing: a new one is empty at first
+    Dialog.Open(VIEWER_DIALOG_ID, {});
+  }
+
   async function handleShowDiff(script) {
     try {
-      const diffData = await rpc('getDiff', { id: script.id });
-      closeActiveDiff();
-      const filePath = diffData.path || 'script';
-      const doc = Diff.FromFiles([
-        {
-          path: filePath,
-          before: typeof diffData.before === 'string' ? diffData.before : '',
-          after: typeof diffData.after === 'string' ? diffData.after : '',
-          status: diffData.status || 'modified',
-        },
-      ]);
-      if (doc && typeof doc.Focus === 'function') {
-        doc.Focus(filePath);
-      }
-      activeDiff = { data: diffData, doc, filePath };
-      Dialog.Open(DIFF_DIALOG_ID, diffData);
+      const { id, componentKey, title, path, before, after, status } = await rpc('getDiff', { id: script.id });
+      openViewer({ title, files: [{ path, before, after, status }], accept: { id, componentKey } });
     } catch (err) {
       notifyError(err && err.message ? err.message : err);
+    }
+  }
+
+  async function handleOpenFile(item) {
+    try {
+      openViewer(await rpc('getItemFile', { id: item.id }));
+    } catch (err) {
+      notifyError(err && err.message ? err.message : err);
+    }
+  }
+
+  // An item whose changes were opened counts as seen, as in Cursor.
+  async function handleShowChanges(item) {
+    let shown;
+    try {
+      shown = await rpc('getItemChanges', { id: item.id });
+      openViewer(shown);
+    } catch (err) {
+      notifyError(err && err.message ? err.message : err);
+      return;
+    }
+    if (shown.seen) {
+      await handleMarkSeen(shown.seen, item.id);
     }
   }
 
@@ -423,66 +444,42 @@ function createWindowController(ctx, ui) {
   });
 
   ctx.AddDialog({
-    id: DIFF_DIALOG_ID,
-    title: 'Script changes',
-    size: 'large',
-    onDismiss() {
-      closeActiveDiff();
-    },
-    render(_view, props) {
-      const diffData = (activeDiff && activeDiff.data) || (props && props.data) || {};
-      const filePath = (activeDiff && activeDiff.filePath) || diffData.path || 'script';
-      let doc = activeDiff && activeDiff.doc;
-      if (!doc) {
-        doc = Diff.FromFiles([
-          {
-            path: filePath,
-            before: typeof diffData.before === 'string' ? diffData.before : '',
-            after: typeof diffData.after === 'string' ? diffData.after : '',
-            status: diffData.status || 'modified',
-          },
-        ]);
-        if (doc && typeof doc.Focus === 'function') {
-          doc.Focus(filePath);
-        }
-        activeDiff = { data: diffData, doc, filePath };
+    id: VIEWER_DIALOG_ID,
+    title: 'Team plugin file',
+    size: 'x-large',
+    onDismiss: closeViewer,
+    render() {
+      if (!viewer) {
+        return ui.col({}, []);
       }
-      return ui.col(
-        { w: 'full', h: 'full', gap: 12, pad: 16 },
-        [
-          ui.text(diffData.title || filePath || 'Script diff'),
-          ui.diffView({
-            diff: doc,
-            mode: 'unified',
-            file: filePath,
-            expand: true,
-            grow: 1,
-            minH: 0,
-            w: 'full',
-          }),
-          ui.row({ gap: 8 }, [
-            ui.button({
-              text: 'Accept',
-              variant: 'primary',
-              onPress: async () => {
-                if (diffData.id) {
-                  const expectedKeys = diffData.componentKey ? { [diffData.id]: diffData.componentKey } : undefined;
-                  await handleAcceptPaused([diffData.id], expectedKeys);
-                }
-                closeActiveDiff();
-                Dialog.Close();
-              },
-            }),
-            ui.button({
-              text: 'Close',
-              onPress: () => {
-                closeActiveDiff();
-                Dialog.Close();
-              },
-            }),
+      const { title, about, note, doc, text, accept } = viewer;
+      const close = () => {
+        closeViewer();
+        Dialog.Close();
+      };
+      return ui.col({ w: 'full', h: 'full', gap: 12, pad: 16 }, [
+        ui.col({ w: 'full', gap: 2 }, [
+          longText(title, { weight: 'semibold' }),
+          ...(about ? [longText(about, { size: 12, color: 'text-weak' })] : []),
+          ...(note ? [longText(note, { size: 12, color: 'status-warning' })] : []),
+        ]),
+        doc
+          ? ui.diffView({ diff: doc, mode: 'unified', expand: Boolean(accept), grow: 1, minH: 0, w: 'full' })
+          : ui.col({ grow: 1, minH: 0, w: 'full', scrollY: true }, [
+            ui.code({ content: text, language: languageOf(about), wrap: true, lineNumbers: true, w: 'full' }),
           ]),
-        ],
-      );
+        ui.row({ gap: 8 }, [
+          ...(accept ? [ui.button({
+            text: 'Accept',
+            variant: 'primary',
+            onPress: async () => {
+              await handleAcceptPaused([accept.id], accept.componentKey ? { [accept.id]: accept.componentKey } : undefined);
+              close();
+            },
+          })] : []),
+          ui.button({ text: 'Close', onPress: close }),
+        ]),
+      ]);
     },
   });
 
@@ -494,6 +491,8 @@ function createWindowController(ctx, ui) {
   const ACTIONS = {
     sync: ({ repo }) => handleSync(repo),
     remove: ({ repo }) => handleRemoveRepository(repo),
+    changes: ({ item }) => handleShowChanges(item),
+    file: ({ item }) => handleOpenFile(item),
     diff: ({ script }) => handleShowDiff(script),
     accept: ({ script }) => handleAcceptPaused([script.id], script.componentKey ? { [script.id]: script.componentKey } : undefined),
   };
@@ -522,6 +521,7 @@ function createWindowController(ctx, ui) {
 
   function drawRow(row) {
     const foldable = row.open !== undefined;
+    const press = row.actions.find((a) => a.id === row.press);
     const slot = (child) => ui.row({ w: 16, h: 16, center: true, shrink: false }, child ? [child] : []);
     const children = [slot(foldable && ui.icon(row.open ? 'chevron-down' : 'chevron-right', { size: 14, color: 'icon-weak' }))];
     if (row.depth > 0) {
@@ -568,7 +568,7 @@ function createWindowController(ctx, ui) {
       hover: 'surface-hover',
       hoverGroup: true,
       focusable: true,
-      role: foldable ? 'button' : 'listitem',
+      role: foldable || press ? 'button' : 'listitem',
       label: [row.name, [row.detail, row.mark].filter(Boolean).join(' · '), foldable && (row.open ? 'open' : 'folded')].filter(Boolean).join(', '),
       help: [[row.name, row.detail].filter(Boolean).join(' · '), row.help].filter(Boolean).join('\n'), // a narrow panel shortens both
       ...(foldable ? {
@@ -576,6 +576,7 @@ function createWindowController(ctx, ui) {
         keys: ['ArrowLeft', 'ArrowRight'],
         onKey: (event) => setOpen(row.key, event.keyName === 'ArrowRight'),
       } : {}),
+      ...(press ? { onPress: () => ACTIONS[press.id](press) } : {}),
       ...(row.actions.length > 0 ? { onContextMenu: (event) => openMenu(row, event) } : {}),
     }, children);
     return row.error
@@ -728,11 +729,13 @@ function createWindowController(ctx, ui) {
     handleMarkSeen,
     handleAcceptPaused,
     handleShowDiff,
+    handleOpenFile,
+    handleShowChanges,
     openPanel,
     getState: () => viewOf('').state,
     dispose: () => {
       disposed = true;
-      closeActiveDiff();
+      closeViewer();
       clearTimeout(messageTimer);
       for (const connection of connections) {
         connection.Disconnect();

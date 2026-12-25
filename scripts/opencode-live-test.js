@@ -494,6 +494,44 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     await drive.see('1 new, 1 updated');
     assert.ok(!(await labels()).some((l) => l.includes('Team plugins updated')), 'no message for a sync that was clicked');
     await drive.screenshot(path.join(root, 'marks.png'));
+    // While the viewer is open, only its elements are listed.
+    const closeViewer = async () => {
+      await drive.click('Close');
+      await drive.see('Sync now');
+    };
+    await drive.click((await labels()).find((l) => l.startsWith('triage, ')), { role: 'button' });
+    await drive.see('New since you last looked');
+    await drive.see('Added, line 5: TRIAGE');
+    await drive.screenshot(path.join(root, 'new-file.png'));
+    await closeViewer();
+    await gone('triage, skill · new');
+    await drive.see('1 updated');
+    await drive.click((await labels()).find((l) => l.startsWith('write-readme, ')), { role: 'button' });
+    await drive.see('Changes since you last looked');
+    await drive.see('EDITED');
+    await drive.screenshot(path.join(root, 'changes.png'));
+    await closeViewer();
+    await gone('Mark all seen');
+    await drive.click((await labels()).find((l) => l.startsWith('write-readme, ')), { role: 'button' });
+    await drive.see('docs/skills/write-readme/SKILL.md');
+    await drive.see('EDITED');
+    await drive.screenshot(path.join(root, 'file.png'));
+    await closeViewer();
+    // A real pointer on the box ticks it and opens nothing; on the name, it opens the file.
+    const box = 'item:team:docs/skills/triage:box';
+    const ticked = () => (configured().enabled || []).some((id) => id.includes('triage'));
+    for (const wanted of [true, false]) {
+      await drive.pointer(box, 'left');
+      await until(`triage ${wanted ? 'ticked' : 'unticked'}`, () => ticked() === wanted);
+      await delay(700);
+      assert.ok((await labels()).includes('Sync now'), 'the viewer did not open');
+    }
+    await drive.pointer('item:team:docs/skills/triage', 'left');
+    await drive.see('docs/skills/triage/SKILL.md');
+    await closeViewer();
+    commitAndPush(work, { 'docs/skills/triage/notes.md': 'NOTES\n' }, 'add notes');
+    await syncNow();
+    await marked('triage', 'updated');
     await markAllSeen();
     assert.ok((await labels()).some((l) => l.startsWith('triage, ') && !/\bnew\b/.test(l)), 'the row stays, without its mark');
   });

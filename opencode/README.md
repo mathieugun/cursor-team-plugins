@@ -53,6 +53,9 @@ keeps running when you quit the app, with the old version in memory. The restart
   comes.
 - **Faint rows** aren't loaded in OpenCode. The tooltip says why.
 - A row also says when what you ticked isn't what runs: not published yet, or not loaded in this project.
+- Click a marked item to see what changed since you last looked: every changed file of a skill, or the whole text of a new one. The item then
+  counts as seen. Its **Show last change** button keeps the last change within reach. Click any other item to read its file, also
+  one that OpenCode can't load. Files open for reading only.
 - The tree opens by itself at an item that needs attention (paused, new, updated, or with a warning). Fold it, and it stays folded until another does.
 - **Sync** and **Remove** show when the pointer is on a repository, and in its right-click menu. A local clone has **Remove** only.
 - A repository's row says whether it is up to date, offline or in error, and when it was last synced.

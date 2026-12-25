@@ -334,15 +334,20 @@ test('a command-line session loads with no record of what was seen', async (t) =
 
 test('the calls of the window reach the manager', async () => {
   const calls = [];
+  const call = (method) => (input) => calls.push([method, input]);
+  const methods = ['getState', 'markSeen', 'getItemFile', 'getItemChanges'];
   const handlers = rpcLib.createRpcHandlers({
-    getManager: () => ({ getState: (input) => calls.push(input), markSeen: (input) => calls.push(input) }),
-    reload: () => {},
-    getContextInfo: () => ({ projectDir: '/p' }),
+    getManager: () => Object.fromEntries(methods.map((m) => [m, call(m)])), reload: () => {}, getContextInfo: () => ({ projectDir: '/p' }),
   });
-  await handlers.getState({ shown: [{ a: 'new' }] });
-  await handlers.markSeen({ seen: { r: 'abc' } });
-  assert.deepEqual(calls, [{ projectDir: '/p', shown: [{ a: 'new' }] }, { seen: { r: 'abc' } }]);
-  assert.ok(rpcLib.RPC_DEFINITION.methods.markSeen);
+  await handlers.getState({ shown: [{ 'item:x': 'new' }] });
+  await handlers.markSeen({ seen: { r: 'abc' }, id: 'team:p/x' });
+  await handlers.getItemFile({ id: 'team:p/x' });
+  await handlers.getItemChanges({ id: 'team:p/x' });
+  assert.deepEqual(calls, [
+    ['getState', { projectDir: '/p', shown: [{ 'item:x': 'new' }] }], ['markSeen', { seen: { r: 'abc' }, id: 'team:p/x' }],
+    ['getItemFile', { id: 'team:p/x' }], ['getItemChanges', { id: 'team:p/x' }],
+  ]);
+  assert.ok(methods.every((m) => rpcLib.RPC_DEFINITION.methods[m]));
 });
 
 // A lock that a killed OpenCode left: fresh for ten minutes, whoever its owner was.
@@ -351,6 +356,116 @@ const leftLock = (mgr, key) => {
   fs.writeFileSync(file, `999999 ${new Date().toISOString()}`);
   return file;
 };
+
+const REVIEW_ID = 'team-test:review/skills/code-review';
+const filesOf = ({ files }) => files.map((f) => [f.path, f.status, f.before, f.after]);
+
+test('the changes of a marked item open since the user last looked, and only that item is then seen', async (t) => {
+  const NOTES = 'review/skills/code-review/notes.md';
+  const { push, mgr, key, clone, work } = await makeManager(t, { [SKILL]: skillText('code-review', 'one'), [NOTES]: 'notes\n' });
+  asMe(clone);
+  await mgr.getState();
+  push({ [SKILL]: skillText('code-review', 'two') });
+  await mgr.syncNow();
+  await mgr.getState();
+  fs.rmSync(path.join(work, NOTES));
+  push({
+    [SKILL]: skillText('code-review', 'three'),
+    'review/skills/code-review/scripts/a.sh': 'echo a\n',
+    'review/skills/fresh/SKILL.md': skillText('fresh', 'x'),
+    'review/skills/fresh/logo.png': 'a\0b',
+  });
+  await mgr.syncNow();
+  const state = await mgr.getState();
+  assert.deepEqual(marksOf(state), { 'code-review': 'updated', fresh: 'new' });
+
+  const changed = await mgr.getItemChanges({ id: REVIEW_ID });
+  assert.deepEqual(filesOf(changed), [
+    ['code-review/SKILL.md', 'modified', skillText('code-review', 'one'), skillText('code-review', 'three')],
+    ['code-review/notes.md', 'deleted', 'notes\n', ''],
+    ['code-review/scripts/a.sh', 'added', '', 'echo a\n'],
+  ]);
+  assert.match(changed.title, /^team-test \/ review: code-review$/);
+  assert.match(changed.about, /^Changes since you last looked, last by Alice, .*: change$/);
+  assert.deepEqual([changed.note, changed.seen], ['', shown(state)]);
+  assert.deepEqual(marksOf(await mgr.getState()), { 'code-review': 'updated', fresh: 'new' }, 'asking marks nothing as seen');
+
+  const added = await mgr.getItemChanges({ id: 'team-test:review/skills/fresh' });
+  assert.deepEqual(filesOf(added).map(([file, status]) => [file, status]), [['fresh/SKILL.md', 'added'], ['fresh/logo.png', 'added']]);
+  assert.match(added.files[1].after, /^\(not text: 3 bytes, [0-9a-f]{8}\)\n$/);
+
+  await mgr.markSeen({ seen: changed.seen, id: REVIEW_ID });
+  assert.deepEqual(marksOf(await mgr.getState()), { fresh: 'new' });
+  assert.deepEqual(countsOf(await mgr.getState(), key), { ...NOTHING, new: 1 });
+
+  // no mark any more: what the last commit changed
+  const last = await mgr.getItemChanges({ id: REVIEW_ID });
+  assert.equal(last.seen, null);
+  assert.match(last.about, /^Last change, by Alice, /);
+  assert.deepEqual(filesOf(last)[0], ['code-review/SKILL.md', 'modified', skillText('code-review', 'two'), skillText('code-review', 'three')]);
+
+  // an update that came after what was on screen keeps its mark
+  push({ 'review/skills/fresh/SKILL.md': skillText('fresh', 'y') });
+  await mgr.syncNow();
+  await mgr.markSeen({ seen: added.seen, id: 'team-test:review/skills/fresh' });
+  assert.deepEqual(marksOf(await mgr.getState()), { fresh: 'new' });
+  await assert.rejects(async () => mgr.markSeen({ seen: added.seen, id: 3 }), { code: 'validation' });
+});
+
+test('the file of any item opens, also of one that OpenCode does not load, and a gone item says so', async (t) => {
+  const { mgr, clone } = await makeManager(t, { 'review/commands/big.md': `---\ndescription: b\n---\n${'x'.repeat(1024 * 1024)}` });
+  const state = await mgr.getState();
+  const [review] = state.plugins.filter((p) => p.name === 'review');
+  const agent = review.unsupported.find((i) => i.kind === 'agent');
+  assert.deepEqual([agent.openable, review.items.every((i) => i.openable)], [true, true]);
+  const file = await mgr.getItemFile({ id: REVIEW_ID });
+  assert.deepEqual([file.title, file.about], ['team-test / review: code-review', SKILL]);
+  assert.equal(file.text, fs.readFileSync(path.join(clone, SKILL), 'utf8'));
+  assert.match((await mgr.getItemFile({ id: agent.id })).text, /reviewer/);
+  const big = review.items.find((i) => i.name === 'big');
+  assert.match((await mgr.getItemFile({ id: big.id })).text, /^\(too long to show here: \d+ bytes, /);
+  for (const id of ['team-test:review/skills/gone', undefined, '../../etc/passwd']) {
+    await assert.rejects(async () => mgr.getItemFile({ id }), { code: 'not_found' });
+    await assert.rejects(async () => mgr.getItemChanges({ id }), { code: 'not_found' });
+  }
+});
+
+test('a version that git has lost is said, and a change of permissions too', async (t) => {
+  const { mgr, clone, key, work, options } = await makeManager(t);
+  asMe(clone);
+  await mgr.getState();
+  git(['update-index', '--chmod=+x', 'review/commands/review-pr.md'], work);
+  git(['-c', 'user.name=Alice', '-c', 'user.email=alice@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'mode'], work);
+  git(['push', '-q', 'origin', 'main'], work);
+  await mgr.syncNow();
+  const { items } = (await mgr.getState()).plugins.find((p) => p.name === 'review');
+  const command = items.find((i) => i.name === 'review-pr');
+  assert.equal(command.last.subject, 'mode');
+  assert.equal((await mgr.getItemChanges({ id: command.id })).note, 'review-pr.md: only its permissions changed.');
+  const record = JSON.parse(fs.readFileSync(seenFile(mgr, key), 'utf8'));
+  const entry = record.items[command.id.slice(command.id.indexOf(':') + 1)];
+  Object.assign(entry, { oid: 'b'.repeat(40), commit: 'c'.repeat(40) });
+  fs.writeFileSync(seenFile(mgr, key), JSON.stringify(record));
+  const lost = await managerLib.createManager(options).getItemChanges({ id: command.id });
+  assert.equal(lost.note, "review-pr.md: the version before can't be read.");
+});
+
+test('the changes that a colleague made in a local clone open too, as committed', async (t) => {
+  const base = makeBase(t);
+  const mine = base.clone();
+  asMe(mine);
+  const mgr = base.manager();
+  await mgr.addLocalRepository({ path: mine });
+  await mgr.getState();
+  base.push({ [SKILL]: skillText('code-review', 'by Alice') });
+  git(['pull', '-q', 'origin', 'main'], mine);
+  writeFile(mine, SKILL, skillText('code-review', 'not committed'));
+  const before = contentOf(mine);
+  const { files } = await mgr.getItemChanges({ id: REVIEW_ID });
+  assert.deepEqual(files.map((f) => [f.path, f.after]), [['code-review/SKILL.md', skillText('code-review', 'by Alice')]]);
+  assert.equal((await mgr.getItemFile({ id: REVIEW_ID })).text, skillText('code-review', 'not committed'));
+  assert.deepEqual(contentOf(mine), before);
+});
 
 test('a lock left behind neither delays the page nor hides the marks', async (t) => {
   const { work, push, options, mgr, key, clone } = await makeManager(t);

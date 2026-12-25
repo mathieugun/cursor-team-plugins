@@ -1700,30 +1700,14 @@ function commitTitle(name, commit) {
   return commit ? `${name} (${commit.author}, ${updates.ago(commit.date, new Date())})` : `${name} (changes since you last looked)`;
 }
 
-// Opens the diff of an item between two revisions of its repository: a skill lists only the files that differ (one file
-// as a diff, several as a multi-file diff). item: { kind, name, path }; a revision of '' is an absent side; title: a
-// function of the shown name. pairs (a skill): the files to show, { rel, left, right } with a side { rev, path } or
-// null when the file is absent there; computed from the two revisions when not given.
-async function openItemDiff(d, item, { leftRev, rightRev, leftItem = item, title, pairs }) {
-  const side = (rev, location, file = location.path) =>
-    gitUri(d.dir, rev, file, location.kind === 'mcp' ? location.name : undefined);
-  if (item.kind !== 'skill' || item.root || leftItem.root) {
-    await vscode.commands.executeCommand('vscode.diff', side(leftRev, leftItem), side(rightRev, item), title(item.name));
-    return;
-  }
-  if (!pairs) {
-    const run = makeGit(gitPath());
-    const listed = async (rev, dir) =>
-      (await updates.treeEntries({ run, repoDir: d.dir, treeish: rev ? `${rev}:${dir}` : '' })) || new Map();
-    const [before, after] = await Promise.all([listed(leftRev, leftItem.path), listed(rightRev, item.path)]);
-    pairs = updates.changedFiles(before, after).map((rel) => ({
-      rel,
-      left: before.has(rel) ? { rev: leftRev, path: `${leftItem.path}/${rel}` } : null,
-      right: after.has(rel) ? { rev: rightRev, path: `${item.path}/${rel}` } : null,
-    }));
-  }
+// Opens the diff of an item: one file as a diff, several (a skill) as a multi-file diff. pairs: itemPairs of
+// lib/updates.js; title: a function of the shown name.
+async function openItemDiff(d, item, { pairs, title }) {
   // an absent side is a document with an empty rev (vscode.changes needs both sides)
-  const uri = (p, which) => (p[which] ? gitUri(d.dir, p[which].rev, p[which].path) : gitUri(d.dir, '', (p.right || p.left).path));
+  const uri = (p, which) => {
+    const at = p[which] || { ...(p.right || p.left), rev: '' };
+    return gitUri(d.dir, at.rev, at.path, at.server);
+  };
   if (pairs.length === 0) {
     ui.showInformationMessage(`No file of ${item.name} differs between these versions.`);
     return;
@@ -1734,7 +1718,7 @@ async function openItemDiff(d, item, { leftRev, rightRev, leftItem = item, title
       'vscode.diff',
       uri(p, 'left'),
       uri(p, 'right'),
-      title(p.rel === 'SKILL.md' ? item.name : `${item.name}/${p.rel}`),
+      title(p.rel === '' || p.rel === 'SKILL.md' ? item.name : `${item.name}/${p.rel}`),
     );
     return;
   }
@@ -1745,27 +1729,11 @@ async function openItemDiff(d, item, { leftRev, rightRev, leftItem = item, title
   );
 }
 
-// The pairs of the files of an updated skill that the user has not seen (changes: fileChanges), for openItemDiff.
-function pairsOfChanges(u, item, changes) {
-  return [...changes].map(([rel, c]) => ({
-    rel,
-    left: c.mark === 'new' ? null : { rev: c.seenTree, path: rel },
-    right: c.mark === 'deleted' ? null : { rev: u.git.head, path: `${item.path}/${rel}` },
-  }));
-}
-
 // The diff of a marked or removed item since the user last saw it; the item counts as seen once it is open.
 async function openSeenDiff(d, u, entry) {
-  const seen = entry.verb === 'new' ? undefined : u.record.items[entry.id];
-  const leftItem =
-    seen && updates.withRoot({ kind: seen.kind, path: seen.seenPath ?? seen.path, name: seen.seenName ?? seen.name }, seen);
-  const changes = entry.verb === 'updated' ? u.files?.get(entry.id) : undefined;
   await openItemDiff(d, entry, {
-    leftRev: seen?.commit || '',
-    rightRev: entry.verb === 'removed' ? '' : u.git.head,
-    leftItem,
+    pairs: await updates.seenPairs({ run: makeGit(gitPath()), repoDir: d.dir, summary: u, entry }),
     title: (label) => commitTitle(label, u.last.get(entry.id)),
-    pairs: changes && pairsOfChanges(u, entry, changes),
   });
   await markItemsSeen(d, u, [entry]);
 }
@@ -1869,7 +1837,7 @@ async function showFileChanges(node) {
   const c = u.files?.get(item.id)?.get(rel);
   if (c) {
     await openItemDiff(d, item, {
-      pairs: pairsOfChanges(u, item, new Map([[rel, c]])),
+      pairs: updates.pairsOfChanges(u, item, new Map([[rel, c]])),
       title: (l) => commitTitle(l, commit),
     });
     await markFilesSeen(d, u, item, [rel]);
@@ -1984,14 +1952,13 @@ async function showChangesCommand(node) {
     return;
   }
   const commit = u.last.get(item.id);
-  if (!commit) {
+  const pairs = await updates.lastChangePairs({ run: makeGit(gitPath()), repoDir: d.dir, summary: u, item });
+  if (!pairs) {
     ui.showInformationMessage(`No commit of ${labelOf(d)} has changed ${item.name} yet.`);
     return;
   }
-  const parent = await makeGit(gitPath())(['rev-parse', `${commit.hash}^`], d.dir);
   await openItemDiff(d, item, {
-    leftRev: parent.code === 0 ? parent.stdout : '',
-    rightRev: u.git.head,
+    pairs,
     title: (label) => `${label}: last change (${commit.author}, ${updates.ago(commit.date, new Date())})`,
   });
 }

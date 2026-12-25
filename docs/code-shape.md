@@ -778,6 +778,12 @@
     - Colors follow Cursor's: new green, updated yellow, paused blue, on the name and the letter. Cursor takes the first two from the git colors
       of the theme; OpenCode's theme has none, so `status-success`, `status-warning` and `status-info` stand for them. A
       warning is yellow too, on the detail only, as Cursor has it on the icon only.
+    - Files and changes open in a dialog, for reading only. `Workspace.OpenFile` and `Workspace.OpenDocument` take files of a session's folder
+      (the second fails with `no session is open` on the settings page), and team files are outside every project. `ui.code` shows
+      a text, `Diff.FromFiles` any two versions of several files. `ui.diffView` is blank when each drawing makes a new document: keep one.
+    - A click on a marked row opens its changes, where Cursor opens the file: there the diff of a new item is its whole text, and
+      a dialog has no second tab to compare with. Which versions are compared is `seenPairs` and `lastChangePairs`, shared with Cursor.
+      The item is marked as seen after the dialog opened, with the commit it showed.
     - A toast from `app.js` shows, but its button fails (`function belongs to a previous VM`), and `app.js` has no `Layout`. So
       `app.js` sets a `Store.Memory` value and a window shows the toast. `ctx.FocusChanged` tells a window that it gained the focus: that one
       shows it at once, any other after 300 ms if nobody did, so a window that is gone never keeps a message from showing.

@@ -3,6 +3,7 @@
 // What updates added or changed that the user hasn't seen (lib/updates.js, as in Cursor): one record per repository in
 // seen/<key>.json, shared by every project's instance and window. Only the desktop part gets here.
 
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { catFiles } = require('../lib/git');
@@ -11,6 +12,8 @@ const { rowsNotShown, rowsToShow } = require('../lib/treeModel');
 const updates = require('../lib/updates');
 const convert = require('./convert');
 const { treeRows } = require('./gui/tree');
+
+const MAX_SHOWN_BYTES = 1024 * 1024;
 
 // The items of a repository's plugins that OpenCode can load, ticked or not: only those are marked and recorded.
 function loadableItems(plugins, repoDir) {
@@ -88,12 +91,49 @@ function createMarks({ seenDir, run, log }) {
     return summary;
   }
 
-  // Everything marked or removed in the summary, unless HEAD moved since.
-  async function acknowledge(desc, summary) {
+  // What a window shows of an item (local id) that changed: { mark, about, note, files: [{ path, before, after, status }] },
+  // since the user last looked when it is marked, else its last change. null when there is nothing to tell.
+  async function changes(desc, summary, id) {
+    const item = summary.items.find((i) => i.id === id);
+    if (!item) {
+      return null;
+    }
+    const git = runIn(desc);
+    const mark = summary.marks.get(id) || null;
+    const about = { run: git, repoDir: desc.dir, summary };
+    const pairs = mark ? await updates.seenPairs({ ...about, entry: { ...item, verb: mark } }) : await updates.lastChangePairs({ ...about, item });
+    if (!pairs) {
+      return null;
+    }
+    const spec = (side) => (side && !side.path.includes('\n') ? `${side.rev}:${side.path}` : ''); // git reads one name per line
+    const blobs = await catFiles(git, desc.dir, pairs.flatMap((p) => [spec(p.left), spec(p.right)]));
+    const notes = [];
+    const files = pairs.map((p) => {
+      const file = p.rel ? `${item.name}/${p.rel}` : path.posix.basename((p.right || p.left).path);
+      const [before, after] = [p.left, p.right].map((side) => {
+        const blob = blobs.get(spec(side));
+        if (side && !blob) {
+          notes.push(`${file}: ${side === p.left ? 'the version before' : 'the new version'} can't be read.`);
+        }
+        return blob ? shownText(blob) : '';
+      });
+      if (p.left && p.right && blobs.has(spec(p.left)) && before === after) {
+        notes.push(`${file}: only its permissions changed.`);
+      }
+      return { path: file, before, after, status: !p.left ? 'added' : !p.right ? 'deleted' : 'modified' };
+    });
+    const commit = summary.last.get(id);
+    const by = commit ? `${commit.author}, ${updates.ago(commit.date, new Date())}: ${commit.subject}` : '';
+    const what = { new: 'New since you last looked', updated: 'Changes since you last looked' }[mark];
+    return { mark, about: what ? [what, by && `last by ${by}`].filter(Boolean).join(', ') : `Last change, by ${by}`, note: notes.join('\n'), files };
+  }
+
+  // Everything marked or removed in the summary, or only the item `id` (local), unless HEAD moved since.
+  async function acknowledge(desc, summary, id = null) {
     const entries = [
       ...summary.items.filter((i) => summary.marks.has(i.id)).map((i) => ({ ...i, verb: summary.marks.get(i.id) })),
       ...summary.removed.map((r) => ({ ...r, verb: 'removed' })),
-    ];
+    ].filter((entry) => id === null || entry.id === id);
     if (entries.length > 0) {
       await updates.acknowledge({
         run: runIn(desc), repoDir: desc.dir, seenFile: seenFile(desc.key), summary, changes: updates.seenChanges(summary, entries),
@@ -130,7 +170,17 @@ function createMarks({ seenDir, run, log }) {
     }
   }
 
-  return { read, acknowledge, notice, forget, last: (key) => summaries.get(key) || null };
+  return { read, changes, acknowledge, notice, forget, last: (key) => summaries.get(key) || null };
+}
+
+// The text of a file as a window shows it.
+function shownText(blob) {
+  const binary = blob.includes(0);
+  if (!binary && blob.length <= MAX_SHOWN_BYTES) {
+    return blob.toString('utf8');
+  }
+  const id = crypto.createHash('sha1').update(blob).digest('hex').slice(0, 8); // so that two versions differ
+  return `(${binary ? 'not text' : 'too long to show here'}: ${blob.length} bytes, ${id})\n`;
 }
 
 // The mark of a plugin or item (local id, or the plugin's name) and who changed it last.
@@ -169,4 +219,4 @@ function rowsToOpen(state, shown) {
   };
 }
 
-module.exports = { createMarks, loadableItems, canMark, lastOf, rowsToOpen };
+module.exports = { createMarks, shownText, loadableItems, canMark, lastOf, rowsToOpen };
