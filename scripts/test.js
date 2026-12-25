@@ -62,14 +62,20 @@ function parseArgs(argv, { cwd = process.cwd(), testDir = path.resolve(__dirname
       );
     }
   }
+  // Default run: largest files first (tie-broken by name), so the heaviest files start right away and Node's
+  // round-robin `--test-shard` balances shards without a hand-maintained list.
   const files =
     picked.length > 0
       ? [...new Set(picked)]
       : fs
           .readdirSync(testDir)
           .filter((n) => n.endsWith('.test.js'))
-          .sort()
-          .map((n) => path.join(testDir, n));
+          .map((n) => {
+            const full = path.join(testDir, n);
+            return { name: n, full, size: fs.statSync(full).size };
+          })
+          .sort((a, b) => b.size - a.size || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+          .map((e) => e.full);
   // at least 8 files at once: the tests mostly wait on git processes, so Node's default (one less than the cores, 3 on a
   // 4-vCPU CI runner) leaves time unused (request 45: Windows CI median 82 s at 3, 68 s at 8)
   const ownConcurrency = flags.some((f) => f.startsWith('--test-concurrency='));

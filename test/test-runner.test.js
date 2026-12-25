@@ -12,13 +12,17 @@ const REPO = path.resolve(__dirname, '..');
 const OPTS = { cwd: REPO, testDir: path.join(REPO, 'test') };
 const testFile = (name) => path.join(REPO, 'test', `${name}.test.js`);
 
-test('the runner runs every test file by default', () => {
+test('the runner runs every test file by default, largest first', () => {
   const { files, nodeArgs } = parseArgs([], OPTS);
   const all = fs
     .readdirSync(OPTS.testDir)
     .filter((n) => n.endsWith('.test.js'))
-    .sort()
-    .map((n) => path.join(OPTS.testDir, n));
+    .map((n) => {
+      const full = path.join(OPTS.testDir, n);
+      return { name: n, full, size: fs.statSync(full).size };
+    })
+    .sort((a, b) => b.size - a.size || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+    .map((e) => e.full);
   assert.deepEqual(files, all);
   assert.equal(nodeArgs[0], '--test');
   assert.ok(nodeArgs[1].startsWith('--test-concurrency='), nodeArgs[1]);

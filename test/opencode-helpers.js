@@ -1,0 +1,226 @@
+'use strict';
+
+// Shared fixtures and helpers for the OpenCode manager and local-clone test suites.
+
+const fs = require('fs');
+const path = require('path');
+const { spawnSync } = require('child_process');
+const managerLib = require('../opencode/manager');
+const resolvedLib = require('../opencode/resolved');
+const snapshotsLib = require('../opencode/snapshots');
+const opencodePlugin = require('../opencode/index');
+const { makeTestRepo } = require('../scripts/make-test-repo');
+const { tmpDir, rmDir, writeFile, git, commitAll, copyFixture } = require('./helpers');
+
+const templateRoots = [];
+const bareTemplates = new Map(); // name key -> bare template path (forward slashes)
+const cloneTemplates = new Map(); // name key -> clone template dir
+
+function registerCleanup(dir) {
+  if (templateRoots.length === 0) {
+    process.once('exit', () => {
+      for (const root of templateRoots) {
+        try {
+          rmDir(root);
+        } catch {}
+      }
+    });
+  }
+  templateRoots.push(dir);
+}
+
+// Like scripts/make-test-repo.js's makeTestRepo, copied from a per-process bare template so later calls spawn no git.
+function cachedTestRepo(target, { name } = {}) {
+  const bare = path.resolve(target);
+  if (fs.existsSync(bare)) {
+    throw new Error(`${bare} already exists`);
+  }
+  const key = name || '';
+  if (!bareTemplates.has(key)) {
+    const root = tmpDir();
+    registerCleanup(root);
+    bareTemplates.set(key, makeTestRepo(path.join(root, 'template.git'), name ? { name } : {}));
+  }
+  fs.mkdirSync(path.dirname(bare), { recursive: true });
+  fs.cpSync(bareTemplates.get(key), bare, { recursive: true });
+  return bare.split(path.sep).join('/');
+}
+
+// Clones the cached test repository into `target` pointing `origin` at `remoteUrl`, without spawning git after the
+// first call per marketplace name.
+function cachedClone(target, remoteUrl, { name } = {}) {
+  const dir = path.resolve(target);
+  const key = name || '';
+  if (!cloneTemplates.has(key)) {
+    const root = tmpDir();
+    registerCleanup(root);
+    const bare = cachedTestRepo(path.join(root, 'bare.git'), name ? { name } : {});
+    const clone = path.join(root, 'clone');
+    git(['clone', '-q', bare, clone], root);
+    cloneTemplates.set(key, clone);
+  }
+  fs.mkdirSync(path.dirname(dir), { recursive: true });
+  fs.cpSync(cloneTemplates.get(key), dir, { recursive: true });
+  const cfgFile = path.join(dir, '.git', 'config');
+  const cfg = fs.readFileSync(cfgFile, 'utf8');
+  fs.writeFileSync(cfgFile, cfg.replace(/(\[remote "origin"\][\s\S]*?^\s*url\s*=\s*).*$/m, `$1${remoteUrl}`));
+  return dir;
+}
+
+function commitAs(dir, name, email, msg) {
+  git(['add', '-A'], dir);
+  const r = spawnSync('git', ['-c', `user.name=${name}`, '-c', `user.email=${email}`, '-c', 'commit.gpgsign=false', 'commit', '-m', msg], {
+    cwd: dir,
+    encoding: 'utf8',
+  });
+  if (r.status !== 0) {
+    throw new Error(`git commit failed: ${r.stderr}`);
+  }
+}
+
+// The folder of a plugin in the current snapshot of its repository.
+function pluginDirOf(mgr, key, plugin) {
+  const id = resolvedLib.readResolved(mgr.paths.resolvedFile).snapshots[key];
+  return path.join(mgr.paths.snapshotsDir, key, id, snapshotsLib.pluginFolder(plugin));
+}
+
+// Git for Windows checks text files out with CRLF, and a snapshot has the bytes of the clone.
+const readLf = (file) => fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
+
+const SKILL = 'review/skills/code-review/SKILL.md';
+const RULE = 'review/rules/always.mdc';
+const ruleText = (always, body) => `---\ndescription: Tone\nalwaysApply: ${always}\n---\n${body}\n`;
+const rulesLoaded = (mgr, root) =>
+  resolvedLib.loadActiveFromResolved({ resolvedFile: mgr.paths.resolvedFile, env: {}, home: root, managedDir: path.join(root, 'managed') })
+    .active.rules.map((r) => r.body);
+const idsOf = (mgr) => resolvedLib.readResolved(mgr.paths.resolvedFile).items.map((i) => i.id);
+const loadAll = (mgr, root) =>
+  resolvedLib.loadActiveFromResolved({ resolvedFile: mgr.paths.resolvedFile, env: {}, home: root, managedDir: path.join(root, 'managed') });
+
+function buildManagerBase(root) {
+  const remote = cachedTestRepo(path.join(root, 'team.git'));
+  const work = path.join(root, 'work');
+  cachedClone(work, remote);
+  writeFile(work, 'review/scripts/check.sh', 'echo 1\n');
+  commitAs(work, 'Alice', 'alice@example.com', 'change');
+  git(['push', '-q', 'origin', 'main'], work);
+}
+
+// A manager with one repository whose plugin `review` is ticked and has a script. `push` commits to it as a teammate.
+async function makeManager(t, files = {}) {
+  const root = await copyFixture(t, 'opencode-manager-base', buildManagerBase);
+  const remote = path.join(root, 'team.git').split(path.sep).join('/');
+  const work = path.join(root, 'work');
+  const push = (changed) => {
+    for (const [rel, text] of Object.entries(changed)) {
+      writeFile(work, rel, text);
+    }
+    commitAs(work, 'Alice', 'alice@example.com', 'change');
+    git(['push', '-q', 'origin', 'main'], work);
+  };
+  if (Object.keys(files).length > 0) {
+    push(files);
+  }
+  const changes = [];
+  const options = { configFile: path.join(root, 'team-plugins.json'), dataDir: path.join(root, 'data'), home: path.join(root, 'home') };
+  const mgr = managerLib.createManager({ ...options, onStateChanged: (_generation, { changed }) => changes.push(changed) });
+  const { key } = await mgr.addRepository({ url: remote });
+  await mgr.toggleItem({ id: 'team-test:review', checked: true });
+  const clone = path.join(mgr.paths.reposDir, key);
+  const read = (plugin, rel) => readLf(path.join(pluginDirOf(mgr, key, plugin), rel));
+  return { root, work, push, changes, options, mgr, key, clone, read };
+}
+
+// The plugin in a project of an OpenCode whose reload of commands fails while `fake.failing` is true.
+// item: what getState says of an item: [selected, published, loaded].
+async function openProject(t, directory, options) {
+  const fake = { failing: false };
+  const transforms = {};
+  const part = (name) => ({
+    list: async () => [],
+    transform: async (fn) => {
+      transforms[name] = () => fn({ add: () => {}, list: () => [] });
+      await transforms[name]();
+    },
+    reload: async () => {
+      if (fake.failing && name === 'command') {
+        throw new Error('not now');
+      }
+      await transforms[name]();
+    },
+  });
+  let handlers = null;
+  const handle = await opencodePlugin.setup(
+    {
+      location: { directory }, skill: part('skill'), command: part('command'),
+      rpc: { register: async (_def, h) => { handlers = h; return { dispose: () => {}, events: { emit: async () => {} } }; } },
+    },
+    { ...options, managedDir: path.join(options.dataDir, '..', 'managed') },
+  );
+  t.after(() => handle.dispose());
+  const item = async (name) => {
+    const found = (await handlers.getState({}, {})).plugins.flatMap((p) => p.items).find((i) => i.name === name);
+    return [found.selected, found.published, found.loaded];
+  };
+  return { fake, handlers, handle, item };
+}
+
+// A temporary folder, the options of a manager in it, and `clone(name, marketplace)`: a clone of the user's.
+function makeBase(t, { dataDir } = {}) {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  const options = { configFile: path.join(root, 'team-plugins.json'), dataDir: dataDir?.(root) ?? path.join(root, 'data'), home: path.join(root, 'home') };
+  const remote = (name) => {
+    const bare = path.join(root, `${name || 'team'}.git`);
+    if (!fs.existsSync(bare)) {
+      cachedTestRepo(bare, name ? { name } : {});
+    }
+    return bare.split(path.sep).join('/');
+  };
+  const clone = (folder = 'mine', marketplace) =>
+    cachedClone(path.join(root, folder), remote(marketplace), marketplace ? { name: marketplace } : {});
+  const write = (config) => fs.writeFileSync(options.configFile, JSON.stringify(config));
+  const read = () => JSON.parse(fs.readFileSync(options.configFile, 'utf8'));
+  const push = (changed, marketplace) => {
+    const work = path.join(root, `work-${marketplace || 'team'}`);
+    if (!fs.existsSync(work)) {
+      cachedClone(work, remote(marketplace), marketplace ? { name: marketplace } : {});
+    }
+    git(['pull', '-q', 'origin', 'main'], work);
+    for (const [rel, text] of Object.entries(changed)) {
+      writeFile(work, rel, text);
+    }
+    commitAll(work, 'change');
+    git(['push', '-q', 'origin', 'main'], work);
+  };
+  const manager = () => managerLib.createManager(options);
+  const load = (projectDir = path.join(root, 'project')) => resolvedLib.loadActiveFromResolved({
+    resolvedFile: path.join(options.dataDir, 'resolved.json'), projectDir, home: options.home, env: {},
+    managedDir: path.join(root, 'managed'),
+  });
+  return { root, options, remote, clone, write, read, push, manager, load };
+}
+
+const publishedIds = (mgr) => resolvedLib.readResolved(mgr.paths.resolvedFile).items.map((i) => i.id);
+const skillOf = (loaded, name) => loaded.active.skills.find((s) => s.name === name);
+const rows = async (mgr) => (await mgr.getState()).repositories;
+
+module.exports = {
+  cachedTestRepo,
+  cachedClone,
+  commitAs,
+  pluginDirOf,
+  readLf,
+  SKILL,
+  RULE,
+  ruleText,
+  rulesLoaded,
+  idsOf,
+  loadAll,
+  makeManager,
+  openProject,
+  makeBase,
+  publishedIds,
+  skillOf,
+  rows,
+};

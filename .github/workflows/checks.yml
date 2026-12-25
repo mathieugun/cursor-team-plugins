@@ -12,7 +12,23 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        include:
+          - name: ubuntu-latest
+            os: ubuntu-latest
+            shard: ''
+            lint: true
+            python: true
+          - name: windows-latest (1/2)
+            os: windows-latest
+            shard: --test-shard=1/2
+            lint: false
+            python: false
+          - name: windows-latest (2/2)
+            os: windows-latest
+            shard: --test-shard=2/2
+            lint: false
+            python: true
+    name: checks (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
@@ -21,11 +37,27 @@ jobs:
         with:
           node-version: 24
 
+      # On Windows runners, %TEMP% sits on the C: OS disk while $RUNNER_TEMP is on the local D: SSD (2-3x faster file
+      # I/O), and Git\bin\git.exe is a launcher shim that spawns Git\ucrt64\bin\git.exe (~7 ms extra per call).
+      - name: Use fast temp disk and native Git on Windows
+        if: ${{ matrix.os == 'windows-latest' }}
+        shell: pwsh
+        run: |
+          $tmp = Join-Path $env:RUNNER_TEMP "tp-tmp"
+          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+          "TEMP=$tmp" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "TMP=$tmp" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $execPath = (git --exec-path).Trim()
+          $nativeBin = [System.IO.Path]::GetFullPath((Join-Path $execPath "..\..\bin"))
+          if (Test-Path (Join-Path $nativeBin "git.exe")) {
+            $nativeBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+
       - name: Test
-        run: node scripts/test.js
+        run: node scripts/test.js ${{ matrix.shard }}
 
       - name: Lint JavaScript with Biome
-        if: ${{ matrix.os == 'ubuntu-latest' && !cancelled() }}
+        if: ${{ matrix.lint && !cancelled() }}
         run: |
           biome="$RUNNER_TEMP/biome"
           curl --fail --silent --show-error --location \
@@ -34,13 +66,23 @@ jobs:
           chmod +x "$biome"
           "$biome" lint --error-on-warnings extension.js lib opencode scripts test
 
-      # both systems: the Windows device-name cases run only on Windows
+      # both systems: the Windows device-name cases run only on Windows; run the three suites in parallel
       - name: Python checks
-        if: ${{ !cancelled() }}
+        if: ${{ matrix.python && !cancelled() }}
         run: |
-          ${{ matrix.os == 'windows-latest' && 'python' || 'python3' }} scripts/live_check_test.py &&
-          ${{ matrix.os == 'windows-latest' && 'python' || 'python3' }} scripts/check_vsix_test.py &&
-          ${{ matrix.os == 'windows-latest' && 'python' || 'python3' }} scripts/release_test.py
+          ${{ matrix.os == 'windows-latest' && 'python' || 'python3' }} -c "
+          import subprocess, sys
+          scripts = ['scripts/live_check_test.py', 'scripts/check_vsix_test.py', 'scripts/release_test.py']
+          procs = [(s, subprocess.Popen([sys.executable, s], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)) for s in scripts]
+          failed = []
+          for s, p in procs:
+            out, _ = p.communicate()
+            print('===', s, '===', flush=True)
+            print(out, flush=True)
+            if p.returncode != 0:
+              failed.append(s)
+          sys.exit(1 if failed else 0)
+          "
 
   release:
     needs: checks

@@ -69,16 +69,25 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   exits. An interrupted run (Ctrl+C, a killed process) leaves its `team-plugins-*` folders behind: `scripts/test.js`
   first removes those in the temporary folder that are more than an hour old (`removeOldTempDirs`), so a suite running
   at the same time keeps its own. A copy's index holds stale stat data: porcelain commands refresh it, `git diff-files`/`diff-index` need
-  `git update-index --refresh` first. `contribute` and `sync` are split into several files (`contribute-branch`,
-  `contribute-links`, `contribute-merge`, `sync-files`, `sync-server`, with `contribute-helpers.js` and `sync-helpers.js`) so `node --test`
-  runs them in parallel: git process starts are about ten times slower on Windows, and the slowest file sets the
-  suite's wall time. `scripts/test.js` runs at least 8 files at once (`--test-concurrency`, Node's default is one
-  less than the cores). On a 4-vCPU hosted runner that is still faster: the Windows median was 82 s at 3, 77 s at 6
-  and 68 s at 8, Ubuntu 12.5 s at 3 and 10.0 s at 8 (request 45, 2026-12-07). The runner's processors are then
-  saturated, so the summed test time grows with the concurrency, and the same job varies by about ±30% between
-  runners. Starting the native `git.exe` instead of the `Git\cmd` or `Git\bin` launcher saves about 8 ms per call
-  there (19 against 27.5 ms), too little to see in the suite: CI keeps the launcher, as users have it. CI runs them
-  on Ubuntu and Windows with Node 24 on branch pushes, including releases.
+  `git update-index --refresh` first. Heavy git suites are split so `node --test` runs them in parallel:
+  `contribute` (`contribute`, `contribute-branch`, `contribute-links`, `contribute-links-sync`, `contribute-merge`,
+  with `contribute-helpers.js` and `contribute-links-helpers.js`), `sync` (`sync`, `sync-files`, `sync-server`, with
+  `sync-helpers.js`), and OpenCode (`opencode-manager`, `opencode-manager-sync`, `opencode-manager-safety`,
+  `opencode-local`, `opencode-local-watch`, with `opencode-helpers.js`). Git process starts are 7–10× slower on
+  Windows, and the slowest file sets the suite's wall time. By default `scripts/test.js` orders test files largest
+  first (tie-broken by name) so the heaviest files start right away and Node's round-robin `--test-shard` balances
+  shards without a manual file list, and runs at least 8 files at once (`--test-concurrency`, Node's default is one
+  less than the cores). On Windows CI (`checks.yml`), the suite is sharded across two runners (`--test-shard=1/2`,
+  `2/2`), `TEMP`/`TMP` point into `$RUNNER_TEMP` (on the local `D:` SSD instead of the slower `C:` OS disk; 2–3.4×
+  faster file I/O), native `Git\ucrt64\bin` is prepended to `PATH` (skipping the `Git\bin\git.exe` launcher shim,
+  saving ~7 ms per git call), and the three Python test scripts run in parallel. CI runs checks on Ubuntu and Windows
+  with Node 24 on branch pushes, including releases.
+  **Keeping tests fast when adding new ones:** avoid spawning Git in unit tests when pure JS or filesystem fixtures
+  suffice. When multiple tests share the same starting Git state (bare origin, work clone, initial commit/push, synced
+  managed clone), cache the template with `copyFixture` (`test/helpers.js`) or reuse `cachedTestRepo`/`cachedClone`
+  (`test/opencode-helpers.js`) rather than rebuilding it from scratch in every test (only tests whose subject is the
+  initial clone/init itself should build from scratch). Keep individual Git-heavy test files modest (~15–20 tests or
+  under ~1,000 Git spawns); split by topic before one file becomes the critical-path bottleneck on Windows.
   `scripts/test.js` is the only entry point (full and focused runs, CI and `live_check.py test`). It requires git (it
   exits 1 with a message otherwise, so no test skips for a missing git) and runs the files with a test-owned global git
   config and without any inherited `GIT_*` variable. The config holds only `core.excludesFile` and

@@ -24,6 +24,10 @@ only the current version, with no history). Internals, platform notes, detailed 
   change touches what a released version left (settings, ids, clones, copies), ask the user which releases must carry over.
 - Keep README (user documentation) in step with settings, commands and behaviour; implementation details, platform
   quirks and limits that only matter to developers go to `docs/development.md`, not the README.
+- Keep tests fast on Windows (Git spawns cost ~15–22 ms there): build repeated Git fixtures once per file with
+  `copyFixture` (`test/helpers.js`) or cached helpers (`test/opencode-helpers.js`) instead of calling `git init`/`clone`,
+  `makeTestRepo` or `syncManaged` from scratch in every test, and split a Git-heavy test file once it grows past
+  ~15–20 tests or ~1,000 Git spawns so `node --test` and CI shards stay parallel (details in `docs/development.md`).
 
 ## Layout
 
@@ -108,8 +112,9 @@ only the current version, with no history). Internals, platform notes, detailed 
   `release_test.py` (Git fixtures and GitHub stubs, run by CI on Ubuntu and Windows; not packaged), and `make_icon.py`
   (regenerates `resources/icon.png`: three stacked package boxes on a blue rounded square, drawn from no source image:
   `uv run --with pillow python scripts/make_icon.py`; not packaged). Nothing under `lib/` or `scripts/` may require `vscode`.
-- `test/`: one test file per module (`*.test.js`, `node:test`; `contribute` is split in four and `sync` in three, their
-  shared code in `contribute-helpers.js` and `sync-helpers.js`), `helpers.js` for fixtures (`copyFixture`: a git
+- `test/`: one test file per module (`*.test.js`, `node:test`; `contribute` is split in five, `sync` in three,
+  `opencode-manager` in three and `opencode-local` in two, with `contribute-helpers.js`, `contribute-links-helpers.js`,
+  `sync-helpers.js` and `opencode-helpers.js`), `helpers.js` for fixtures (`copyFixture`: a git
   fixture built once per file and copied for each test), `test-runner.test.js` (tests of `scripts/test.js`). Tests use only local bare
   git repositories, no network. `fixtures/team-repo/` is the test team repository (plugins `review`: skills
   `code-review`, `security-check`, rule `style.mdc`, command `review-pr`, agent `reviewer` and `mcp.json` with servers
@@ -145,8 +150,9 @@ only the current version, with no history). Internals, platform notes, detailed 
 - `.githooks/pre-commit`: Python, the same Biome lint as CI before each commit (LF line endings: `.gitattributes`).
 - `.claude/settings.json` and `.claude/hooks/lint.py`: Claude Code `Stop` and `SubagentStop` hooks that run the
   pre-commit hook, so an agent fixes the lint before it finishes (not `PostToolUse`: half-written code would be flagged).
-- `.github/workflows/checks.yml`: on branch pushes, runs tests on Ubuntu and Windows, lint on Ubuntu and the Python
-  checks on both. For a `Release: v<version>` commit pushed to `main`, it calls the release job after checks pass.
+- `.github/workflows/checks.yml`: on branch pushes, runs tests on Ubuntu and Windows (2-way sharded, `TEMP` on
+  `$RUNNER_TEMP`, native `ucrt64\bin` git), lint on Ubuntu and the Python checks in parallel on both. For a
+  `Release: v<version>` commit pushed to `main`, it calls the release job after checks pass.
 - `.github/workflows/release.yml`: checks the release commit subject against `package.json`, builds the VSIX,
   checks it with `check_vsix.py`, and uses `release.py` to verify the checked commit is on `origin/main` and matches the remote tag before publishing
   the GitHub release asset. It publishes to Open VSX when `OVSX_PAT` is set.
