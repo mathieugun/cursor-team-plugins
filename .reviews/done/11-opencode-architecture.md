@@ -1,5 +1,10 @@
 # OpenCode plugin: architecture suggestions, 2026-12-23
 
+## Closed on 2026-12-26
+
+A, C and D are done, B and F are declined, and E is in `ideas.md`. Of the tests missing in the real app, the one left (an update
+that arrives while the changes of a script are shown) is in 73-convert-to-opencode.md.
+
 It answers the five suggestions of the second review of request 70 and adds one. Measured on the test repository (two plugins) on a
 Mac: opening the settings page computes its state in 1.3 ms, a publication with nothing to do takes 2.9 ms. So speed is not a reason for any of these; simpler code and fewer ways to go wrong are.
 

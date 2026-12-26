@@ -84,6 +84,8 @@ healthy.
   workbench commands from the extension host (no checkbox, context menu or status bar click, no screenshots) and
   Windows UI Automation (Windows only, a driver outside the repository's plain JavaScript, brittle). Revisit if Cursor
   allows the switch again.
+- A log file for the OpenCode plugin: `opencode/index.js` throws away every message `lib/` logs, such as a cleanup that failed.
+- One function for all the timers of the OpenCode plugin (E in 11-opencode-architecture.md): when a sixth timer is needed.
 
 ## Dropped
 

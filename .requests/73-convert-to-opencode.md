@@ -173,6 +173,8 @@ seen record gets a field with the kinds it covers; a record without it covers sk
   with its undo; an orphan deleted; a server whose secrets stay variables.
 - Tests also cover the upgrade: with a code cache and a record written by the version before, a later permission change is paused; and
   Cursor pauses no agent.
+- In the real OpenCode (`scripts/opencode-live-test.js`), an update that arrives while the changes of a paused item are shown is
+  not accepted with them: only a unit test covers this today (11-opencode-architecture.md).
 - A converted draft moved to a repository keeps its `opencode/` files, and a local clone gets no commit from the extension (tests).
 - Tests cover a linked `opencode/` directory and a linked output file in a team repository. Both leave the target untouched.
 - A plugin without `opencode/` looks the same in Cursor as before, and a Cursor window with a converted plugin runs each agent and
