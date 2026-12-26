@@ -687,6 +687,7 @@ const ALLOW = '  - { action: read, resource: "*", effect: allow }';
 test('an agent with a valid OpenCode version is a component: its path and its text, not its line endings', async (t) => {
   assert.equal(CODE_VERSION, 4);
   const repo = build(t);
+  git(['config', 'core.autocrlf', 'false'], repo.root); // Git for Windows would commit no CRLF, so nothing
   for (const name of ['a', 'b', 'bad', 'none']) {
     writeFile(repo.root, `tools/agents/${name}.md`, `---\nname: ${name}\n---\nx\n`);
   }
