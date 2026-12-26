@@ -59,7 +59,10 @@ function difference(item, repo) {
       why: item.loaded ? `Still loaded, until ${winner} takes its name.` : `Not loaded in this project: ${winner} has the same name.`,
     };
   }
-  return item.loaded ? null : { text: 'not loaded in this project', why: 'Not loaded in this project: its last reload failed. Sync now tries again.' };
+  const why = item.kind === 'mcp'
+    ? 'Not loaded in this project: OpenCode didn\'t take it, or a variable that it needs isn\'t set. Sync now tries again.'
+    : 'Not loaded in this project: its last reload failed. Sync now tries again.';
+  return item.loaded ? null : { text: 'not loaded in this project', why };
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -130,11 +133,12 @@ function openActions(item) {
   };
 }
 
-// An agent that an update brought or changed: the row shows that in place of the rest, with what a paused script has.
+// An agent or a server that an update brought or changed: the row shows that in place of the rest, with what a paused script
+// has.
 function pausedRow(item) {
   const added = item.paused.reason === 'added';
   return {
-    detail: 'agent · paused',
+    detail: `${kindName(item.kind)} · paused`,
     tone: 'paused',
     ...letterOf('P'),
     help: lines(
@@ -188,7 +192,9 @@ function unloadedRow(item) {
   return item.paused ? { ...row, ...pausedRow(item) } : row;
 }
 
-const pausedAgents = (plugin) => [...(plugin.items || []), ...(plugin.unsupported || [])].filter((i) => i.paused).length;
+// The paused items of a plugin; kind: those of one kind only.
+const pausedItems = (plugin, kind) => [...(plugin.items || []), ...(plugin.unsupported || [])]
+  .filter((i) => i.paused && (!kind || i.kind === kind)).length;
 const counted = (n, what) => n > 0 && `${n} paused ${what}${n > 1 ? 's' : ''}`;
 
 function scriptRow(script) {
@@ -217,7 +223,7 @@ function treeRows(state, { isOpen, isSyncing = () => false, now = new Date() }) 
   const rows = [];
   for (const repo of state.repositories || []) {
     const plugins = (state.plugins || []).filter((p) => p.repoKey === repo.key);
-    const paused = plugins.reduce((n, p) => n + (p.pausedScripts || []).length + pausedAgents(p), 0);
+    const paused = plugins.reduce((n, p) => n + (p.pausedScripts || []).length + pausedItems(p), 0);
     const syncing = !repo.local && (isSyncing(repo.key) || repo.kind === 'syncing');
     const repoRow = {
       key: `repo:${repo.key}`,
@@ -233,7 +239,7 @@ function treeRows(state, { isOpen, isSyncing = () => false, now = new Date() }) 
         countsText(repo.updates),
       ),
       tone: !syncing && (repo.kind === 'error' || repo.kind === 'conflict') ? 'danger' : '',
-      help: repo.local ? repo.path : repo.url,
+      help: repo.local ? repo.path : lines(repo.restarts && `Updating restarts ${repo.restarts.join(', ')}. Sync installs it.`, repo.url),
       error: repo.error || '',
       actions: [
         ...(repo.local ? [] : [{ id: 'sync', title: 'Sync', icon: 'refresh', repo, disabled: syncing }]),
@@ -249,8 +255,7 @@ function treeRows(state, { isOpen, isSyncing = () => false, now = new Date() }) 
       const sameName = plugins.some((p) => p !== plugin && nameOf(p) === nameOf(plugin));
       const scripts = plugin.pausedScripts || [];
       const items = plugin.items || [];
-      const agentsPaused = pausedAgents(plugin);
-      const waits = scripts.length + agentsPaused > 0;
+      const waits = scripts.length + pausedItems(plugin) > 0;
       const key = `plugin:${plugin.id}`;
       const row = {
         key,
@@ -263,7 +268,7 @@ function treeRows(state, { isOpen, isSyncing = () => false, now = new Date() }) 
         tone: waits ? 'paused' : '',
         mark: plugin.mark || '',
         ...letterOf(waits ? 'P' : MARK_LETTERS[plugin.mark]),
-        help: lines(plugin.id, plugin.description, counted(scripts.length, 'script'), counted(agentsPaused, 'agent'), markHelp(plugin, now)),
+        help: lines(plugin.id, plugin.description, counted(scripts.length, 'script'), counted(pausedItems(plugin, 'agent'), 'agent'), counted(pausedItems(plugin, 'mcp'), 'MCP server'), markHelp(plugin, now)),
         actions: [],
       };
       rows.push(row);

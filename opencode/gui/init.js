@@ -91,11 +91,15 @@ function createWindowController(ctx, ui) {
     }
     shownMessage.Set(value.id);
     // It stays until the user closes it: an update comes when it comes, often while nobody looks at this window.
+    const questions = value.questions || []; // updates that wait, as they would stop running MCP servers
     toast = Toast.Show({
       persistent: true,
-      title: 'Team plugins updated',
-      description: value.lines.join('\n'),
-      actions: [{ label: 'Open Team Plugins', run: () => Layout.OpenSettings(SETTINGS_PAGE_ID) }],
+      title: questions.length > 0 ? 'Team plugins: update available' : 'Team plugins updated',
+      description: [...questions.map((q) => q.text), ...value.lines].join('\n'),
+      actions: [
+        ...(questions.length > 0 ? [{ label: 'Update now', run: () => handleUpdateNow(questions.map((q) => q.repoKey)) }] : []),
+        { label: 'Open Team Plugins', run: () => Layout.OpenSettings(SETTINGS_PAGE_ID) },
+      ],
     });
   }
 
@@ -265,6 +269,20 @@ function createWindowController(ctx, ui) {
       notifyError(err && err.message ? err.message : err);
     } finally {
       syncing.delete(key);
+      invalidate();
+    }
+  }
+
+  // The update that the message asked about: these repositories only, as a sync that the user asked for, which doesn't wait.
+  async function handleUpdateNow(keys) {
+    keys.forEach((key) => syncing.add(key));
+    refreshViews();
+    try {
+      await rpc('syncNow', { repoKeys: keys });
+    } catch (err) {
+      notifyError(err && err.message ? err.message : err);
+    } finally {
+      keys.forEach((key) => syncing.delete(key));
       invalidate();
     }
   }

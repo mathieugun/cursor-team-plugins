@@ -69,6 +69,9 @@ function readLocalItems(entry, storageRoot) {
     return effective.publishedItems(one).map((item) => {
       const child = children.get(item.id);
       // an agent's OpenCode version was read by the catalog; its `text` is that of Cursor's file
+      if (item.kind === 'mcp') {
+        return { ...item, server: child.openCode.server };
+      }
       return item.kind === 'agent' ? convert.agentContent(item, child.openCode.agent) : convert.withContent(item, child.text);
     });
   });

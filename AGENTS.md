@@ -60,8 +60,8 @@ only the current version, with no history). Internals, platform notes, detailed 
   `discardLocalChanges`, `changedPaths`, `withCheckoutLock`, `removeStaleIndexLock`, `removeLeftovers`, `recentlySynced`,
   `revFileArgs`, `checkRemote`, `listRemoteBranches`, `blockingChanges`, `rememberUpstream`, `oldBranchRef`, `writeState`, `syncedAtOf`), `updates` (`parseLsTree`, `parseLog`, `parseIdent`, `withRoot`, `itemPath`, `pluginPath`,
   `updateItems`, `serverEntry`, `fingerprints`, `lastChanges`, `baselineRecord`,
-  `computeMarks`, `markSeen`, `mergeSeen`, `updateSeen`, `noticeEntries`, `readGitData`, `readSummary`,
-  `changedFiles`, `seeFiles`, `isAbsent` and more: the update summary), `contribute` (`commitAndPush`, `branchNameError`, `createBranch`, `resetPushedCheckout`, `mergeDefault`, `defaultBranchName`, `commitAll`, `IDENTITY_MESSAGE`), `pullRequest` (`parseRemote`,
+  `computeMarks`, `markSeen`, `readSummary`,
+  `changedFiles` and more: the update summary), `contribute` (`commitAndPush`, `branchNameError`, `createBranch`, `resetPushedCheckout`, `mergeDefault`, `defaultBranchName`, `commitAll`, `IDENTITY_MESSAGE`), `pullRequest` (`parseRemote`,
   `pullRequestPage`: the hosting service's new pull request page of a pushed branch), `cursorApi`,
   `registrar`, `remoteErrors` (`classify`, `remoteHost`, `describeRemote`, `remoteResult`, `projectBranchResult`, `withoutCredentials`, `redactUrls`,
   `redactingUi`: classified git failures with a message and the actions to offer, and the credentials of URLs removed
@@ -86,7 +86,7 @@ only the current version, with no history). Internals, platform notes, detailed 
   `presets` (`parsePresets`, `presetChanges`, `rowDetail`, `confirmText`, `presetOfSelection`, `renamePresetIds`,
   `editableMarketplace`, `savePreset`, `removePreset`: the repository's presets, `teamPresets` in `marketplace.json`),
   `codeVersions` (`keyOfDisk`, `codeOf`, `refusedLink` (no commit with a link is installed or pushed), `keyAt`, `readCode`, `isScript`: the code a commit holds, keys from content only), `pausing` (`ALL_KINDS`, `recordFile`,
-  `updateRecord`, `baselineRecord`, `pausedItems`, `applyPauses` (`raw`, `held`), `componentsToAccept`, `trustOwn`, `pausedBeyondOwn`, `commitOf`, `selfOf`, `codeAt`, `writeBaseline`, `changeRecord`, `loadPauses`, `acceptKeys`, `acceptPaused`, `acceptTurnedOn`, `pauseStateMatches`, the message texts: what an
+  `updateRecord`, `baselineRecord`, `pausedItems`, `applyPauses` (`raw`, `held`), `componentsToAccept`, `trustOwn`, `pausedBeyondOwn`, `commitOf`, `selfOf`, `codeAt`, `acceptedCommit`, `claimQuestion`, `loadPauses`, `acceptKeys`, `acceptPaused`, `acceptTurnedOn`, `pauseStateMatches`, the message texts: what an
   update changed that runs code stays paused until accepted; optional `kinds` filter defaults to `ALL_KINDS`), `teamLinks` (`SKIPPED`, `gitBlobOid`, `linkError`, `linkOnPath`, `linkOnDisk`, `linksInTree`, `inFolders`, `repoLink`:
   symbolic links in team plugins, an error in both hosts), `gitCheck` (`checkGit`, `gitCheckMessage`: the Check git command's check and message), `context` (`itemContext`,
   `splitGlobs`, `formatTokens`, `costOf`, `costLines`, `selectionCost`, `statusLines`, `viewDescription`, `itemLine`: the
@@ -115,7 +115,7 @@ only the current version, with no history). Internals, platform notes, detailed 
   (regenerates `resources/icon.png`: three stacked package boxes on a blue rounded square, drawn from no source image:
   `uv run --with pillow python scripts/make_icon.py`; not packaged). Nothing under `lib/` or `scripts/` may require `vscode`.
 - `test/`: one test file per module (`*.test.js`, `node:test`; `contribute` is split in five, `sync` in three,
-  `opencode-manager` in three and `opencode-local` in two, with `contribute-helpers.js`, `contribute-links-helpers.js`,
+  `opencode-manager` in four and `opencode-local` in two, with `contribute-helpers.js`, `contribute-links-helpers.js`,
   `sync-helpers.js` and `opencode-helpers.js`), `helpers.js` for fixtures (`copyFixture`: a git
   fixture built once per file and copied for each test), `test-runner.test.js` (tests of `scripts/test.js`). Tests use only local bare
   git repositories, no network. `fixtures/team-repo/` is the test team repository (plugins `review`: skills
@@ -142,8 +142,8 @@ only the current version, with no history). Internals, platform notes, detailed 
 - `biome.json`: read-only JavaScript correctness checks for `extension.js`, `lib/`, `opencode/`, `scripts/` and `test/`.
 - `opencode/`: standalone OpenCode plugin (`@mathieugun/opencode-team-plugins`, plain CommonJS, zero dependencies, shares
   `../lib/` directly): `package.json`, `index.js`, `paths.js`, `config.js`, `convert.js`, `collisions.js`, `agents.js` (permission rules),
-  `effective.js` (what is active, for the publication and `getState`), `snapshots.js`, `resolved.js`, `localClones.js` (the user's local clones, read in place by each session, never given to
-  git), `manager.js` (`kinds: ['script']`), `marks.js` (update marks), `rpc.js`, `README.md`, and self-contained Desktop GUI
+  `effective.js` (what is active, for the publication and `getState`), `servers.js` (MCP variables), `snapshots.js`, `resolved.js`, `localClones.js` (the user's local clones, read in place by each session, never given to
+  git), `manager.js`, `marks.js` (update marks), `rpc.js`, `README.md`, and self-contained Desktop GUI
   `gui/` (`plugin.toml`, `app.js`, `init.js`, `tree.js`: the rows of the settings page and the side panel).
 - `scripts/package-opencode.js`: zero-dependency POSIX tar + gzip builder/verifier for
   `dist/opencode-team-plugins-<version>.tgz` (`package/opencode/` and `package/lib/` side by side).

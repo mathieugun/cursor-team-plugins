@@ -141,10 +141,15 @@ function createAppController(
     }
   }
 
-  // id: another one each time, so that the windows show the same text again.
-  function announce(notices) {
-    if (message && notices?.length > 0) {
-      message.Set({ id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, lines: notices.map((n) => n.text) });
+  // id: another one each time, so that the windows show the same text again. questions: the updates that wait, whose button
+  // a window makes.
+  function announce(notices = [], questions = []) {
+    if (message && (notices.length > 0 || questions.length > 0)) {
+      message.Set({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        lines: notices.map((n) => n.text),
+        ...(questions.length > 0 ? { questions } : {}),
+      });
     }
   }
 
@@ -157,7 +162,7 @@ function createAppController(
       if (!(result && result.configError)) {
         started = true;
       }
-      announce(result?.notices);
+      announce(result?.notices, result?.questions);
     } catch (err) {
       console.warn('[team-plugins] sync failed:', err && err.message ? err.message : err);
     }

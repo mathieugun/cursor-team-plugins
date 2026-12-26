@@ -1333,3 +1333,40 @@ test('a paused agent is a row like a paused script, and counts as one', () => {
   assert.match(rows[2].help, /changed by an update: the version accepted before is used/);
   assert.equal(rowsToOpen({ repositories: [repository()], plugins: [plugin({ items: [agent] })] }, []).open[`item:${paused.id}`].length, 2);
 });
+
+test('a paused server is a row that says what it is, and a waiting update names the servers that it restarts', () => {
+  const paused = { id: 'team:p/mcp/lint', componentKey: 'opencode-server:k', reason: 'added' };
+  const lint = item('lint', { id: paused.id, kind: 'mcp', published: false, loaded: false, paused });
+  const slow = item('slow', { kind: 'mcp', loaded: false });
+  const rows = treeRows({
+    repositories: [repository({ kind: 'waiting', text: 'Update available', restarts: ['lint', 'tickets'], url: 'u' })],
+    plugins: [plugin({ items: [lint, slow] })],
+  }, { isOpen: () => true });
+  assert.equal(rows[0].help, 'Updating restarts lint, tickets. Sync installs it.\nu');
+  assert.match(rows[1].help, /1 paused MCP server(?!s)/);
+  assert.doesNotMatch(rows[1].help, /paused agent/);
+  assert.deepEqual([rows[2].detail, rows[2].tone, rows[2].actions.map((a) => a.id).slice(0, 2)], ['MCP server · paused', 'paused', ['diff', 'accept']]);
+  assert.match(rows[2].help, /added by an update: it is left out/);
+  assert.match(rows[3].help, /a variable that it needs isn't set/);
+});
+
+test('the message of an update that waits has Update now, which syncs those repositories only', async () => {
+  const store = makeStore();
+  const value = store.Memory('update-message', null);
+  const questions = [{ repoKey: 'a', text: 'A restarts x.' }, { repoKey: 'b', text: 'B restarts y.' }];
+  const app = openApp((method) => (method === 'getState' ? stateOf() : { notices: [], questions }), { store });
+  await app.ctrl.startupPromise;
+  assert.deepEqual([value.Get().lines, value.Get().questions], [[], questions]);
+  app.ctrl.dispose();
+
+  const win = openWindow(answerNothing, { store });
+  await later();
+  const [toast] = win.shown;
+  assert.deepEqual(
+    [toast.title, toast.description, toast.actions.map((a) => a.label)],
+    ['Team plugins: update available', 'A restarts x.\nB restarts y.', ['Update now', 'Open Team Plugins']],
+  );
+  await toast.actions[0].run();
+  assert.deepEqual(win.calls.filter((c) => c.method === 'syncNow').map((c) => c.input), [{ repoKeys: ['a', 'b'] }]);
+  win.ctrl.dispose();
+});

@@ -953,15 +953,7 @@ function askAboutUpdate(d, result) {
   // at startup no apply has read the marketplace's name yet
   const message = pausing.waitingMessage(repoName(readCatalog(d.dir).name) || labelOf(d), result.items);
   (async () => {
-    let due = false;
-    await pausing.updateRecord(recordFileOf(d), (record) => {
-      if (!record || !pausing.askedDue(record.asked)) {
-        return undefined;
-      }
-      due = true;
-      return { ...record, asked: new Date().toISOString() };
-    });
-    if (!due) {
+    if (!(await pausing.claimQuestion(recordFileOf(d)))) {
       log(`update of ${labelOf(d)} waits: ${message}`);
       return;
     }
@@ -1863,22 +1855,6 @@ async function showFileChanges(node) {
   });
 }
 
-// The commit at which the record last saw the item `key` with everything accepted: this clone's, else another clone's,
-// when git still has it. '' when there is none.
-async function recordedCommit(d, record, key, run) {
-  const clones = [record.items[d.key], ...Object.entries(record.items).filter(([k]) => k !== d.key).map(([, v]) => v)];
-  for (const items of clones) {
-    const entry = items && items[key];
-    if (entry && typeof entry.commit === 'string' && entry.commit) {
-      const r = await run(['cat-file', '-e', `${entry.commit}^{commit}`], d.dir);
-      if (r.code === 0) {
-        return entry.commit;
-      }
-    }
-  }
-  return '';
-}
-
 // Show changes on a paused row: its server entry, hook file, script or declared servers against the version the user
 // accepted (nothing when it is new), whatever the update marks say. Nothing is accepted. Returns false when the node is
 // not a paused row.
@@ -1892,7 +1868,9 @@ async function showPausedChanges(node) {
   }
   const run = makeGit(gitPath());
   const rightRev = s.code.commit;
-  const leftRev = await recordedCommit(d, s.record, pausing.itemKey({ kind: p.kind, path: p.path, name: p.name }), run);
+  const leftRev = await pausing.acceptedCommit({
+    run, repoDir: d.dir, record: s.record, cloneKey: d.key, key: pausing.itemKey({ kind: p.kind, path: p.path, name: p.name }),
+  });
   const title = leftRev ? `${p.name}: since the version you accepted` : `${p.name}: added by update`;
   const left = (file, server) => gitUri(d.dir, leftRev, file, server);
   const right = (file, server) => gitUri(d.dir, rightRev, file, server);

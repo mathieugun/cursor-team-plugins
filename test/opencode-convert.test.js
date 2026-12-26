@@ -110,7 +110,7 @@ test('classifyPlugin flags shell bang commands and MCP servers', (t) => {
 
   assert.equal(unsupported.length, 1);
   assert.equal(unsupported[0].kind, 'mcp');
-  assert.match(unsupported[0].reason, /Request 75/);
+  assert.match(unsupported[0].reason, /no OpenCode version/);
 });
 
 test('an agent loads from a version that is converted or outdated; the other states say why, servers and orphans too', () => {
@@ -127,6 +127,7 @@ test('an agent loads from a version that is converted or outdated; the other sta
       child('agent', 'without', version('Not converted')),
       child('mcp', 'ready', version('Converted', { server: {} })),
       child('mcp', 'old', version('Outdated', { server: {} })),
+      child('mcp', 'stopped', version('Converted', { server: { disabled: true } })),
       child('mcp', 'bad', version('Invalid')),
       child('mcp', 'plain', undefined),
     ],
@@ -135,12 +136,22 @@ test('an agent loads from a version that is converted or outdated; the other sta
   assert.deepEqual(supported.map(({ child, info }) => [info.name, info.openCodeName, convert.itemFile(child), info.state, info.warnings.length]), [
     ['converted', 'helper', '/p/opencode/agents/Converted.md', undefined, 0],
     ['outdated', 'helper', '/p/opencode/agents/Outdated.md', 'Outdated', 1],
+    ['ready', 'ready', '/p/opencode/agents/Converted.md', undefined, 0],
+    ['old', 'old', '/p/opencode/agents/Outdated.md', 'Outdated', 1],
   ]);
   assert.deepEqual(unsupported.map((u) => [u.name, u.state]), [
     ['off', 'Disabled'], ['invalid', 'Invalid'], ['without', 'Not converted'],
-    ['ready', 'Converted, not loaded yet'], ['old', 'Outdated'], ['bad', 'Invalid'], ['plain', 'Not converted'],
+    ['stopped', 'Disabled'], ['bad', 'Invalid'], ['plain', 'Not converted'],
     ['gone', 'Orphan'], ['left', 'Orphan'],
   ]);
   assert.equal(unsupported[1].reason, 'Why Invalid');
   assert.equal(convert.withContent({ kind: 'agent', name: 'x' }, '---\nreadonly: true\n---\n'), null);
+});
+
+test('a published server whose file says "disabled: true", or can\'t be used, gives nothing', () => {
+  const item = { kind: 'mcp', name: 'lint' };
+  const read = (entry) => convert.withContent(item, JSON.stringify({ servers: { lint: entry } }));
+  const server = { type: 'remote', url: 'https://example.com' };
+  assert.deepEqual(read(server).server, server);
+  assert.deepEqual([read({ ...server, disabled: true }), read({ type: 'remote' }), convert.withContent(item, '{')], [null, null, null]);
 });

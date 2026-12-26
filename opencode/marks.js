@@ -7,6 +7,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { catFiles, readOnlyGit } = require('../lib/git');
+const { openCodeServerText } = require('../lib/openCode');
 const pausing = require('../lib/pausing');
 const { rowsNotShown, rowsToShow } = require('../lib/treeModel');
 const updates = require('../lib/updates');
@@ -15,14 +16,18 @@ const { treeRows } = require('./gui/tree');
 
 const MAX_SHOWN_BYTES = 1024 * 1024;
 // What OpenCode marks, noted in the seen record (lib/updates.js).
-const MARK_KINDS = Object.freeze(['skill', 'rule', 'command', 'agent']);
+const MARK_KINDS = Object.freeze(['skill', 'rule', 'command', 'agent', 'openCodeServer']);
 
 // The items of a repository's plugins that OpenCode can load, ticked or not: only those are marked and recorded.
 function loadableItems(plugins, repoDir) {
-  // an agent is marked by its OpenCode version, not by Cursor's file
+  // an agent or a server is marked by its OpenCode version, not by Cursor's file
   const loadable = plugins.map((p) => ({
     ...p,
-    children: convert.classifyPlugin(p).supported.map(({ child }) => ({ ...child, file: convert.itemFile(child) })),
+    children: convert.classifyPlugin(p).supported.map(({ child }) => ({
+      ...child,
+      ...(child.kind === 'mcp' ? { kind: 'openCodeServer' } : {}),
+      file: convert.itemFile(child),
+    })),
   }));
   const files = loadable.flatMap((p) => p.children.map((c) => c.file));
   return updates.updateItems(loadable, repoDir).map((item, i) => ({ ...item, file: files[i] }));
@@ -120,12 +125,18 @@ function createMarks({ seenDir, run, log }) {
         if (side && !blob) {
           notes.push(`${file}: ${side === p.left ? 'the version before' : 'the new version'} can't be read.`);
         }
-        return blob ? shownText(blob) : '';
+        if (!blob) {
+          return '';
+        }
+        // of a server, only its entry: the file holds the other servers
+        return side.openCodeServer ? openCodeServerText(blob.toString('utf8'), side.openCodeServer) : shownText(blob);
       });
-      if (p.left && p.right && blobs.has(spec(p.left)) && before === after) {
+      const server = Boolean((p.right || p.left).openCodeServer);
+      if (!server && p.left && p.right && blobs.has(spec(p.left)) && before === after) {
         notes.push(`${file}: only its permissions changed.`);
       }
-      return { path: file, before, after, status: !p.left ? 'added' : !p.right ? 'deleted' : 'modified' };
+      const status = !p.left || (server && !before) ? 'added' : !p.right || (server && !after) ? 'deleted' : 'modified';
+      return { path: file, before, after, status };
     });
     const commit = summary.last.get(id);
     const by = commit ? `${commit.author}, ${updates.ago(commit.date, new Date())}: ${commit.subject}` : '';

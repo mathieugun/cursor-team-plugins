@@ -204,14 +204,17 @@ function filesEqualAndModeMatches(dest, srcBytes, srcExec) {
   return true;
 }
 
-// The paths of everything below a folder that isn't a folder.
+// The paths of everything below a folder that isn't a folder. Python's cache is left out: a server writes one next to its
+// script, and a new snapshot at each sync would restart it.
 function listFiles(top) {
   const out = [];
   const walk = (dir, relDir) => {
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
       const rel = relDir ? `${relDir}/${e.name}` : e.name;
       if (e.isDirectory()) {
-        walk(path.join(dir, e.name), rel);
+        if (e.name !== '__pycache__') {
+          walk(path.join(dir, e.name), rel);
+        }
       } else {
         out.push(rel);
       }

@@ -27,21 +27,32 @@ From 02-shared-code.md. Finding the version accepted before, for a diff, moves t
   and the other states are those of request 73, decided by its code in `lib/`. Its "Converted, not loaded yet" goes away.
   - Apply 03-team-repository-symlinks.md before reading the team server file or starting a server from a local
     clone. This leaves personal and project servers and the user's tools on `PATH` outside the repository check.
-  - Registered via `ctx.mcp.transform` (`editor.set` / `editor.remove` + `ctx.mcp.reload()`).
+  - Registered via `ctx.mcp.transform` (`editor.set`) + `ctx.mcp.reload()`. The editor starts without the plugin's own servers at each
+    run, so a server that left is just not set again. The reload is not awaited by a tick, an accept or a sync: it lasts until every
+    new server has started or failed. Its failure is logged without OpenCode's text (see the secrets below).
+  - A server with `disabled: true` isn't loaded and is listed as "Disabled", as agents are.
 - **Structure of a server**, as this request reads it and request 73 writes it from Cursor's `.mcp.json` / `mcp.json`:
   - Stdio (`command` + optional `args`, `env`, `cwd`) → `{ type: "local", command: [command, ...args], environment: env, ...(cwd ? { cwd } : {}) }`.
   - Remote (`url` + optional `headers`) → `{ type: "remote", url, headers }`.
   - `plugin.json`-declared `mcpServers` remain unsupported in v1 and stay listed under **Not loaded in OpenCode**.
 - **Variable expansion** (OpenCode 2.6.7 does not expand `{env:NAME}` on plugin-registered MCP servers, verified 2026-12-22):
-  - `resolved.json` stores the **unexpanded** server templates; expansion runs in memory at load time in each OpenCode
-    session (Desktop or CLI), using that process's environment.
-  - **Never** send expanded `headers` or `environment` values through `getState` RPC responses or to logs.
+  - `resolved.json` names the servers to load; each session reads their unexpanded text from `opencode/mcp.json` in the snapshot, as
+    it does for agents. Expansion runs in memory at load time in each OpenCode session (Desktop or CLI), using that process's
+    environment.
+  - **Never** send an expanded value (`headers`, `environment`, `command`, `args`, `cwd`, `url`) through `getState` RPC responses or to
+    logs, nor OpenCode's own error text for a server: it holds the expanded command line.
+  - OpenCode writes the command line of a local server that can't start to its own log. The README says to pass a secret in
+    `environment` or `headers`, never in `command` or `args`.
   - Expand across `command`, `args`, `env` values, `cwd`, `url`, and `headers` values:
     - `${CURSOR_PLUGIN_ROOT}` → the plugin's folder in the current snapshot (managed; a new path at each update) or local clone path.
     - `${env:VAR}` → `process.env[VAR] ?? ''`.
     - `${VAR}` → `process.env[VAR]` when set, else kept literal.
+    - Cursor's other documented variables: `${userHome}`, `${workspaceFolder}` (the project's folder), `${workspaceFolderBasename}`,
+      `${pathSeparator}` and `${/}`. Left alone, they would reach the server as text.
     - `${VAR:-default}` → `process.env[VAR]` if set and non-empty, else `default` (matching standard shell / `docs/development.md`
       expectations; documented explicitly in `opencode/README.md`).
+  - A server that names a variable that isn't set, without a default, gets a warning on its row with the variable's name, never a value.
+    It is still started (user, 2026-12-26).
   - Document in `opencode/README.md` that variables come from the environment of the process loading the plugin, so Desktop
     (macOS LaunchServices) and a terminal CLI session may see different values / `PATH`.
 - **Collisions**:
@@ -53,7 +64,11 @@ From 02-shared-code.md. Finding the version accepted before, for a diff, moves t
 - **MCP server pausing & safe upgrade from Request 70**:
   - What pauses is the entry of `opencode/mcp.json`, the one that runs, not Cursor's. The component keys of
     `lib/codeVersions.js` don't read this file yet.
-  - Add `'mcp'` to OpenCode's pausing `kinds`, and **keep those already there**: scripts, and the agents of request 73. `'hooks'` and
+  - In `lib/`, `mcp` already means Cursor's entry: the entry of `opencode/mcp.json` gets a kind of its own, which only OpenCode lists.
+    The file is left out of the scripts for a host that pauses its servers, as the files of agents are.
+  - Only the last accepted version of a server counts, as for agents: after accepting A then B, a return to A is paused again (user,
+    2026-12-26). Cursor's servers keep their rule.
+  - Add that kind to OpenCode's pausing `kinds`, and **keep those already there**: scripts, and the agents of request 73. `'hooks'` and
     `'declared'` stay out.
   - `CODE_VERSION` (`lib/codeVersions.js`) goes up, or a commit read before the upgrade has no server of `opencode/mcp.json` in its cache.
   - Cursor keeps pausing its own servers, never those of `opencode/mcp.json`, which it doesn't run.
@@ -65,8 +80,23 @@ From 02-shared-code.md. Finding the version accepted before, for a diff, moves t
     `ui.diffView` — raw/unexpanded JSON only.
   - Accepting a paused server requires its own explicit accept/tick; ticking its parent plugin never silently accepts a
     paused server.
-  - Document (and handle based on pre-plan probe) whether accepting a changed script restarts an already-running local MCP
-    server whose config did not change (e.g. remove+reload or inform user if OpenCode keeps the old process).
+  - Accepting a changed script needs no restart of its own: it builds a new snapshot, so the path in the server's command changes and
+    OpenCode restarts it. In a local clone nothing is paused and the path stays: a server keeps running the old script until it is
+    started again. The README says so.
+- **Restarts at an update** (user, 2026-12-26): any change in a repository's ticked plugins builds a new snapshot, so every running
+  server whose expanded entry names `${CURSOR_PLUGIN_ROOT}` restarts, also when only another plugin changed. A folder per plugin would
+  avoid it, at the cost of reworking the publication. The README says so.
+- **An automatic update asks first when it would stop a running server** (user, 2026-12-26). Automatic: at startup and on the timer.
+  - It asks only when a team server of the repository is given to OpenCode and connected in a project open in this process, and the update
+    would stop or restart it: its command names `${CURSOR_PLUGIN_ROOT}` and a file of a ticked plugin of that repository changes, or its own
+    entry changes or goes, also with its Cursor server or its plugin. Any other update comes as before, also when it only adds a server.
+  - The update waits (`waiting`, as in Cursor): the row says "Update available" and its tooltip names the servers. The pop-up names them too,
+    with **Update now**; closing it means later. It asks once a day per repository at most, as Cursor does.
+  - **Sync**, **Sync now** and **Update now** install it without asking. So do ticks and accepts: the user asked for them.
+  - A command-line session is another process: its servers aren't looked at. It gets a new version at its next start.
+- **Python's cache**: a `__pycache__` folder that a server writes in its snapshot doesn't count as a change of the snapshot. Without
+  this, each sync builds a new one and restarts the server. Any other file written there is still removed that way: the README tells
+  servers to keep their data elsewhere.
 
 ### In the tree
 
@@ -92,6 +122,10 @@ From 02-shared-code.md. Finding the version accepted before, for a diff, moves t
   remote MCP servers connect, push an MCP server change, inspect the diff in `ui.diffView`, accept it, and confirm the new
   server takes effect live while CLI honours the same pause/accept state.
 - If 76 is done: a change only in `opencode/mcp.json` is marked, a change only in Cursor's file isn't (tests).
+- A return to a server version accepted earlier is paused (test). An unset variable is named on the row, and no value is (test).
+- An automatic update that would restart a connected server waits and is asked about once; **Update now** installs it. One that touches no
+  running server, or a sync that the user asked for, doesn't wait (tests, and live).
+- A slow server doesn't delay a tick, an accept or a sync (test). A `__pycache__` in a snapshot keeps the snapshot (test).
 - `opencode/README.md`, `docs/development.md`, `docs/code-shape.md`, and `AGENTS.md` updated.
 
 ## Evidence: spike and desktop trial (2026-12-22)
@@ -114,3 +148,26 @@ MCP servers (OpenCode 2.6.7, verified 2026-12-22):
   server name and `command` array and calling `ctx.mcp.reload()` does **not** restart the already-running stdio process.
   After accepting a paused script, the plugin must either cycle the affected server (remove → reload → re-add → reload) or
   inform the user that running servers using that script need a reconnect/restart.
+
+## Evidence: probe before the plan (2026-12-26)
+
+OpenCode 2.6.7's `opencode-cli serve` on macOS, in a sandbox with its own home:
+
+- Personal and project servers, a `disabled` one too, are in the editor at the plugin's first run, so checking `editor.get(name)` lets
+  them all win. A personal server added while OpenCode runs takes the name back from the team's.
+- `ctx.mcp.reload()` with nothing changed: 1 ms, same processes. One server's arguments changed: 56 ms, only that one restarted.
+  Removed: 8 ms, its process ended. A script edited on disk with the same command: the old process keeps running.
+- Two added servers that take 6 s each to start: `ctx.mcp.reload()` took 12.1 s. `ctx.mcp.transform` at setup returned at once.
+- A second reload while a slow one runs: OpenCode runs the transform at once, but stops and starts servers only after the first one ended.
+- A remote server received its custom header, and the value was in no OpenCode file. A local server whose program is missing: its whole
+  expanded command line was in `ctx.mcp.list()`, `/api/mcp` and `opencode.log`.
+- Each open project starts its own copy of every local server. Default `cwd`: the project's folder.
+- Read in OpenCode's source, not tried: a call running while its server restarts fails.
+
+Snapshots (`prepareSnapshot`): an untouched one is kept; one with an added `__pycache__` folder is replaced. Python 3.14 (uv) writes that
+folder next to the script, macOS's own Python 3.9 wrote none (`sys.dont_write_bytecode` was on).
+
+Cursor's documentation (cursor.com/docs/mcp) lists the variables `${env:NAME}`, `${userHome}`, `${workspaceFolder}`,
+`${workspaceFolderBasename}`, `${pathSeparator}` and `${/}`, in `command`, `args`, `env`, `url` and `headers`. Not tried in Cursor.
+
+Suite before the work (`93882b2`, macOS, Node 24.24.0): 1502 tests, 1490 pass, 12 skipped, 0 fail, 24.8 s.

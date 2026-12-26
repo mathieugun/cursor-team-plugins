@@ -1380,6 +1380,11 @@ blobs with `git cat-file --batch` into an in-memory `fs` passed to `readCatalog`
   requires: they fail there). `app.js` runs once per Desktop process for startup and periodic syncs; `init.js` runs per window for
   the settings page, the side panel, diff dialogs, and live reloads via `rpc.team-plugins.stateChanged`. `tree.js` turns the answer
   of `getState` into rows, as plain data; `init.js` draws them the same way in both places.
+- MCP servers (request 75): the manager publishes a server with its entry of `opencode/mcp.json` as written; `opencode/index.js`
+  expands the variables (`opencode/servers.js`) and gives it to OpenCode through `ctx.mcp.transform`. Pausing and marks use
+  the kind `openCodeServer`; the catalog item and its row stay `mcp`. An automatic sync that would restart a connected server
+  waits (`prepare` of `lib/sync.js`) and `syncNow` answers with `questions`, at most once a day per repository; the start of
+  a repaired configuration doesn't ask, as no window reads its answer.
 - Local clones are read where they are by each session (`opencode/localClones.js`); the steps from the settings to the merged
   catalog and selection are shared with Cursor (`lib/configured.js`).
 - Update marks (`opencode/marks.js`): `readSummary` (`lib/updates.js`) gives both extensions the marks of a repository. OpenCode passes the

@@ -1652,3 +1652,15 @@ test('a seen record that names no kinds takes the agents already there as seen, 
   const seen = updates.mergeSeen(first.record, [{ id: 'a', previous: first.record.items.a, entry: entry(agent, 'f3') }]);
   assert.deepEqual([seen.kinds, seen.items.a.oid ?? seen.items.a.hash], [kinds, 'f3']);
 });
+
+test('a server is Cursor\'s or OpenCode\'s by its kind, not its path: a plugin can be named opencode', () => {
+  const cursor = { id: 'opencode/mcp/a', kind: 'mcp', name: 'a', path: 'opencode/mcp.json' };
+  const openCode = { id: 'p/mcp/a', kind: 'openCodeServer', name: 'a', path: 'p/opencode/mcp.json' };
+  const texts = new Map([
+    ['opencode/mcp.json', '{ "mcpServers": { "a": { "url": "u" } } }'],
+    ['p/opencode/mcp.json', '{ "servers": { "a": { "type": "remote", "url": "u" } } }'],
+  ]);
+  const items = [cursor, openCode];
+  assert.deepEqual([...updates.fingerprints(items, new Map(), texts).keys()], ['opencode/mcp/a', 'p/mcp/a']);
+  assert.deepEqual(updates.mcpFilesOf(items), ['opencode/.mcp.json', 'opencode/mcp.json', 'p/opencode/mcp.json']);
+});

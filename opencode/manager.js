@@ -8,12 +8,13 @@ const os = require('os');
 const path = require('path');
 const catalog = require('../lib/catalog');
 const { headOf } = require('../lib/checkout');
-const { keyOfDisk } = require('../lib/codeVersions');
+const { codeOf, keyOfDisk } = require('../lib/codeVersions');
 const configured = require('../lib/configured');
 const contribute = require('../lib/contribute');
 const { removeTree } = require('../lib/fsUtil');
 const { makeGit } = require('../lib/git');
 const { withLockRetry } = require('../lib/lock');
+const { openCodeServerText } = require('../lib/openCode');
 const pausing = require('../lib/pausing');
 const polling = require('../lib/polling');
 const { redactUrls, withoutCredentials } = require('../lib/remoteErrors');
@@ -31,10 +32,11 @@ const localClones = require('./localClones');
 const marksLib = require('./marks');
 const pathsLib = require('./paths');
 const resolved = require('./resolved');
+const mcpServers = require('./servers');
 const snapshots = require('./snapshots');
 
-// Scripts and agents. MCP servers aren't loaded yet, so that Request 75 can add 'mcp' cleanly.
-const OPENCODE_PAUSING_KINDS = Object.freeze(['script', 'agent']);
+// Scripts, agents and the servers of opencode/mcp.json. Not Cursor's `mcp`, which OpenCode doesn't run.
+const OPENCODE_PAUSING_KINDS = Object.freeze(['script', 'agent', 'openCodeServer']);
 const MAX_REBUILD_ATTEMPTS = 3;
 const NO_CATALOG = Object.freeze({
   name: '', plugins: [], folders: [], renamed: {}, presets: [], missing: true, warnings: [], problems: [],
@@ -52,23 +54,6 @@ function readJsonOrNull(file) {
   } catch {
     return null;
   }
-}
-
-function findAcceptedCommit(record, cloneKey, repoRel) {
-  const items = record && record.items && typeof record.items === 'object' ? record.items : null;
-  if (!items) {
-    return '';
-  }
-  const own = cloneKey && items[cloneKey] && typeof items[cloneKey] === 'object' ? items[cloneKey] : null;
-  if (own && Object.prototype.hasOwnProperty.call(own, repoRel) && own[repoRel]?.commit) {
-    return own[repoRel].commit;
-  }
-  for (const clone of Object.values(items)) {
-    if (clone && typeof clone === 'object' && Object.prototype.hasOwnProperty.call(clone, repoRel) && clone[repoRel]?.commit) {
-      return clone[repoRel].commit;
-    }
-  }
-  return '';
 }
 
 // The code of the clone's commit, its plugins named as in the working tree: pauses are decided for the plugins of the
@@ -115,7 +100,14 @@ function viewKey(entry) {
   return entry?.components?.[0]?.key || '';
 }
 
-const isPausedEntry = (p) => p.kind === 'script' || p.kind === 'agent';
+const isPausedEntry = (p) => p.kind === 'script' || p.kind === 'agent' || p.kind === 'mcp';
+
+// The question of an automatic update that waits. names: the running servers it would stop or restart.
+function questionText(repoName, names) {
+  const several = names.length > 1;
+  return `Team plugins: an update of ${repoName} restarts the MCP server${several ? 's' : ''} ${mcpServers.listed(names)}, ` +
+    `which stops what ${several ? 'they are' : 'it is'} doing.`;
+}
 
 // What to say under the row of a repository, '' for nothing. status: its repoStatus.
 function errorText(status, lastResult) {
@@ -140,6 +132,7 @@ function createManager({
   platform = process.platform,
   log = () => {},
   onStateChanged = () => {},
+  runningServers = async () => [], // the team servers connected in the open projects: { repoKey, id, name, usesPluginRoot }
 } = {}) {
   const paths = pathsLib.storagePaths(dataDir);
   const store = config.openConfig({ file: configFile, paths });
@@ -477,12 +470,13 @@ function createManager({
         }
         const inSnapshot = (p) => pluginInSnapshot(p, path.join(repoSnapshotsDir, built.id, snapshots.pluginFolder(p.pluginName)));
         try {
-          itemsByRepo.set(
-            desc.key,
-            readStrictly(() =>
-              effective.effectivePlugins({ plugins: plugins.map(inSnapshot), selection: rawEff }).flatMap(effective.publishedItems),
-            ),
+          const items = readStrictly(() =>
+            effective.effectivePlugins({ plugins: plugins.map(inSnapshot), selection: rawEff }).flatMap(effective.publishedItems),
           );
+          // A paused server isn't published: its snapshot holds the file of the commit, which nobody accepted so. Nor is one
+          // that the commit's code doesn't have, as nothing checked it.
+          const checked = new Set(repoPause.code.plugins.flatMap((p) => p.items).filter((i) => i.openCode).map((i) => `${desc.name}:${i.id}`));
+          itemsByRepo.set(desc.key, items.filter((item) => item.kind !== 'mcp' || (checked.has(item.id) && !repoPause.paused.has(item.id))));
         } catch (err) {
           keepPrevious(desc, `Cannot read its new snapshot: ${err.message}`);
           continue;
@@ -654,6 +648,7 @@ function createManager({
           problem: status.problem,
           error: errorText(status, lastResult),
           syncedAt: sync.syncedAtOf(lastResult) || null,
+          ...(status.kind === 'waiting' && lastResult.items ? { restarts: lastResult.items.map((i) => i.name) } : {}),
           pluginCount: pluginCountsByRepo.get(d.key) || 0,
           missing: !fs.existsSync(d.dir),
           updates: summaries.has(d.key) ? { ...summaries.get(d.key).counts, head: summaries.get(d.key).git.head } : null,
@@ -662,15 +657,15 @@ function createManager({
 
     const pausedScripts = [];
     const pausedByPlugin = new Map();
-    const pausedAgents = new Map(); // item id -> what its row needs
+    const pausedRows = new Map(); // the id of a paused agent or server -> what its row needs
     for (const { desc } of activeEntries) {
       const repoPause = pauseByRepo.get(desc.key);
       if (!repoPause) {
         continue;
       }
       for (const entry of repoPause.paused.values()) {
-        if (entry.kind === 'agent') {
-          pausedAgents.set(entry.id, { id: entry.id, componentKey: viewKey(entry), reason: entry.reason });
+        if (entry.kind === 'agent' || entry.kind === 'mcp') {
+          pausedRows.set(entry.id, { id: entry.id, componentKey: viewKey(entry), reason: entry.reason });
         }
         if (entry.kind !== 'script') {
           continue;
@@ -722,10 +717,22 @@ function createManager({
       const summary = summaries.get(plugin.repoKey);
       const localId = (id) => id.slice(id.indexOf(':') + 1);
       const withFile = new Set(plugin.children.filter((c) => c.file).map((c) => c.id));
-      const pausedOf = (id) => (pausedAgents.has(id) ? { paused: pausedAgents.get(id) } : {});
+      const pausedOf = (id) => (pausedRows.has(id) ? { paused: pausedRows.get(id) } : {});
       // a ticked agent that is held and doesn't wait: what is wrong is only seen in git, not in the files on this disk
-      const unusableInGit = (item) => item.kind === 'agent' && !pausedAgents.has(item.id) && statesOf(item).selected &&
+      const unusableInGit = (item) => item.kind === 'agent' && !pausedRows.has(item.id) && statesOf(item).selected &&
         repoPause?.agents.get(plugin.name)?.has(heldLookup(relIn(plugin.dir, item.file)));
+      // The variables that a ticked server names and that aren't set here: their names, never a value. An unticked one says
+      // nothing, as a warning opens its rows.
+      const unset = (item) => {
+        if (item.kind !== 'mcp' || !item.selected) {
+          return [];
+        }
+        const { server } = plugin.children.find((c) => c.id === item.id).openCode;
+        const { missing } = mcpServers.expandServer(server, { env, pluginDir: plugin.dir, projectDir, home });
+        return missing.length > 0
+          ? [`${mcpServers.listed(missing)} ${missing.length > 1 ? 'aren\'t' : 'isn\'t'} set where OpenCode runs`]
+          : [];
+      };
       const items = all.filter((item) => item.supported).map((item) => ({
         id: item.id,
         ...(item.state ? { state: item.state } : {}),
@@ -739,9 +746,13 @@ function createManager({
         ...statesOf(item),
         ...heldOf(item),
         collision: collisionOf(item),
-        warnings: unusableInGit(item)
-          ? [...item.warnings, 'It isn\'t loaded: in git, its OpenCode version has another path than its agent (capitals count), or can\'t be used']
-          : item.warnings,
+        warnings: [
+          ...item.warnings,
+          ...unset(item),
+          ...(unusableInGit(item)
+            ? ['It isn\'t loaded: in git, its OpenCode version has another path than its agent (capitals count), or can\'t be used']
+            : []),
+        ],
         openable: withFile.has(item.id),
       }));
       const unsupported = all.filter((item) => !item.supported).map((item) => ({
@@ -950,7 +961,58 @@ function createManager({
     return notices;
   }
 
-  function syncNow({ startup = false, timed = false, repoKeys = null } = {}) {
+  // The running servers of a repository that an update would stop or restart, as [{ id, name }]. before: pausesNow();
+  // head, tree: what the clone has and what the update would give.
+  async function serversToRestart(desc, before, { head, tree }) {
+    const running = (await runningServers()).filter((s) => s.repoKey === desc.key);
+    if (running.length === 0 || !before) {
+      return [];
+    }
+    const diff = await run(['diff', '--name-only', '--no-renames', '-z', head, tree], desc.dir, undefined, { trim: false });
+    if (diff.code !== 0) {
+      throw new Error(`git diff failed: ${diff.stderr}`);
+    }
+    const fold = keyOfDisk(desc.dir);
+    const changed = diff.stdout.split('\0').filter((file) => file !== '').map(fold);
+    // any change of a ticked plugin makes a new snapshot, and so a new path for what runs from one
+    const newSnapshot = before.merged.plugins
+      .filter((p) => p.repoKey === desc.key && before.rawEff.get(p.name)?.active)
+      .map((p) => fold(updates.pluginPath(p, desc.dir)))
+      .some((dir) => changed.some((file) => dir === '' || file.startsWith(`${dir}/`)));
+    const rooted = (server) => server.usesPluginRoot && newSnapshot;
+    if (running.every(rooted)) {
+      return running.map(({ id, name }) => ({ id, name }));
+    }
+    // whatever takes a server away counts: its entry, its Cursor server, its plugin, or another name for its plugin
+    const keysOf = (code) => new Map((code?.plugins || []).flatMap((p) => p.items).filter((i) => i.openCode).map((i) => [i.id, i.openCode.own[0].key]));
+    const incoming = keysOf((await codeOf({ run, repoDir: desc.dir, rev: tree, workRoot: paths.incomingDir })).code);
+    const now = keysOf(before.pauseByRepo.get(desc.key)?.code);
+    const changes = ({ id }) => {
+      const local = id.slice(id.indexOf(':') + 1);
+      return !incoming.has(local) || incoming.get(local) !== now.get(local);
+    };
+    return running.filter((server) => rooted(server) || changes(server)).map(({ id, name }) => ({ id, name }));
+  }
+
+  // The question of each repository whose update waits, once a day: [{ repoKey, text }].
+  async function questionsOf(targets, synced, before) {
+    const questions = [];
+    for (const desc of targets.filter((d) => synced.get(d.key)?.kind === 'waiting')) {
+      try {
+        if (await pausing.claimQuestion(pausing.recordFile(paths.root, desc.normalized))) {
+          const name = before.activeEntries.find((e) => e.desc.key === desc.key)?.desc.name || desc.key;
+          questions.push({ repoKey: desc.key, text: questionText(name, synced.get(desc.key).items.map((i) => i.name)) });
+        }
+      } catch (err) {
+        safeLog(`cannot ask about the update of ${desc.key}: ${err.message}`);
+      }
+    }
+    return questions;
+  }
+
+  // startup, timed: the automatic syncs, which wait with an update that would stop a running server, and ask about it unless
+  // `ask` is false (nothing shows their answer).
+  function syncNow({ startup = false, timed = false, repoKeys = null, ask = true } = {}) {
     return enqueue(async () => {
       const cfgRes = store.read();
       if (!cfgRes.ok) {
@@ -959,13 +1021,14 @@ function createManager({
           generation: resolved.readResolved(paths.resolvedFile).generation,
           configError: { file: cfgRes.file, message: cfgRes.error },
           notices: [],
+          questions: [],
         };
       }
       const filter = Array.isArray(repoKeys) && repoKeys.length > 0 ? new Set(repoKeys) : null;
       const intervalMs = polling.pollDelayMs(cfgRes.config.updateIntervalMinutes);
       if (timed && intervalMs === 0) {
         const { generation } = resolved.readResolved(paths.resolvedFile);
-        return { results: [], generation, configError: null, notices: [] }; // off since the timer started
+        return { results: [], generation, configError: null, notices: [], questions: [] }; // off since the timer started
       }
       const targets = configuredRepos(cfgRes).filter((d) => repos.isManaged(d) && (!filter || filter.has(d.key)));
 
@@ -989,6 +1052,10 @@ function createManager({
             stateFile: desc.stateFile,
             workRoot: paths.incomingDir,
             log: safeLog,
+            // a switch of branch or address is the user's own doing
+            prepare: startup || timed
+              ? async (update) => (update.switching ? [] : serversToRestart(desc, before, update))
+              : undefined,
           }).catch((err) => ({ kind: 'error', message: err.message, at: new Date().toISOString() }));
           synced.set(desc.key, res);
           if (res.kind === 'cloned' || res.kind === 'switched') {
@@ -1017,6 +1084,7 @@ function createManager({
         configError: published.configError || null,
         waiting: published.waiting,
         notices: await noticesOf(targets, synced, before),
+        questions: ask ? await questionsOf(targets, synced, before) : [],
       };
     });
   }
@@ -1235,19 +1303,23 @@ function createManager({
           continue;
         }
         const commitRef = repoPause.commit || 'HEAD';
-        const agent = entry.kind === 'agent';
-        const shownPath = agent ? pausing.belowPlugin(repoPause.code.plugins.find((p) => `${desc.name}:${p.id}` === entry.plugin), entry.path) : entry.rel;
+        const script = entry.kind === 'script';
+        const shownPath = script ? entry.rel : pausing.belowPlugin(repoPause.code.plugins.find((p) => `${desc.name}:${p.id}` === entry.plugin), entry.path);
+        // of a server, only its entry: the file holds the other servers
+        const shown = (text) => (entry.kind === 'mcp' ? openCodeServerText(text, entry.name) : text);
         const afterRes = await run(['show', `${commitRef}:${entry.path}`], desc.dir, undefined, { trim: false });
         if (afterRes.code !== 0) {
           throw codedError('git_error', `Cannot read ${shownPath} at ${commitRef}: ${afterRes.stderr}`);
         }
         let before = '';
         if (entry.reason === 'changed') {
-          const acceptedCommit = findAcceptedCommit(repoPause.record, desc.key, entry.path);
-          if (acceptedCommit) {
-            const beforeRes = await run(['show', `${acceptedCommit}:${entry.path}`], desc.dir, undefined, { trim: false });
+          const accepted = await pausing.acceptedCommit({
+            run, repoDir: desc.dir, record: repoPause.record, cloneKey: desc.key, key: pausing.itemKey(entry),
+          });
+          if (accepted) {
+            const beforeRes = await run(['show', `${accepted}:${entry.path}`], desc.dir, undefined, { trim: false });
             if (beforeRes.code === 0) {
-              before = beforeRes.stdout;
+              before = shown(beforeRes.stdout);
             }
           }
         }
@@ -1257,8 +1329,8 @@ function createManager({
           repoName: desc.name,
           path: shownPath,
           before,
-          after: afterRes.stdout,
-          title: `${desc.name} / ${entry.pluginName}: ${shownPath}`,
+          after: shown(afterRes.stdout),
+          title: `${desc.name} / ${entry.pluginName}: ${entry.kind === 'mcp' ? `MCP server ${entry.name}` : shownPath}`,
           status: entry.reason === 'added' ? 'added' : 'modified',
         };
       }

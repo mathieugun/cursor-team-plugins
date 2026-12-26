@@ -323,6 +323,7 @@ const PLURAL_KIND = {
   skill: 'skills',
   command: 'commands',
   agent: 'agents',
+  mcp: 'servers',
 };
 
 function resolveCollisions({ items = [], builtins = {}, local = {} } = {}) {
@@ -330,22 +331,26 @@ function resolveCollisions({ items = [], builtins = {}, local = {} } = {}) {
     skills: toSet(builtins.skills),
     commands: toSet(builtins.commands),
     agents: toSet(builtins.agents),
+    servers: toSet(builtins.servers),
   };
   const localSets = {
     skills: toSet(local.skills),
     commands: toSet(local.commands),
     agents: toSet(local.agents),
+    servers: toSet(local.servers),
   };
   const teamWinners = {
     skills: new Map(),
     commands: new Map(),
     agents: new Map(),
+    servers: new Map(),
   };
   const active = {
     skills: [],
     rules: [],
     commands: [],
     agents: [],
+    servers: [],
   };
   const collisions = new Map();
 
@@ -359,11 +364,12 @@ function resolveCollisions({ items = [], builtins = {}, local = {} } = {}) {
       continue;
     }
     const name = item.openCodeName || item.name;
-    if (builtinSets[plural].has(name)) {
+    // OpenCode has no server of its own: the names in its editor are those of the user and the project
+    if (builtinSets[plural].has(name) && plural !== 'servers') {
       collisions.set(item.id, { kind: 'builtin', name, winner: 'OpenCode built-in' });
       continue;
     }
-    if (localSets[plural].has(name)) {
+    if (localSets[plural].has(name) || (plural === 'servers' && builtinSets[plural].has(name))) {
       collisions.set(item.id, { kind: 'local', name, winner: 'personal/project OpenCode item' });
       continue;
     }

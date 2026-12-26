@@ -814,8 +814,25 @@
     - An item of a local clone that isn't recorded, and whose file has an uncommitted edit, isn't marked: that edit may be why it loads.
     - A branch switched by hand in a local clone is compared with the old one, as in Cursor: nothing tells it from a pull.
     - A script outside a skill's folder isn't an item: in a local clone, where nothing is paused, nothing says that a pull changed it.
-  - `opencode/manager.js` passes `kinds: ['script', 'agent']` to `lib/pausing.js` and keeps `lib/selection.js` on the full
-    catalog so Request 75 can add `'mcp'` without auto-running existing MCP servers.
+  - `opencode/manager.js` passes `kinds: ['script', 'agent', 'openCodeServer']` to `lib/pausing.js` and keeps `lib/selection.js`
+    on the full catalog. `openCodeServer` is a kind of its own, not Cursor's `mcp`, so that a record written before servers
+    loaded has accepted none of them.
+  - Team MCP servers (request 75, probes with OpenCode 2.6.7):
+    - `ctx.mcp.reload()` isn't awaited: it lasts until every new server has started or failed (12 s for two slow ones, 30 s for
+      one that hangs), and a tick or a sync would wait with it. OpenCode runs overlapping reloads in turn.
+    - OpenCode expands no variable in a server that a plugin gives, so the entry point does, in memory. Neither an expanded value
+      nor OpenCode's `status.error` (or a reload's error) is stored, answered or logged: they hold the command line.
+    - The editor of the transform is built again at each run, with the user's and the project's servers in it: a name that
+      `editor.get` knows is left alone.
+    - A paused server is left out of the publication, after the items were read from the snapshot: the snapshot keeps the
+      commit's `opencode/mcp.json`, which also holds the other servers. So a paused one has no earlier version that runs.
+      The file is left out of the scripts, or an executable one would be held at an older version.
+    - `snapshots.js` passes over `__pycache__` when it checks a snapshot: a Python server writes one next to its script, and
+      each sync would make a new folder and restart it. Any other added file still makes a new snapshot.
+    - An update makes a new folder for the plugin, so every server that runs from it restarts. An automatic one asks first,
+      only for connected servers: nothing is lost with one that failed or is off. Whether a server stays is read from the
+      whole code of the incoming commit: it also goes when its Cursor server or its plugin does.
+    - The transform tells the windows when what OpenCode took has changed: it can run after they asked, as nothing waits for it.
   - Team agents (request 73, probes with OpenCode 2.6.7):
     - An agent given by `ctx.agent.transform` doesn't get what OpenCode does to an agent file, so `opencode/agents.js` does it: `~` and `$HOME` in paths
       (or a deny of `~/...` would do nothing), two renamed actions, and the order of the rules.
@@ -833,7 +850,7 @@
       the key: a text accepted for one agent says nothing of another.
     - Of an agent only the last accepted version counts, unlike a script, whose accepted versions all stay: a revert, or another branch, that brings an
       older one back asks again (the user's decision). Accepting a key removes the others of the same file, which is why the file comes first in the key.
-    - An agent that an installed commit doesn't have, or that OpenCode can't read there, loses its approval (`endingAgents`), as the user decided. Nothing is stored
+    - An agent that an installed commit doesn't have, or that OpenCode can't read there, loses its approval (`endingVersions`), as the user decided. Nothing is stored
       for it: the accepted keys whose file isn't among the commit's agents go. One deleted and added again between two updates is never seen gone.
       Whose change it is counts the history of Cursor's file too: a teammate who deletes and restores that one alone has changed the agent.
     - An OpenCode version has exactly the name of its agent (`spellingError`) and isn't executable, or it is an error and never runs. Finding it by a name that

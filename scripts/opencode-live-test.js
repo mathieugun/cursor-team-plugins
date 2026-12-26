@@ -21,7 +21,7 @@ const os = require('os');
 const path = require('path');
 const { isDeepStrictEqual } = require('util');
 const { spawn, spawnSync } = require('child_process');
-const { convertAgent, emptyRecord, recordText, textHash } = require('../lib/openCode');
+const { convertAgent, emptyRecord, recordText, serverHash, textHash } = require('../lib/openCode');
 const { matches } = require('../opencode/agents');
 const { makeTestRepo } = require('./make-test-repo');
 const { buildTarball } = require('./package-opencode');
@@ -36,11 +36,69 @@ const REVIEWER = 'review/opencode/agents/reviewer.md';
 const REVIEWER_TEXT = convertAgent({
   stem: 'reviewer', text: '---\nname: reviewer\ndescription: Reviews a diff for the live test.\nreadonly: true\n---\nREVIEWER PROMPT\n',
 }).text.replace('mode: subagent', 'mode: all');
-// The record that says the OpenCode version was made from that text of Cursor's file.
-function reviewerRecord(cursorFile) {
-  const source = textHash(fs.readFileSync(cursorFile, 'utf8'));
-  return recordText({ ...emptyRecord(), agents: { 'reviewer.md': { source, written: textHash(REVIEWER_TEXT) } } });
+// The record that says the OpenCode versions were made from what Cursor's files hold: the reviewer, and the servers named.
+function convertedRecord(work, servers = []) {
+  const source = textHash(fs.readFileSync(path.join(work, 'review', 'agents', 'reviewer.md'), 'utf8'));
+  const { mcpServers } = JSON.parse(fs.readFileSync(path.join(work, 'review', 'mcp.json'), 'utf8'));
+  return recordText({
+    ...emptyRecord(),
+    agents: { 'reviewer.md': { source, written: textHash(REVIEWER_TEXT) } },
+    servers: Object.fromEntries(servers.map((name) => [name, { source: serverHash(mcpServers[name]), written: 'none' }])),
+  });
 }
+
+// The value of a variable of the app: a team server gets it, and no file or answer of the plugin may have it.
+const SECRET = 'S3CRET-TOKEN-VALUE';
+// A local MCP server that notes its starts in the file of its first argument.
+const SERVER_TEXT = `const fs = require('fs');
+const [log, version] = process.argv.slice(2);
+const { MODE, ROOT, GONE } = process.env;
+fs.appendFileSync(log, JSON.stringify({ pid: process.pid, version, file: __filename, MODE, ROOT, GONE }) + '\\n');
+let text = '';
+process.stdin.on('data', (chunk) => {
+  const lines = (text + chunk).split('\\n');
+  text = lines.pop();
+  for (const { id, method } of lines.filter(Boolean).map((line) => JSON.parse(line))) {
+    const results = {
+      initialize: { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'lint', version: '1' } },
+      'tools/list': { tools: [{ name: 'check', description: 'Checks', inputSchema: { type: 'object', properties: {} } }] },
+    };
+    if (id !== undefined) {
+      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, ...(results[method] ? { result: results[method] } : { error: { code: -32601, message: 'no' } }) }) + '\\n');
+    }
+  }
+});
+process.stdin.on('end', () => process.exit(0));
+`;
+
+// A remote MCP server on this machine, which keeps the tokens it was sent.
+async function remoteServer() {
+  const tokens = [];
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (chunk) => { body += chunk; });
+    req.on('end', () => {
+      tokens.push(req.headers['x-token']);
+      const { id, method } = body ? JSON.parse(body) : {};
+      if (id === undefined) {
+        res.writeHead(body ? 202 : 405).end();
+        return;
+      }
+      const result = method === 'initialize'
+        ? { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'tickets', version: '1' } }
+        : { tools: [{ name: 'find', description: 'Finds', inputSchema: { type: 'object', properties: {} } }] };
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id, result }));
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  server.unref();
+  return { tokens, url: `http://127.0.0.1:${server.address().port}/mcp` };
+}
+
+const serversFile = (servers) => `${JSON.stringify({ servers }, null, 2)}\n`;
+const startsIn = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : []);
+// name -> status of the servers that OpenCode has in a project
+const serversOf = async (server, directory) => Object.fromEntries((await server.get('/api/mcp', directory)).map((one) => [one.name, one.status.status]));
 
 // The user's own settings: they allow every command, and ask about folders outside a project.
 const USER_PERMISSIONS = [
@@ -752,6 +810,122 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     await markAllSeen();
   });
 
+  const remote = await remoteServer();
+  const serverLog = path.join(root, 'servers.log');
+  const starts = () => startsIn(serverLog);
+  const teamServers = (version, address = remote.url) => serversFile({
+    lint: {
+      type: 'local', command: [process.execPath, '${CURSOR_PLUGIN_ROOT}/scripts/server.js', serverLog, version],
+      environment: { MODE: '${LINT_MODE:-quiet}', ROOT: '${CURSOR_PLUGIN_ROOT}', GONE: '${env:NOT_SET_HERE}' },
+    },
+    tickets: { type: 'remote', url: address, headers: { 'x-token': '${env:TICKETS_TOKEN}' } },
+  });
+  const isAlive = ({ pid }) => {
+    try {
+      return process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+  };
+  const reviewItems = async () => (await service().rpc('getState', first)).plugins.find((p) => p.id === 'team:review');
+  const connected = (names) => until(`${names} connected in both projects`, async () => (
+    (await Promise.all(projects.map((dir) => serversOf(service(), dir)))).every((all) => names.every((name) => all[name] === 'connected'))
+  ));
+  const dialogOpen = async () => (await drive.nodes()).some((n) => n.role === 'button' && n.label === 'Close');
+
+  await step('MCP servers that an update brings wait; accepted, they run with their variables, and no secret is written', async () => {
+    commitAndPush(work, {
+      'review/opencode/mcp.json': teamServers('v1'), 'review/scripts/server.js': SERVER_TEXT,
+      'review/opencode/converted.json': convertedRecord(work, ['lint', 'tickets']),
+    }, 'convert the servers');
+    await syncNow();
+    await drive.see('lint, MCP server · paused');
+    await drive.see('tickets, MCP server · paused');
+    await drive.screenshot(path.join(root, 'servers-paused.png'));
+    assert.deepEqual(await serversOf(service(), first), {});
+    assert.deepEqual([starts(), remote.tokens], [[], []], 'nothing ran');
+    await drive.click('Show changes', { index: 1 }); // after the script's
+    await until('the entry opens', dialogOpen);
+    await drive.see('${env:NOT_SET_HERE}');
+    assert.ok(!(await labels()).some((l) => l.includes('x-token')), 'only its own entry');
+    await drive.click('Accept');
+    await until('the changes close', async () => !(await dialogOpen()));
+    const { pausedScripts } = await reviewItems();
+    assert.deepEqual(pausedScripts.map((s) => s.rel), ['scripts/server.js'], 'its script waits on its own');
+    await service().rpc('acceptPaused', first, { ids: ['team:review/mcp/tickets', ...pausedScripts.map((s) => s.id)] });
+    await connected(['lint', 'tickets']);
+    const last = starts().at(-1);
+    assert.deepEqual([last.version, last.MODE, last.GONE], ['v1', 'quiet', '']);
+    assert.ok(last.file.startsWith(path.join(data, 'snapshots')) && last.file === path.join(last.ROOT, 'scripts', 'server.js'), last.file);
+    assert.ok(remote.tokens.length > 0 && remote.tokens.every((token) => token === SECRET));
+    const lint = await until('lint is loaded', async () => (await reviewItems()).items.find((i) => i.name === 'lint' && i.loaded));
+    assert.match(lint.warnings.join(), /NOT_SET_HERE isn't set/);
+    assert.ok(!JSON.stringify(await service().rpc('getState', first)).includes(SECRET));
+    assert.equal(spawnSync('/usr/bin/grep', ['-rl', SECRET, data, path.join(root, 'home')], { encoding: 'utf8' }).stdout, '', 'the secret is in no file');
+    await markAllSeen();
+    await drive.screenshot(path.join(root, 'servers.png'));
+  });
+
+  await step('a changed MCP server stops until accepted, and the other one keeps running', async () => {
+    const before = starts();
+    const asked = remote.tokens.length;
+    commitAndPush(work, { 'review/opencode/mcp.json': teamServers('v2') }, 'change a server');
+    await syncNow();
+    await drive.see('lint, MCP server · paused');
+    await until('it is gone and its processes ended', async () => (
+      (await Promise.all(projects.map((dir) => serversOf(service(), dir)))).every((all) => !('lint' in all) && all.tickets === 'connected') && !before.some(isAlive)
+    ));
+    assert.deepEqual([starts().length, remote.tokens.length], [before.length, asked], 'nothing was started again');
+    const { before: old, after } = await service().rpc('getDiff', first, { id: 'team:review/mcp/lint' });
+    assert.ok(old.includes('"v1"') && after.includes('"v2"') && !after.includes('tickets'));
+    await service().rpc('acceptPaused', first, { ids: ['team:review/mcp/lint'] });
+    await connected(['lint', 'tickets']);
+    assert.equal(starts().at(-1).version, 'v2');
+    await markAllSeen();
+  });
+
+  await step('a server of the project with the same name wins', async () => {
+    const own = path.join(root, 'server-project');
+    fs.mkdirSync(own, { recursive: true });
+    fs.copyFileSync(path.join(work, 'review', 'scripts', 'server.js'), path.join(own, 'mine.js'));
+    fs.writeFileSync(path.join(own, 'opencode.json'), JSON.stringify({
+      mcp: { servers: { lint: { type: 'local', command: [process.execPath, path.join(own, 'mine.js'), path.join(root, 'own.log'), 'mine'] } } },
+    }));
+    await service().post('/api/session', { title: 'Own server', location: { directory: own } });
+    const all = await until('its servers', async () => {
+      const found = await serversOf(service(), own).catch(() => ({}));
+      return found.lint === 'connected' && found.tickets === 'connected' && found;
+    });
+    assert.equal(Object.keys(all).length, 2);
+    assert.deepEqual(startsIn(path.join(root, 'own.log')).map((one) => one.version), ['mine']);
+    const item = (await service().rpc('getState', own)).plugins.flatMap((p) => p.items).find((i) => i.id === 'team:review/mcp/lint');
+    assert.deepEqual([item.loaded, item.collision?.kind], [false, 'local']);
+  });
+
+  await step('a timed update that would restart a running server asks first, and Update now installs it', async () => {
+    const text = async () => (await teamItems(first)).text.join();
+    const before = starts().length;
+    await service().rpc('setUpdateInterval', first, { minutes: 0.1 }); // 6 s
+    commitAndPush(work, { 'review/skills/code-review/SKILL.md': '---\nname: code-review\ndescription: Updated.\n---\nASKED BODY\n' }, 'change a skill');
+    await until('the question', async () => (await labels()).some((l) => l.includes('Team plugins: update available')), 30000);
+    await drive.see('Update available');
+    await delay(8000); // another timed sync
+    await drive.screenshot(path.join(root, 'question.png'));
+    assert.ok(!(await text()).includes('ASKED BODY'), 'nothing is installed meanwhile');
+    assert.equal(starts().length, before);
+    await drive.click('Update now');
+    await until('it is installed', async () => (await text()).includes('ASKED BODY'));
+    await until('the server runs from the new folder', () => starts().length > before);
+    await connected(['lint', 'tickets']);
+    assert.equal((await service().rpc('getState', first)).repositories.find((r) => r.name === 'team').kind, 'ok');
+    // for the next step: nothing that an update would stop
+    await service().rpc('toggleItem', first, { id: 'team:review/mcp/lint', checked: false });
+    await until('lint is gone', async () => !('lint' in await serversOf(service(), first)));
+    await service().rpc('setUpdateInterval', first, { minutes: 60 });
+    await openSettings();
+    await markAllSeen();
+  });
+
   await step('a new update interval takes effect without waiting for the old one, and off stops the timed syncs', async () => {
     const skill = 'review/skills/code-review/SKILL.md';
     const push = (body) => commitAndPush(work, { [skill]: `---\nname: code-review\ndescription: Updated.\n---\n${body}\n` }, body);
@@ -798,6 +972,11 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     // for the command-line sessions: something from each repository
     await service().rpc('toggleItem', first, { id: 'team:docs', checked: false });
     await service().rpc('toggleItem', first, { id: 'other:docs', checked: true });
+    // and one server that runs and one that waits
+    await service().rpc('toggleItem', first, { id: 'team:review/mcp/lint', checked: true });
+    commitAndPush(work, { 'review/opencode/mcp.json': teamServers('v2', `${remote.url}/changed`) }, 'change the other server');
+    await service().rpc('syncNow', first);
+    await until('tickets waits', async () => (await reviewItems()).items.find((i) => i.name === 'tickets')?.paused);
     await allAgree();
   });
 }
@@ -854,7 +1033,7 @@ async function fakeModel() {
 }
 
 // The app is stopped: its command-line program loads what it published. start(args, env): runs that program.
-async function commandLineScenario({ step, start, data, configDir, project, localDir }) {
+async function commandLineScenario({ step, start, root, data, configDir, project, localDir }) {
   const model = await fakeModel();
   fs.writeFileSync(path.join(configDir, 'opencode.json'), JSON.stringify({
     permissions: USER_PERMISSIONS,
@@ -905,6 +1084,16 @@ async function commandLineScenario({ step, start, data, configDir, project, loca
         assert.ok(textOf(command).includes('hello there'), 'it is the same session');
       });
       assert.equal(fs.existsSync(errorsFile), false);
+    });
+
+    await step('a command-line session runs the accepted MCP server and not the paused one', async () => {
+      const before = startsIn(path.join(root, 'servers.log')).length;
+      await serve(async ({ server }) => {
+        await until('lint is connected', async () => (await serversOf(server, project)).lint === 'connected');
+        assert.deepEqual(await serversOf(server, project), { lint: 'connected' });
+      });
+      const [, ...more] = startsIn(path.join(root, 'servers.log')).slice(before - 1);
+      assert.ok(more.length > 0 && more.every((one) => one.version === 'v2' && one.file.startsWith(path.join(data, 'snapshots'))), JSON.stringify(more));
     });
 
     await step('a read-only team agent stays so after the user\'s settings, and reads the other files of a skill', async () => {
@@ -976,7 +1165,7 @@ async function main(argv) {
     PATH: process.env.PATH, HOME: home, CFFIXED_USER_HOME: home, TMPDIR: `${root}/`, LANG: 'en_US.UTF-8',
     XDG_CONFIG_HOME: path.join(home, '.config'), XDG_DATA_HOME: path.join(home, '.local', 'share'),
     XDG_CACHE_HOME: path.join(home, '.cache'), XDG_STATE_HOME: stateDir,
-    OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DRIVE: 'live',
+    OPENCODE_DISABLE_AUTOUPDATE: '1', OPENCODE_DRIVE: 'live', TICKETS_TOKEN: SECRET,
   };
   // git for the test repositories: without the user's hooks, signing, URL rewriting or GIT_* variables, as in the suite
   const gitConfig = path.join(root, 'gitconfig');
@@ -1009,7 +1198,7 @@ async function main(argv) {
       'review/commands/explain.md': '---\ndescription: Explain.\n---\nEXPLAIN first=$1 all=$ARGUMENTS\n',
       'review/skills/code-review/notes.md': 'SKILL NOTES TEXT\n',
       [REVIEWER]: REVIEWER_TEXT,
-      'review/opencode/converted.json': reviewerRecord(path.join(work, 'review', 'agents', 'reviewer.md')),
+      'review/opencode/converted.json': convertedRecord(work),
     }, 'add a script, a rule, a command, the notes of a skill and the OpenCode version of the agent');
     fs.writeFileSync(path.join(configDir, 'opencode.json'), JSON.stringify({ permissions: USER_PERMISSIONS }));
     const localDir = path.join(root, 'mine');
@@ -1054,7 +1243,7 @@ async function main(argv) {
       }
       return { output: () => output, ended: () => child.exitCode !== null, kill: () => child.kill('SIGKILL') };
     };
-    await commandLineScenario({ step, start, data, configDir, project, localDir });
+    await commandLineScenario({ step, start, root, data, configDir, project, localDir });
   } catch (err) {
     failed = err;
   }

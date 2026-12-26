@@ -13,9 +13,11 @@ const convert = require('./convert');
 const managerLib = require('./manager');
 const pathsLib = require('./paths');
 const resolved = require('./resolved');
+const mcpServers = require('./servers');
 const agents = require('./agents');
 const rpcLib = require('./rpc');
 const { headOf } = require('../lib/checkout');
+const { parseServer } = require('../lib/openCode');
 const { redactUrls } = require('../lib/remoteErrors');
 
 const PLUGIN_ID = 'team-plugins';
@@ -134,7 +136,8 @@ function namesFromList(list) {
   if (!Array.isArray(list)) {
     return out;
   }
-  for (const item of list) {
+  for (const listed of list) {
+    const item = Array.isArray(listed) ? listed[0] : listed; // a server can be listed as [name, config]
     if (typeof item === 'string' && item) {
       out.add(item);
     } else if (item && typeof item === 'object') {
@@ -171,6 +174,7 @@ async function setup(ctx, options = {}) {
     skills: new Set(),
     commands: builtinCommands,
     agents: new Set(),
+    servers: new Set(), // those of the user and the project, which the editor has before the team's
   };
 
   let state;
@@ -208,7 +212,8 @@ async function setup(ctx, options = {}) {
   }
 
   // What OpenCode was last given, as { repoKey, id }: a reload can fail for one of the two, which then keeps what it had.
-  const given = { skills: [], commands: [], agents: [] };
+  const given = { skills: [], commands: [], agents: [], servers: [] };
+  let givenServers = []; // the team servers of the last run of the transform, to tell which of them run
   const refsOf = (items) => items.map(({ repoKey, id }) => ({ repoKey, id }));
 
   refreshLocalState();
@@ -230,6 +235,7 @@ async function setup(ctx, options = {}) {
     check: () => check(),
     canEmit: () => Boolean(rpcRegistration?.events),
     emit: () => emitStateChanged(state.generation),
+    runningServers: () => runningServers(),
     log: options.log,
   };
 
@@ -263,7 +269,8 @@ async function setup(ctx, options = {}) {
       if (ok) {
         clearInterval(configTimer);
         configTimer = null;
-        followed(getManager().syncNow({ startup: true })).catch(() => {}); // each repository's error is in the state
+        // no window reads this answer: a question is left for the next timed sync. Each repository's error is in the state.
+        followed(getManager().syncNow({ startup: true, ask: false })).catch(() => {});
       }
     }, options.configCheckMs || CONFIG_CHECK_MS);
     configTimer.unref?.();
@@ -376,6 +383,32 @@ async function setup(ctx, options = {}) {
     return answer;
   }
 
+  // This project's team servers that are connected, or [] when that can't be told.
+  async function runningServers() {
+    if (givenServers.length === 0) {
+      return [];
+    }
+    try {
+      const { data } = await ctx.mcp.list();
+      const connected = new Set(data.filter((s) => s?.status?.status === 'connected').map((s) => s.name));
+      return givenServers.filter((s) => connected.has(s.name));
+    } catch {
+      return [];
+    }
+  }
+
+  // Those of every project of the process, one entry each.
+  async function allRunningServers() {
+    const found = (await Promise.all(instancesOf(instanceEntry.dataDir).map((entry) => entry.runningServers()))).flat();
+    const byId = new Map();
+    for (const server of found) {
+      if (server.usesPluginRoot || !byId.has(server.id)) {
+        byId.set(server.id, server);
+      }
+    }
+    return [...byId.values()];
+  }
+
   // Lazy manager factory: CLI sessions that never invoke RPC never instantiate manager or touch git.
   function getManager() {
     if (!managerInstance) {
@@ -387,6 +420,7 @@ async function setup(ctx, options = {}) {
         home,
         platform,
         log: options.log || (() => {}),
+        runningServers: allRunningServers,
         onStateChanged: async (generation, { changed }) => {
           if (changed) {
             await inAllInstances((entry) => entry.reload(true));
@@ -436,13 +470,28 @@ async function setup(ctx, options = {}) {
     }
     behind = false;
     applied = loadedGeneration();
+    reloadServers();
+  }
+
+  // Not awaited: it lasts until every new server has started or failed. OpenCode runs overlapping reloads in turn. Its error
+  // is not logged: it can hold a server's command line, with the values of its variables.
+  function reloadServers() {
+    const failed = () => {
+      behind = true;
+      options.log?.('cannot reload the MCP servers');
+    };
+    try {
+      Promise.resolve(ctx?.mcp?.reload?.()).catch(failed);
+    } catch {
+      failed();
+    }
   }
 
   // What is loaded, in order. The path counts: a skill moved with the same text would lose its other files.
   const loadedList = () => {
-    const { skills, commands, rules, agents: loaded } = state.active;
-    return JSON.stringify([state.folders, ...[...skills, ...commands, ...rules, ...loaded]
-      .map((item) => [item.id, item.kind, item.openCodeName, item.description, item.body, item.file, item.agent])]);
+    const { skills, commands, rules, agents: loaded, servers } = state.active;
+    return JSON.stringify([state.folders, ...[...skills, ...commands, ...rules, ...loaded, ...servers]
+      .map((item) => [item.id, item.kind, item.openCodeName, item.description, item.body, item.file, item.agent, item.server])]);
   };
 
   // Reads the local clones again, and reloads only what an edit changed. Returns whether the settings page has something new
@@ -586,6 +635,46 @@ async function setup(ctx, options = {}) {
     });
   }
 
+  // The variables are replaced here, in memory, with those of this process. No error of OpenCode's is logged: it can hold
+  // what they gave.
+  if (ctx?.mcp?.transform) {
+    let lastShown = '';
+    await ctx.mcp.transform((editor) => {
+      if (editor && typeof editor.list === 'function') {
+        builtins.servers = namesFromList(editor.list());
+        refreshLocalState();
+      }
+      const set = [];
+      for (const item of state.active.servers) {
+        // one of the user's or the project's: never replaced
+        if (editor.get(item.openCodeName)) {
+          continue;
+        }
+        const pluginDir = mcpServers.pluginDirOf(item.file);
+        const { server } = mcpServers.expandServer(item.server, { env, pluginDir, projectDir, home });
+        if (parseServer(server).error) {
+          continue; // an empty address, say
+        }
+        try {
+          editor.set(item.openCodeName, server);
+        } catch {
+          options.log?.(`cannot add the MCP server ${item.openCodeName}`);
+          continue;
+        }
+        const { repoKey, id, openCodeName: name } = item;
+        set.push({ repoKey, id, name, usesPluginRoot: mcpServers.usesPluginRoot(item.server) });
+      }
+      givenServers = set;
+      given.servers = refsOf(set);
+      // a reload isn't awaited: the windows can have asked before this run
+      const shown = JSON.stringify([given.servers, [...builtins.servers]]);
+      if (shown !== lastShown) {
+        lastShown = shown;
+        emitStateChanged(state.generation);
+      }
+    });
+  }
+
   if (ctx?.rpc?.register) {
     const handlers = rpcLib.createRpcHandlers({
       getManager,
@@ -595,7 +684,7 @@ async function setup(ctx, options = {}) {
         builtins,
         failedRepos: state.failed,
         // a rule is read at each message
-        loadedItems: [...given.skills, ...given.commands, ...given.agents, ...refsOf(state.active.rules)],
+        loadedItems: [...given.skills, ...given.commands, ...given.agents, ...given.servers, ...refsOf(state.active.rules)],
         shadowedItems: state.shadowed,
       }),
     });

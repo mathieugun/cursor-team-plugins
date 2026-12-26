@@ -239,7 +239,7 @@ test('upgrade: with the cache and the record of the version before, a later chan
   const cache = path.join(m.mgr.paths.codeCacheDir, `${m.key}.json`);
   const empty = { plugins: [{ id: 'review', path: 'review', whole: [], scripts: [], items: [] }] };
   fs.writeFileSync(cache, JSON.stringify({ version: 3, commits: { [commit]: empty } }));
-  assert.equal(codeVersions.CODE_VERSION, 4);
+  assert.equal(codeVersions.CODE_VERSION, 5);
 
   const upgraded = managerLib.createManager(m.options);
   await upgraded.syncNow();
@@ -282,8 +282,10 @@ test('the state of an agent and of a server, and an orphan, are on their rows; t
   const { plugin } = await rowOf(m);
   const states = Object.fromEntries(plugin.unsupported.filter((i) => i.kind !== 'rule').map((i) => [`${i.kind} ${i.name}`, i.state]));
   assert.deepEqual(states, {
-    'agent gone': 'Orphan', 'mcp gone': 'Orphan', 'mcp lint': 'Outdated', 'mcp tickets': 'Not converted',
+    'agent gone': 'Orphan', 'mcp gone': 'Orphan', 'mcp tickets': 'Not converted',
   });
+  const lint = plugin.items.find((i) => i.name === 'lint');
+  assert.deepEqual([lint.state, lint.paused.reason, lint.published], ['Outdated', 'added', false]);
   assert.match((await m.mgr.getItemFile({ id: 'team-test:review/mcp/lint' })).about, /opencode\/mcp\.json$/);
   assert.equal(loadAll(m.mgr, m.root).active.agents.length, 1);
 });

@@ -1260,3 +1260,21 @@ test('accepting: of an agent only the last version stays accepted, of a script e
   assert.deepEqual(Object.keys(record.accepted).sort(), [key('a.md', 'deny'), key('b.md', 'allow'), 'script:1', 'script:2'].sort());
   assert.equal(pausing.accepting(record, [key('a.md', 'deny')], NOW).changed, false);
 });
+
+test('the accepted commit is the first that git still has: this clone\'s, else another clone\'s', async () => {
+  const asked = [];
+  const run = async (args, cwd) => {
+    asked.push(cwd);
+    return { code: args[2] === 'kept^{commit}' ? 0 : 128 };
+  };
+  const record = { items: { other: { a: { commit: 'kept' } }, mine: { a: { commit: 'gone' }, b: { commit: 'gone' } } } };
+  const of = (key) => pausing.acceptedCommit({ run, repoDir: 'dir', record, cloneKey: 'mine', key });
+  assert.deepEqual([await of('a'), await of('b'), await of('c')], ['kept', '', '']);
+  assert.deepEqual(asked, ['dir', 'dir', 'dir']);
+  // Cursor's part isn't run by the tests: it must use this one too
+  const root = path.join(__dirname, '..');
+  for (const file of ['extension.js', 'opencode/manager.js']) {
+    assert.match(fs.readFileSync(path.join(root, file), 'utf8'), /pausing\.acceptedCommit\(/, file);
+  }
+  assert.match(fs.readFileSync(path.join(root, 'extension.js'), 'utf8'), /pausing\.claimQuestion\(/);
+});

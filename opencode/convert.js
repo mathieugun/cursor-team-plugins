@@ -6,12 +6,11 @@
 
 const fs = require('fs');
 const { frontmatterFieldFromLines, splitFrontmatter } = require('../lib/frontmatter');
-const { STATES, parseAgent } = require('../lib/openCode');
+const { STATES, parseAgent, parseServer, serverIn } = require('../lib/openCode');
 const { noteReadError } = require('../lib/strictRead');
 
 // The state shown for an item that has no OpenCode version.
 const NOT_CONVERTED = STATES.notConverted;
-const NOT_LOADED_YET = 'Converted, not loaded yet';
 
 const SHELL_BANG_RE = /!`[^`]+`/;
 
@@ -110,44 +109,37 @@ function itemFile(child) {
   return version && version.state !== STATES.notConverted ? version.file : child.file;
 }
 
-function classifyServer(base, version) {
+// What an item with an OpenCode version that can be used says of it, or the reason why it has none.
+function classifyVersion(base, version, missing) {
   const off = { ...base, supported: false };
   if (!version || version.state === STATES.notConverted) {
-    return {
-      ...off,
-      state: NOT_CONVERTED,
-      reason: `${version?.reason || 'It has no OpenCode version'}. MCP servers are not loaded in this version (planned for Request 75)`,
-    };
+    return { off: { ...off, state: NOT_CONVERTED, reason: version?.reason || missing } };
   }
   if (version.state === STATES.invalid) {
-    return { ...off, state: version.state, reason: version.reason };
+    return { off: { ...off, state: version.state, reason: version.reason } };
   }
-  return version.state === STATES.outdated
-    ? { ...off, state: version.state, reason: `${version.reason}. MCP servers are not loaded in OpenCode yet` }
-    : { ...off, state: NOT_LOADED_YET, reason: 'MCP servers are not loaded in OpenCode yet' };
-}
-
-function classifyAgent(base, version) {
-  const off = { ...base, supported: false };
-  if (!version || version.state === STATES.notConverted) {
-    return { ...off, state: NOT_CONVERTED, reason: version?.reason || 'Cursor agents need an OpenCode version, and this one has none' };
-  }
-  if (version.state === STATES.invalid) {
-    return { ...off, state: version.state, reason: version.reason };
-  }
-  const { agent } = version;
-  if (agent.disabled) {
-    return { ...off, state: 'Disabled', reason: 'Its OpenCode version says "disabled: true"' };
+  if ((version.agent || version.server).disabled) {
+    return { off: { ...off, state: 'Disabled', reason: 'Its OpenCode version says "disabled: true"' } };
   }
   const outdated = version.state === STATES.outdated;
   return {
-    ...base,
-    supported: true,
-    openCodeName: agent.name,
-    description: agent.description,
-    ...(outdated ? { state: version.state } : {}),
-    warnings: outdated ? [`Outdated: ${lowerFirst(version.reason)}. The OpenCode version is used as it is`] : [],
+    usable: {
+      ...base,
+      supported: true,
+      ...(outdated ? { state: version.state } : {}),
+      warnings: outdated ? [`Outdated: ${lowerFirst(version.reason)}. The OpenCode version is used as it is`] : [],
+    },
   };
+}
+
+function classifyServer(base, version) {
+  const { off, usable } = classifyVersion(base, version, 'It has no OpenCode version');
+  return off || usable;
+}
+
+function classifyAgent(base, version) {
+  const { off, usable } = classifyVersion(base, version, 'Cursor agents need an OpenCode version, and this one has none');
+  return off || { ...usable, openCodeName: version.agent.name, description: version.agent.description };
 }
 
 function classifyChild(_plugin, child) {
@@ -289,9 +281,13 @@ function agentContent(item, agent) {
   };
 }
 
-// A published item with its text: what a session gives to OpenCode. raw: the content of its file. null for an agent whose
-// file can't be used: it must not load with other permissions than those written.
+// A published item with its text: what a session gives to OpenCode. raw: the content of its file. null for an agent or a
+// server whose file can't be used: it must not load with other permissions, or run something else, than what is written.
 function withContent(item, raw) {
+  if (item.kind === 'mcp') {
+    const { server } = parseServer(serverIn(raw, item.name));
+    return server && !server.disabled ? { ...item, openCodeName: item.openCodeName || item.name, server } : null; // as written
+  }
   if (item.kind === 'agent') {
     const { agent } = parseAgent(raw);
     return agent && !agent.disabled ? agentContent(item, agent) : null;

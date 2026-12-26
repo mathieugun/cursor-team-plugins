@@ -1,6 +1,7 @@
 # @mathieugun/opencode-team-plugins
 
-Keeps a team's Cursor plugins (skills, `alwaysApply: true` rules, commands and agents) in sync with team Git repositories
+Keeps a team's Cursor plugins (skills, `alwaysApply: true` rules, commands, agents and
+MCP servers) in sync with team Git repositories
 inside OpenCode. Plain CommonJS, zero dependencies.
 
 ## Install
@@ -24,7 +25,7 @@ keeps running when you quit the app, with the old version in memory. The restart
 ## Desktop vs CLI
 
 - **OpenCode Desktop** is the only place to add/remove repositories and local clones, choose the update interval, trigger syncs, tick/untick plugins or items,
-  inspect diffs for paused scripts and agents, and accept them: see **The tree** below.
+  inspect diffs for paused scripts, agents and MCP servers, and accept them: see **The tree** below.
 - **OpenCode CLI** only reads the active setup from `resolved.json`, the snapshots and your local clones at startup. It never
   runs git, syncs, locks, or pause calculations. Changes made in Desktop take effect on the next CLI start, and an edit in a
   local clone at the next start too.
@@ -45,7 +46,7 @@ keeps running when you quit the app, with the old version in memory. The restart
 - **A plugin's checkbox** is ticked when you chose the whole plugin: its future items come on by themselves. A dash means that
   you left some items out, or ticked items one by one; its tooltip says whether new items will come on. Click a dash to choose the
   whole plugin.
-- **P**, in blue: an update changed a script or an agent, which is paused. **Show changes** and **Accept**
+- **P**, in blue: an update changed a script, an agent or an MCP server, which is paused. **Show changes** and **Accept**
   are on its row.
 - **N** (new, green) and **M** (updated, yellow): what others added or changed since you last looked, ticked or not, their name in the color of the letter. The tooltip says who and when. The
   line above the tree counts them, with what was removed, and **Mark all seen** clears them. It accepts nothing that is paused. When
@@ -131,7 +132,7 @@ Nothing is translated from Cursor's syntax to OpenCode's, and nothing is written
 | Other rules (`globs`, `description`-only, manual) | No | Shown as a faint row. |
 | Command (`commands/*.md\|mdc\|markdown\|txt`) | Yes | Expands `$ARGUMENTS` and `$1..$N` (single-pass); appends args when no placeholder is present. Quotes group words; a backslash is kept, as in `C:\docs\a.md`, except before a quote or a space (`my\ file`). `` !`cmd` `` stays literal and is never executed. |
 | Agent (`agents/*.md\|mdc\|markdown`) | With an OpenCode version | See **Agents** below. Without one it is a faint row, "not converted". |
-| MCP servers (`.mcp.json` / `mcp.json`) | Not yet | Shown as a faint row, which says whether it is converted. |
+| MCP servers (`.mcp.json` / `mcp.json`) | With an OpenCode version | See **MCP servers** below. Without one it is a faint row, "not converted". |
 | Hooks & `plugin.json`-declared `commands`/`agents`/`mcpServers` | No | Shown as a faint row. |
 
 ## Agents
@@ -148,6 +149,30 @@ The plugin uses them as they are:
   not run commands stays so, even if you allow them everywhere.
 - A team agent may read the folders that team plugins are used from without a question, unless it or your settings deny them.
 
+## MCP servers
+
+OpenCode runs a team server from its OpenCode version: its entry in the plugin's `opencode/mcp.json`, which **Team Plugins:
+Convert to OpenCode** writes in Cursor. You review, edit and commit it. As for agents, an outdated version is still used,
+and an invalid one, one with `disabled: true` or one whose Cursor server is gone isn't loaded; its row says why.
+
+- **Variables** are filled in when a project loads the server, and are never written to a file: `${env:NAME}`, `${NAME}`,
+  `${NAME:-default}` (the default when `NAME` is unset or empty), `${CURSOR_PLUGIN_ROOT}` (the plugin's folder), `${userHome}`,
+  `${workspaceFolder}`, `${workspaceFolderBasename}`, `${pathSeparator}` and `${/}`. They work in the command, `cwd`, the
+  address and the values of `environment` and `headers`.
+- **Environment variables are those of OpenCode's process**, which in Desktop isn't your terminal's shell: a variable or a
+  `PATH` entry set only in a shell profile may be missing there. A ticked server's row warns when a variable that it names
+  isn't set.
+- **Put secrets in `environment` or `headers` only**: OpenCode writes the command line of a server that fails to start to
+  its log.
+- A server of yours or of the project with the same name wins, also a disabled one. Between two team servers of one name,
+  the first in order is loaded.
+- **An update restarts** the servers that run from the plugin's folder (`${CURSOR_PLUGIN_ROOT}`), as each update gets a new
+  folder, and those whose entry changed. A restart stops what the server is doing. When an automatic update would restart a
+  server that is connected, it waits: a message asks, with **Update now**, and the repository's row says "Update available".
+  **Sync now** installs it too.
+- A server should keep its data outside the plugin's folder, which is replaced at each update.
+- In a local clone, editing a script doesn't restart the server that runs it: it runs the old code until it restarts.
+
 ## Pausing
 
 When an update changes or adds a script (by extension or executable bit) from another author, that script is paused:
@@ -163,6 +188,11 @@ An agent is paused the same way, when an update changes anything in its OpenCode
 agent into a plugin that you had ticked. Until you accept it, the version you had keeps running; a new agent isn't loaded. A version
 that you accepted before, and that comes back with a revert or on another branch, waits again, and so does an agent that was
 deleted and comes back.
+
+An MCP server is paused the same way, when an update changes anything in its entry of `opencode/mcp.json` or adds a server
+to a plugin that you had ticked. A paused server doesn't run at all, also not in its version from before. **Show changes**
+shows its entry only.
+
 **Accept** takes what **Show changes** showed: if another update arrived meanwhile, look again.
 
 ## When a repository can't be read
