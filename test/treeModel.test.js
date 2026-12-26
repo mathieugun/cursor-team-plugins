@@ -1587,3 +1587,18 @@ test('a symbolic link is the state of its repository, whatever its kind, and kee
   assert.deepEqual(rows({}), []);
   assert.equal(rows(state)[0].description, `error: ${link.message}`);
 });
+
+test('agents and servers are told apart for Convert to OpenCode, and an outdated version too', () => {
+  const child = (name, kind, extra = {}) => ({ id: `t:p/${kind}/${name}`, kind, name, file: `/p/${name}`, ...extra });
+  const plugin = {
+    name: 't:p', pluginName: 'p', displayName: 'p', dir: '/p', repoKey: 'k', repo: 't',
+    children: [
+      child('s', 'skill'), child('a', 'agent'), child('m', 'mcp'),
+      child('old', 'agent', { openCode: { state: 'Outdated' } }),
+      child('new', 'mcp', { openCode: { state: 'Converted' } }),
+    ],
+  };
+  const contexts = (project, options) => buildTree({ plugins: [plugin] }, new Map(), project, options)[0].children.map((c) => c.contextValue);
+  assert.deepEqual(contexts(), ['child', 'child.convertible', 'child.convertible', 'child.convertible.outdated', 'child.convertible']);
+  assert.deepEqual(contexts(undefined, { draft: true }).slice(2, 4), ['child.convertible.draft', 'child.convertible.outdated.draft']);
+});

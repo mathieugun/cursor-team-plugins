@@ -133,3 +133,81 @@ test('the item menus match the paused context values', () => {
   assert.equal(matches('teamPlugins.showChanges', 'child'), true);
   assert.equal(matches('teamPlugins.showChanges', 'skillFile.updated'), true);
 });
+
+// What each row's right-click menu offered before Convert to OpenCode (command ids without `teamPlugins.`). A marker added to
+// a contextValue must leave every other command where it was.
+const MENU_BEFORE = {
+  'plugin': 'enableInProject disableInProject rename newSkill newRule newCommand newAgent newMcpServer',
+  'plugin.paused': 'enableInProject disableInProject showChanges rename newSkill newRule newCommand newAgent newMcpServer',
+  'plugin.draft': 'moveDraft rename newSkill newRule newCommand newAgent newMcpServer',
+  'plugin.draft.paused': 'rename newSkill newRule newCommand newAgent newMcpServer',
+  'plugin.projectEnabled': 'disableInProject useProjectDefault rename newSkill newRule newCommand newAgent newMcpServer',
+  'plugin.projectEnabled.paused': 'disableInProject useProjectDefault showChanges rename newSkill newRule newCommand newAgent newMcpServer',
+  'plugin.projectDisabled': 'enableInProject useProjectDefault rename newSkill newRule newCommand newAgent newMcpServer',
+  'plugin.projectDisabled.paused': 'enableInProject useProjectDefault showChanges rename newSkill newRule newCommand newAgent newMcpServer',
+  'plugin.projectPartial': 'enableInProject disableInProject useProjectDefault rename newSkill newRule newCommand newAgent newMcpServer',
+  'plugin.projectPartial.paused': 'enableInProject disableInProject useProjectDefault showChanges rename newSkill newRule newCommand newAgent newMcpServer',
+  'child': 'enableInProject disableInProject showChanges rename',
+  'child.paused': 'enableInProject disableInProject showChanges rename',
+  'child.draft': 'rename',
+  'child.draft.paused': 'rename',
+  'child.projectEnabled': 'disableInProject useProjectDefault showChanges rename',
+  'child.projectEnabled.paused': 'disableInProject useProjectDefault showChanges rename',
+  'child.projectDisabled': 'enableInProject useProjectDefault showChanges rename',
+  'child.projectDisabled.paused': 'enableInProject useProjectDefault showChanges rename',
+  'hooks': 'enableInProject disableInProject',
+  'hooks.paused': 'enableInProject disableInProject showChanges',
+  'hooks.draft': '',
+  'hooks.draft.paused': '',
+  'hooks.projectEnabled': 'disableInProject useProjectDefault',
+  'hooks.projectEnabled.paused': 'disableInProject useProjectDefault showChanges',
+  'hooks.projectDisabled': 'enableInProject useProjectDefault',
+  'hooks.projectDisabled.paused': 'enableInProject useProjectDefault showChanges',
+  'script.paused': 'showChanges',
+  'skillFile': 'showChanges',
+  'skillFile.new': 'showChanges',
+  'skillFile.updated': 'showChanges',
+  'changes': 'commitAndPush pushToBranch discardLocalChanges',
+  'changes.error': '',
+  'change': '',
+  'conflicts': '',
+  'conflict': 'openConflict keepRepositoryVersion keepCopyVersion',
+  'repo.managed': 'whatChanged switchBranch openRepo copyInviteLink applyPreset savePreset removePreset removeRepository newPlugin',
+  'repo.managed.otherBranch': 'whatChanged switchBranch mergeDefault openRepo copyInviteLink applyPreset savePreset removePreset removeRepository newPlugin',
+  'repo.managed.otherBranch.pullRequest': 'whatChanged switchBranch mergeDefault openPullRequest openRepo copyInviteLink applyPreset savePreset removePreset removeRepository newPlugin',
+  'repo.managed.projectBranch': 'whatChanged switchBranch useGlobalBranch openRepo copyInviteLink applyPreset savePreset removePreset removeRepository newPlugin',
+  'repo.managed.projectBranch.otherBranch': 'whatChanged switchBranch useGlobalBranch mergeDefault openRepo copyInviteLink applyPreset savePreset removePreset removeRepository newPlugin',
+  'repo.managed.projectBranch.otherBranch.pullRequest': 'whatChanged switchBranch useGlobalBranch mergeDefault openPullRequest openRepo copyInviteLink applyPreset savePreset removePreset removeRepository newPlugin',
+  'repo.local': 'whatChanged openRepo copyInviteLink applyPreset savePreset removePreset removeRepository newPlugin',
+  'repo.drafts': 'openRepo newPlugin',
+  'missing': 'addProjectRepository',
+  'missing.unknown': '',
+  'error': '',
+  'outsideShareable': 'shareWithTeam',
+  'outsideFile': '',
+};
+
+function menuOf(contextValue) {
+  const menu = require('../package.json').contributes.menus['view/item/context'];
+  const offered = menu.filter(({ when }) => {
+    const m = /^view == teamPlugins\.(?:plugins|outside) && viewItem (?:=~ \/(.*)\/|== (\S+))$/.exec(when);
+    assert.ok(m, `a when expression this test can't read: ${when}`);
+    return m[1] !== undefined ? new RegExp(m[1]).test(contextValue) : m[2] === contextValue;
+  });
+  return [...new Set(offered.map((e) => e.command.replace('teamPlugins.', '')))].sort();
+}
+
+test('the right-click menu: Convert to OpenCode on plugins, agents and servers, the rest as before', () => {
+  const sorted = (text) => text.split(' ').filter(Boolean).sort();
+  for (const [contextValue, commands] of Object.entries(MENU_BEFORE)) {
+    const added = contextValue.startsWith('plugin') ? ['convertToOpenCode'] : [];
+    assert.deepEqual(menuOf(contextValue), [...sorted(commands), ...added].sort(), contextValue);
+    // an agent or a server: the same commands as another item, and the two new ones
+    if (/^child(\.|$)/.test(contextValue)) {
+      const suffix = contextValue.slice('child'.length);
+      assert.deepEqual(menuOf(`child.convertible${suffix}`), [...sorted(commands), 'convertToOpenCode'].sort(), contextValue);
+      assert.deepEqual(menuOf(`child.convertible.outdated${suffix}`),
+        [...sorted(commands), 'convertToOpenCode', 'markOpenCodeUpToDate'].sort(), contextValue);
+    }
+  }
+});

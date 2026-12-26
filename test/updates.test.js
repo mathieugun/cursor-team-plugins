@@ -1627,3 +1627,28 @@ test('readSummary drops the mark of a skill whose files were all seen one by one
   const incomplete = { ...summary, git: { ...summary.git, complete: false } };
   assert.notEqual((await read({ previous: incomplete })).git, incomplete.git);
 });
+
+test('a seen record that names no kinds takes the agents already there as seen, and keeps its kinds', () => {
+  const skill = { id: 's', kind: 'skill', name: 's', path: 'p/s' };
+  const agent = { id: 'a', kind: 'agent', name: 'a', path: 'p/a.md' };
+  const fps = new Map([['s', 'f1'], ['a', 'f2']]);
+  const kinds = ['skill', 'rule', 'command', 'agent'];
+  const entry = (item, hash) => updates.entryOf(item, hash, 'c1');
+  const old = { version: 1, items: { s: entry(skill, 'f1') } };
+  const compute = (record, more) => updates.computeMarks({
+    items: [skill, agent], fps, record, last: new Map(), self: '', head: 'c2', git: null, renamed: {}, plugins: [], ...more,
+  });
+  const first = compute(old, { kinds });
+  assert.deepEqual([first.marks.size, first.record.kinds, Object.keys(first.record.items), first.changed], [0, kinds, ['s', 'a'], true]);
+  // once covered, an agent that arrives is new
+  const later = compute({ version: 1, kinds, items: { s: entry(skill, 'f1') } }, { kinds });
+  assert.deepEqual([later.marks.get('a'), later.record.kinds], ['new', kinds]);
+  // a host that names none: nothing changes in its records
+  const cursor = compute(old);
+  assert.deepEqual([cursor.marks.get('a'), 'kinds' in cursor.record], ['new', false]);
+  assert.deepEqual(compute(first.record).record.kinds, kinds);
+  assert.deepEqual(updates.baselineRecord([agent], fps, 'c2', kinds).kinds, kinds);
+  assert.deepEqual(updates.mergeSeen(first.record, []).kinds, kinds);
+  const seen = updates.mergeSeen(first.record, [{ id: 'a', previous: first.record.items.a, entry: entry(agent, 'f3') }]);
+  assert.deepEqual([seen.kinds, seen.items.a.oid ?? seen.items.a.hash], [kinds, 'f3']);
+});

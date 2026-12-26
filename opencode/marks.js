@@ -14,10 +14,16 @@ const convert = require('./convert');
 const { treeRows } = require('./gui/tree');
 
 const MAX_SHOWN_BYTES = 1024 * 1024;
+// What OpenCode marks, noted in the seen record (lib/updates.js).
+const MARK_KINDS = Object.freeze(['skill', 'rule', 'command', 'agent']);
 
 // The items of a repository's plugins that OpenCode can load, ticked or not: only those are marked and recorded.
 function loadableItems(plugins, repoDir) {
-  const loadable = plugins.map((p) => ({ ...p, children: convert.classifyPlugin(p).supported.map((s) => s.child) }));
+  // an agent is marked by its OpenCode version, not by Cursor's file
+  const loadable = plugins.map((p) => ({
+    ...p,
+    children: convert.classifyPlugin(p).supported.map(({ child }) => ({ ...child, file: convert.itemFile(child) })),
+  }));
   const files = loadable.flatMap((p) => p.children.map((c) => c.file));
   return updates.updateItems(loadable, repoDir).map((item, i) => ({ ...item, file: files[i] }));
 }
@@ -73,6 +79,7 @@ function createMarks({ seenDir, run, log }) {
         previous: summaries.get(desc.key),
         expectedHead,
         prompt,
+        kinds: MARK_KINDS,
       });
       if (summary?.unsaved) {
         log(`cannot record the updates of ${desc.name}: ${summary.unsaved}`);

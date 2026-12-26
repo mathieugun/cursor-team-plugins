@@ -3224,3 +3224,17 @@ test('a link in a folder the rule skips is left out, and nothing written in the 
   syncCopy(f.plugin, f.ids, f.holder);
   assert.deepEqual(fs.readdirSync(path.join(f.root, 'outside')), ['kept.js']);
 });
+
+test('a held script stays out when the disk spells its folder in the other Unicode normalization', (t) => {
+  if (process.platform !== 'darwin') {
+    t.skip('needs a disk that ignores the normalization');
+    return;
+  }
+  const f = managedCopy(t);
+  writeFile(f.plugin.dir, 'cafe\u0301/x.sh', 'v1\n');
+  const held = syncCopy(f.plugin, f.ids, f.holder, false, new Set(['caf\u00e9/x.sh']));
+  assert.deepEqual([held.actions, fs.existsSync(f.cp('cafe\u0301/x.sh'))], [[], false]);
+  const other = path.join(f.root, 'other', 'holder');
+  const first = syncCopy(f.plugin, f.ids, other, false, new Set(['caf\u00e9/x.sh']));
+  assert.equal(fs.existsSync(path.join(first.copyRoot, 'cafe\u0301/x.sh')), false);
+});

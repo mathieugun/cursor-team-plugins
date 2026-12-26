@@ -8,9 +8,10 @@ const os = require('os');
 const path = require('path');
 const catalog = require('../lib/catalog');
 const { headOf } = require('../lib/checkout');
+const { keyOfDisk } = require('../lib/codeVersions');
 const configured = require('../lib/configured');
 const contribute = require('../lib/contribute');
-const { caseInsensitive, removeTree } = require('../lib/fsUtil');
+const { removeTree } = require('../lib/fsUtil');
 const { makeGit } = require('../lib/git');
 const { withLockRetry } = require('../lib/lock');
 const pausing = require('../lib/pausing');
@@ -24,6 +25,7 @@ const updates = require('../lib/updates');
 const { readStrictly } = require('../lib/strictRead');
 const collisions = require('./collisions');
 const config = require('./config');
+const convert = require('./convert');
 const effective = require('./effective');
 const localClones = require('./localClones');
 const marksLib = require('./marks');
@@ -31,8 +33,8 @@ const pathsLib = require('./paths');
 const resolved = require('./resolved');
 const snapshots = require('./snapshots');
 
-// Request 70 baselines and pauses scripts only so Request 75 can add 'mcp' cleanly.
-const OPENCODE_PAUSING_KINDS = Object.freeze(['script']);
+// Scripts and agents. MCP servers aren't loaded yet, so that Request 75 can add 'mcp' cleanly.
+const OPENCODE_PAUSING_KINDS = Object.freeze(['script', 'agent']);
 const MAX_REBUILD_ATTEMPTS = 3;
 const NO_CATALOG = Object.freeze({
   name: '', plugins: [], folders: [], renamed: {}, presets: [], missing: true, warnings: [], problems: [],
@@ -72,17 +74,22 @@ function findAcceptedCommit(record, cloneKey, repoRel) {
 // The code of the clone's commit, its plugins named as in the working tree: pauses are decided for the plugins of the
 // tree, and a rename that isn't committed must not detach a plugin from its scripts. Plugins are matched by folder.
 function withTreeNames(code, plugins, repoDir) {
-  const fold = caseInsensitive(repoDir) ? (p) => p.toLowerCase() : (p) => p;
+  const fold = keyOfDisk(repoDir);
   const nameAt = new Map(plugins.map((p) => [fold(updates.pluginPath(p, repoDir)), p.pluginName]));
   const taken = new Set(code.plugins.map((p) => nameAt.get(fold(p.path))));
   const named = (plugin) => {
     const own = nameAt.get(fold(plugin.path));
     // the tree gives its name to the plugin of another folder: it must not pass for that one
     const id = own ?? (taken.has(plugin.id) ? `${plugin.path}:${plugin.id}` : plugin.id);
-    if (id === plugin.id) {
-      return plugin;
-    }
-    const renamed = (itemId) => id + itemId.slice(plugin.id.length);
+    // the tree can spell a folder in another case than git; an MCP server's id is its name, which is found as it is
+    const ids = (plugins.find((p) => p.pluginName === id && fold(updates.pluginPath(p, repoDir)) === fold(plugin.path))?.children || [])
+      .map((c) => c.id.slice(c.id.indexOf(':') + 1));
+    const known = new Set(ids);
+    const byKey = new Map(ids.map((one) => [fold(one), one]));
+    const renamed = (itemId) => {
+      const own = id + itemId.slice(plugin.id.length);
+      return known.has(own) ? own : byKey.get(fold(own)) ?? own;
+    };
     return {
       ...plugin,
       id,
@@ -102,6 +109,13 @@ function stillTicked(merged, user, item) {
   };
   return has(user.enabled, item.pluginId) ? !has(user.excluded, item.id) : has(user.enabled, item.id);
 }
+
+// What accepting a paused entry takes. The window shows it, so an update that arrives meanwhile is not accepted with it.
+function viewKey(entry) {
+  return entry?.components?.[0]?.key || '';
+}
+
+const isPausedEntry = (p) => p.kind === 'script' || p.kind === 'agent';
 
 // What to say under the row of a repository, '' for nothing. status: its repoStatus.
 function errorText(status, lastResult) {
@@ -264,7 +278,7 @@ function createManager({
             prefix,
             kinds: OPENCODE_PAUSING_KINDS,
           })
-        : { paused: new Map(), held: new Map() };
+        : { paused: new Map(), held: new Map(), agents: new Map() };
     return {
       checkout,
       commit: loaded.commit,
@@ -273,6 +287,7 @@ function createManager({
       recordFile,
       paused: decided.paused,
       held: decided.held,
+      agents: decided.agents,
       error: '',
     };
   }
@@ -298,6 +313,7 @@ function createManager({
         recordFile: pausing.recordFile(paths.root, desc.normalized),
         paused: new Map(),
         held: new Map(),
+        agents: new Map(),
         ...(error && await isLocked(desc) ? { error: '', locked: true } : { error: redactUrls(error) }),
       });
       if (readErrors.has(desc.key)) {
@@ -325,8 +341,8 @@ function createManager({
 
   // A plugin as its folder in a snapshot has it: a paused file is missing there, or is the version accepted before.
   function pluginInSnapshot(plugin, snapshotDir) {
-    const { name, children, customPaths } = catalog.readPlugin(snapshotDir, { fallbackName: plugin.pluginName });
-    return { ...plugin, customPaths, children: children.map((c) => ({ ...c, id: plugin.name + c.id.slice(name.length) })) };
+    const { name, children, customPaths, openCode } = catalog.readPlugin(snapshotDir, { fallbackName: plugin.pluginName });
+    return { ...plugin, customPaths, openCode, children: children.map((c) => ({ ...c, id: plugin.name + c.id.slice(name.length) })) };
   }
 
   // Whether what was read of a repository that seems to have no active plugin any more is right: during a checkout, a catalog
@@ -420,7 +436,7 @@ function createManager({
           continue;
         }
         if (!repoPause.commit || !repoPause.code || !repoPause.record) {
-          keepPrevious(desc, 'This checkout could not be verified for script pausing');
+          keepPrevious(desc, 'This checkout could not be verified for pausing');
           continue;
         }
         const repoSnapshotsDir = path.join(paths.snapshotsDir, desc.key);
@@ -435,6 +451,7 @@ function createManager({
               dir: p.dir,
               path: updates.pluginPath(p, desc.dir),
               held: repoPause.held.get(p.name) || null,
+              heldAgents: repoPause.agents.get(p.name) || null,
             })),
             record: repoPause.record,
             cloneKey: desc.key,
@@ -645,18 +662,22 @@ function createManager({
 
     const pausedScripts = [];
     const pausedByPlugin = new Map();
+    const pausedAgents = new Map(); // item id -> what its row needs
     for (const { desc } of activeEntries) {
       const repoPause = pauseByRepo.get(desc.key);
       if (!repoPause) {
         continue;
       }
       for (const entry of repoPause.paused.values()) {
+        if (entry.kind === 'agent') {
+          pausedAgents.set(entry.id, { id: entry.id, componentKey: viewKey(entry), reason: entry.reason });
+        }
         if (entry.kind !== 'script') {
           continue;
         }
         const row = {
           id: entry.id,
-          componentKey: entry.components && entry.components[0] ? entry.components[0].key : '',
+          componentKey: viewKey(entry),
           repoKey: desc.key,
           repoName: desc.name,
           pluginId: entry.plugin,
@@ -680,15 +701,18 @@ function createManager({
       // The item's own file is a script that isn't accepted (an executable command), found as the snapshots do: accepting it is
       // what publishes it. A script of an unticked skill is held without being listed as paused: `heldSkill` names that skill.
       const repoPause = pauseByRepo.get(plugin.repoKey);
-      const heldLookup = snapshots.buildHeldLookup(repoPause?.held.get(plugin.name), caseInsensitive(plugin.dir));
+      const heldLookup = snapshots.buildHeldLookup(repoPause?.held.get(plugin.name), keyOfDisk(plugin.dir));
       const relIn = (dir, file) => path.relative(dir, file).split(path.sep).join('/');
       const heldOf = (item) => {
         if (!heldLookup) {
           return { held: false };
         }
         const rel = heldLookup(relIn(plugin.dir, item.file));
-        if (rel === null || pluginPaused.some((s) => s.rel === rel)) {
-          return { held: rel !== null };
+        if (rel === null || repoPause.agents.get(plugin.name)?.has(rel)) {
+          return { held: false }; // an agent that waits says so by `paused`
+        }
+        if (pluginPaused.some((s) => s.rel === rel)) {
+          return { held: true };
         }
         const pluginPath = updates.pluginPath(plugin, activeEntries.find(({ desc }) => desc.key === plugin.repoKey).desc.dir);
         const file = pluginPath ? `${pluginPath}/${rel}` : rel;
@@ -698,8 +722,14 @@ function createManager({
       const summary = summaries.get(plugin.repoKey);
       const localId = (id) => id.slice(id.indexOf(':') + 1);
       const withFile = new Set(plugin.children.filter((c) => c.file).map((c) => c.id));
+      const pausedOf = (id) => (pausedAgents.has(id) ? { paused: pausedAgents.get(id) } : {});
+      // a ticked agent that is held and doesn't wait: what is wrong is only seen in git, not in the files on this disk
+      const unusableInGit = (item) => item.kind === 'agent' && !pausedAgents.has(item.id) && statesOf(item).selected &&
+        repoPause?.agents.get(plugin.name)?.has(heldLookup(relIn(plugin.dir, item.file)));
       const items = all.filter((item) => item.supported).map((item) => ({
         id: item.id,
+        ...(item.state ? { state: item.state } : {}),
+        ...pausedOf(item.id),
         mark: summary?.marks.get(localId(item.id)) || null,
         last: marksLib.lastOf(summary, localId(item.id)),
         kind: item.kind,
@@ -709,7 +739,9 @@ function createManager({
         ...statesOf(item),
         ...heldOf(item),
         collision: collisionOf(item),
-        warnings: item.warnings,
+        warnings: unusableInGit(item)
+          ? [...item.warnings, 'It isn\'t loaded: in git, its OpenCode version has another path than its agent (capitals count), or can\'t be used']
+          : item.warnings,
         openable: withFile.has(item.id),
       }));
       const unsupported = all.filter((item) => !item.supported).map((item) => ({
@@ -720,6 +752,7 @@ function createManager({
         ...(item.state ? { state: item.state } : {}),
         reason: item.reason,
         openable: withFile.has(item.id),
+        ...pausedOf(item.id),
       }));
       // What the user chose, not what adds up: items ticked one by one never make a ticked plugin.
       const whole = user.enabled.includes(plugin.name);
@@ -741,7 +774,7 @@ function createManager({
         whole,
         checked,
         indeterminate,
-        pausedCount: pluginPaused.length,
+        pausedCount: pluginPaused.length + [...items, ...unsupported].filter((i) => i.paused).length,
         collisionCount,
         items,
         pausedScripts: pluginPaused,
@@ -802,16 +835,17 @@ function createManager({
   // The file of an item, as it is on disk. Like getItemChanges, not queued: it opens during a sync too.
   async function getItemFile({ id } = {}) {
     const { desc, child, title } = await findItem(id);
-    if (!child.file) {
+    const file = convert.itemFile(child);
+    if (!file) {
       throw codedError('not_found', `${child.name} has no file`);
     }
     let blob;
     try {
-      blob = fs.readFileSync(child.file);
+      blob = fs.readFileSync(file);
     } catch (err) {
       throw codedError('not_found', `Cannot read ${child.name}: ${err.message}`);
     }
-    return { title, about: path.relative(desc.dir, child.file).split(path.sep).join('/'), text: marksLib.shownText(blob) };
+    return { title, about: path.relative(desc.dir, file).split(path.sep).join('/'), text: marksLib.shownText(blob) };
   }
 
   // What changed in an item: since the user last looked, else its last change. seen: what markSeen takes once it is on
@@ -872,7 +906,7 @@ function createManager({
     }
   }
 
-  const pausedScriptsOf = (pause) => [...pause.paused.values()].filter((p) => p.kind === 'script');
+  const pausedOf = (pause) => [...pause.paused.values()].filter(isPausedEntry);
 
   // A new clone or another branch: nothing there is new to the user.
   async function recordAsSeen(desc) {
@@ -901,9 +935,9 @@ function createManager({
           .map((id) => id.slice(id.indexOf(':') + 1)));
         // only what this sync paused: a repository whose pauses couldn't be read before it names none
         const old = before?.pauseByRepo.get(desc.key);
-        const known = new Set(old && !old.error && !old.locked ? pausedScriptsOf(old).map((p) => p.id) : []);
+        const known = new Set(old && !old.error && !old.locked ? pausedOf(old).map((p) => p.id) : []);
         const paused = old && !old.error && !old.locked
-          ? pausedScriptsOf(now.pauseByRepo.get(desc.key)).filter((p) => !known.has(p.id))
+          ? pausedOf(now.pauseByRepo.get(desc.key)).filter((p) => !known.has(p.id))
           : [];
         const text = await marks.notice(named, summary, synced.get(desc.key), { enabled, paused });
         if (text) {
@@ -1189,7 +1223,7 @@ function createManager({
   function getDiff({ id } = {}) {
     const scriptId = typeof id === 'string' ? id.trim() : '';
     if (!scriptId) {
-      throw codedError('validation', 'Paused script ID is required');
+      throw codedError('validation', 'The ID of a paused item is required');
     }
     return enqueue(async () => {
       const { activeEntries, merged, rawEff, readErrors, checkouts } = await loadCatalogsAndSelection(validConfig());
@@ -1197,13 +1231,15 @@ function createManager({
       for (const { desc } of activeEntries) {
         const repoPause = pauseByRepo.get(desc.key);
         const entry = repoPause?.paused.get(scriptId);
-        if (!entry || entry.kind !== 'script') {
+        if (!entry || !isPausedEntry(entry)) {
           continue;
         }
         const commitRef = repoPause.commit || 'HEAD';
+        const agent = entry.kind === 'agent';
+        const shownPath = agent ? pausing.belowPlugin(repoPause.code.plugins.find((p) => `${desc.name}:${p.id}` === entry.plugin), entry.path) : entry.rel;
         const afterRes = await run(['show', `${commitRef}:${entry.path}`], desc.dir, undefined, { trim: false });
         if (afterRes.code !== 0) {
-          throw codedError('git_error', `Cannot read ${entry.rel} at ${commitRef}: ${afterRes.stderr}`);
+          throw codedError('git_error', `Cannot read ${shownPath} at ${commitRef}: ${afterRes.stderr}`);
         }
         let before = '';
         if (entry.reason === 'changed') {
@@ -1215,26 +1251,25 @@ function createManager({
             }
           }
         }
-        const componentKey = entry.components && entry.components[0] ? entry.components[0].key : '';
         return {
           id: entry.id,
-          componentKey,
+          componentKey: viewKey(entry),
           repoName: desc.name,
-          path: entry.rel,
+          path: shownPath,
           before,
           after: afterRes.stdout,
-          title: `${desc.name} / ${entry.pluginName}: ${entry.rel}`,
+          title: `${desc.name} / ${entry.pluginName}: ${shownPath}`,
           status: entry.reason === 'added' ? 'added' : 'modified',
         };
       }
-      throw codedError('not_found', `Paused script not found: ${scriptId}`);
+      throw codedError('not_found', `No paused item: ${scriptId}`);
     });
   }
 
   function acceptPaused({ ids, expectedKeys = null } = {}) {
     const list = Array.isArray(ids) ? [...new Set(ids.filter((v) => typeof v === 'string' && v.trim()).map((v) => v.trim()))] : [];
     if (list.length === 0) {
-      throw codedError('validation', 'Provide at least one paused script ID to accept');
+      throw codedError('validation', 'Provide at least one paused item ID to accept');
     }
     const checkKeys = expectedKeys !== null && expectedKeys !== undefined && typeof expectedKeys === 'object' && !Array.isArray(expectedKeys);
     return enqueue(async () => {
@@ -1256,11 +1291,11 @@ function createManager({
         for (const id of list) {
           const expected = typeof expectedKeys[id] === 'string' ? expectedKeys[id] : '';
           const entry = currentById.get(id);
-          const actual = entry && entry.components && entry.components[0] ? entry.components[0].key : '';
+          const actual = viewKey(entry);
           if (!expected || !actual || actual !== expected) {
             throw codedError(
               'stale',
-              `Script ${id} changed since it was last viewed. Review the updated diff before accepting.`,
+              `${id} changed since it was last viewed. Review the updated diff before accepting.`,
             );
           }
         }

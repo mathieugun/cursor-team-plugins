@@ -7,6 +7,8 @@ const path = require('path');
 const { readCatalog } = require('../lib/catalog');
 const { NAME_RULE, SERVER_RULE, createItem } = require('../lib/authoring');
 const { parseJsonc } = require('../lib/checks');
+const { caseInsensitive } = require('../lib/fsUtil');
+const { applyConversion, planConversion } = require('../lib/openCodeConvert');
 const { recordRename, renameItem, renamePlugin } = require('../lib/rename');
 const { shareItem, shareKind } = require('../lib/share');
 const { tmpDir, rmDir, writeFile, makePlugin } = require('./helpers');
@@ -959,4 +961,209 @@ test('a rename adds no teamPresets to a marketplace without presets', (t) => {
   assert.ok(!('teamPresets' in readJson(root, MARKET)));
   renamePlugin({ dir: path.join(root, 'review'), pluginName: 'review' }, 'audit', { repoDir: root, record: true });
   assert.ok(!('teamPresets' in readJson(root, MARKET)));
+});
+
+// A plugin with an agent and a server, both converted.
+function converted(t, { agent = '---\nname: old\ndescription: D\n---\nbody\n' } = {}) {
+  const root = fixture(t);
+  listed(root);
+  makePlugin(root, 'review', {});
+  writeFile(root, 'review/agents/old.md', agent);
+  writeFile(root, 'review/mcp.json', JSON.stringify({ mcpServers: { lint: { command: 'lint' } } }));
+  applyConversion(planConversion({ plugin: { dir: path.join(root, 'review') }, repoDir: root }));
+  return root;
+}
+const RECORD = 'review/opencode/converted.json';
+const VERSION = 'review/opencode/agents/old.md';
+const NEW_VERSION = 'review/opencode/agents/new.md';
+const SERVERS = 'review/opencode/mcp.json';
+const states = (root) => Object.fromEntries(
+  readCatalog(root).plugins[0].children.map((c) => [c.name, c.openCode?.state]),
+);
+const rename = (root, kind, name, to) => renameItem(itemOf(root, kind, name), to, { repoDir: root, record: true });
+const files = (root) => Object.fromEntries(
+  ['review/agents/old.md', 'review/agents/new.md', 'review/mcp.json', VERSION, NEW_VERSION, SERVERS, RECORD, MARKET]
+    .filter((rel) => has(root, rel)).map((rel) => [rel, read(root, rel)]),
+);
+
+test('renaming an agent carries its OpenCode version, its name and its record', (t) => {
+  const root = converted(t);
+  assert.equal(rename(root, 'agent', 'old', 'new').error, undefined);
+  assert.ok(!has(root, VERSION));
+  assert.match(read(root, NEW_VERSION), /^name: new$/m);
+  assert.deepEqual(Object.keys(readJson(root, RECORD).agents), ['new.md']);
+  assert.equal(states(root).new, 'Converted');
+});
+
+test('renaming leaves an outdated version outdated and a hand edit a hand edit', (t) => {
+  // the version's name is the old one (the file is rewritten), or one of its own (it is only moved)
+  for (const name of ['old', 'their-own']) {
+    const root = converted(t);
+    writeFile(root, 'review/agents/old.md', read(root, 'review/agents/old.md').replace('body', 'changed'));
+    writeFile(root, VERSION, read(root, VERSION).replace('body', 'mine').replace('name: old', `name: ${name}`));
+    const before = readJson(root, RECORD).agents['old.md'];
+    rename(root, 'agent', 'old', 'new');
+    assert.deepEqual(readJson(root, RECORD).agents['new.md'], before, name);
+    assert.equal(states(root).new, 'Outdated');
+    assert.match(read(root, NEW_VERSION), new RegExp(`^name: ${name === 'old' ? 'new' : name}$`, 'm'));
+    const [agent] = planConversion({ plugin: { dir: path.join(root, 'review') }, repoDir: root }).items;
+    assert.equal(agent.action, 'handEdit', name);
+  }
+});
+
+test('renaming a server renames it in opencode/mcp.json, comments kept, and in the record', (t) => {
+  const root = converted(t);
+  writeFile(root, SERVERS, `// ours\n${read(root, SERVERS)}`);
+  const before = readJson(root, RECORD).servers.lint;
+  assert.equal(rename(root, 'mcp', 'lint', 'check').error, undefined);
+  assert.match(read(root, SERVERS), /^\/\/ ours\n/);
+  assert.deepEqual(Object.keys(parseJsonc(read(root, SERVERS)).servers), ['check']);
+  assert.deepEqual(readJson(root, RECORD).servers, { check: before });
+  assert.equal(states(root).check, 'Converted');
+});
+
+test('renaming onto an OpenCode version that is there is refused, and nothing changes', (t) => {
+  const root = converted(t);
+  writeFile(root, NEW_VERSION, 'left over\n');
+  writeFile(root, SERVERS, read(root, SERVERS).replace('"lint"', '"check": { "type": "local", "command": ["x"] }, "lint"'));
+  const before = files(root);
+  assert.deepEqual(rename(root, 'agent', 'old', 'new'), { error: `${NEW_VERSION} already exists` });
+  assert.deepEqual(rename(root, 'mcp', 'lint', 'check'), { error: `${SERVERS} already has a server named check` });
+  assert.deepEqual(files(root), before);
+});
+
+test('renaming with a record that can\'t be read, or a linked version, changes nothing', (t) => {
+  const root = converted(t);
+  writeFile(root, RECORD, '{ broken');
+  const before = files(root);
+  assert.match(rename(root, 'agent', 'old', 'new').error, /converted\.json can't be used/);
+  assert.deepEqual(files(root), before);
+  // a rule's rename has nothing to do with it
+  writeFile(root, 'review/rules/r.mdc', 'x\n');
+  assert.equal(rename(root, 'rule', 'r', 's').error, undefined);
+  if (process.platform !== 'win32') {
+    const linked = converted(t);
+    const target = path.join(fixture(t), 'target.md');
+    fs.writeFileSync(target, 'name: old\n');
+    fs.rmSync(path.join(linked, VERSION));
+    fs.symlinkSync(target, path.join(linked, VERSION));
+    assert.match(rename(linked, 'agent', 'old', 'new').error, /symbolic link/);
+    assert.equal(fs.readFileSync(target, 'utf8'), 'name: old\n');
+    assert.ok(has(linked, 'review/agents/old.md'));
+  }
+});
+
+test('a rename that fails puts the OpenCode files back', (t) => {
+  for (const [kind, name, to] of [['agent', 'old', 'new'], ['mcp', 'lint', 'check']]) {
+    const root = converted(t);
+    const before = files(root);
+    const { renameSync } = fs;
+    let failed = false;
+    const mock = t.mock.method(fs, 'renameSync', (from, target) => {
+      if (!failed && String(target).endsWith('marketplace.json')) {
+        failed = true;
+        throw new Error('EIO: no');
+      }
+      return renameSync(from, target);
+    });
+    assert.deepEqual(rename(root, kind, name, to), { error: 'Rename failed, nothing was changed: EIO: no' });
+    mock.mock.restore();
+    assert.deepEqual(files(root), before, kind);
+  }
+});
+
+test('renaming a plugin takes its OpenCode files along', (t) => {
+  const root = converted(t);
+  renamePlugin({ dir: path.join(root, 'review'), pluginName: 'review' }, 'audit', { repoDir: root, record: true });
+  assert.ok(Object.values(states(root)).every((s) => s === 'Converted'));
+});
+
+test('renaming an agent changes the name that OpenCode reads, and keeps its comment', (t) => {
+  const root = converted(t);
+  writeFile(root, VERSION, read(root, VERSION).replace('name: old', 'name: old # keep this'));
+  assert.equal(rename(root, 'agent', 'old', 'new').error, undefined);
+  assert.match(read(root, NEW_VERSION), /^---\nname: new # keep this\n/);
+});
+
+test('renaming an agent in case only never replaces another OpenCode version', (t) => {
+  const root = converted(t);
+  if (caseInsensitive(root)) {
+    t.skip('needs a case-sensitive filesystem');
+    return;
+  }
+  // the agent `Old`, beside a version of another agent, `old`
+  writeFile(root, 'review/agents/Old.md', read(root, 'review/agents/old.md'));
+  fs.rmSync(path.join(root, 'review/agents/old.md'));
+  writeFile(root, 'review/opencode/agents/Old.md', 'the version of Old\n');
+  const before = read(root, VERSION);
+  assert.match(rename(root, 'agent', 'Old', 'old').error, /old\.md must be exactly/);
+  assert.equal(read(root, VERSION), before);
+  assert.ok(has(root, 'review/agents/Old.md') && has(root, 'review/opencode/agents/Old.md'));
+});
+
+test('renaming an agent whose name has a comment changes it in both versions, and a conversion keeps the new one', (t) => {
+  const root = converted(t, { agent: '---\nname: old # keep\ndescription: D\n---\nbody\n' });
+  assert.equal(rename(root, 'agent', 'old', 'new').error, undefined);
+  assert.match(read(root, 'review/agents/new.md'), /^---\nname: new # keep\n/);
+  writeFile(root, 'review/agents/new.md', `${read(root, 'review/agents/new.md')}more\n`);
+  applyConversion(planConversion({ plugin: { dir: path.join(root, 'review') }, repoDir: root }));
+  assert.match(read(root, NEW_VERSION), /^---\nname: new\n/);
+});
+
+test('renaming an agent without a name leaves its instructions as they are', (t) => {
+  const root = converted(t);
+  const text = '---\nmode: subagent\n---\nname: old\nname: original\n';
+  writeFile(root, VERSION, text);
+  assert.equal(rename(root, 'agent', 'old', 'new').error, undefined);
+  assert.equal(read(root, NEW_VERSION), text);
+  const nameless = path.join(root, 'review', 'agents', '.md');
+  fs.renameSync(path.join(root, 'review', 'agents', 'new.md'), nameless);
+  fs.renameSync(path.join(root, ...NEW_VERSION.split('/')), path.join(root, 'review/opencode/agents/.md'));
+  assert.equal(rename(root, 'agent', '', 'new').error, undefined);
+  assert.equal(read(root, NEW_VERSION), text);
+});
+
+test('renaming an agent never changes a `name:` line of its instructions, whatever ends the frontmatter', (t) => {
+  for (const close of ['---  ', '--- # end']) {
+    const root = converted(t);
+    const text = `---\nmode: subagent\n${close}\nname: old\nBody.\n`;
+    writeFile(root, VERSION, text);
+    const { error } = rename(root, 'agent', 'old', 'new');
+    assert.equal(read(root, error ? VERSION : NEW_VERSION), text, close);
+  }
+});
+
+test('renaming an agent changes a name after `---  `, and stops at one written in a way it can\'t change', (t) => {
+  const root = converted(t);
+  writeFile(root, VERSION, read(root, VERSION).replace('---', '---  '));
+  assert.equal(rename(root, 'agent', 'old', 'new').error, undefined);
+  assert.match(read(root, NEW_VERSION), /^name: new$/m);
+  const escaped = converted(t);
+  writeFile(escaped, VERSION, read(escaped, VERSION).replace('name: old', 'name: "\\u006fld"'));
+  const before = files(escaped);
+  assert.match(rename(escaped, 'agent', 'old', 'new').error, /write its name as `name: old` first/);
+  assert.deepEqual(files(escaped), before);
+});
+
+test('renaming an agent stops when its OpenCode folder can\'t be listed or has another spelling', (t) => {
+  const root = converted(t);
+  writeFile(root, NEW_VERSION, 'somebody\'s\n');
+  const dir = path.join(root, 'review/opencode/agents');
+  const { readdirSync } = fs;
+  const mock = t.mock.method(fs, 'readdirSync', (d, o) => {
+    if (path.resolve(String(d)) === dir) {
+      throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+    }
+    return readdirSync(d, o);
+  });
+  assert.match(rename(root, 'agent', 'old', 'new').error, /opencode\/agents can't be read/);
+  mock.mock.restore();
+  assert.equal(read(root, NEW_VERSION), 'somebody\'s\n');
+  assert.ok(has(root, 'review/agents/old.md') && has(root, VERSION));
+
+  const other = converted(t);
+  fs.renameSync(path.join(other, 'review/opencode/agents'), path.join(other, 'review/opencode/tmp'));
+  fs.renameSync(path.join(other, 'review/opencode/tmp'), path.join(other, 'review/opencode/Agents'));
+  assert.match(rename(other, 'agent', 'old', 'new').error, /must be exactly/);
+  assert.ok(has(other, 'review/agents/old.md'));
 });

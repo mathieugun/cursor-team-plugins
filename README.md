@@ -344,6 +344,29 @@ yours and never pause.
   project settings follow automatically on their next sync. If a write fails partway, Rename puts back what it
   changed, and the error names anything it could not put back.
 
+### Agents and MCP servers for OpenCode
+
+A team that also uses OpenCode keeps OpenCode's version of each agent and MCP server in the plugin's `opencode/` folder.
+Cursor ignores that folder, and a plugin without it looks as before. Skills, commands and rules need no second version.
+
+Right-click a plugin, agent or MCP server and choose **Convert to OpenCode**. It writes the files without committing:
+review them under **Local changes** (managed clone), with your own git tools (local clone), or move the draft to a
+repository, which takes them along. The message names what has no equivalent, such as a Cursor `model`. An agent with
+`readonly: true` gets explicit `permissions` that you can change.
+
+You can edit the files with OpenCode's documentation. A conversion never replaces your edit without asking: it opens
+both versions and asks **Keep it** or **Replace it**. Renaming an agent or server renames its OpenCode version.
+
+Each item with an `opencode/` folder in its plugin is in one of these states, shown on its row and in the Problems panel:
+
+| State | Meaning |
+| --- | --- |
+| Converted | the version matches the Cursor item: nothing is shown |
+| Not converted | there is no OpenCode version |
+| Outdated | the Cursor item changed since the conversion, and OpenCode still uses the older version: convert it again, or choose **Mark as up to date** once you have carried the change over by hand |
+| Invalid | OpenCode can't use the version: a mistake in it, an executable file, or other capitals in its name than its agent (an error, also checked before a push) |
+| Orphan | the Cursor item is gone: **Convert to OpenCode** on the plugin offers to delete the version |
+
 ### Sharing a file between skills
 
 A team plugin is made of ordinary files and folders: symbolic links (and Windows junctions) aren't supported. Keep a

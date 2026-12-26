@@ -1314,3 +1314,22 @@ test('a closed window shows no message, even one it was about to show', async ()
   await later();
   assert.equal(win.shown.length, 0);
 });
+
+test('a paused agent is a row like a paused script, and counts as one', () => {
+  const paused = { id: 'team:p/agents/a.md', componentKey: 'agent:k@o', reason: 'changed' };
+  const agent = item('a', { id: paused.id, kind: 'agent', paused });
+  const added = { id: 'team:p/agents/b.md', kind: 'agent', name: 'b', state: 'Invalid', reason: 'broken', paused: { id: 'b', componentKey: 'k', reason: 'added' } };
+  const rows = treeRows({
+    repositories: [repository()],
+    plugins: [plugin({ items: [agent, item('c', { kind: 'agent', state: 'Outdated', warnings: ['Outdated: old'] })], unsupported: [added] })],
+  }, { isOpen: () => true });
+  assert.equal(rows[0].detail, 'up to date · 2 paused');
+  assert.deepEqual([rows[1].tone, rows[1].letter], ['paused', 'P']);
+  assert.match(rows[1].help, /2 paused agents/);
+  assert.deepEqual(rows.slice(2).map((r) => [r.name, r.detail, r.tone, Boolean(r.box)]), [
+    ['a', 'agent · paused', 'paused', true], ['c', 'agent · outdated', 'warning', true], ['b', 'agent · paused', 'paused', false],
+  ]);
+  assert.deepEqual(rows[2].actions.map((a) => [a.id, a.script]).slice(0, 2), [['diff', paused], ['accept', paused]]);
+  assert.match(rows[2].help, /changed by an update: the version accepted before is used/);
+  assert.equal(rowsToOpen({ repositories: [repository()], plugins: [plugin({ items: [agent] })] }, []).open[`item:${paused.id}`].length, 2);
+});

@@ -28,6 +28,7 @@ const {
   publishError,
   repoRelative,
 } = require('../lib/authoring');
+const { applyConversion, planConversion } = require('../lib/openCodeConvert');
 const { SKIPPED } = require('../lib/teamLinks');
 const { tmpDir, rmDir, writeFile, makePlugin } = require('./helpers');
 
@@ -354,6 +355,18 @@ test('movePlugin copies a draft into a repository and deletes it', (t) => {
   const again = movePlugin(src, 'tool', '', target);
   assert.deepEqual(again, { error: 'tool already exists' });
   assert.ok(fs.existsSync(path.join(src, 'skills', 's', 'SKILL.md')));
+});
+
+test('a converted draft moved to a repository keeps its opencode/ files', (t) => {
+  const drafts = fixture(t);
+  const target = fixture(t);
+  const src = path.join(drafts, 'tool');
+  makePlugin(drafts, 'tool', { extra: { 'agents/a.md': 'Look.\n', 'mcp.json': '{ "mcpServers": { "s": { "command": "x" } } }' } });
+  applyConversion(planConversion({ plugin: { dir: src }, repoDir: drafts }));
+  teamRepo(target);
+  assert.deepEqual(movePlugin(src, 'tool', '', target), { dir: path.join(target, 'tool') });
+  const moved = readCatalog(target).plugins.find((p) => p.name === 'tool');
+  assert.deepEqual(moved.children.map((c) => [c.name, c.openCode?.state]), [['a', 'Converted'], ['s', 'Converted']]);
 });
 
 for (const removal of ['throws EPERM', 'returns with the draft still listed']) {

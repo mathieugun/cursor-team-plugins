@@ -285,6 +285,15 @@ function discoverLocalItems({
   scanOpenCodeConfigDir(result, globalConfig, { includeCommandsAndAgents: true });
   scanConfigFile(result, path.join(globalConfig, 'opencode.json'));
   scanConfigFile(result, path.join(globalConfig, 'opencode.jsonc'));
+  // the folder or the file that the environment names: an agent of the same name would be merged with the team's
+  if (env.OPENCODE_CONFIG_DIR) {
+    scanOpenCodeConfigDir(result, env.OPENCODE_CONFIG_DIR, { includeCommandsAndAgents: true });
+    scanConfigFile(result, path.join(env.OPENCODE_CONFIG_DIR, 'opencode.json'));
+    scanConfigFile(result, path.join(env.OPENCODE_CONFIG_DIR, 'opencode.jsonc'));
+  }
+  if (env.OPENCODE_CONFIG) {
+    scanConfigFile(result, env.OPENCODE_CONFIG);
+  }
 
   for (const compat of ['.claude', '.agents']) {
     scanOpenCodeConfigDir(result, path.join(home, compat), { includeCommandsAndAgents: false });
@@ -296,6 +305,8 @@ function discoverLocalItems({
     scanOpenCodeConfigDir(result, path.join(ancestor, '.agents'), { includeCommandsAndAgents: false });
     scanConfigFile(result, path.join(ancestor, 'opencode.json'));
     scanConfigFile(result, path.join(ancestor, 'opencode.jsonc'));
+    scanConfigFile(result, path.join(ancestor, '.opencode', 'opencode.json'));
+    scanConfigFile(result, path.join(ancestor, '.opencode', 'opencode.jsonc'));
   }
 
   return result;

@@ -263,6 +263,12 @@ test('renameSkillName', () => {
   assert.equal(renameSkillName(after, 'old', 'new'), after);
   assert.equal(renameSkillName('\ufeff---\nname: old\n---\n', 'old', 'new'), '\ufeff---\nname: new\n---\n');
   assert.equal(renameSkillName("---\nname: 'old'\n---\n", 'old', 'new'), '---\nname: new\n---\n');
+  // a comment isn't part of the name, and stays
+  for (const [line, out] of [['name: old # keep', 'name: new # keep'], ['name: "old"  # keep', 'name: new  # keep'], ["name: 'old' # it's", "name: new # it's"],
+    ['name: old#1', 'name: old#1'], ['name: older # old', 'name: older # old'], ['name: "old # x"', 'name: "old # x"']]) {
+    assert.equal(renameSkillName(`---\n${line}\n---\nb\n`, 'old', 'new'), `---\n${out}\n---\nb\n`);
+    assert.equal(renameSkillName(`---\r\n${line}\r\n---\r\nb\r\n`, 'old', 'new'), `---\r\n${out}\r\n---\r\nb\r\n`);
+  }
 });
 
 test('renameSkillName writes a name that needs quotes quoted', () => {
@@ -309,4 +315,12 @@ test('shareItem refuses a folder that is a link to another plugin of the reposit
     error: 'b/rules is a symbolic link: nothing is written through one',
   });
   assert.deepEqual(fs.readdirSync(path.join(repo, 'a', 'rules')), ['kept.mdc']);
+});
+
+test('renameSkillName: a closing line with something after its dashes ends the frontmatter', () => {
+  for (const close of ['---', '---  ', '--- # end']) {
+    const text = `---\ndescription: d\n${close}\nname: old\n`;
+    assert.equal(renameSkillName(text, 'old', 'new'), text, close);
+    assert.equal(renameSkillName(`---  \nname: old\n${close}\nname: old\n`, 'old', 'new'), `---  \nname: new\n${close}\nname: old\n`, close);
+  }
 });

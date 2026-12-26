@@ -1,14 +1,17 @@
 'use strict';
 
 // Pure item classification and command template expansion for OpenCode. Skills, commands and alwaysApply rules load from
-// Cursor's own files. Nothing is translated here: an agent needs an OpenCode version written by a person (request 73).
+// Cursor's own files. Nothing is translated here: an agent loads from its OpenCode version, in the plugin's `opencode/`
+// folder, as the catalog read it (lib/openCode.js).
 
 const fs = require('fs');
 const { frontmatterFieldFromLines, splitFrontmatter } = require('../lib/frontmatter');
+const { STATES, parseAgent } = require('../lib/openCode');
 const { noteReadError } = require('../lib/strictRead');
 
 // The state shown for an item that has no OpenCode version.
-const NOT_CONVERTED = 'Not converted';
+const NOT_CONVERTED = STATES.notConverted;
+const NOT_LOADED_YET = 'Converted, not loaded yet';
 
 const SHELL_BANG_RE = /!`[^`]+`/;
 
@@ -99,6 +102,54 @@ function ruleUnsupportedReason(child) {
   return 'Manual rules are not loaded in OpenCode (only alwaysApply: true rules load)';
 }
 
+const lowerFirst = (text) => `${text[0].toLowerCase()}${text.slice(1)}`;
+
+// The file of an item: an agent's or a server's OpenCode version when there is one.
+function itemFile(child) {
+  const version = child.openCode;
+  return version && version.state !== STATES.notConverted ? version.file : child.file;
+}
+
+function classifyServer(base, version) {
+  const off = { ...base, supported: false };
+  if (!version || version.state === STATES.notConverted) {
+    return {
+      ...off,
+      state: NOT_CONVERTED,
+      reason: `${version?.reason || 'It has no OpenCode version'}. MCP servers are not loaded in this version (planned for Request 75)`,
+    };
+  }
+  if (version.state === STATES.invalid) {
+    return { ...off, state: version.state, reason: version.reason };
+  }
+  return version.state === STATES.outdated
+    ? { ...off, state: version.state, reason: `${version.reason}. MCP servers are not loaded in OpenCode yet` }
+    : { ...off, state: NOT_LOADED_YET, reason: 'MCP servers are not loaded in OpenCode yet' };
+}
+
+function classifyAgent(base, version) {
+  const off = { ...base, supported: false };
+  if (!version || version.state === STATES.notConverted) {
+    return { ...off, state: NOT_CONVERTED, reason: version?.reason || 'Cursor agents need an OpenCode version, and this one has none' };
+  }
+  if (version.state === STATES.invalid) {
+    return { ...off, state: version.state, reason: version.reason };
+  }
+  const { agent } = version;
+  if (agent.disabled) {
+    return { ...off, state: 'Disabled', reason: 'Its OpenCode version says "disabled: true"' };
+  }
+  const outdated = version.state === STATES.outdated;
+  return {
+    ...base,
+    supported: true,
+    openCodeName: agent.name,
+    description: agent.description,
+    ...(outdated ? { state: version.state } : {}),
+    warnings: outdated ? [`Outdated: ${lowerFirst(version.reason)}. The OpenCode version is used as it is`] : [],
+  };
+}
+
 function classifyChild(_plugin, child) {
   const base = {
     id: child.id,
@@ -111,11 +162,7 @@ function classifyChild(_plugin, child) {
   };
 
   if (child.kind === 'mcp') {
-    return {
-      ...base,
-      supported: false,
-      reason: 'MCP servers are not loaded in this version (planned for Request 75)',
-    };
+    return classifyServer(base, child.openCode);
   }
   if (child.kind === 'hooks') {
     return {
@@ -126,12 +173,7 @@ function classifyChild(_plugin, child) {
   }
 
   if (child.kind === 'agent') {
-    return {
-      ...base,
-      supported: false,
-      state: NOT_CONVERTED,
-      reason: 'Cursor agents need an OpenCode version, and this one has none',
-    };
+    return classifyAgent(base, child.openCode);
   }
 
   // with `text` (readCatalog's keepText) the file was read already, and isn't read again
@@ -213,6 +255,16 @@ function classifyPlugin(plugin) {
       });
     }
   }
+  // versions whose Cursor item is gone
+  for (const { kind, name } of plugin.openCode?.orphans || []) {
+    unsupported.push({
+      id: `${plugin.name}/opencode/${kind}/${name}`,
+      kind,
+      name,
+      state: STATES.orphan,
+      reason: `Its Cursor ${kind === 'mcp' ? 'server' : 'agent'} no longer exists`,
+    });
+  }
   for (const kind of plugin.customPaths || []) {
     if (DECLARED_UNSUPPORTED_KINDS.has(kind)) {
       unsupported.push({
@@ -226,8 +278,24 @@ function classifyPlugin(plugin) {
   return { supported, unsupported };
 }
 
-// A published item with its text: what a session gives to OpenCode. raw: the content of its file.
+// A published agent with what its OpenCode version says (parseAgent): the text and everything OpenCode is given.
+function agentContent(item, agent) {
+  return {
+    ...item,
+    openCodeName: agent.name || item.openCodeName || item.name,
+    description: agent.description,
+    body: agent.body,
+    agent,
+  };
+}
+
+// A published item with its text: what a session gives to OpenCode. raw: the content of its file. null for an agent whose
+// file can't be used: it must not load with other permissions than those written.
 function withContent(item, raw) {
+  if (item.kind === 'agent') {
+    const { agent } = parseAgent(raw);
+    return agent && !agent.disabled ? agentContent(item, agent) : null;
+  }
   const fm = splitFrontmatter(raw);
   const lines = fm.frontmatter ? fm.frontmatter.lines : null;
   const description = lines ? frontmatterFieldFromLines(lines, 'description').trim() : '';
@@ -247,5 +315,7 @@ module.exports = {
   expandCommandTemplate,
   classifyChild,
   classifyPlugin,
+  itemFile,
+  agentContent,
   withContent,
 };

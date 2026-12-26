@@ -119,7 +119,7 @@ function readItems(manifest) {
       failed.set(entry.repoKey, { repoKey: entry.repoKey, repoName: entry.repoName, message: err.message });
       continue;
     }
-    if ((entry.kind === 'rule' || entry.kind === 'command') && item.body === '') {
+    if (!item || ((entry.kind === 'rule' || entry.kind === 'command') && item.body === '')) {
       continue;
     }
     items.push(item);

@@ -380,7 +380,7 @@ function createWindowController(ctx, ui) {
         payload.expectedKeys = expectedKeys;
       }
       await rpc('acceptPaused', payload);
-      notifySuccess('Accepted paused script');
+      notifySuccess('Accepted the paused changes');
       invalidate();
       return true;
     } catch (err) {
@@ -390,7 +390,7 @@ function createWindowController(ctx, ui) {
     }
   }
 
-  // what: { title, about, note } with the text of a file, or `files` for their changes; accept: of a paused script
+  // what: { title, about, note } with the text of a file, or `files` for their changes; accept: of a paused script or agent
   function openViewer({ files, ...what }) {
     closeViewer();
     viewer = { ...what, doc: files ? Diff.FromFiles(files) : null }; // one document for every drawing: a new one is empty at first

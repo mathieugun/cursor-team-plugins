@@ -124,7 +124,7 @@ test('manager end-to-end: add, script-only baseline, selection, pause, diff, acc
   // 7. Verify CLI read-only load path via opencode/index.js setup().
   const addedSkills = [];
   const addedCommands = [];
-  let agentTransforms = 0;
+  const agentsAdded = [];
   const promptCalls = [];
   const pluginHandle = await opencodePlugin.setup(
     {
@@ -132,9 +132,7 @@ test('manager end-to-end: add, script-only baseline, selection, pause, diff, acc
       command: { list: async () => [], transform: (fn) => fn({ add: (c) => addedCommands.push(c) }), reload: async () => {} },
       skill: { transform: (fn) => fn({ list: () => [], add: (s) => addedSkills.push(s) }), reload: async () => {} },
       agent: {
-        transform: () => {
-          agentTransforms++;
-        },
+        transform: (fn) => fn({ list: () => [], get: () => undefined, update: (name) => agentsAdded.push(name) }),
         reload: async () => {},
       },
       session: {
@@ -145,7 +143,7 @@ test('manager end-to-end: add, script-only baseline, selection, pause, diff, acc
   );
   assert.ok(addedSkills.some((s) => s.name === 'code-review' && s.content.includes('UPDATED BODY v2')));
   assert.ok(addedCommands.some((c) => c.name === 'review-pr'));
-  assert.equal(agentTransforms, 0, 'no agent is registered, even with its whole plugin on');
+  assert.deepEqual(agentsAdded, [], 'an agent without an OpenCode version is not added, even with its whole plugin on');
 
   // Command execute submits expanded text via ctx.session.prompt.
   const cmd = addedCommands.find((c) => c.name === 'review-pr');

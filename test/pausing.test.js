@@ -7,6 +7,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const { makeGit } = require('../lib/git');
 const { codeOf } = require('../lib/codeVersions');
+const { agentKey } = require('../lib/openCode');
 const pausing = require('../lib/pausing');
 const { tmpDir, rmDir, writeFile, git } = require('./helpers');
 
@@ -1219,4 +1220,43 @@ test('a changed script is paused and held also when the plugin or skill folder i
     ['scripts/x.sh', null, 'changed'],
     ['skills/a/s.sh', `${PREFIX}tools/skills/Skills/a`, 'changed'],
   ]);
+});
+
+test('agents are paused only for a host that asks: the default kinds pause none', () => {
+  const agentFile = 'tools/opencode/agents/a.md';
+  const withAgent = (version) => {
+    const code = codeFor(BASE);
+    code.plugins[0].items.push({
+      id: 'tools/agents/a.md',
+      path: agentFile,
+      kind: 'agent',
+      name: 'a',
+      own: [{ key: `agent:${version}`, type: 'agent', file: agentFile, files: [agentFile, 'tools/agents/a.md'] }],
+    });
+    code.plugins[0].agentFiles = [agentFile];
+    return code;
+  };
+  const record = baselineOf(withAgent(1));
+  const changed = withAgent(2);
+  const eff = rawAll(changed);
+  const byDefault = pausing.pausedItems({ code: changed, record, eff, prefix: PREFIX });
+  assert.deepEqual([ids(byDefault), byDefault.held.size, byDefault.agents.size], [[], 0, 0]);
+
+  const asked = pausing.pausedItems({ code: changed, record, eff, prefix: PREFIX, kinds: ['script', 'agent'] });
+  assert.deepEqual(ids(asked), ['tools/agents/a.md']);
+  assert.deepEqual([...asked.held.get(`${PREFIX}tools`)], ['opencode/agents/a.md']);
+  assert.deepEqual([...asked.agents.get(`${PREFIX}tools`)], [['opencode/agents/a.md', agentFile]]);
+  // a held agent takes nothing out of the selection
+  const applied = pausing.applyPauses(eff, asked.paused);
+  assert.ok(applied.get(`${PREFIX}tools`).included.has(`${PREFIX}tools/agents/a.md`));
+});
+
+test('accepting: of an agent only the last version stays accepted, of a script every version', () => {
+  const key = agentKey;
+  let record = null;
+  for (const one of [key('a.md', 'allow'), key('b.md', 'allow'), 'script:1', key('a.md', 'deny'), 'script:2']) {
+    ({ record } = pausing.accepting(record, [one], NOW));
+  }
+  assert.deepEqual(Object.keys(record.accepted).sort(), [key('a.md', 'deny'), key('b.md', 'allow'), 'script:1', 'script:2'].sort());
+  assert.equal(pausing.accepting(record, [key('a.md', 'deny')], NOW).changed, false);
 });

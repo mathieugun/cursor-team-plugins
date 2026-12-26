@@ -21,12 +21,41 @@ const os = require('os');
 const path = require('path');
 const { isDeepStrictEqual } = require('util');
 const { spawn, spawnSync } = require('child_process');
+const { convertAgent, emptyRecord, recordText, textHash } = require('../lib/openCode');
+const { matches } = require('../opencode/agents');
 const { makeTestRepo } = require('./make-test-repo');
 const { buildTarball } = require('./package-opencode');
 const { gitConfigText, testEnv } = require('./test');
 
 const CALL_MS = 10000;
 const WAIT_MS = 12000;
+
+// The OpenCode version of the test repository's reviewer: read-only, as converted, and also a main agent, so that a
+// command-line session can run it.
+const REVIEWER = 'review/opencode/agents/reviewer.md';
+const REVIEWER_TEXT = convertAgent({
+  stem: 'reviewer', text: '---\nname: reviewer\ndescription: Reviews a diff for the live test.\nreadonly: true\n---\nREVIEWER PROMPT\n',
+}).text.replace('mode: subagent', 'mode: all');
+// The record that says the OpenCode version was made from that text of Cursor's file.
+function reviewerRecord(cursorFile) {
+  const source = textHash(fs.readFileSync(cursorFile, 'utf8'));
+  return recordText({ ...emptyRecord(), agents: { 'reviewer.md': { source, written: textHash(REVIEWER_TEXT) } } });
+}
+
+// The user's own settings: they allow every command, and ask about folders outside a project.
+const USER_PERMISSIONS = [
+  { action: 'shell', resource: '*', effect: 'allow' },
+  { action: 'external_directory', resource: '*', effect: 'ask' },
+];
+const BROWSER_DENIALS = [
+  { action: 'browser', resource: '*', effect: 'deny' },
+  { action: 'skill', resource: 'browser', effect: 'deny' },
+];
+
+// What the rules of an agent, as the server lists them, say of an action on a resource.
+function effectOf(rules, action, resource = 'x') {
+  return rules.filter((r) => matches(action, r.action) && matches(resource, r.resource)).at(-1)?.effect || 'ask';
+}
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -368,23 +397,24 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     assert.deepEqual(configured().repositories, [team, other]);
   });
 
-  await step('a ticked plugin loads its skill and command; its agent is listed as not converted', async () => {
+  const reviewer = async () => (await api('/api/agent')).find((a) => (a.id || a.name) === 'reviewer');
+  await step('a ticked plugin loads its skill, command and agent, the agent with the permissions of its OpenCode file', async () => {
     note(`ticked in the page: ${await timed(
       ({ loaded }) => loaded.skills.includes('code-review') && loaded.commands.includes('review-pr'),
       () => drive.click('Review (test)', { role: 'checkbox' }),
     )}`);
     assert.ok((await api('/api/skill')).some((s) => s.name === 'code-review'));
     assert.ok((await api('/api/command')).some((c) => c.name === 'review-pr'));
-    const agents = (await api('/api/agent')).map((a) => a.id || a.name);
-    assert.ok(agents.includes('build'), 'the list of agents is read');
-    assert.ok(!agents.includes('reviewer'));
+    const { permissions } = await until('the agent is listed', reviewer);
+    assert.deepEqual([effectOf(permissions, 'edit'), effectOf(permissions, 'read'), effectOf(permissions, 'webfetch')], ['deny', 'allow', 'allow']);
     await drive.click('Review (test), folded');
-    await drive.see('reviewer, agent · not converted');
+    await drive.see('reviewer, agent');
+    assert.ok(!(await drive.nodes()).some((n) => (n.label || '').startsWith('reviewer, agent ·')), 'converted: nothing to say about it');
   });
 
   await step('a plugin with an item left out has a dash, and a click on it chooses the whole plugin', async () => {
     await drive.click('security-check', { role: 'checkbox' });
-    await drive.see('Review (test), 4/5, open');
+    await drive.see('Review (test), 5/6, open');
     assert.deepEqual([configured().enabled, configured().excluded], [['team:review'], ['team:review/skills/security-check']]);
     await drive.click('Review (test)', { role: 'checkbox' });
     await drive.see('Review (test), open');
@@ -449,7 +479,7 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     assert.deepEqual((await teamItems(second)).skills, ['code-review', 'security-check']);
     assert.deepEqual((await teamItems(second)).commands, ['explain', 'review-pr']);
     const items = (await service().rpc('getState', second)).plugins.flatMap((p) => p.items);
-    assert.equal(items.filter((i) => i.selected).length, 5);
+    assert.equal(items.filter((i) => i.selected).length, 6);
     assert.ok(items.every((i) => i.published === i.selected && i.loaded === i.selected), JSON.stringify(items));
     const reloads = await countReloads(service(), async () => {
       note(`ticked in the second: ${await timed(
@@ -564,6 +594,38 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     await until('the changes close', async () => !(await dialogOpen()));
   });
 
+  await step('changed permissions of an agent wait; an update that arrives while they are shown isn\'t accepted', async () => {
+    const changed = REVIEWER_TEXT.replace('action: webfetch, resource: "*", effect: allow', 'action: webfetch, resource: "*", effect: deny');
+    assert.notEqual(changed, REVIEWER_TEXT);
+    const webfetch = async () => effectOf((await reviewer()).permissions, 'webfetch');
+    const prompt = async () => (await reviewer()).system;
+    const paused = async () => (await service().rpc('getState', first)).plugins.flatMap((p) => p.items).find((i) => i.name === 'reviewer')?.paused;
+    const dialogOpen = async () => (await drive.nodes()).some((n) => n.role === 'button' && n.label === 'Close');
+    commitAndPush(work, { [REVIEWER]: changed }, 'change the permissions of the reviewer');
+    await syncNow();
+    await drive.see('reviewer, agent · paused');
+    assert.deepEqual([await webfetch(), Boolean(await paused())], ['allow', true]);
+    await drive.click('Show changes');
+    await until('the changes open', dialogOpen);
+    await drive.see('webfetch');
+    commitAndPush(work, { [REVIEWER]: changed.replace('REVIEWER PROMPT', 'UNSEEN PROMPT') }, 'change its text');
+    const key = (await paused()).componentKey;
+    await service().rpc('syncNow', first);
+    await until('the second update is in', async () => (await paused())?.componentKey !== key);
+    await drive.click('Accept');
+    await until('the changes close', async () => !(await dialogOpen()));
+    await delay(1500);
+    assert.ok(await paused(), 'still paused');
+    assert.deepEqual([await webfetch(), (await prompt()).includes('UNSEEN PROMPT')], ['allow', false]);
+    await drive.click('Show changes');
+    await until('the changes open again', dialogOpen);
+    await drive.see('UNSEEN PROMPT');
+    await drive.click('Accept');
+    await until('the accepted agent is loaded', async () => (await webfetch()) === 'deny' && (await prompt()).includes('UNSEEN PROMPT'));
+    await until('the changes close', async () => !(await dialogOpen()));
+    await markAllSeen();
+  });
+
   await step('the panel needs a session, opens beside it, and shows what is changed in the settings', async () => {
     await drive.click('Open as panel');
     await drive.see('Open a session first');
@@ -576,13 +638,13 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     await until('the panel', async () => (await drive.nodes()).some((n) => n.role === 'complementary') && (await drive.element('repo:team')));
     await drive.see('Review (test), open'); // unfolded in the settings
     await drive.click('security-check', { role: 'checkbox' });
-    await drive.see('Review (test), 4/5, open');
+    await drive.see('Review (test), 5/6, open');
     await drive.call('ui.resize', { cols: 800, rows: 1400 });
     await until('a narrow panel', async () => (await drive.element('repo:team')).width < 400);
     await drive.screenshot(path.join(root, 'panel.png'));
     await drive.call('ui.resize', { cols: 1280, rows: 1400 });
     await openSettings();
-    await drive.see('Review (test), 4/5, open');
+    await drive.see('Review (test), 5/6, open');
     await drive.click('Review (test)', { role: 'checkbox' });
     await drive.see('Review (test), open');
   });
@@ -766,26 +828,36 @@ async function countReloads(server, change) {
 // A model on this machine: it answers "OK" and keeps every request.
 async function fakeModel() {
   const requests = [];
+  // A request to read `file` gets a call of the read tool for it, in place of "OK".
+  const readFile = { asked: '', file: '' };
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (chunk) => { body += chunk; });
     req.on('end', () => {
-      requests.push(JSON.parse(body));
+      const request = JSON.parse(body);
+      requests.push(request);
+      const last = request.messages.at(-1);
+      const read = request.tools?.map((t) => t.function).find((f) => f.name === 'read');
+      const call = read && readFile.asked && last.role === 'user' && JSON.stringify(last.content).includes(readFile.asked);
       const part = (delta, reason = null) => `data: ${JSON.stringify({
         id: 'x', object: 'chat.completion.chunk', created: 1, model: 'fake', choices: [{ index: 0, delta, finish_reason: reason }],
       })}\n\n`;
       res.writeHead(200, { 'content-type': 'text/event-stream' });
-      res.end(`${part({ role: 'assistant', content: 'OK' })}${part({}, 'stop')}data: [DONE]\n\n`);
+      const answer = call
+        ? { role: 'assistant', tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: 'read', arguments: JSON.stringify({ [read.parameters.required[0]]: readFile.file }) } }] }
+        : { role: 'assistant', content: 'OK' };
+      res.end(`${part(answer)}${part({}, call ? 'tool_calls' : 'stop')}data: [DONE]\n\n`);
     });
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  return { requests, url: `http://127.0.0.1:${server.address().port}/v1`, close: () => server.close() };
+  return { requests, readFile, url: `http://127.0.0.1:${server.address().port}/v1`, close: () => server.close() };
 }
 
 // The app is stopped: its command-line program loads what it published. start(args, env): runs that program.
 async function commandLineScenario({ step, start, data, configDir, project, localDir }) {
   const model = await fakeModel();
   fs.writeFileSync(path.join(configDir, 'opencode.json'), JSON.stringify({
+    permissions: USER_PERMISSIONS,
     provider: { fake: { name: 'Fake', npm: '@ai-sdk/openai-compatible', options: { baseURL: model.url, apiKey: 'x' }, models: { fake: { name: 'Fake', limit: { context: 100000, output: 1000 } } } } },
   }));
   // The server that every command-line session has, on a port of ours so that the test can ask it too.
@@ -833,6 +905,28 @@ async function commandLineScenario({ step, start, data, configDir, project, loca
         assert.ok(textOf(command).includes('hello there'), 'it is the same session');
       });
       assert.equal(fs.existsSync(errorsFile), false);
+    });
+
+    await step('a read-only team agent stays so after the user\'s settings, and reads the other files of a skill', async () => {
+      await serve(async ({ server, address, password }) => {
+        const skill = JSON.parse(published).items.find((i) => i.repoName === 'team' && i.name === 'code-review').file;
+        const notes = path.join(path.dirname(skill), 'notes.md');
+        Object.assign(model.readFile, { asked: 'READ THE NOTES', file: notes });
+        const session = start(['run', '--server', address, '--model', 'fake/fake', '--agent', 'reviewer', '--format', 'json', 'READ THE NOTES'], { OPENCODE_PASSWORD: password });
+        await until('the session ends', () => session.ended(), 30000);
+        const result = model.requests.flatMap((r) => r.messages).find((m) => m.role === 'tool' && m.tool_call_id === 'call_1');
+        assert.ok(result, session.output());
+        assert.match(JSON.stringify(result.content), /SKILL NOTES TEXT/, 'read without a question');
+        const agent = (await server.get('/api/agent', project)).find((a) => (a.id || a.name) === 'reviewer');
+        const rules = agent.permissions.map(({ action, resource, effect }) => ({ action, resource, effect }));
+        assert.deepEqual(rules.slice(-2), BROWSER_DENIALS, 'the browser denials stay last');
+        assert.deepEqual([effectOf(rules, 'shell'), effectOf(rules, 'edit'), effectOf(rules, 'browser'), effectOf(rules, 'skill', 'browser')], ['ask', 'deny', 'deny', 'deny']);
+        // right before them, the team's rules again, after the user's
+        const user = rules.findLastIndex((r) => r.action === 'shell' && r.effect === 'allow');
+        const team = rules.slice(user + 1, -2);
+        assert.ok(user >= 0 && team.some((r) => r.action === '*' && r.effect === 'deny') && team.some((r) => r.action === 'shell' && r.effect === 'ask'), JSON.stringify(rules));
+        assert.equal(effectOf(rules, 'external_directory', path.join(path.dirname(skill), '*')), 'allow');
+      });
     });
 
     await step('a repository that can\'t be read: a command-line session loads the others and load-errors.log names it', async () => {
@@ -913,7 +1007,11 @@ async function main(argv) {
       'review/scripts/check.sh': 'echo 1\n',
       'review/rules/always.mdc': '---\nalwaysApply: true\n---\nALWAYS RULE TEXT\n',
       'review/commands/explain.md': '---\ndescription: Explain.\n---\nEXPLAIN first=$1 all=$ARGUMENTS\n',
-    }, 'add a script, a rule and a command');
+      'review/skills/code-review/notes.md': 'SKILL NOTES TEXT\n',
+      [REVIEWER]: REVIEWER_TEXT,
+      'review/opencode/converted.json': reviewerRecord(path.join(work, 'review', 'agents', 'reviewer.md')),
+    }, 'add a script, a rule, a command, the notes of a skill and the OpenCode version of the agent');
+    fs.writeFileSync(path.join(configDir, 'opencode.json'), JSON.stringify({ permissions: USER_PERMISSIONS }));
     const localDir = path.join(root, 'mine');
     run('git', ['clone', '-q', makeTestRepo(path.join(root, 'mine.git'), { name: 'mine' }), localDir]);
     installPlugin(root, configDir);

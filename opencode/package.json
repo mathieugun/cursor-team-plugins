@@ -1,7 +1,7 @@
 {
   "name": "@mathieugun/opencode-team-plugins",
   "version": "0.1.0",
-  "description": "Keeps a team's Cursor plugins (skills, alwaysApply rules and commands) in sync with team Git repositories in OpenCode.",
+  "description": "Keeps a team's Cursor plugins (skills, alwaysApply rules, commands and agents) in sync with team Git repositories in OpenCode.",
   "license": "MIT",
   "author": "Mathieu Gunther",
   "repository": {

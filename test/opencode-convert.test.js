@@ -112,3 +112,35 @@ test('classifyPlugin flags shell bang commands and MCP servers', (t) => {
   assert.equal(unsupported[0].kind, 'mcp');
   assert.match(unsupported[0].reason, /Request 75/);
 });
+
+test('an agent loads from a version that is converted or outdated; the other states say why, servers and orphans too', () => {
+  const agent = { name: 'helper', description: 'Helps.', permissions: [], body: 'Help.' };
+  const version = (state, more) => ({ state, reason: `Why ${state}`, file: `/p/opencode/agents/${state}.md`, ...more });
+  const child = (kind, name, openCode) => ({ id: `p/${kind}/${name}`, kind, name, file: `/p/${name}.md`, openCode });
+  const { supported, unsupported } = convert.classifyPlugin({
+    name: 'p',
+    children: [
+      child('agent', 'converted', version('Converted', { agent })),
+      child('agent', 'outdated', version('Outdated', { agent })),
+      child('agent', 'off', version('Converted', { agent: { ...agent, disabled: true } })),
+      child('agent', 'invalid', version('Invalid')),
+      child('agent', 'without', version('Not converted')),
+      child('mcp', 'ready', version('Converted', { server: {} })),
+      child('mcp', 'old', version('Outdated', { server: {} })),
+      child('mcp', 'bad', version('Invalid')),
+      child('mcp', 'plain', undefined),
+    ],
+    openCode: { orphans: [{ kind: 'agent', name: 'gone' }, { kind: 'mcp', name: 'left' }] },
+  });
+  assert.deepEqual(supported.map(({ child, info }) => [info.name, info.openCodeName, convert.itemFile(child), info.state, info.warnings.length]), [
+    ['converted', 'helper', '/p/opencode/agents/Converted.md', undefined, 0],
+    ['outdated', 'helper', '/p/opencode/agents/Outdated.md', 'Outdated', 1],
+  ]);
+  assert.deepEqual(unsupported.map((u) => [u.name, u.state]), [
+    ['off', 'Disabled'], ['invalid', 'Invalid'], ['without', 'Not converted'],
+    ['ready', 'Converted, not loaded yet'], ['old', 'Outdated'], ['bad', 'Invalid'], ['plain', 'Not converted'],
+    ['gone', 'Orphan'], ['left', 'Orphan'],
+  ]);
+  assert.equal(unsupported[1].reason, 'Why Invalid');
+  assert.equal(convert.withContent({ kind: 'agent', name: 'x' }, '---\nreadonly: true\n---\n'), null);
+});

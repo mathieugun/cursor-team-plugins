@@ -8,8 +8,10 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { execFile } = require('child_process');
-const { caseInsensitive, removeTree } = require('../lib/fsUtil');
+const { keyOfDisk } = require('../lib/codeVersions');
+const { removeTree } = require('../lib/fsUtil');
 const { cleanGitEnv } = require('../lib/git');
+const { agentKey } = require('../lib/openCode');
 const pausing = require('../lib/pausing');
 const repos = require('../lib/repos');
 const { noteReadError, readStrictly } = require('../lib/strictRead');
@@ -44,6 +46,11 @@ function isAcceptedScriptBytes(buf, record) {
   }
   const sha256Key = `script:${gitBlobOid(buf, 'sha256')}`;
   return Object.prototype.hasOwnProperty.call(record.accepted, sha256Key);
+}
+
+// Whether the text of an agent file is accepted for it. file: its path in the repository.
+function isAcceptedAgentBytes(buf, file, record) {
+  return Boolean(record?.accepted && Object.prototype.hasOwnProperty.call(record.accepted, agentKey(file, buf.toString('utf8'))));
 }
 
 // The files below a plugin's folder: Map path -> { full, mode }. Throws when a folder or a file can't be read, and on a
@@ -122,7 +129,8 @@ function findRecordedItemEntry(record, cloneKey, repoRel) {
   return null;
 }
 
-async function readAcceptedScriptBlob({ gitPath = 'git', repoDir, record, cloneKey, repoRel }) {
+// A file as the commit that the record notes for it has it: { bytes, mode, oid }, or null.
+async function readRecordedBlob({ gitPath, repoDir, record, cloneKey, repoRel }) {
   const entry = findRecordedItemEntry(record, cloneKey, repoRel);
   if (!entry || !entry.commit || !/^[0-9a-f]{40,64}$/.test(entry.commit)) {
     return null;
@@ -137,18 +145,31 @@ async function readAcceptedScriptBlob({ gitPath = 'git', repoDir, record, cloneK
     return null;
   }
   const [, mode, oid] = match;
-  if (mode === '160000' || !record?.accepted || !Object.prototype.hasOwnProperty.call(record.accepted, `script:${oid}`)) {
+  if (mode === '160000') {
     return null;
   }
   const blob = await readGitBuffer(gitPath, repoDir, ['cat-file', 'blob', oid]);
-  if (blob.code !== 0) {
-    return null;
+  return blob.code === 0 ? { bytes: blob.stdout, mode, oid } : null;
+}
+
+// The last accepted version of a held file of a plugin, whole, as { bytes, exec }: that of `current` (the file in the
+// current snapshot), else the last accepted one in git, else null. repoRel: its path in the repository. agent: it is held
+// as an agent's file, else as a script.
+async function acceptedVersion({ gitPath = 'git', repoDir, record, cloneKey, repoRel, agent = false, current = '' }) {
+  const accepted = (bytes) => (agent ? isAcceptedAgentBytes(bytes, repoRel, record) : isAcceptedScriptBytes(bytes, record));
+  try {
+    const stat = current ? fs.lstatSync(current) : null;
+    const bytes = stat?.isFile() ? fs.readFileSync(current) : null;
+    const exec = (stat?.mode & 0o111) !== 0;
+    if (bytes && accepted(bytes)) {
+      return { bytes, exec };
+    }
+  } catch {
+    // not in the current snapshot, or damaged there
   }
-  // Double-check the actual bytes match an accepted script OID.
-  if (!isAcceptedScriptBytes(blob.stdout, record)) {
-    return null;
-  }
-  return { bytes: blob.stdout, mode };
+  const found = await readRecordedBlob({ gitPath, repoDir, record, cloneKey, repoRel });
+  const exec = found?.mode === '100755';
+  return found && accepted(found.bytes) ? { bytes: found.bytes, exec } : null;
 }
 
 function writeSnapshotFile(file, bytes, exec) {
@@ -200,43 +221,38 @@ function listFiles(top) {
   return out;
 }
 
-function buildHeldLookup(held, foldCase) {
+// The path in `held` (as git spells it) of a file of the clone, or null. keyOf: keyOfDisk of the plugin's folder. The disk can
+// spell it differently: macOS puts a file of `cafe\u0301/` and one of `caf\u00e9/` in the same folder.
+function buildHeldLookup(held, keyOf) {
   if (!held || held.size === 0) {
     return null;
   }
-  const byLower = foldCase ? new Map() : null;
-  if (byLower) {
-    for (const rel of held) {
-      byLower.set(rel.toLowerCase(), rel);
-    }
-  }
-  return (rel) => (held.has(rel) ? rel : byLower?.get(rel.toLowerCase()) ?? null);
+  const byKey = new Map([...held].map((rel) => [keyOf(rel), rel]));
+  return (rel) => byKey.get(keyOf(rel)) ?? null;
 }
 
 // The files a plugin gets, as { rel, bytes, exec }. An uncommitted edit in the clone is the user's own work and is copied
-// like the rest, as in Cursor (lib/materialize.js); a held script takes nothing from the clone, edited or not: it gets the
-// accepted version of `currentDir` (the plugin in the current snapshot), else the last accepted one in git, else it is left out.
+// like the rest, as in Cursor (lib/materialize.js); a held script or agent takes nothing from the clone, edited or not: it
+// gets the accepted version of `currentDir` (the plugin in the current snapshot), else the last accepted one in git, else it
+// is left out.
 async function* wantedFiles({ gitPath, repoDir, plugin, currentDir, record, cloneKey }) {
-  const heldLookup = buildHeldLookup(plugin.held, caseInsensitive(plugin.dir));
-  const acceptedVersion = async (rel, heldKey) => {
-    const file = currentDir ? path.join(currentDir, ...rel.split('/')) : '';
-    try {
-      const stat = file ? fs.lstatSync(file) : null;
-      const bytes = stat?.isFile() ? fs.readFileSync(file) : null;
-      if (bytes && isAcceptedScriptBytes(bytes, record)) {
-        return { bytes, exec: (stat.mode & 0o111) !== 0 };
-      }
-    } catch {
-      // not in the current snapshot, or damaged there
-    }
-    const repoRel = plugin.path ? `${plugin.path}/${heldKey}` : heldKey;
-    const blob = await readAcceptedScriptBlob({ gitPath, repoDir, record, cloneKey, repoRel });
-    return blob && { bytes: blob.bytes, exec: blob.mode === '100755' };
+  const heldLookup = buildHeldLookup(plugin.held, keyOfDisk(plugin.dir));
+  const heldVersion = (rel, heldKey) => {
+    const agentFile = plugin.heldAgents?.get(heldKey); // as git spells it, which its key counts
+    return acceptedVersion({
+      gitPath,
+      repoDir,
+      record,
+      cloneKey,
+      repoRel: agentFile || (plugin.path ? `${plugin.path}/${heldKey}` : heldKey),
+      agent: Boolean(agentFile),
+      current: currentDir ? path.join(currentDir, ...rel.split('/')) : '',
+    });
   };
   for (const [rel, src] of listSourceFiles(plugin.dir, repoDir)) {
     const heldKey = heldLookup ? heldLookup(rel) : null;
     const wanted = heldKey
-      ? await acceptedVersion(rel, heldKey)
+      ? await heldVersion(rel, heldKey)
       : { bytes: fs.readFileSync(src.full), exec: (src.mode & 0o111) !== 0 };
     if (wanted) {
       yield { rel, ...wanted };
@@ -268,7 +284,7 @@ async function isUpToDate(currentRoot, options) {
   return extra.size === 0;
 }
 
-// The snapshot for the plugins of one repository (each { name, dir, path, held }): { ok: true, id }, the current one when
+// The snapshot for the plugins of one repository (each { name, dir, path, held, heldAgents }): { ok: true, id }, the current one when
 // nothing changed, else a new one, which nothing uses before resolved.json names it. Or { ok: false } with `stale` or
 // `unverifiable`. Call it under the checkout lock.
 async function prepareSnapshot({
@@ -383,10 +399,10 @@ module.exports = {
   pluginFolder,
   gitBlobOid,
   isAcceptedScriptBytes,
+  acceptedVersion,
   listSourceFiles,
   buildHeldLookup,
   readGitBuffer,
-  readAcceptedScriptBlob,
   prepareSnapshot,
   retiredSnapshots,
   allAsRetired,

@@ -145,7 +145,7 @@ module.exports = {
     assert.equal(alpha.checked, false);
     assert.ok(alpha.description.endsWith('Paused: changed by update'), alpha.description);
     assert.equal(alpha.icon, 'debug-pause');
-    assert.equal(alpha.contextValue, 'child.paused');
+    assert.equal(alpha.contextValue, 'child.convertible.paused');
     assert.ok(row('mcp/extra').description.endsWith('Paused: added by update'), row('mcp/extra').description);
     assert.equal(t.find('item:acme:text/hooks').contextValue, 'hooks.paused');
     const tool = t.find(TOOL_ROW);
@@ -166,7 +166,7 @@ module.exports = {
       assert.equal(row(id).checked, true, `${id} stays on when only a script changed`);
     }
     assert.equal(row('rules/style.mdc').checked, true, 'a text edit pauses nothing');
-    assert.equal(t.find('item:acme:part/mcp/gamma').contextValue, 'child', 'an item that is off is never paused');
+    assert.equal(t.find('item:acme:part/mcp/gamma').contextValue, 'child.convertible', 'an item that is off is never paused');
     assert.equal(t.find(`plugin:${FULL}`).checked, true);
     assert.ok(t.find(`plugin:${FULL}`).description.includes('4 paused'), t.find(`plugin:${FULL}`).description);
     const decl = t.find('plugin:acme:decl');

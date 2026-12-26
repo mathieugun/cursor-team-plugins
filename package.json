@@ -412,6 +412,16 @@
         "category": "Team Plugins"
       },
       {
+        "command": "teamPlugins.convertToOpenCode",
+        "title": "Convert to OpenCode",
+        "category": "Team Plugins"
+      },
+      {
+        "command": "teamPlugins.markOpenCodeUpToDate",
+        "title": "Mark as up to date",
+        "category": "Team Plugins"
+      },
+      {
         "command": "teamPlugins.rename",
         "title": "Rename",
         "category": "Team Plugins"
@@ -495,11 +505,11 @@
       "view/item/context": [
         {
           "command": "teamPlugins.enableInProject",
-          "when": "view == teamPlugins.plugins && viewItem =~ /^(plugin|child|hooks)(\\.projectDisabled|\\.projectPartial)?(\\.paused)?$/"
+          "when": "view == teamPlugins.plugins && viewItem =~ /^(plugin|child(\\.convertible(\\.outdated)?)?|hooks)(\\.projectDisabled|\\.projectPartial)?(\\.paused)?$/"
         },
         {
           "command": "teamPlugins.disableInProject",
-          "when": "view == teamPlugins.plugins && viewItem =~ /^(plugin|child|hooks)(\\.projectEnabled|\\.projectPartial)?(\\.paused)?$/"
+          "when": "view == teamPlugins.plugins && viewItem =~ /^(plugin|child(\\.convertible(\\.outdated)?)?|hooks)(\\.projectEnabled|\\.projectPartial)?(\\.paused)?$/"
         },
         {
           "command": "teamPlugins.useProjectDefault",
@@ -557,7 +567,7 @@
         },
         {
           "command": "teamPlugins.showChanges",
-          "when": "view == teamPlugins.plugins && viewItem =~ /^(child(\\.project(Enabled|Disabled))?(\\.paused)?|skillFile(\\.(new|updated))?|(plugin|child|hooks)(\\.project(Enabled|Disabled|Partial))?\\.paused|script\\.paused)$/",
+          "when": "view == teamPlugins.plugins && viewItem =~ /^(child(\\.convertible(\\.outdated)?)?(\\.project(Enabled|Disabled))?(\\.paused)?|skillFile(\\.(new|updated))?|(plugin|child|hooks)(\\.project(Enabled|Disabled|Partial))?\\.paused|script\\.paused)$/",
           "group": "0_updates@1"
         },
         {
@@ -624,6 +634,16 @@
           "command": "teamPlugins.rename",
           "when": "view == teamPlugins.plugins && viewItem =~ /^(plugin|child)/",
           "group": "3_edit@1"
+        },
+        {
+          "command": "teamPlugins.convertToOpenCode",
+          "when": "view == teamPlugins.plugins && viewItem =~ /^(plugin|child\\.convertible)/",
+          "group": "3_opencode@1"
+        },
+        {
+          "command": "teamPlugins.markOpenCodeUpToDate",
+          "when": "view == teamPlugins.plugins && viewItem =~ /^child\\.convertible\\.outdated/",
+          "group": "3_opencode@2"
         },
         {
           "command": "teamPlugins.newSkill",
@@ -723,6 +743,14 @@
         },
         {
           "command": "teamPlugins.showChanges",
+          "when": "false"
+        },
+        {
+          "command": "teamPlugins.convertToOpenCode",
+          "when": "false"
+        },
+        {
+          "command": "teamPlugins.markOpenCodeUpToDate",
           "when": "false"
         }
       ]

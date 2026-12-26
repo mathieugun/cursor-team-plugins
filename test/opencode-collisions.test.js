@@ -109,3 +109,19 @@ test('resolveCollisions prioritizes built-ins > local > deterministic team order
     winner: 'r1:p1/commands/deploy',
   });
 });
+
+test('agents of the config folder and file that the environment names, and of a .opencode/opencode.json, are found', (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  const project = path.join(root, 'workspace', 'app');
+  writeFile(root, 'dir/agents/in-dir.md', '---\n---\nx');
+  writeFile(root, 'dir/opencode.json', '{ "agents": { "dir-json": {} } }');
+  const file = writeFile(root, 'one.jsonc', '{ "agents": { "one-file": {}, } }');
+  writeFile(root, 'workspace/.opencode/opencode.json', '{ "agents": { "above": {} } }');
+  writeFile(project, '.opencode/opencode.jsonc', '{ "agents": { "here": {} } }');
+  const find = (env) => [...collisions.discoverLocalItems({
+    projectDir: project, env: { XDG_CONFIG_HOME: path.join(root, 'none'), ...env }, home: path.join(root, 'home'), platform: 'linux', managedDir: path.join(root, 'none'),
+  }).agents.keys()].sort();
+  assert.deepEqual(find({ OPENCODE_CONFIG_DIR: path.join(root, 'dir'), OPENCODE_CONFIG: file }), ['above', 'dir-json', 'here', 'in-dir', 'one-file']);
+  assert.deepEqual(find({}), ['above', 'here']);
+});

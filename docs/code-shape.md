@@ -814,5 +814,51 @@
     - An item of a local clone that isn't recorded, and whose file has an uncommitted edit, isn't marked: that edit may be why it loads.
     - A branch switched by hand in a local clone is compared with the old one, as in Cursor: nothing tells it from a pull.
     - A script outside a skill's folder isn't an item: in a local clone, where nothing is paused, nothing says that a pull changed it.
-  - `opencode/manager.js` passes `kinds: ['script']` to `lib/pausing.js` and keeps `lib/selection.js` on the full
-    catalog so Request 70 → 75 can add `'mcp'` without auto-running existing MCP servers.
+  - `opencode/manager.js` passes `kinds: ['script', 'agent']` to `lib/pausing.js` and keeps `lib/selection.js` on the full
+    catalog so Request 75 can add `'mcp'` without auto-running existing MCP servers.
+  - Team agents (request 73, probes with OpenCode 2.6.7):
+    - An agent given by `ctx.agent.transform` doesn't get what OpenCode does to an agent file, so `opencode/agents.js` does it: `~` and `$HOME` in paths
+      (or a deny of `~/...` would do nothing), two renamed actions, and the order of the rules.
+    - OpenCode adds the user's global `permissions` after the plugins' transforms, and the last matching rule wins: with a global `shell: allow`, a
+      read-only team agent ran a command. A second transform, registered from the first `session.hook('context')`, adds the team's rules again after them.
+      A timer isn't reliable (0 ms is too early, 1 s too late). When it can't be registered, the hook throws for a team agent: OpenCode then fails that
+      message before the agent's request to the model (probe), and the next message tries again. Other agents go on.
+    - OpenCode's browser part ends every list with `browser * deny` and `skill browser deny`: they stay last, or `* allow` gives the browser back.
+    - The rule that opens the team's own files is decided again in the second transform, or it would reopen what a global `external_directory: deny` closed.
+      It is added only where a rule that covers the whole folder asks, and not when a deny for a part of the folder would come before it. A folder with `*`, `?`
+      or, outside Windows, `\` in its name gets none: OpenCode has no escape for them, and the rule would open other folders.
+    - `editor.update` on a name that exists merges the two agents, permissions included: a taken name is left alone.
+    - An agent is accepted as a whole file, like a script: any change by a teammate waits (the user's decision). A key made of the permissions
+      alone was tried: it let a new text, or an agent that was disabled, run without a question, and needed the object id beside it. The file's path is in
+      the key: a text accepted for one agent says nothing of another.
+    - Of an agent only the last accepted version counts, unlike a script, whose accepted versions all stay: a revert, or another branch, that brings an
+      older one back asks again (the user's decision). Accepting a key removes the others of the same file, which is why the file comes first in the key.
+    - An agent that an installed commit doesn't have, or that OpenCode can't read there, loses its approval (`endingAgents`), as the user decided. Nothing is stored
+      for it: the accepted keys whose file isn't among the commit's agents go. One deleted and added again between two updates is never seen gone.
+      Whose change it is counts the history of Cursor's file too: a teammate who deletes and restores that one alone has changed the agent.
+    - An OpenCode version has exactly the name of its agent (`spellingError`) and isn't executable, or it is an error and never runs. Finding it by a name that
+      some disk takes for the same was tried: a case-sensitive disk can hold both files, and one was read for the other. An executable one would be a script
+      too, with an approval of its own. So the pauses leave every file of `opencode/agents/` out of the scripts, and a snapshot gets only the accepted ones.
+    - Held files are looked up with `keyOfDisk`: macOS takes an `é` written as one character and one written as two for the same name, and
+      spells the folder as the first that came: a paused agent got through under the other spelling.
+    - `agent` isn't in `ALL_KINDS` (`lib/pausing.js`), which Cursor uses: Cursor runs its own agent files and pauses none.
+- Convert to OpenCode (request 73, `lib/openCode.js`, `lib/openCodeConvert.js`):
+  - The frontmatter of an OpenCode agent is read by a strict parser of our own, and what isn't surely read is an error. OpenCode reads a file with an
+    unknown key and none of its new ones in its old format: the agent then has every tool (probe, OpenCode 2.6.7: `readonly: true` restricted nothing).
+    Seven files, converted and written by hand, gave the same agent in OpenCode as here (`/api/agent`).
+  - `request` is refused, although OpenCode has it: it adds anything to what is sent to the model's provider, which nobody expects of an agent file.
+  - The conversion refuses a Cursor agent whose `readonly` it can't surely read, rather than give it every tool: the value must be on the line of the key, and
+    every key made of plain characters (an escape or a YAML merge can hide one). Compared with a YAML parser (Ruby's Psych) on 64,260 spellings: of the
+    14,854 that it reads as true, none gave an unrestricted agent.
+  - Two agents whose versions some disk holds as one file (case, Unicode normalization) are refused on every disk (`foldName`), as the repository is shared.
+    The version of an agent is the file with its exact name, else one that some disk takes for it (`versionOf`), for the state, the conversion and the
+    rename, on every disk. On Linux, `Old.md` and `old.md` are two files, and a rename must not replace one with the other.
+  - A link in any plugin of the repository stops a conversion, as the repository then loads nothing new. `readVersions` also passes over links itself: the
+    link check doesn't look into folders such as `venv`.
+  - Errors about `converted.json` and `opencode/mcp.json` never quote the parser's message, which holds a piece of the file: it can be a password.
+  - `written` in `converted.json` is the hash of what the extension wrote, never of an edit: a version kept by hand keeps the old value (`none` without
+    one), so the next change of the source asks again. An edited version whose source didn't change is left alone without a question.
+  - The questions are asked with no lock held. `applyConversion` plans again under the lock and refuses when anything it read has changed.
+  - An orphan server isn't listed for deletion while a Cursor MCP file can't be parsed: its servers only seem to be gone.
+  - Agents and servers have their own marker in `contextValue` (`child.convertible`), right after `child`: the `when` expressions are anchored, and
+    `test/package.test.js` compares the whole menu of each row with what it was.

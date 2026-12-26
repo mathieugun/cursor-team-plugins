@@ -30,6 +30,31 @@ drops `model`. A team can't correct a translation or use a setting that only Ope
 3. **Only what differs is duplicated**: agents and MCP servers. Skills, commands and `alwaysApply` rules keep one source and load as
    in request 70.
 
+## Decisions (settled 2026-12-26, after the probes below)
+
+4. **Team agents open the team's own plugin files without asking.** The plugin adds one rule after the agent's own, for its folder of
+   snapshots and the local clones in use, only where the agent's rules would ask. An agent that denies access outside the project
+   stays blocked, and anything else outside still asks.
+5. **A converted read-only agent asks for each shell command**, as Cursor's `readonly` still allows harmless ones such as `git diff`.
+6. **The team agent's permissions win over the user's global ones**, the order OpenCode has for an agent file. A user who wants
+   something else makes an agent of the same name, which replaces the team's.
+7. **An agent that arrives in a plugin already ticked waits until it is accepted**, as a new script does. The user's own commits don't wait.
+8. **Permissions are written as OpenCode's documentation does**, or one rule per line in braces. Any other form, and any key that OpenCode
+   doesn't have, is "Invalid": the agent doesn't load. `request` too, though OpenCode has it: it sends anything to the
+   model's provider.
+9. **Upgrades**: the OpenCode plugin was never released. An existing install must keep its record and cache working, nothing more.
+
+10. **Any change from the version an agent has now is asked about, also a return to one accepted before** (settled in the review): a
+   reverted commit, or a switch to another branch. Scripts differ: each version accepted once stays accepted.
+11. **Show changes only where there is a commit to compare with** (settled in the review).
+12. **An agent that was gone waits when it comes back**, with the same text too (settled in the review): deleted, without its
+    OpenCode version, or unreadable for OpenCode in a commit that was installed. So does one that another branch doesn't have, after a return.
+13. **Every change of a team agent waits** (settled in the review; replaces "only its permissions"): any edit by a teammate of its
+    OpenCode version, instructions included, and the version accepted before keeps running. The user's own commits don't wait, and nothing
+    changes in Cursor.
+14. **An OpenCode agent file has exactly its agent's name, capitals included, and isn't executable** (settled in the review). Else it is
+    "Invalid" and never runs. A rename stops, with nothing changed, when it isn't sure what the files are.
+
 ## What should happen
 
 ### The files
@@ -65,7 +90,8 @@ repositories, local clones and drafts. On a plugin it converts everything that n
   - **local clone**: the user reviews and commits with their own Git tools, as the extension never does it there;
   - **draft**: the files stay with the draft, and **Move to a repository** takes them along.
 - The message at the end says which of the three applies.
-- A message then says what was converted, what was left alone and what could not be converted, with **Show changes**.
+- A message then says what was converted, what was left alone and what could not be converted, with **Show changes**. A draft, or a
+  local folder that isn't the root of a Git repository, has no commit to compare with: no **Show changes** there (decision 11).
 - **It never overwrites a hand edit without asking.** When the OpenCode version differs from the one last written, the command
   shows both and asks: keep it, or replace it. Keeping it marks it as up to date with the current Cursor source.
 - **Mark as up to date** does that without converting, for someone who has carried the change over by hand.
@@ -77,8 +103,8 @@ repositories, local clones and drafts. On a plugin it converts everything that n
 ### What a conversion writes
 
 - **Agent**: the body, the description, `mode: subagent` and the name. Cursor's `model` is left out.
-- **`readonly: true`** becomes explicit permissions in the file: everything denied, then reading and searching allowed, with
-  `.env` files still asking. Access outside the project is `ask`, not `allow` as in request 70. The team can change it, and the
+- **`readonly: true`** becomes explicit permissions in the file: everything denied, then reading, searching and loading skills allowed, with
+  `.env` files still asking. A shell command and access outside the project are `ask`. The team can change it, and the
   change is visible in a diff.
 - **MCP server**: `command`, `args`, `env` and `cwd`, or `url` and `headers`, in OpenCode's structure, as request 75 lists them.
   Variables keep their names, and **a value is never expanded into the file**.
@@ -90,7 +116,7 @@ repositories, local clones and drafts. On a plugin it converts everything that n
 | Converted | the source hash matches | an agent loads; a server loads from request 75 on |
 | Not converted | there is no OpenCode version | doesn't load, listed with the reason |
 | Outdated | the Cursor source changed since the conversion | the version that is there is **still used**, flagged |
-| Invalid | the OpenCode version doesn't parse or misses something required | doesn't load, listed with the error |
+| Invalid | the OpenCode version doesn't parse, misses something required, is executable, or has other capitals than its agent | doesn't load, listed with the error |
 | Orphan | the Cursor item no longer exists | doesn't load, flagged |
 
 - **In OpenCode's settings page**, every state but the first shows on the item's row.
@@ -109,12 +135,11 @@ repositories, local clones and drafts. On a plugin it converts everything that n
 
 - A converted file is team content: a change by a teammate arrives with an update. An MCP server in `opencode/mcp.json` runs code, so
   request 75 must pause **that** entry, not the Cursor one. The component keys of `lib/codeVersions.js` don't read this file today.
-- **Any change of an agent's permissions is paused** until accepted (settled 2026-12-23), hand edits by a teammate included, even
-  one that looks stricter: judging what is stricter is where a mistake would hide, and accepting is one click. Only the spacing
-  doesn't count: the order does, because it can decide which rule applies. Until then the accepted version of the agent keeps
-  running, whole: a new text never runs with old permissions. A change of the text alone isn't paused, as for a skill. Agents
-  aren't paused in Cursor, and that doesn't change.
-- An agent that arrives in a plugin already ticked: its permissions were never accepted. The plan says whether it waits too.
+- **Any change of an agent's OpenCode version is paused** until accepted (decision 13), hand edits by a teammate included, even one that
+  looks harmless: judging that is where a mistake would hide, and accepting is one click. Only the line endings don't count. Until
+  then the accepted version of the agent keeps running, whole. Agents aren't paused in Cursor, and that doesn't change.
+- **A return to a version accepted before waits too** (decision 10): only the last version accepted for an agent counts.
+- An agent that arrives in a plugin already ticked waits too: it was never accepted (decision 7), or it was gone since (decision 12).
 - An agent that can't be read is an error for the publication, not a missing one: `readStrictly` (`lib/strictRead.js`), as
   01-plugin-publication.md asks.
 
@@ -145,15 +170,29 @@ seen record gets a field with the kinds it covers; a record without it covers sk
   in the plugin's own `agents/`, unless `plugin.json` declares another path. Neither gave a row in the view.
 - **Partial copies hold the whole `opencode/` folder**, the versions of unticked items included. Harmless, as Cursor doesn't read it.
 
-## To check before the plan
+## Checked before the plan (2026-12-26, OpenCode 2.6.7, macOS)
 
-- **Edits in a copy**: an edit of an `opencode/` file in the copy given to Cursor must reach the clone like any other, without
-  a conflict.
-- **OpenCode's agent file format** in 2.6.x: the exact frontmatter keys for permissions, mode and name, and whether an unknown key is
-  an error.
-- **OpenCode's default for access outside the project**, and whether a read-only agent with `ask` can open the supporting files of a
-  skill, whose copy is outside the project, without a prompt each time.
-- **Declared `agents` and `mcpServers`** in `plugin.json` are not selectable today. Leave them out unless it turns out to be free.
+Probes in a sandboxed `opencode-cli serve` with its own home folder and a fake model that calls tools, and OpenCode's documentation.
+
+- **Edits in a copy**: an edit of an `opencode/` file in Cursor's copy reaches the clone, a new file in the clone reaches the copy,
+  and a change on both sides is a conflict (`syncCopy` on the test team repository). The files add no row and no problem today.
+- **Agent file**: `name`, `description`, `mode`, `model` (`provider/model#variant`), `permissions` (an ordered list of `action`, `resource`,
+  `effect`), `steps`, `color`, `hidden`, `disabled`, `request`; the text is the body. The last matching rule wins. Without `mode` an agent is
+  `primary`. A wrong `mode` or `effect`, or a rule without `resource`, makes OpenCode skip the file. An unknown action is accepted.
+- **An unknown key is no error, and `readonly: true` restricts nothing**: with no OpenCode-only key beside it, OpenCode reads the
+  file in its old format, gives the agent every tool and sends `readonly` to the model's provider. So a key that isn't in the list above
+  is an error here.
+- **OpenCode allows access outside the project by default.** With `ask`, a read-only agent loads a skill without a question, but each
+  folder of its other files asks, again after each update as the snapshot's path changes, and `opencode run` refuses. A rule that
+  allows the plugin's own folder, after the agent's, opens those files and still asks for any other.
+- **The user's global `permissions` come after those of an agent that a plugin adds**, unlike those of an agent file, and the last one wins:
+  with a global `shell: allow`, a read-only agent of the plugin ran a command. Adding the team's rules again once OpenCode has
+  applied its settings restores the order: from the first `session.hook('context')` the command was refused in 3 runs of 3, though
+  the model was still offered the tool in one. A timer isn't reliable (0 ms is too early, 1 s too late).
+- **A personal agent of the same name is merged with the plugin's**, permissions included. The plugin must not add an agent whose name is
+  taken: `opencode/collisions.js` already finds them.
+- `ctx.agent.reload()` brings a changed agent without a restart. A subagent called by the main agent gets the team's text and only its own tools.
+- **Declared `agents` and `mcpServers`** stay out: they have no row to convert from.
 
 ## Not in this request
 
@@ -168,10 +207,10 @@ seen record gets a field with the kinds it covers; a record without it covers sk
 - Converting `review` of the test team repository writes its agent and its two servers. Both are reviewed in **Local changes**,
   committed. The agent loads in OpenCode with the permissions of the file. The servers are valid files with the structure request
   75 lists, shown with their state in OpenCode's settings page; nothing starts them yet.
-- Tests cover: a permission change paused, then accepted; a text change that isn't; each kind converted; a second run that writes
+- Tests cover: a change of the permissions or of the text paused, then accepted; each kind converted; a second run that writes
   nothing; a hand edit kept and replaced; every state in the table, line endings included; two agents giving the same file; rename
   with its undo; an orphan deleted; a server whose secrets stay variables.
-- Tests also cover the upgrade: with a code cache and a record written by the version before, a later permission change is paused; and
+- Tests also cover the upgrade: with a code cache and a record written by the version before, a later change of an agent is paused; and
   Cursor pauses no agent.
 - In the real OpenCode (`scripts/opencode-live-test.js`), an update that arrives while the changes of a paused item are shown is
   not accepted with them: only a unit test covers this today (11-opencode-architecture.md).

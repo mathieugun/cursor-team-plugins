@@ -130,10 +130,33 @@ function openActions(item) {
   };
 }
 
+// An agent that an update brought or changed: the row shows that in place of the rest, with what a paused script has.
+function pausedRow(item) {
+  const added = item.paused.reason === 'added';
+  return {
+    detail: 'agent · paused',
+    tone: 'paused',
+    ...letterOf('P'),
+    help: lines(
+      `It was ${added ? 'added' : 'changed'} by an update: ${item.published ? 'the version accepted before is used' : 'it is left out'} until you accept it.`,
+      item.collision && `${item.collision.winner} has the same name.`,
+      ...(item.warnings || []),
+    ),
+    alwaysShowActions: true,
+    press: 'diff',
+    actions: [
+      { id: 'diff', title: 'Show changes', icon: 'eye', script: item.paused },
+      { id: 'accept', title: 'Accept', icon: 'check', script: item.paused },
+      ...(item.openable ? [{ id: 'file', title: 'Open file', icon: 'file-document', item }] : []),
+    ],
+  };
+}
+
 function itemRow(item, repo, now) {
   const differs = difference(item, repo);
   const warnings = item.warnings || [];
-  return {
+  const state = item.state?.toLowerCase(); // 'outdated', which its warning says more about
+  const row = {
     key: `item:${item.id}`,
     depth: 2,
     box: { id: item.id, checked: Boolean(item.selected), indeterminate: false, help: '' },
@@ -141,16 +164,17 @@ function itemRow(item, repo, now) {
     name: item.name,
     mark: item.mark || '',
     ...letterOf(MARK_LETTERS[item.mark]),
-    detail: joined(kindName(item.kind), differs?.text, item.collision && differs?.text !== 'name already used' && 'name already used', warnings.length > 0 && 'warning'),
+    detail: joined(kindName(item.kind), differs?.text, item.collision && differs?.text !== 'name already used' && 'name already used', state || (warnings.length > 0 && 'warning')),
     tone: differs || item.collision || warnings.length > 0 ? 'warning' : '',
     // A tooltip is plain text, with no bold: what to do comes first.
     help: lines(differs?.why, item.collision && differs?.text !== 'name already used' && `${item.collision.winner} has the same name.`, ...warnings, markHelp(item, now), item.description),
     ...openActions(item),
   };
+  return item.paused ? { ...row, ...pausedRow(item) } : row;
 }
 
 function unloadedRow(item) {
-  return {
+  const row = {
     key: `item:${item.id}`,
     depth: 2,
     icon: KIND_ICONS[item.kind] || 'file-document',
@@ -160,7 +184,12 @@ function unloadedRow(item) {
     help: lines(`${item.state ? `${item.state}. ` : ''}${item.reason}`, item.loaded && 'Its previous version is still loaded.'),
     ...openActions(item),
   };
+  // a version that is paused, while the file in the folder is edited into one that doesn't load
+  return item.paused ? { ...row, ...pausedRow(item) } : row;
 }
+
+const pausedAgents = (plugin) => [...(plugin.items || []), ...(plugin.unsupported || [])].filter((i) => i.paused).length;
+const counted = (n, what) => n > 0 && `${n} paused ${what}${n > 1 ? 's' : ''}`;
 
 function scriptRow(script) {
   return {
@@ -188,7 +217,7 @@ function treeRows(state, { isOpen, isSyncing = () => false, now = new Date() }) 
   const rows = [];
   for (const repo of state.repositories || []) {
     const plugins = (state.plugins || []).filter((p) => p.repoKey === repo.key);
-    const paused = plugins.reduce((n, p) => n + (p.pausedScripts || []).length, 0);
+    const paused = plugins.reduce((n, p) => n + (p.pausedScripts || []).length + pausedAgents(p), 0);
     const syncing = !repo.local && (isSyncing(repo.key) || repo.kind === 'syncing');
     const repoRow = {
       key: `repo:${repo.key}`,
@@ -220,6 +249,8 @@ function treeRows(state, { isOpen, isSyncing = () => false, now = new Date() }) 
       const sameName = plugins.some((p) => p !== plugin && nameOf(p) === nameOf(plugin));
       const scripts = plugin.pausedScripts || [];
       const items = plugin.items || [];
+      const agentsPaused = pausedAgents(plugin);
+      const waits = scripts.length + agentsPaused > 0;
       const key = `plugin:${plugin.id}`;
       const row = {
         key,
@@ -229,10 +260,10 @@ function treeRows(state, { isOpen, isSyncing = () => false, now = new Date() }) 
         icon: 'cube',
         name: nameOf(plugin),
         detail: joined(sameName && plugin.name, plugin.indeterminate && `${items.filter((i) => i.selected).length}/${items.length}`),
-        tone: scripts.length > 0 ? 'paused' : '',
+        tone: waits ? 'paused' : '',
         mark: plugin.mark || '',
-        ...letterOf(scripts.length > 0 ? 'P' : MARK_LETTERS[plugin.mark]),
-        help: lines(plugin.id, plugin.description, scripts.length > 0 && `${scripts.length} paused ${scripts.length > 1 ? 'scripts' : 'script'}`, markHelp(plugin, now)),
+        ...letterOf(waits ? 'P' : MARK_LETTERS[plugin.mark]),
+        help: lines(plugin.id, plugin.description, counted(scripts.length, 'script'), counted(agentsPaused, 'agent'), markHelp(plugin, now)),
         actions: [],
       };
       rows.push(row);

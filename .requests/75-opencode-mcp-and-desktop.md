@@ -84,7 +84,7 @@ From 02-shared-code.md. Finding the version accepted before, for a diff, moves t
   live in OpenCode, pause on updates until accepted, and respect personal/project-wins collisions.
 - Upgrading a Request 70 state with an already-ticked plugin pauses its MCP servers until accepted (covered by unit test), also when the
   code cache already holds the current commit.
-- After that upgrade, a change of an agent's permissions is still paused (test).
+- After that upgrade, a change of an agent is still paused (test).
 - The servers of a local clone (78-opencode-local-clones.md) load without being paused, as in Cursor.
 - A linked `opencode/mcp.json` in a local clone prevents registration from that clone in Desktop and the CLI.
   A personal server with the same name still runs (test).

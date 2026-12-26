@@ -10,6 +10,7 @@ const authoring = require('./lib/authoring');
 const share = require('./lib/share');
 const outside = require('./lib/outside');
 const newRepo = require('./lib/newRepo');
+const openCodeConvert = require('./lib/openCodeConvert');
 const originals = require('./lib/originals');
 const projectSettings = require('./lib/projectSettings');
 const rename = require('./lib/rename');
@@ -5218,6 +5219,173 @@ function offerPublish(d, what) {
   }
 }
 
+// ---- convert to OpenCode (request 73) ----------------------------------------------------------------------------------
+
+// The plugin, agent or server a conversion command acts on: { plugin, child (null for a plugin), repo }, or null (with the
+// reason said). kinds: the kinds of rows it takes.
+function openCodeTarget(node, kinds) {
+  const usable = (n) => (n && kinds.includes(n.kind) ? n : null);
+  const target = usable(node) || usable(treeView && treeView.selection[0]);
+  if (!target) {
+    return null;
+  }
+  const plugin = catalog.plugins.find((p) =>
+    target.kind === 'plugin' ? p.name === target.key : p.children.some((c) => c.id === target.key),
+  );
+  const child = plugin && target.kind !== 'plugin' ? plugin.children.find((c) => c.id === target.key) : null;
+  const repo = plugin ? descs.find((d) => d.key === plugin.repoKey) : null;
+  if (!repo) {
+    return null;
+  }
+  // as for Rename: nothing is written from a paused item before its new version is accepted
+  const { paused: pausedNow } = effectiveSelection();
+  const blocking = pausedNow.get(target.key)
+    || [...pausedNow.values()].find((p) => (target.kind === 'plugin' ? p.plugin === plugin.name : p.skill === target.key));
+  if (blocking) {
+    ui.showErrorMessage(
+      `Team plugins: ${pausing.pauseName(blocking)} is paused. Tick it to accept the new version, or untick its plugin, before converting ${child ? child.name : plugin.pluginName}.`,
+    );
+    return null;
+  }
+  return { plugin, child, repo };
+}
+
+// Runs fn under the repository's lock, once the edits of its plugin copies are in it. null when it can't (said).
+async function inRepository(repo, action, fn) {
+  const flushed = await flushCopies();
+  if (!ensureFlushed(flushed, repo.key, { action })) {
+    return null;
+  }
+  return enqueue(() => withRepoLock(repo, fn));
+}
+
+// Shows a hand edit of an OpenCode version beside what would replace it, and asks: 'Keep it', 'Replace it' or undefined.
+async function askAboutHandEdit(item) {
+  const what = item.kind === 'mcp' ? `server ${item.name}` : `agent ${item.name}`;
+  const leaf = item.kind === 'mcp' ? `${item.name}.json` : path.basename(item.file);
+  // an agent's side is its file, so that it can be edited there; a server is one entry of a file
+  const current = item.kind === 'mcp' ? textUri(leaf, item.current) : vscode.Uri.file(item.file);
+  await vscode.commands.executeCommand('vscode.diff', current, textUri(leaf, item.proposed), `${item.name}: your OpenCode version ↔ converted`);
+  return ui.showWarningMessage(
+    `Team plugins: the OpenCode version of the ${what} isn't the one last converted. Keep it, or replace it with a new conversion?`,
+    'Keep it',
+    'Replace it',
+  );
+}
+
+// The diff of the files a conversion changed against the last commit.
+async function showConvertedFiles(d, files) {
+  const pairs = files.map((file) => {
+    const rel = path.relative(d.dir, file).split(path.sep).join('/');
+    return [gitUri(d.dir, 'HEAD', rel), fs.existsSync(file) ? vscode.Uri.file(file) : gitUri(d.dir, '', rel)];
+  });
+  const title = `${labelOf(d)}: converted to OpenCode`;
+  if (pairs.length === 1) {
+    await vscode.commands.executeCommand('vscode.diff', pairs[0][0], pairs[0][1], title);
+  } else {
+    await vscode.commands.executeCommand('vscode.changes', title, pairs.map(([left, right]) => [right, left, right]));
+  }
+}
+
+// Whether d, which isn't the drafts folder, is the root of a repository that has a commit.
+async function hasCommit(d) {
+  if (d.kind === 'drafts') {
+    return false;
+  }
+  const r = await gitIn(d)(['rev-parse', '--show-prefix', '--verify', '-q', 'HEAD'], d.dir, undefined, { trim: false });
+  return r.code === 0 && r.stdout.startsWith('\n');
+}
+
+// Says what a conversion did, with Show changes where the place has a commit to compare with (fire and forget).
+function reportConversion(d, message, files, failed) {
+  const show = failed ? ui.showWarningMessage : ui.showInformationMessage;
+  hasCommit(d)
+    .then((yes) => show(`Team plugins: ${message}`, ...(files.length > 0 && yes ? ['Show changes'] : [])))
+    .then((choice) => (choice === 'Show changes' ? showConvertedFiles(d, files) : undefined))
+    .then(undefined, (err) => log(`cannot show the converted files: ${err.message}`));
+}
+
+// Convert to OpenCode: writes the OpenCode versions of a plugin's agents and servers, or of one of them. Never commits.
+async function convertToOpenCodeCommand(node) {
+  const found = openCodeTarget(node, ['plugin', 'agent', 'mcp']);
+  if (!found) {
+    return;
+  }
+  const { plugin, child, repo } = found;
+  const request = {
+    plugin: { dir: plugin.dir },
+    ids: child ? [child.id.slice(plugin.repo.length + 1)] : null,
+    repoDir: repo.dir,
+    local: !isManaged(repo),
+  };
+  const plan = await inRepository(repo, 'convert', () => openCodeConvert.planConversion(request));
+  if (!plan || plan.error) {
+    if (plan) {
+      ui.showErrorMessage(`Team plugins: ${plan.error}`);
+    }
+    return;
+  }
+  // the questions are asked with no lock held: applying refuses if a file changed meanwhile
+  const replace = [];
+  const keep = [];
+  for (const item of plan.items.filter((i) => i.action === 'handEdit')) {
+    const choice = await askAboutHandEdit(item);
+    if (choice !== 'Keep it' && choice !== 'Replace it') {
+      log(`conversion of ${plugin.name} cancelled`);
+      return;
+    }
+    (choice === 'Replace it' ? replace : keep).push(item.id);
+  }
+  let removeOrphans = false;
+  if (plan.orphans.length > 0) {
+    const list = plan.orphans.map((o) => `${o.kind === 'mcp' ? 'server' : 'agent'} ${o.name}`).join(', ');
+    removeOrphans = (await ui.showWarningMessage(
+      `Delete the OpenCode versions of what ${plugin.pluginName} no longer has?`,
+      { modal: true, detail: list },
+      'Delete',
+    )) === 'Delete';
+  }
+  const result = await inRepository(repo, 'convert', () => openCodeConvert.applyConversion(plan, { replace, keep, removeOrphans }));
+  if (!result || result.error) {
+    if (result) {
+      ui.showErrorMessage(`Team plugins: ${result.error}`);
+    }
+    return;
+  }
+  await apply();
+  log(`converted ${child ? child.id : plugin.name} to OpenCode: ${result.written.length} written, ${result.removed.length} deleted, ${result.failed.length} failed`);
+  reportConversion(repo, openCodeConvert.resultText(result, repo.kind), result.files, result.failed.length > 0);
+}
+
+// Mark as up to date: for an agent or a server whose OpenCode version was brought up to date by hand.
+async function markOpenCodeUpToDateCommand(node) {
+  const found = openCodeTarget(node, ['agent', 'mcp']);
+  if (!found) {
+    return;
+  }
+  const { plugin, child, repo } = found;
+  const result = await inRepository(repo, 'mark it as up to date', () =>
+    openCodeConvert.markUpToDate({
+      plugin: { dir: plugin.dir },
+      ids: [child.id.slice(plugin.repo.length + 1)],
+      repoDir: repo.dir,
+      local: !isManaged(repo),
+    }),
+  );
+  if (!result || result.error || result.failed.length > 0) {
+    if (result) {
+      ui.showErrorMessage(`Team plugins: ${result.error || `${child.name}: ${result.failed[0].error}`}`);
+    }
+    return;
+  }
+  await apply();
+  log(`marked the OpenCode version of ${child.id} as up to date`);
+  const message = result.marked.length > 0
+    ? `Marked the OpenCode version of ${child.name} as up to date.`
+    : `The OpenCode version of ${child.name} is already up to date.`;
+  reportConversion(repo, message, result.files, false);
+}
+
 // The items of the list without the ones that share a path with an earlier one.
 function uniqueBySrc(list) {
   return list.filter((it, i) => list.findIndex((o) => samePath(o.src, it.src)) === i);
@@ -5712,6 +5880,16 @@ function readonlyUri(file) {
   readonlyFiles.add(full);
   // the path keeps the file's name (tab title, language); the query says which file it is
   return vscode.Uri.from({ scheme: READONLY_SCHEME, path: `/${path.basename(full)}`, query: encodeURIComponent(full) });
+}
+
+const readonlyTexts = new Map(); // query -> the text of a read-only document that is no file
+let readonlyTextCount = 0;
+
+// A read-only document holding `text`; name: its tab title and language.
+function textUri(name, text) {
+  const query = `text:${++readonlyTextCount}`;
+  readonlyTexts.set(query, text);
+  return vscode.Uri.from({ scheme: READONLY_SCHEME, path: `/${name}`, query: encodeURIComponent(query) });
 }
 
 // The file a skill's version holds at `rel` (read-only unless `editable`), or the empty scratch file.
@@ -6807,6 +6985,8 @@ function registerCommands(context) {
   reg('teamPlugins.newMcpServer', (node) => newItemCommand('mcp', node));
   reg('teamPlugins.moveDraft', moveDraftCommand);
   reg('teamPlugins.rename', renameCommand);
+  reg('teamPlugins.convertToOpenCode', convertToOpenCodeCommand);
+  reg('teamPlugins.markOpenCodeUpToDate', markOpenCodeUpToDateCommand);
   reg('teamPlugins.shareWithTeam', shareCommand);
   reg('teamPlugins.refreshOutside', () => outsideProvider.refresh());
   reg('teamPlugins.openOutside', (id) => outsideProvider.open(id));
@@ -6823,7 +7003,11 @@ function registerCommands(context) {
     vscode.workspace.registerTextDocumentContentProvider(READONLY_SCHEME, {
       provideTextDocumentContent(uri) {
         try {
-          const file = path.resolve(decodeURIComponent(uri.query));
+          const query = decodeURIComponent(uri.query);
+          if (readonlyTexts.has(query)) {
+            return readonlyTexts.get(query);
+          }
+          const file = path.resolve(query);
           // only a file that Create team repository showed in this window, never any path a URI names
           return readonlyFiles.has(file) ? fs.readFileSync(file, 'utf8') : '';
         } catch {

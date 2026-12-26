@@ -1136,6 +1136,18 @@ blobs with `git cat-file --batch` into an in-memory `fs` passed to `readCatalog`
 - Per-chat totals omit MCP tool definitions, subagent descriptions and instructions, command instructions, the
   project's own rules and skills, user rules, `globs` on a skill, and a non-string `description` (read as text).
 
+### Convert to OpenCode
+
+- A plugin's OpenCode versions are in `<plugin>/opencode/`: `agents/<path>.md`, `mcp.json` (`{ "servers": { ... } }`, OpenCode's own structure) and
+  `converted.json`, which holds for each item a hash of the Cursor source it was made from and one of what was written. `lib/catalog.js` reads
+  them through `lib/openCode.js`, so both extensions show the same state. A plugin without the folder gets no new field, row or problem.
+- Conversion is one way and explicit. Nothing is translated when OpenCode loads a plugin, and a source that changes makes its version "Outdated"
+  until someone converts it again or marks it as up to date. OpenCode uses the outdated version meanwhile.
+- The command (`convertToOpenCodeCommand`) sends the waiting edits of the copies first, plans, asks, then applies: every file or none. It never
+  commits. The state shows as an item's problems do, so the check before a push covers it: "Invalid" is an error, the others are warnings.
+- Rename moves the version and its entry in `converted.json` in the same undo.
+- Out of reach: agents and servers whose paths `plugin.json` declares, as they have no row.
+
 ## Remote windows (Remote-SSH)
 
 - Cursor's agent runs on the remote machine, so the extension (`extensionKind: ["workspace"]`) runs there too and must
@@ -1357,11 +1369,11 @@ blobs with `git cat-file --batch` into an in-memory `fs` passed to `readCatalog`
   (`OPENCODE_APP`, else `/Applications/OpenCode.app`, only read) with no window: a copy with its own home folder, in a
   sandbox without the window server, the Keychain, the internet or the user's OpenCode files. It covers an invalid
   `team-plugins.json` and its recovery, adding and removing a repository, the tree (dash, folding, keyboard, hover buttons,
-  right-click menu, the panel in a session), loading, pausing and accepting a script, an unreadable clone, two projects open
+  right-click menu, the panel in a session), loading, pausing and accepting a script and an agent (also with an update that arrives meanwhile), an unreadable clone, two projects open
   at once, a local clone (added through RPC, as the folder picker is a system dialog), update marks and their message, and a new update interval then turned
   off. The installed copy has shorter limits in its `lib/polling.js`, so that this takes seconds. Then it stops the app and starts the app's command-line program: its skills and
-  commands, a rule and a command's arguments in the requests to a fake model on this machine, and a repository that can't be
-  read. A failure keeps the run's folder (log, screenshot, elements on screen). The run's
+  commands, a rule and a command's arguments in the requests to a fake model on this machine, a read-only team agent under a
+  global `shell: allow`, and a repository that can't be read. A failure keeps the run's folder (log, screenshot, elements on screen). The run's
   `service.json` gives its background server a port of its own, so it can run beside the user's OpenCode, whose server stays up
   after the app is closed, and beside another run: on the same port, the second server waits without a word.
 - `opencode/gui/` (`plugin.toml`, `app.js`, `init.js`, `tree.js`) is self-contained for OpenCode Desktop's sandbox (no `../../lib/`

@@ -46,8 +46,8 @@ function readClone(dir, options) {
   }
 }
 
-// What a session loads from an entry: { items, listed }, the items with their text, in order, and the ids of everything
-// in the clone. What an item is and what it says come from one read of its file. Throws when the clone can't be loaded.
+// What a session loads from an entry: { items, listed }, the items with their text, in order, and the id and the
+// state of everything in the clone, which only the settings page shows. What an item is and what it says come from one read of its file. Throws when the clone can't be loaded.
 function readLocalItems(entry, storageRoot) {
   if (entry.enabled.length === 0) {
     return { items: [], listed: [] };
@@ -63,11 +63,16 @@ function readLocalItems(entry, storageRoot) {
   const desc = { key: entry.repoKey, name: entry.repoName, kind: 'local', formerNames: entry.formerNames };
   const merged = mergeCatalogs([{ desc, catalog }]);
   const { eff } = selectionOf({ catalog: merged, user: entry });
-  const items = effective.effectivePlugins({ plugins: merged.plugins, selection: eff }).flatMap((one) => {
-    const text = new Map(one.plugin.children.map((c) => [c.id, c.text]));
-    return effective.publishedItems(one).map((item) => convert.withContent(item, text.get(item.id)));
+  const plugins = effective.effectivePlugins({ plugins: merged.plugins, selection: eff });
+  const items = plugins.flatMap((one) => {
+    const children = new Map(one.plugin.children.map((c) => [c.id, c]));
+    return effective.publishedItems(one).map((item) => {
+      const child = children.get(item.id);
+      // an agent's OpenCode version was read by the catalog; its `text` is that of Cursor's file
+      return item.kind === 'agent' ? convert.agentContent(item, child.openCode.agent) : convert.withContent(item, child.text);
+    });
   });
-  return { items, listed: merged.plugins.flatMap((p) => p.children.map((c) => c.id)) };
+  return { items, listed: plugins.flatMap((one) => one.items.map(({ id, state, reason }) => [id, state, reason])) };
 }
 
 // The entries of the published list: { items, listed, failed }. One that can't be loaded doesn't stop the others.

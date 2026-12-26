@@ -13,6 +13,7 @@ const convert = require('./convert');
 const managerLib = require('./manager');
 const pathsLib = require('./paths');
 const resolved = require('./resolved');
+const agents = require('./agents');
 const rpcLib = require('./rpc');
 const { headOf } = require('../lib/checkout');
 const { redactUrls } = require('../lib/remoteErrors');
@@ -119,6 +120,15 @@ function extractCommandArgsText(fullText, commandName) {
   return trimmed;
 }
 
+// The folder that a link leads to, else the folder: OpenCode may name either.
+function realPath(folder) {
+  try {
+    return fs.realpathSync(folder);
+  } catch {
+    return folder;
+  }
+}
+
 function namesFromList(list) {
   const out = new Set();
   if (!Array.isArray(list)) {
@@ -160,6 +170,7 @@ async function setup(ctx, options = {}) {
   const builtins = {
     skills: new Set(),
     commands: builtinCommands,
+    agents: new Set(),
   };
 
   let state;
@@ -174,6 +185,8 @@ async function setup(ctx, options = {}) {
       platform,
       managedDir,
     });
+    // where team files are read from, which a team agent may open without a question
+    state.folders = [paths.snapshotsDir, ...localDirs(paths.resolvedFile)];
     reportFailedRepos(state.failed);
     return state;
   }
@@ -195,7 +208,7 @@ async function setup(ctx, options = {}) {
   }
 
   // What OpenCode was last given, as { repoKey, id }: a reload can fail for one of the two, which then keeps what it had.
-  const given = { skills: [], commands: [] };
+  const given = { skills: [], commands: [], agents: [] };
   const refsOf = (items) => items.map(({ repoKey, id }) => ({ repoKey, id }));
 
   refreshLocalState();
@@ -418,13 +431,19 @@ async function setup(ctx, options = {}) {
     if (ctx?.command?.reload) {
       await ctx.command.reload();
     }
+    if (ctx?.agent?.reload) {
+      await ctx.agent.reload();
+    }
     behind = false;
     applied = loadedGeneration();
   }
 
   // What is loaded, in order. The path counts: a skill moved with the same text would lose its other files.
-  const loadedList = () => JSON.stringify([...state.active.skills, ...state.active.commands, ...state.active.rules]
-    .map((item) => [item.id, item.kind, item.openCodeName, item.description, item.body, item.file]));
+  const loadedList = () => {
+    const { skills, commands, rules, agents: loaded } = state.active;
+    return JSON.stringify([state.folders, ...[...skills, ...commands, ...rules, ...loaded]
+      .map((item) => [item.id, item.kind, item.openCodeName, item.description, item.body, item.file, item.agent])]);
+  };
 
   // Reads the local clones again, and reloads only what an edit changed. Returns whether the settings page has something new
   // to show: also an item that isn't ticked, or a clone that can't be loaded any more.
@@ -485,8 +504,79 @@ async function setup(ctx, options = {}) {
     });
   }
 
+  // What was given to each team agent, by its name: `own`, the rules of its file, and `given`, with the folders.
+  let teamRules = new Map();
+  const bothPaths = (folder) => [folder, realPath(folder)];
+  function giveAgent(editor, item, folders) {
+    const { agent } = item;
+    editor.update(item.openCodeName, (draft) => {
+      const own = agents.fileRules(agent.permissions, home);
+      const rules = agents.allowFolders({ defaults: draft.permissions, rules: own, folders, platform });
+      draft.permissions.push(...rules.map((r) => ({ ...r })));
+      teamRules.set(item.openCodeName, { own, given: rules, folders });
+      draft.system = item.body;
+      for (const key of ['description', 'mode', 'model', 'steps', 'color', 'hidden']) {
+        if (agent[key] !== undefined && agent[key] !== '') {
+          draft[key] = agent[key];
+        }
+      }
+    });
+  }
+
+  if (ctx?.agent?.transform) {
+    await ctx.agent.transform((editor) => {
+      if (editor && typeof editor.list === 'function') {
+        builtins.agents = namesFromList(editor.list());
+        refreshLocalState();
+      }
+      teamRules = new Map();
+      const folders = [...new Set(state.folders.flatMap(bothPaths))];
+      // one that is there already is left alone: `update` would merge the two
+      const added = state.active.agents.filter((item) => !editor.get?.(item.openCodeName));
+      for (const item of added) {
+        giveAgent(editor, item, folders);
+      }
+      given.agents = refsOf(added);
+    });
+  }
+
+  // OpenCode adds the user's global permissions after those of every agent that a plugin's transform made. A transform
+  // registered later runs after that, and adds the team's rules again: the order an agent file has. It is registered once,
+  // at the first message, which waits for it. Returns a promise of the error, or of null.
+  let again = null;
+  function addRulesAgain() {
+    if (!ctx.agent?.transform) {
+      return null;
+    }
+    again ||= (async () => {
+      await ctx.agent.transform(putRulesLast);
+      return null;
+    })().catch((err) => {
+      again = null;
+      options.log?.(`cannot put the team agents' permissions after yours: ${err?.message || err}`);
+      return err instanceof Error ? err : new Error(String(err));
+    });
+    return again;
+  }
+  function putRulesLast(editor) {
+    for (const [name, { own, given: first, folders }] of teamRules) {
+      if (!editor.get || editor.get(name)) {
+        editor.update(name, (draft) => {
+          // decided again with the user's rules in the list: a folder that they deny stays denied
+          const defaults = agents.without(draft.permissions, first);
+          agents.appendBeforeDenials(draft.permissions, agents.allowFolders({ defaults, rules: own, folders, platform }));
+        });
+      }
+    }
+  }
+
   if (ctx?.session?.hook) {
     await ctx.session.hook('context', async (input) => {
+      // a team agent never runs under the user's rules alone: only its message fails, and the next one tries again
+      const failed = await addRulesAgain();
+      if (failed && teamRules.has(input?.agent)) {
+        throw new Error(`The permissions of the team agent ${input.agent} can't be applied: ${failed.message}`);
+      }
       if (!input || !Array.isArray(input.system)) {
         return;
       }
@@ -504,7 +594,8 @@ async function setup(ctx, options = {}) {
         projectDir,
         builtins,
         failedRepos: state.failed,
-        loadedItems: [...given.skills, ...given.commands, ...refsOf(state.active.rules)], // a rule is read at each message
+        // a rule is read at each message
+        loadedItems: [...given.skills, ...given.commands, ...given.agents, ...refsOf(state.active.rules)],
         shadowedItems: state.shadowed,
       }),
     });

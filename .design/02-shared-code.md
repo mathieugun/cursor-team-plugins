@@ -80,13 +80,13 @@ Rule 6 is confirmed by a probe (OpenCode 2.6.7, 2026-12-23): in `app.js` and `in
 
 ## What it means for the open requests
 
-77-show-during-refresh.md, 78-opencode-local-clones.md and 79-refuse-team-symlinks.md are done. So is 76-opencode-update-notices.md. Next are 73 and 75. The shared repository check in 03-team-repository-symlinks.md applies to both hosts.
+77-show-during-refresh.md, 78-opencode-local-clones.md and 79-refuse-team-symlinks.md are done. So are 76-opencode-update-notices.md and 73-convert-to-opencode.md. Next is 75. The shared repository check in 03-team-repository-symlinks.md applies to both hosts.
 
 | Request | Move to `lib/` first | Why there |
 | --- | --- | --- |
 | 79-refuse-team-symlinks.md (done) | One check for links in team plugins (`lib/teamLinks.js`) | Both hosts need the same decision before they read, copy or publish team content. Outside plugins keep their own rules |
 | 78-opencode-local-clones.md | Listing the clones, remembering names, the steps from settings to selection, the state of a repository | `opencode/manager.js` calls `listRepos` in four places, each with `localRepositories: []`. One place to change instead of four, and "local clone" and "offline" already have their text in `repoStatus` |
-| 73-convert-to-opencode.md | Nothing: its states are already planned in `lib/` | Conversion and the reading of converted files belong there too |
+| 73-convert-to-opencode.md (done) | Nothing: its states are already planned in `lib/` | Conversion and the reading of converted files belong there too |
 | 75-opencode-mcp-and-desktop.md | Finding the accepted version for a diff | Servers add a second kind of diff to `getDiff` |
 | 76-opencode-update-notices.md (done) | `updateRepo` (`extension.js`, 127 lines) and the rule for opening rows | The request reuses the parts in `lib/updates.js`, but the steps that join them are only in `extension.js`: they would be written a second time. **The largest risk of duplication** |
 

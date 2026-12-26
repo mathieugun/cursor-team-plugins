@@ -677,3 +677,55 @@ test('readCode: a second call does not compute; damaged, another version and old
   await get('a');
   assert.equal(computed, before + 1);
 });
+
+// ---- agents -----------------------------------------------------------------------------------------------------------
+
+const OC_AGENT = (rules, body = 'Do it.') => `---\nname: a\nmode: subagent\npermissions:\n${rules}\n---\n${body}\n`;
+const DENY = '  - { action: "*", resource: "*", effect: deny }';
+const ALLOW = '  - { action: read, resource: "*", effect: allow }';
+
+test('an agent with a valid OpenCode version is a component: its path and its text, not its line endings', async (t) => {
+  assert.equal(CODE_VERSION, 4);
+  const repo = build(t);
+  for (const name of ['a', 'b', 'bad', 'none']) {
+    writeFile(repo.root, `tools/agents/${name}.md`, `---\nname: ${name}\n---\nx\n`);
+  }
+  writeFile(repo.root, 'tools/opencode/agents/a.md', OC_AGENT(`${DENY}\n${ALLOW}`));
+  writeFile(repo.root, 'tools/opencode/agents/b.md', OC_AGENT(`${DENY}\n${ALLOW}`));
+  writeFile(repo.root, 'tools/opencode/agents/bad.md', '---\nname: bad\nreadonly: true\n---\nx\n');
+  const agentsAt = async (message) => {
+    const c = await code(t, commitAll(repo.root, message), repo);
+    return Object.fromEntries(plugin(c).items.filter((i) => i.kind === 'agent').map((i) => [i.name, i]));
+  };
+  const first = await agentsAt('agents');
+  assert.deepEqual([first.bad.own, first.none.own], [[], []]);
+  const [a] = first.a.own;
+  assert.deepEqual([first.a.path, a.type, a.file], ['tools/opencode/agents/a.md', 'agent', 'tools/opencode/agents/a.md']);
+  assert.notEqual(a.key, first.b.own[0].key, 'accepted for one is not accepted for another');
+  const keyAtHead = () => keyAt({ run, repoDir: repo.root, rev: 'HEAD', component: a });
+  assert.equal(await keyAtHead(), a.key);
+
+  // the instructions alone count, the line endings don't
+  const text = OC_AGENT(`${DENY}\n${ALLOW}`);
+  writeFile(repo.root, 'tools/opencode/agents/a.md', text.replace(/\n/g, '\r\n'));
+  assert.equal((await agentsAt('line endings')).a.own[0].key, a.key);
+  writeFile(repo.root, 'tools/opencode/agents/a.md', text.replace('Do it.', 'Other.'));
+  assert.notEqual((await agentsAt('text')).a.own[0].key, a.key);
+  assert.notEqual(await keyAtHead(), a.key);
+  // no agent without Cursor's file, or with an executable one
+  writeFile(repo.root, 'tools/opencode/agents/a.md', text);
+  commitAll(repo.root, 'back');
+  assert.equal(await keyAtHead(), a.key);
+  git(['update-index', '--chmod=+x', 'tools/opencode/agents/a.md'], repo.root);
+  git(['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '-m', 'executable'], repo.root);
+  assert.equal(await keyAtHead(), null);
+  assert.deepEqual(plugin(await code(t, git(['rev-parse', 'HEAD'], repo.root), repo)).items.find((i) => i.name === 'a').own, []);
+  git(['update-index', '--chmod=-x', 'tools/opencode/agents/a.md'], repo.root);
+  git(['rm', '-q', '--cached', 'tools/agents/a.md'], repo.root);
+  git(['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '-m', 'no source'], repo.root);
+  assert.equal(await keyAtHead(), null);
+  writeFile(repo.root, 'tools/opencode/agents/a.md', 'no frontmatter: {\n---\n');
+  git(['rm', '-q', 'tools/opencode/agents/b.md'], repo.root);
+  commitAll(repo.root, 'gone');
+  assert.equal(await keyAt({ run, repoDir: repo.root, rev: 'HEAD', component: first.b.own[0] }), null);
+});
