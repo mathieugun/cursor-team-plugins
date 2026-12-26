@@ -53,8 +53,6 @@ against pairing a stale catalog with a newer HEAD.
   if the callers become asynchronous.
 - **Polling** (`05-code-smells.md` #4). `waitForNewPlugin` and `waitForRegistration` (`extension.js:5720`, `5739`) and
   `updateSeen` (`lib/updates.js:571`) poll. They work: replace with events only when changing those flows.
-- **Silent `catch`** (`05-code-smells.md` #5). `lib/sync.js:38` (stale `index.lock`) and `67` (leftover clones) treat
-  every error like a missing file or folder, with no log.
 
 ## 5. `extension.js` is not executed in CI
 

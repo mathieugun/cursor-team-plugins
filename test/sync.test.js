@@ -301,6 +301,43 @@ test('removeStaleIndexLock removes only an old index.lock', (t) => {
   assert.match(messages[0], /removed a stale .*index\.lock/);
 });
 
+test('a cleanup that fails is logged with its path, one with nothing to clean is not', (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  const messages = [];
+  const log = (m) => messages.push(m);
+  const logged = () => messages.splice(0);
+  const failing = (method, code, fn) => {
+    const mock = t.mock.method(fs, method, () => { throw Object.assign(new Error(`${code}: refused`), { code }); });
+    try {
+      assert.equal(fn(), method === 'readdirSync' ? undefined : false);
+    } finally {
+      mock.mock.restore();
+    }
+    return logged();
+  };
+
+  assert.equal(sync.removeStaleIndexLock(path.join(root, 'none'), log), false);
+  writeFile(root, 'linked/.git', 'gitdir: elsewhere');
+  assert.equal(sync.removeStaleIndexLock(path.join(root, 'linked'), log), false);
+  sync.removeLeftovers(path.join(root, 'none', 'repo-12345678'), log);
+  assert.deepEqual(logged(), []);
+
+  const lock = path.join(root, '.git', 'index.lock');
+  writeFile(root, '.git/index.lock', '');
+  fs.utimesSync(lock, MIN2_AGO(), MIN2_AGO());
+  const removeLock = () => sync.removeStaleIndexLock(root, log);
+  const removeClones = () => sync.removeLeftovers(path.join(root, 'repo-12345678'), log);
+  for (const code of ['EPERM', 'EACCES']) {
+    assert.deepEqual(failing('statSync', code, removeLock), [`cannot remove a stale ${lock}: ${code}: refused`]);
+    assert.deepEqual(failing('unlinkSync', code, removeLock), [`cannot remove a stale ${lock}: ${code}: refused`]);
+    assert.deepEqual(failing('readdirSync', code, removeClones), [`cannot look for leftover clones in ${root}: ${code}: refused`]);
+  }
+  assert.deepEqual(failing('unlinkSync', 'ENOENT', removeLock), [], 'gone since it was looked at');
+  assert.deepEqual(failing('readdirSync', 'ENOTDIR', removeClones), [`cannot look for leftover clones in ${root}: ENOTDIR: refused`],
+    'a file where the folder of clones goes');
+});
+
 test('withCheckoutLock removes an old index.lock before fn runs and leaves a fresh one', async (t) => {
   const root = tmpDir();
   t.after(() => rmDir(root));
