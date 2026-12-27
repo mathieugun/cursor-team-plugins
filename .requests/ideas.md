@@ -69,6 +69,23 @@ healthy.
   (`.md`/`.mdc`/`.markdown`), while `readCatalog` (`includeDeclared: false`) reads only flat `rules/*.{md,mdc}` and no
   root skill. Check partial-copy ownership, filtering and update marks for both before changing `readCatalog`.
 
+## OpenCode
+
+From the roadmap and architecture advice of 12-opencode.md. MCP server status and reconnect is
+86-opencode-server-status.md.
+
+- **Diagnostics.** A log file: `opencode/index.js` throws away every message `lib/` logs, such as a cleanup that failed.
+  Keep credentials and expanded MCP commands out of it.
+- **Check Git**: explain authentication, `PATH` and environment differences between Desktop and a terminal.
+- **Apply repository presets**, to reuse the team's onboarding choices.
+- **Change branch from the repository menu**, instead of editing `team-plugins.json`.
+- **A selection per project**: every project now gets the same one. Limit tools and instructions to the projects that
+  need them.
+- **Search and filter the tree**: active, paused, outdated or unsupported items in large catalogs.
+- **Context cost estimate**, from `lib/context.js`.
+- **Read-only status in the command line**: the active, excluded and paused items.
+- Splitting `opencode/manager.js`: 13-opencode-manager-split.md.
+
 ## Parked
 
 - A company index repository that lists the team repositories: only worth it beyond a handful of teams; presets and
@@ -83,9 +100,9 @@ healthy.
   workbench commands from the extension host (no checkbox, context menu or status bar click, no screenshots) and
   Windows UI Automation (Windows only, a driver outside the repository's plain JavaScript, brittle). Revisit if Cursor
   allows the switch again.
-- A log file for the OpenCode plugin: `opencode/index.js` throws away every message `lib/` logs, such as a cleanup that failed.
 - One function for all the timers of the OpenCode plugin (E in 11-opencode-architecture.md): when a sixth timer is needed.
-- What OpenCode could get after 0.1.1 (diagnostics, MCP status, presets, a branch menu, a choice per project, search): the roadmap in 12-opencode.md.
+- OpenCode-native authoring, pushing changes, hooks and translating glob-scoped rules (deferred by 12-opencode.md): the
+  first two overlap with what Cursor does, the others need a clear account of how their behaviour would carry over.
 
 ## Dropped
 
