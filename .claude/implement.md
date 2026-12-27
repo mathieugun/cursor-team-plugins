@@ -25,6 +25,8 @@ Read by the user-level `/implement` skill. Requests and plans follow the skill's
 ## Tests
 `node scripts/test.js` (Node 24 on PATH). Before a merge into `main`, both platforms:
 `python scripts/live_check.py test --host gnosis` (Windows here and Linux on gnosis at once; no user step).
+On the user's Mac the same command (`python3`) covers macOS and Linux, not Windows: say so before the merge, and that CI on `main` is then
+the first Windows check, unless the user runs the suite on the Windows machine. `scripts/opencode-live-test.js` runs only on the Mac.
 Lint: `biome lint --error-on-warnings extension.js lib scripts test` (standalone Biome 2.6.9 on PATH, in
 `~/.local/bin`; the pre-commit hook, CI and the agents' `Stop`/`SubagentStop` hook run the same, so a warning fails
 them all): fix a warning (an unused parameter is removed, or prefixed with `_` when its position is needed).
