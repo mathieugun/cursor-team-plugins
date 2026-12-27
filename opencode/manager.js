@@ -7,7 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const catalog = require('../lib/catalog');
-const { headOf } = require('../lib/checkout');
+const { branchOf, headOf } = require('../lib/checkout');
 const { codeOf, keyOfDisk } = require('../lib/codeVersions');
 const configured = require('../lib/configured');
 const contribute = require('../lib/contribute');
@@ -182,6 +182,18 @@ function createManager({
     return typeof saved?.kind === 'string' && !(own && !(saved.at >= own.at)) ? saved : own;
   }
 
+  // The branch that is wanted (that of the settings, else the server's default as the last sync recorded it) and the one
+  // that the clone is on; '' for one that isn't known.
+  function branchesOf(desc, lastResult) {
+    let on = '';
+    try {
+      on = branchOf(headOf(desc.dir));
+    } catch {
+      // not known
+    }
+    return { on, requested: desc.branch || lastResult?.defaultBranch || '' };
+  }
+
   async function isLocked(desc) {
     const { kind } = await sync.withCheckoutLock({ lockFile: desc.lockFile }, async () => ({ kind: 'free' }));
     return kind === 'busy';
@@ -233,7 +245,7 @@ function createManager({
     });
     const { user, eff: rawEff } = configured.selectionOf({ catalog: merged, user: cfgRes.config });
     const activeEntries = active.map((desc) => ({ desc, catalog: catalogs.get(desc.key) }));
-    return { descs, activeEntries, merged, user, rawEff, readErrors, checkouts };
+    return { descs, activeEntries, merged, user, rawEff, readErrors, checkouts, config: cfgRes.config };
   }
 
   // The pauses of one repository. Throws when git or a file of the clone can't be read.
@@ -637,14 +649,19 @@ function createManager({
           link: readError ? { message: readError } : null, // said as that of a link: the row keeps the sync's failure too
           lastResult: busy ? { kind: 'busy' } : lastResult,
         });
+        const { on, requested } = repos.isManaged(d) ? branchesOf(d, lastResult) : {};
+        const elsewhere = Boolean(on && requested && on !== requested);
         return {
           key: d.key,
           name: d.name,
           local: d.kind === 'local',
           ...(d.kind === 'local' ? { path: d.source } : { url: withoutCredentials(d.url) }),
           branch: d.branch || '',
-          kind: status.kind,
-          text: status.kind === 'error' ? 'error' : status.text,
+          ...(elsewhere ? { onBranch: on, requestedBranch: requested } : {}),
+          // what was up to date is the branch that isn't wanted any more
+          ...(elsewhere && status.kind === 'ok'
+            ? { kind: 'pending', text: 'waiting to switch' }
+            : { kind: status.kind, text: status.kind === 'error' ? 'error' : status.text }),
           problem: status.problem,
           error: errorText(status, lastResult),
           syncedAt: sync.syncedAtOf(lastResult) || null,
@@ -965,8 +982,8 @@ function createManager({
   // head, tree: what the clone has and what the update would give.
   async function serversToRestart(desc, before, { head, tree }) {
     const running = (await runningServers()).filter((s) => s.repoKey === desc.key);
-    if (running.length === 0 || !before) {
-      return [];
+    if (running.length === 0 || !before || !head) {
+      return []; // no commit yet: nothing runs from it
     }
     const diff = await run(['diff', '--name-only', '--no-renames', '-z', head, tree], desc.dir, undefined, { trim: false });
     if (diff.code !== 0) {
@@ -974,24 +991,35 @@ function createManager({
     }
     const fold = keyOfDisk(desc.dir);
     const changed = diff.stdout.split('\0').filter((file) => file !== '').map(fold);
-    // any change of a ticked plugin makes a new snapshot, and so a new path for what runs from one
-    const newSnapshot = before.merged.plugins
-      .filter((p) => p.repoKey === desc.key && before.rawEff.get(p.name)?.active)
-      .map((p) => fold(updates.pluginPath(p, desc.dir)))
-      .some((dir) => changed.some((file) => dir === '' || file.startsWith(`${dir}/`)));
-    const rooted = (server) => server.usesPluginRoot && newSnapshot;
-    if (running.every(rooted)) {
-      return running.map(({ id, name }) => ({ id, name }));
-    }
-    // whatever takes a server away counts: its entry, its Cursor server, its plugin, or another name for its plugin
-    const keysOf = (code) => new Map((code?.plugins || []).flatMap((p) => p.items).filter((i) => i.openCode).map((i) => [i.id, i.openCode.own[0].key]));
-    const incoming = keysOf((await codeOf({ run, repoDir: desc.dir, rev: tree, workRoot: paths.incomingDir })).code);
+    // The commits are compared, not the files of the clone: an edit made by hand there isn't a change of the team.
+    const read = (rev) => codeOf({ run, repoDir: desc.dir, rev, workRoot: paths.incomingDir });
+    const current = await read(head);
+    const incoming = await read(tree);
+    const selectionWith = ({ catalog: cat }) =>
+      configured.selectionWith({ entries: before.activeEntries, key: desc.key, catalog: cat, user: before.config });
+    const after = selectionWith(incoming);
+    // the ticked plugins that a snapshot has, as [name, folder]
+    const published = ({ merged, eff }) => merged.plugins
+      .filter((p) => p.repoKey === desc.key && eff.get(p.name)?.active)
+      .map((p) => [p.pluginName, fold(updates.pluginPath(p, desc.dir))]);
+    const listed = (selected) => JSON.stringify(published(selected).map((one) => one.join('\0')).sort());
+    // Another set of plugins, or any change in one of them, makes a new snapshot, and so a new path for what runs from one.
+    const newSnapshot = listed(selectionWith(current)) !== listed(after) ||
+      [...published({ merged: before.merged, eff: before.rawEff }), ...published(after)]
+        .some(([, dir]) => changed.some((file) => dir === '' || file.startsWith(`${dir}/`)));
+    // whatever takes a server away counts: its entry, its Cursor server, its plugin, another name for its plugin, or its tick
+    const keysOf = (code, isTicked = () => true) => new Map((code?.plugins || [])
+      .flatMap((p) => p.items.filter((i) => i.openCode && isTicked(p.id, i.id)))
+      .map((i) => [i.id, i.openCode.own[0].key]));
+    // asked of the server's own plugin: an item of another one can have the same id
+    const prefix = `${before.activeEntries.find((e) => e.desc.key === desc.key)?.desc.name}:`;
+    const next = keysOf(incoming.code, (plugin, id) => after.eff.get(prefix + plugin)?.included.has(prefix + id));
     const now = keysOf(before.pauseByRepo.get(desc.key)?.code);
-    const changes = ({ id }) => {
+    const goes = ({ id }) => {
       const local = id.slice(id.indexOf(':') + 1);
-      return !incoming.has(local) || incoming.get(local) !== now.get(local);
+      return !next.has(local) || next.get(local) !== now.get(local);
     };
-    return running.filter((server) => rooted(server) || changes(server)).map(({ id, name }) => ({ id, name }));
+    return running.filter((server) => (server.usesPluginRoot && newSnapshot) || goes(server)).map(({ id, name }) => ({ id, name }));
   }
 
   // The question of each repository whose update waits, once a day: [{ repoKey, text }].
@@ -1038,7 +1066,9 @@ function createManager({
         targets.map(async (desc) => {
           if ((startup || timed) && intervalMs > 0 && fs.existsSync(desc.dir)) {
             const prev = readJsonOrNull(desc.stateFile);
-            if (sync.recentlySynced(prev, intervalMs)) {
+            const { on, requested } = branchesOf(desc, prev);
+            // A sync of another branch than the wanted one doesn't count, nor one that waited: it may be about such a branch.
+            if (sync.recentlySynced(prev, intervalMs) && prev.kind !== 'waiting' && on && on === requested) {
               return { key: desc.key, url: withoutCredentials(desc.url), kind: 'skipped', reason: 'recent' };
             }
           }
@@ -1052,9 +1082,9 @@ function createManager({
             stateFile: desc.stateFile,
             workRoot: paths.incomingDir,
             log: safeLog,
-            // a switch of branch or address is the user's own doing
+            // a switch to a branch named in the settings is the user's own doing
             prepare: startup || timed
-              ? async (update) => (update.switching ? [] : serversToRestart(desc, before, update))
+              ? async (update) => (update.switching && desc.branch ? [] : serversToRestart(desc, before, update))
               : undefined,
           }).catch((err) => ({ kind: 'error', message: err.message, at: new Date().toISOString() }));
           synced.set(desc.key, res);

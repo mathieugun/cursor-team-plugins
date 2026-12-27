@@ -1046,7 +1046,8 @@ blobs with `git cat-file --batch` into an in-memory `fs` passed to `readCatalog`
   paused as a whole is `frozen`: only its conflicts are read. `plan.accepted` is the record's revision, re-read under the lock
   and in `checkManagedPlan` (a different one is `staleCopyError`). A watcher on `accepted/` applies when another window's
   revision differs.
-- **Asking** (`syncManaged`'s `prepare`): called under the checkout lock before the rebase and before a switch. With `ask`
+- **Asking** (`syncManaged`'s `prepare`): called under the checkout lock before the rebase, and before a switch once its
+  target is fetched (Cursor only records its baseline then, and never asks). With `ask`
   (activation, timer, offline retry, a changed source except a new URL or branch) it computes what the update would pause
   (`tree`: the tip, or what the rebase of the clone's own commits gives, `rebasedTree`) and a non-empty
   answer gives `{ kind: 'waiting', items }`: nothing changes, the row says `Update available`, one message a day per
@@ -1360,6 +1361,19 @@ blobs with `git cat-file --batch` into an in-memory `fs` passed to `readCatalog`
   hence the confirmed permanent delete there. A personal `~/.cursor` item is addressed with `Uri.file` in a remote
   window: deleting it there was not tried live (a failure is shown, nothing else is deleted). The command palette lists only the `.cursor` folders at the root of each workspace folder and `~/.cursor` (its skills, commands
   and agents, no rules); the Explorer's right-click works on any `.cursor` folder.
+- OpenCode, what an automatic update doesn't ask about (the reasons are in `docs/code-shape.md`):
+  - Two ticked plugins of a repository have a server of the same name, both accepted. A rename of one plugin that keeps its
+    folder can change which one comes first: the other server takes over without a question.
+  - The only ticked item of a plugin is one added by hand in the clone. When the team removes that plugin from the
+    marketplace and puts it back, the repository's servers restart without a question, as no commit has that item.
+  - A server that writes a file beside its script restarts at the next publication, with or without an update, also while a
+    question is open: the snapshot is repaired. Python's cache is the exception.
+  - An update that gives a repository the name of another one, or a former name that ticks still use, can hide that other
+    repository or untick its plugins: its servers stop. Only the servers of the repository that is updated are checked.
+  - A new marketplace name that a leftover tick in the settings already uses (`company:docs`) turns that plugin on, and the
+    repository's servers restart without a question.
+- OpenCode: when the Git server's default branch no longer exists and the settings go back to the default, the clone stays
+  where it is, and the row goes on saying `waiting to switch`.
 
 ## OpenCode plugin (`opencode/`)
 
@@ -1386,7 +1400,9 @@ blobs with `git cat-file --batch` into an in-memory `fs` passed to `readCatalog`
   expands the variables (`opencode/servers.js`) and gives it to OpenCode through `ctx.mcp.transform`. Pausing and marks use
   the kind `openCodeServer`; the catalog item and its row stay `mcp`. An automatic sync that would restart a connected server
   waits (`prepare` of `lib/sync.js`) and `syncNow` answers with `questions`, at most once a day per repository; the start of
-  a repaired configuration doesn't ask, as no window reads its answer.
+  a repaired configuration doesn't ask, as no window reads its answer. This covers a change of the marketplace's plugins and
+  of the server's default branch too, not a switch to a branch named in the settings. A startup or timed sync is left out for
+  being recent only when the clone is on the wanted branch and the last result didn't wait.
 - Local clones are read where they are by each session (`opencode/localClones.js`); the steps from the settings to the merged
   catalog and selection are shared with Cursor (`lib/configured.js`).
 - Update marks (`opencode/marks.js`): `readSummary` (`lib/updates.js`) gives both extensions the marks of a repository. OpenCode passes the

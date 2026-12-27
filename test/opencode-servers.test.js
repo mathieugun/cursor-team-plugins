@@ -276,3 +276,16 @@ test('an automatic update asks only about a server that is connected, in any ope
   age();
   assert.equal((await first.handlers.syncNow({ timed: true }, {})).results[0].kind, 'updated');
 });
+
+test('a ticked plugin that leaves the marketplace asks about a server connected in another project only', async (t) => {
+  const m = await makeManager(t, { [FILE]: BOTH });
+  const state = path.join(m.mgr.paths.stateDir, `${m.key}.json`);
+  await m.mgr.toggleItem({ id: 'team-test:docs', checked: true });
+  const first = await session(t, m.options, { fake: { status: { lint: 'failed', tickets: 'failed' } } });
+  await session(t, m.options, { projectDir: path.join(m.root, 'other'), fake: { status: { tickets: 'failed' } } });
+  m.push({ '.cursor-plugin/marketplace.json': JSON.stringify({ name: 'team-test', plugins: [{ name: 'review', source: './review' }] }) });
+  fs.writeFileSync(state, JSON.stringify({ ...JSON.parse(fs.readFileSync(state, 'utf8')), at: '2000-01-01T00:00:00Z' }));
+  const waits = await first.handlers.syncNow({ timed: true }, {});
+  assert.deepEqual([waits.results[0].kind, waits.questions.length], ['waiting', 1]);
+  assert.match(waits.questions[0].text, /the MCP server lint,/);
+});

@@ -706,6 +706,25 @@ test('the rows of repositories: when a managed one was synced, and a local clone
   assert.deepEqual(rows[2].actions.map((a) => a.id), ['remove']);
 });
 
+test('the row of a repository whose clone is not on the requested branch names both', () => {
+  const elsewhere = (key, kind, text, more) => repository({ key, kind, text, onBranch: 'main', requestedBranch: 'topic', ...more });
+  const rows = treeRows({
+    repositories: [
+      elsewhere('r1', 'pending', 'waiting to switch', { branch: 'topic' }),
+      elsewhere('r2', 'error', 'error', { branch: 'topic', error: 'no such branch' }),
+      elsewhere('r3', 'waiting', 'Update available'),
+      repository({ key: 'r4', branch: 'topic' }),
+    ],
+    plugins: [],
+  }, { isOpen: () => false });
+  assert.deepEqual(rows.map((r) => [r.detail, r.tone, r.error]), [
+    ['waiting to switch · main (topic requested)', '', ''],
+    ['error · main (topic requested)', 'danger', 'no such branch'],
+    ['Update available · main (topic requested)', '', ''],
+    ['up to date · topic', '', ''],
+  ]);
+});
+
 test('init.js adds a local clone with the folder picker, says a removal keeps the folder, and sets the interval', async () => {
   const answer = {
     configError: null,

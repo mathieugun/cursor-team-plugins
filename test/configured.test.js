@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { readCatalog } = require('../lib/catalog');
-const { readExistingClones, rememberRepoNames, nameAndMerge, selectionOf } = require('../lib/configured');
+const { readExistingClones, rememberRepoNames, nameAndMerge, selectionOf, selectionWith } = require('../lib/configured');
 const { acquireLock, releaseLock } = require('../lib/lock');
 const { listRepos } = require('../lib/repos');
 const { tmpDir, rmDir, writeFile, makePlugin } = require('./helpers');
@@ -101,4 +101,23 @@ test('selectionOf applies the overrides of a project when it is given some', asy
   const own = selectionOf({ catalog, user, project: { enabled: [], excluded: ['team:p/skills/b'] } });
   assert.deepEqual(own.project, { enabled: [], disabled: ['team:p/skills/b'] });
   assert.deepEqual(included(own), ['team:p/skills/a']);
+});
+
+test('selectionWith gives what would be ticked with another catalog for one repository, the others as they are', (t) => {
+  const { root } = setup(t);
+  const folder = (dir, plugins) => {
+    for (const name of plugins) {
+      makePlugin(path.join(root, dir), name, { name, skills: ['a'] });
+    }
+    return readCatalog(path.join(root, dir));
+  };
+  const entry = (key, name, plugins) => ({ desc: { key, name, kind: 'managed' }, catalog: folder(key, plugins) });
+  const entries = [entry('r1', 'team', ['p']), entry('r2', 'other', ['q'])];
+  const catalog = { ...folder('incoming', ['moved']), renamed: { p: 'moved' } };
+  const user = { enabled: ['team:p', 'other:q'], excluded: [] };
+  const { merged, eff } = selectionWith({ entries, key: 'r1', catalog, user });
+  assert.deepEqual(merged.plugins.map((p) => p.name), ['team:moved', 'other:q']);
+  assert.deepEqual([...eff].map(([name, one]) => [name, one.active]), [['team:moved', true], ['other:q', true]]);
+  const project = { enabled: [], excluded: ['team:p'] };
+  assert.equal(selectionWith({ entries, key: 'r1', catalog, user, project }).eff.get('team:moved').active, false);
 });

@@ -215,6 +215,47 @@ function linkFile(t, target, link) {
   }
 }
 
+// ---- team MCP servers ---------------------------------------------------------------------------------------------
+
+const SERVERS_FILE = 'review/opencode/mcp.json';
+const ROOTED = { type: 'local', command: ['node', '${CURSOR_PLUGIN_ROOT}/scripts/check.sh'] };
+const NPX = { type: 'local', command: ['npx', 'tickets'], environment: { KEY: '${env:KEY}' } };
+const serversText = (lint = ROOTED, tickets = NPX, more = {}) => JSON.stringify({ servers: { lint, tickets, ...more } }, null, 2);
+const skillChange = (body) => ({ [SKILL]: `---\nname: code-review\ndescription: d\n---\n${body}\n` });
+
+async function withServers(t, files = { [SERVERS_FILE]: serversText() }) {
+  const m = await makeManager(t, files);
+  git(['config', 'user.name', 'Me'], m.clone);
+  git(['config', 'user.email', 'me@example.com'], m.clone);
+  return m;
+}
+
+// A manager whose projects run the servers `running`, and an automatic sync that is not skipped for being recent.
+async function watching(t) {
+  const m = await withServers(t);
+  const server = (name, usesPluginRoot) => ({ repoKey: m.key, id: `team-test:review/mcp/${name}`, name, usesPluginRoot });
+  const running = [];
+  const mgr = managerLib.createManager({ ...m.options, runningServers: async () => running });
+  const state = path.join(mgr.paths.stateDir, `${m.key}.json`);
+  const automatic = async (how = { timed: true }) => {
+    const saved = JSON.parse(fs.readFileSync(state, 'utf8'));
+    fs.writeFileSync(state, JSON.stringify({ ...saved, at: '2000-01-01T00:00:00Z' }));
+    const answer = await mgr.syncNow(how);
+    return [answer.results[0].kind, answer.questions];
+  };
+  return { m, mgr, server, running, automatic, state };
+}
+
+// Names `branch` in the settings for the repository of `m` (none: the server's default).
+function pinBranch(m, branch) {
+  const config = JSON.parse(fs.readFileSync(m.options.configFile, 'utf8'));
+  config.repositories = config.repositories.map((entry) => {
+    const url = entry.url || entry;
+    return branch ? { url, branch } : url;
+  });
+  fs.writeFileSync(m.options.configFile, JSON.stringify(config));
+}
+
 const publishedIds = (mgr) => resolvedLib.readResolved(mgr.paths.resolvedFile).items.map((i) => i.id);
 const skillOf = (loaded, name) => loaded.active.skills.find((s) => s.name === name);
 const rows = async (mgr) => (await mgr.getState()).repositories;
@@ -236,6 +277,14 @@ module.exports = {
   makeBase,
   linkFile,
   publishedIds,
+  SERVERS_FILE,
+  ROOTED,
+  NPX,
+  serversText,
+  skillChange,
+  withServers,
+  watching,
+  pinBranch,
   skillOf,
   rows,
 };

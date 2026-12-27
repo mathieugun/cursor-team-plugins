@@ -12,25 +12,16 @@ const pausing = require('../lib/pausing');
 const { makeGit } = require('../lib/git');
 const managerLib = require('../opencode/manager');
 const { git, writeFile } = require('./helpers');
-const { commitAs, makeManager, idsOf, pluginDirOf } = require('./opencode-helpers');
+const {
+  commitAs, idsOf, pluginDirOf, SERVERS_FILE: FILE, ROOTED, NPX, serversText: file, skillChange: skill, withServers, watching, pinBranch,
+} = require('./opencode-helpers');
 
-const FILE = 'review/opencode/mcp.json';
 const CURSOR = 'review/mcp.json';
 const AGENT = 'review/opencode/agents/reviewer.md';
 const LINT = 'team-test:review/mcp/lint';
 const TICKETS = 'team-test:review/mcp/tickets';
-const ROOTED = { type: 'local', command: ['node', '${CURSOR_PLUGIN_ROOT}/scripts/check.sh'] };
-const NPX = { type: 'local', command: ['npx', 'tickets'], environment: { KEY: '${env:KEY}' } };
-const file = (lint = ROOTED, tickets = NPX, more = {}) => JSON.stringify({ servers: { lint, tickets, ...more } }, null, 2);
 const changed = (entry, word) => ({ ...entry, command: [...entry.command, word] });
 const agentText = (body) => `---\nname: reviewer\nmode: subagent\n---\n${body}\n`;
-
-async function withServers(t, files = { [FILE]: file() }) {
-  const m = await makeManager(t, files);
-  git(['config', 'user.name', 'Me'], m.clone);
-  git(['config', 'user.email', 'me@example.com'], m.clone);
-  return m;
-}
 
 const update = async (m, files) => {
   m.push(files);
@@ -249,24 +240,6 @@ test('a folder that Python writes in a snapshot keeps the snapshot, another adde
   assert.notEqual(pluginDirOf(m.mgr, m.key, 'review'), dir);
 });
 
-// A manager whose projects run the servers `running`, and an automatic sync that is not skipped for being recent.
-async function watching(t) {
-  const m = await withServers(t);
-  const server = (name, usesPluginRoot) => ({ repoKey: m.key, id: `team-test:review/mcp/${name}`, name, usesPluginRoot });
-  const running = [];
-  const mgr = managerLib.createManager({ ...m.options, runningServers: async () => running });
-  const state = path.join(mgr.paths.stateDir, `${m.key}.json`);
-  const automatic = async (how = { timed: true }) => {
-    const saved = JSON.parse(fs.readFileSync(state, 'utf8'));
-    fs.writeFileSync(state, JSON.stringify({ ...saved, at: '2000-01-01T00:00:00Z' }));
-    const answer = await mgr.syncNow(how);
-    return [answer.results[0].kind, answer.questions];
-  };
-  return { m, mgr, server, running, automatic };
-}
-
-const skill = (body) => ({ 'review/skills/code-review/SKILL.md': `---\nname: code-review\ndescription: d\n---\n${body}\n` });
-
 test('an automatic update that would restart a running server waits and asks once; a sync that is asked for installs', async (t) => {
   const { m, mgr, server, running, automatic } = await watching(t);
   running.push(server('lint', true), server('tickets', false));
@@ -344,9 +317,7 @@ test('an automatic sync follows a branch that the user changed, without a questi
   const { m, server, running, automatic } = await watching(t);
   running.push(server('lint', true));
   git(['push', '-q', 'origin', 'main:wide'], m.work);
-  const config = JSON.parse(fs.readFileSync(m.options.configFile, 'utf8'));
-  config.repositories = config.repositories.map((entry) => ({ url: entry.url || entry, branch: 'wide' }));
-  fs.writeFileSync(m.options.configFile, JSON.stringify(config));
+  pinBranch(m, 'wide');
   assert.deepEqual(await automatic(), ['switched', []]);
 });
 

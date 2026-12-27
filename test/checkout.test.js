@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { captureCheckout, validateCheckout, headOf } = require('../lib/checkout');
+const { captureCheckout, validateCheckout, headOf, branchOf } = require('../lib/checkout');
 const { commitAndPush, createBranch, resetPushedCheckout } = require('../lib/contribute');
 const { syncManaged, prepareDiscard, discardLocalChanges } = require('../lib/sync');
 const { tmpDir, rmDir, writeFile, git, commitAll } = require('./helpers');
@@ -266,6 +266,11 @@ test('Discard leaves tracked and untracked work alone when the confirmed upstrea
   assert.equal((await discardLocalChanges({ ...args, candidate: fresh.candidate })).ok, true);
   assert.equal(git(['rev-parse', 'HEAD'], f.clone), fresh.candidate.tip);
   assert.equal(fs.existsSync(path.join(f.clone, 'extra.md')), false);
+});
+
+test('branchOf names the branch of what headOf gives, and none for a detached commit or no repository', () => {
+  const commit = 'a'.repeat(40);
+  assert.deepEqual([`refs/heads/a/b ${commit}`, 'refs/heads/a/b', commit, ''].map(branchOf), ['a/b', 'a/b', '', '']);
 });
 
 test('headOf follows the commit of the branch, with no git process', (t) => {

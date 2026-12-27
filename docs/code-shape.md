@@ -847,7 +847,23 @@
       each sync would make a new folder and restart it. Any other added file still makes a new snapshot.
     - An update makes a new folder for the plugin, so every server that runs from it restarts. An automatic one asks first,
       only for connected servers: nothing is lost with one that failed or is off. Whether a server stays is read from the
-      whole code of the incoming commit: it also goes when its Cursor server or its plugin does.
+      whole code of the incoming commit: it also goes when its Cursor server or its plugin does, or when the ticks don't
+      reach it any more.
+    - A change of `marketplace.json` alone can move a plugin's folder in the snapshot, so the selection is worked out as the
+      publication would (`selectionWith`) for the clone's commit and for what the update would give. Commits are compared, not
+      the files of the clone: an edit made by hand there isn't a change of the team, and would make every update ask. It asks a
+      little too often (a script that will be held, a folder that moves with the same files): knowing better means building
+      the snapshot before the update is installed.
+    - A switch is checked once the target branch is fetched, as only then is there a commit to look at. A branch named in the
+      settings is the user's choice and never asks; a change of the server's default isn't, and can't be told from a return to
+      the default written by hand without storing more.
+    - A recent sync counts only when the clone is on the wanted branch (OpenCode only). One that waited doesn't count: it may
+      be about a branch that isn't wanted any more.
+    - Gaps kept, as closing them costs a new state or a check of every repository (`docs/development.md`, **Known limits**):
+      which of two accepted servers of one name comes first isn't compared (only entries are); what was added by hand in a
+      clone is in no commit, so losing and regaining it goes unseen; `snapshots.js` repairs a snapshot that has an added file,
+      whatever the sync decided; only the servers of the updated repository are checked, not what its new name does to
+      another one; the comparison keeps the present name, so a leftover tick that the new one matches goes unseen; and a default branch that the server no longer has is never fetched, so there is nothing to switch to.
     - The transform tells the windows when what OpenCode took has changed: it can run after they asked, as nothing waits for it.
   - Team agents (request 73, probes with OpenCode 2.6.7):
     - An agent given by `ctx.agent.transform` doesn't get what OpenCode does to an agent file, so `opencode/agents.js` does it: `~` and `$HOME` in paths

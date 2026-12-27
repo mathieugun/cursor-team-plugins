@@ -1,7 +1,8 @@
 # 12. OpenCode 0.1.0 review
 
 Reviewed `main` at `68d7197` on 2026-12-27. Scope includes the shared libraries, conversion in Cursor, the OpenCode
-server and Desktop plugin, packaging, tests and documentation. A, B and H are fixed (82-opencode-settings.md), the others are open.
+server and Desktop plugin, packaging, tests and documentation. A, B and H are fixed (82-opencode-settings.md), and so are C
+and E (83-opencode-sync.md), the others are open.
 
 The split between Desktop and the CLI works well. The main risk is that the configuration, checkout, publication and
 running project can disagree without the user knowing. Fix those cases before extending the feature set.

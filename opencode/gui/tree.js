@@ -233,7 +233,7 @@ function treeRows(state, { isOpen, isSyncing = () => false, now = new Date() }) 
       name: repo.name,
       detail: joined(
         syncing ? 'updating…' : repo.text,
-        repo.branch,
+        repo.onBranch ? `${repo.onBranch} (${repo.requestedBranch} requested)` : repo.branch,
         !repo.local && !syncing && syncedText(repo.syncedAt, now),
         paused > 0 && `${paused} paused`,
         countsText(repo.updates),

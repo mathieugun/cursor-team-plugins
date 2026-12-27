@@ -73,7 +73,8 @@ kept, as they are stored elsewhere.
   one that OpenCode can't load. Files open for reading only.
 - The tree opens by itself at an item that needs attention (paused, new, updated, or with a warning). Fold it, and it stays folded until another does.
 - **Sync** and **Remove** show when the pointer is on a repository, and in its right-click menu. A local clone has **Remove** only.
-- A repository's row says whether it is up to date, offline or in error, and when it was last synced.
+- A repository's row says whether it is up to date, offline or in error, and when it was last synced. While its clone isn't on the
+  branch that you want (the one in the settings, else the server's default), it names both, as in `main (topic requested)`.
 - **Update interval**, above the tree in the settings page (the panel doesn't have it): how often repositories are synced while OpenCode Desktop runs, from 5 minutes to a week, or
   off. A shorter or longer interval takes effect within 5 minutes; off takes effect at once.
 - **Keyboard**: Up and Down move between rows, Left and Right fold them, Tab goes to the checkbox and the buttons of a row, and
@@ -194,9 +195,12 @@ and an invalid one, one with `disabled: true` or one whose Cursor server is gone
 - A server of yours or of the project with the same name wins, also a disabled one. Between two team servers of one name,
   the first in order is loaded.
 - **An update restarts** the servers that run from the plugin's folder (`${CURSOR_PLUGIN_ROOT}`), as each update gets a new
-  folder, and those whose entry changed. A restart stops what the server is doing. When an automatic update would restart a
-  server that is connected, it waits: a message asks, with **Update now**, and the repository's row says "Update available".
-  **Sync now** installs it too.
+  folder, and those whose entry changed. A plugin that you ticked and that the team removes from the marketplace, adds back or
+  renames there also gives a new folder. A restart stops what the server is doing. When an automatic update would restart or
+  stop a server that is connected, it waits: a message asks, with **Update now**, and the repository's row says
+  "Update available". **Sync now** installs it too.
+- A change of the server's default branch, or going back to it by editing the settings by hand, waits in the same way. A branch
+  that you name in the settings is loaded without a question.
 - A server should keep its data outside the plugin's folder, which is replaced at each update.
 - In a local clone, editing a script doesn't restart the server that runs it: it runs the old code until it restarts.
 

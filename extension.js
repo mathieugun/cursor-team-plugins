@@ -78,7 +78,6 @@ const {
   parseProjectRepositories,
   listRepos,
   assignNames,
-  mergeCatalogs,
   normalizeIds,
   repoOfId,
   isManaged,
@@ -918,12 +917,9 @@ function pauseCheck(d, run, ask) {
       return []; // removed from the settings during the fetch: nothing of it runs
     }
     const prefix = `${self.desc.name}:`;
-    const selectionWith = (own) => {
-      const merged = mergeCatalogs(
-        repos.filter((r) => isActive(r.desc)).map((r) => (r.desc.key === d.key ? { ...r, catalog: own } : r)),
-      );
-      return configured.selectionOf({ catalog: merged, user: rawUserSelection(), project: rawProjectSelection() }).eff;
-    };
+    const selectionWith = (own) => configured.selectionWith({
+      entries: repos.filter((r) => isActive(r.desc)), key: d.key, catalog: own, user: rawUserSelection(), project: rawProjectSelection(),
+    }).eff;
     // what is paused already, from the commit the clone is on: at startup no apply has told it yet
     const now = await pausedBeyondOwn(d, run, {
       code: await codeAt(d, head, run), record, eff: selectionWith(readCatalog(d.dir)), prefix, revs: [head],

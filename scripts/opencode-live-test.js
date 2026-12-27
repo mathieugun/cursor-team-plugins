@@ -1015,6 +1015,47 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     await markAllSeen();
   });
 
+  await step('a plugin that leaves the marketplace waits too, while the running server stays up', async () => {
+    const list = '.cursor-plugin/marketplace.json';
+    const text = fs.readFileSync(path.join(work, list), 'utf8');
+    const marketplace = JSON.parse(text);
+    const docs = (await service().rpc('getState', first)).plugins.find((p) => p.id === 'team:docs');
+    const had = docs.items.some((i) => i.selected);
+    if (!had) {
+      await service().rpc('toggleItem', first, { id: 'team:docs', checked: true });
+    }
+    await service().rpc('toggleItem', first, { id: 'team:review/mcp/lint', checked: true });
+    await connected(['lint', 'tickets']);
+    // the step before asked today, and a repository is asked about once a day
+    const accepted = path.join(data, 'accepted');
+    for (const name of fs.readdirSync(accepted).filter((n) => n.endsWith('.json'))) {
+      const { asked: _asked, ...record } = JSON.parse(fs.readFileSync(path.join(accepted, name), 'utf8'));
+      fs.writeFileSync(path.join(accepted, name), JSON.stringify(record));
+    }
+    const before = starts();
+    const running = before.filter(isAlive);
+    assert.ok(running.length > 0, 'lint runs');
+    await service().rpc('setUpdateInterval', first, { minutes: 0.1 }); // 6 s
+    commitAndPush(work, { [list]: JSON.stringify({ ...marketplace, plugins: marketplace.plugins.filter((p) => p.name !== 'docs') }) }, 'leave docs out');
+    await until('the question', async () => (await labels()).some((l) => l.includes('Team plugins: update available')), 30000);
+    await delay(8000); // another timed sync
+    assert.ok(running.every(isAlive), 'the process that ran is still the one running');
+    assert.equal(starts().length, before.length, 'and no other one started');
+    await drive.click('Update now');
+    await until('the server runs from another folder', () => starts().length > before.length && starts().at(-1).file !== running[0].file);
+    await connected(['lint', 'tickets']);
+    // as the next step expects: lint unticked, the interval at an hour and the settings open
+    await service().rpc('toggleItem', first, { id: 'team:review/mcp/lint', checked: false });
+    await until('lint is gone', async () => !('lint' in await serversOf(service(), first)));
+    await service().rpc('setUpdateInterval', first, { minutes: 60 });
+    await openSettings();
+    commitAndPush(work, { [list]: text }, 'bring docs back');
+    await syncNow();
+    if (!had) {
+      await service().rpc('toggleItem', first, { id: 'team:docs', checked: false });
+    }
+  });
+
   await step('a new update interval takes effect without waiting for the old one, and off stops the timed syncs', async () => {
     const skill = 'review/skills/code-review/SKILL.md';
     const push = (body) => commitAndPush(work, { [skill]: `---\nname: code-review\ndescription: Updated.\n---\n${body}\n` }, body);

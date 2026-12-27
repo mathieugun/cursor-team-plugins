@@ -893,7 +893,67 @@ test('prepare that throws ends the sync with an error that changes nothing; it i
   assert.equal(git(['rev-parse', 'HEAD'], args.managedRepo), head);
 });
 
-test('prepare is not called on a conflict, and a branch switch calls it and ignores its list', async (t) => {
+test('a branch switch waits for what prepare returns, with the fetched target, and changes nothing', async (t) => {
+  const f = await setup(t);
+  const { args } = f;
+  pushDev(f);
+  assert.equal((await sync.syncManaged(args)).kind, 'cloned');
+  const clone = args.managedRepo;
+  const [head, tip] = [git(['rev-parse', 'HEAD'], clone), git(['rev-parse', 'dev'], f.work)];
+  const calls = [];
+  const items = [{ id: 'acme:p/mcp/lint' }];
+  const r = await sync.syncManaged({ ...args, branch: 'dev', prepare: async (info) => { calls.push(info); return items; } });
+  assert.deepEqual([r.kind, r.head, r.upstream, r.items], ['waiting', head, tip, items]);
+  assert.deepEqual(calls, [{ head, tip, tree: tip, switching: true }]);
+  const failed = await sync.syncManaged({ ...args, branch: 'dev', prepare: async () => { throw new Error('no git data'); } });
+  assert.equal(failed.kind, 'error');
+  assert.match(failed.message, /cannot check what the update would pause: no git data/);
+  assert.equal(git(['rev-parse', 'HEAD'], clone), head);
+  assert.equal(git(['rev-parse', '--abbrev-ref', 'HEAD'], clone), 'main');
+  // what waits is not local work: without prepare, a sync that is asked for switches
+  assert.equal((await sync.syncManaged({ ...args, branch: 'dev' })).kind, 'switched');
+});
+
+test('a file deleted in the clone while prepare looks at a switch stays deleted, and stops it', async (t) => {
+  const f = await setup(t);
+  const { args } = f;
+  pushDev(f);
+  assert.equal((await sync.syncManaged(args)).kind, 'cloned');
+  const clone = args.managedRepo;
+  const file = path.join(clone, 'p', 'skills', 's', 'SKILL.md');
+  const r = await sync.syncManaged({ ...args, branch: 'dev', prepare: async () => { fs.rmSync(file); return []; } });
+  assert.deepEqual([r.kind, r.reason], ['error', 'localChanges']);
+  assert.equal(fs.existsSync(file), false);
+  assert.equal(git(['rev-parse', '--abbrev-ref', 'HEAD'], clone), 'main');
+});
+
+test('local changes made while prepare looks at a switch are said before what waits', async (t) => {
+  const f = await setup(t);
+  const { args } = f;
+  pushDev(f);
+  assert.equal((await sync.syncManaged(args)).kind, 'cloned');
+  const prepare = async () => {
+    writeFile(args.managedRepo, 'notes.txt', 'mine\n');
+    return [{ id: 'acme:p/mcp/lint' }];
+  };
+  const r = await sync.syncManaged({ ...args, branch: 'dev', prepare });
+  assert.deepEqual([r.kind, r.reason], ['error', 'localChanges']);
+});
+
+test('a switch from a branch without a commit gives prepare an empty head', async (t) => {
+  const f = await setup(t);
+  const bare = fwd(path.join(f.root, 'empty.git'));
+  fs.mkdirSync(bare);
+  git(['init', '--bare', '-b', 'main'], bare);
+  const args = { ...f.args, repoUrl: bare };
+  assert.equal((await sync.syncManaged(args)).kind, 'cloned');
+  git(['push', '-q', bare, 'main', 'main:dev'], f.work);
+  const calls = [];
+  const r = await sync.syncManaged({ ...args, branch: 'dev', prepare: async (info) => { calls.push(info.head); return []; } });
+  assert.deepEqual([r.kind, calls], ['switched', ['']]);
+});
+
+test('prepare is not called on a conflict, and a branch switch installs when it returns nothing', async (t) => {
   const f = await setup(t);
   const { args } = f;
   pushDev(f);
@@ -901,13 +961,12 @@ test('prepare is not called on a conflict, and a branch switch calls it and igno
   const calls = [];
   const prepare = async (info) => {
     calls.push(info);
-    return [{ id: 'acme:p/hooks' }];
+    return [];
   };
   const r = await sync.syncManaged({ ...args, branch: 'dev', prepare });
   assert.equal(r.kind, 'switched');
   assert.equal(calls.length, 1);
   assert.equal(calls[0].switching, true);
-  assert.equal(calls[0].tip, '');
   // a conflict is found before prepare
   const clone = args.managedRepo;
   writeFile(clone, 'p/c.txt', 'local\n');
