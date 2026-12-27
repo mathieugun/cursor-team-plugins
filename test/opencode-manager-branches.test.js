@@ -96,3 +96,20 @@ test('with the timed syncs off, a startup still syncs', async (t) => {
   assert.equal(await sync({ timed: true }), undefined);
   assert.equal(await sync({ startup: true }), 'upToDate');
 });
+
+test('a branch or repository that is not found names team-plugins.json, in the answer, on the row and in another project', async (t) => {
+  const { m, mgr } = await watching(t);
+  const shown = async (hint) => {
+    const [{ message }] = (await mgr.syncNow()).results;
+    assert.ok(message.endsWith(hint), message);
+    for (const one of [mgr, managerLib.createManager(m.options)]) { // the second one knows it from the state file
+      const [{ error }] = (await one.getState()).repositories;
+      assert.equal(error, message);
+    }
+  };
+  pinBranch(m, 'nope');
+  await shown('Correct or remove its "branch" in team-plugins.json, then Sync now.');
+  pinBranch(m, '');
+  fs.renameSync(path.join(m.root, 'team.git'), path.join(m.root, 'gone.git'));
+  await shown('Check its URL in team-plugins.json.');
+});

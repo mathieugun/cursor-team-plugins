@@ -86,6 +86,7 @@ healthy.
   allows the switch again.
 - A log file for the OpenCode plugin: `opencode/index.js` throws away every message `lib/` logs, such as a cleanup that failed.
 - One function for all the timers of the OpenCode plugin (E in 11-opencode-architecture.md): when a sixth timer is needed.
+- What OpenCode could get after 0.1.1 (diagnostics, MCP status, presets, a branch menu, a choice per project, search): the roadmap in 12-opencode.md.
 
 ## Dropped
 

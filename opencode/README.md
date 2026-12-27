@@ -4,17 +4,54 @@ Keeps a team's Cursor plugins (skills, `alwaysApply: true` rules, commands, agen
 MCP servers) in sync with team Git repositories
 inside OpenCode. Plain CommonJS, zero dependencies.
 
-## Install
+It is the companion of [Team plugins for Cursor](https://github.com/mathieugun/cursor-team-plugins#readme), and reads the same
+repositories. You don't need Cursor to use it. Writing plugins is done in Cursor, or with an editor and Git.
 
-From npm:
+[Requirements](#requirements) · [First use](#first-use) · [Compared with Cursor](#compared-with-cursor) ·
+[What runs, and what waits](#what-runs-and-what-waits) · [Desktop and the command line](#desktop-and-the-command-line) ·
+[The tree](#the-tree) · [Configuration](#configuration) · [Local clones](#local-clones) · [What loads](#what-loads) ·
+[Agents](#agents) · [MCP servers](#mcp-servers) · [Converting an agent and a server](#converting-an-agent-and-a-server) ·
+[Troubleshooting](#troubleshooting)
 
-```bash
-opencode plugin add @mathieugun/opencode-team-plugins
-```
+## Requirements
 
-To update it, run `opencode plugin update`, then `opencode service restart`, and restart OpenCode Desktop.
+- **OpenCode Desktop**, to add repositories and choose what is active. Tested with OpenCode 2.6.7 on macOS. The parts that don't need the
+  app are also tested on Windows and Linux. Older versions weren't tried, so no minimum is known.
+- **Git 2.38 or later** on the `PATH` of OpenCode. An older one is refused when an update has to be merged with edits in the plugin's clone. Command-line
+  sessions don't need git.
+- **Access without a question.** Syncs run in the background, where git can't ask for a password, a passphrase or a host key. In a terminal,
+  `git ls-remote <url>` must answer without asking you anything. Over HTTPS, sign in once with a
+  [credential helper](https://git-scm.com/doc/credential-helpers). Over SSH, accept the host key once, and use a key that needs no typing.
 
-Without npm, unpack the tarball of a [release](https://github.com/mathieugun/cursor-team-plugins/releases)
+## First use
+
+1. **Install the plugin**, from npm:
+
+   ```bash
+   opencode plugin add @mathieugun/opencode-team-plugins
+   ```
+
+   If your terminal has no `opencode` command, the app holds it. On macOS:
+
+   ```bash
+   /Applications/OpenCode.app/Contents/Resources/opencode-cli plugin add @mathieugun/opencode-team-plugins
+   ```
+
+2. **Open OpenCode Desktop**, or restart it, and approve the plugin's desktop extension when it asks. Without the approval, there is no
+   Team Plugins page.
+3. **Add your team's repository**: **Settings → Team Plugins → Add repository**. Give its Git URL, then a branch, or nothing for the
+   repository's default branch.
+4. **Tick** a plugin, or unfold it and tick single items. Nothing is active before. Read
+   [What runs, and what waits](#what-runs-and-what-waits) first: a tick lets scripts, agents and MCP servers run.
+5. **Check it in a project.** Open a session there and choose **Open as panel** on the Team Plugins page. A row that says only its kind, such as
+   `skill`, is loaded in this project. More text, such as `not loaded in this project`, says what differs (see [Troubleshooting](#troubleshooting)). To run a ticked command, type `/`
+   and its name.
+6. **On the command line**, a new `opencode` session has the same items: see [Desktop and the command line](#desktop-and-the-command-line) for
+   those that have to be restarted.
+
+### Without npm
+
+Unpack the tarball of a [release](https://github.com/mathieugun/cursor-team-plugins/releases)
 (`opencode-team-plugins-<version>.tgz`) into the plugins folder. `opencode plugin add` doesn't take a tarball.
 
 ```bash
@@ -22,32 +59,108 @@ mkdir -p ~/.config/opencode/plugins/team-plugins
 tar xzf opencode-team-plugins-<version>.tgz -C ~/.config/opencode/plugins/team-plugins --strip-components 1
 ```
 
-To update an unpacked copy, replace its files, then restart both as above.
-
-The background server keeps running when you quit OpenCode Desktop, with the old version in memory: that is why it is restarted too.
-The restart interrupts chats that are still working.
-
 **Install it one way only.** With both, OpenCode uses the unpacked copy and the npm one fails with `Duplicate plugin ID:
 team-plugins`. Before you install from npm, delete `~/.config/opencode/plugins/team-plugins`: your repositories and what you ticked are
 kept, as they are stored elsewhere.
 
-> **Approval note:** OpenCode loads the server plugin immediately on install, while OpenCode Desktop prompts for
-> approval for the `./gui-experimental` desktop extension. All mutable state lives outside the plugin folder, so syncs
-> never trigger re-approval (only plugin upgrades do).
+### Updating the plugin
 
-## Desktop vs CLI
+Run `opencode plugin update` (or replace the files of an unpacked copy), then `opencode service restart`, and restart OpenCode Desktop.
 
-- **OpenCode Desktop** is the only place to add/remove repositories and local clones, choose the update interval, trigger syncs, tick/untick plugins or items,
-  inspect diffs for paused scripts, agents and MCP servers, and accept them: see **The tree** below.
-- **OpenCode CLI** only reads the active setup from `resolved.json`, the snapshots and your local clones at startup. It never
-  runs git, syncs, locks, or pause calculations. Changes made in Desktop take effect on the next CLI start, and an edit in a
-  local clone at the next start too.
-- **A repository whose files can't be read** is skipped and the others load. Desktop shows it in the settings page. OpenCode
-  has no place for a plugin's message in a CLI session: look in `load-errors.log`, in the storage folder below.
-- **Per-project collisions:** OpenCode built-ins and personal/project items (`.opencode`, `.claude`, `.agents`,
-  `opencode.json`/`opencode.jsonc`, global config, managed config) always win over team plugin items. A CLI session may
-  skip an item shown active in Desktop if that project defines a local item with the same name. Between two selected
-  team items of the same kind and name, deterministic order wins (repository order, then plugin name, then item ID).
+The background server keeps running when you quit OpenCode Desktop, with the old version in memory: that is why it is restarted too.
+The restart interrupts chats that are still working, and gives the server the environment of the terminal it is typed in (see
+[Desktop and the command line](#desktop-and-the-command-line)).
+
+OpenCode Desktop asks for its approval again after an update of the plugin, never after a sync of your repositories.
+
+## Compared with Cursor
+
+The two extensions read the same repositories, and keep their own settings: what you tick in one isn't ticked in the other.
+
+| | Cursor | OpenCode |
+| --- | --- | --- |
+| **Choosing** | Plugins or single items, for all projects | The same |
+| **Per project** | A project can enable, disable or require items in `.vscode/settings.json` | No: the same choice in every project. An item of the project with the same name wins |
+| **Presets** | Applied and saved from the view | Not used: tick the items yourself |
+| **Writing plugins** | Drafts, new items, rename, share, commit and push | Read only. Edit in a [local clone](#local-clones) and push with Git |
+| **Skills and commands** | Yes | Yes |
+| **Rules** | All | Those with `alwaysApply: true` |
+| **Agents, MCP servers** | Cursor's own files | Their OpenCode versions, [converted](#converting-an-agent-and-a-server) in Cursor or written by hand |
+| **Hooks** | Yes | No |
+| **Automatic updates** | Every hour by default, while Cursor runs | Every hour by default, while OpenCode Desktop runs |
+| **What an update pauses** | Hooks, MCP servers and scripts, until ticked | Agents, MCP servers and scripts, until **Accept** |
+| **When an automatic update asks first** | It would pause something | It would restart or stop a connected MCP server |
+
+## What runs, and what waits
+
+A team plugin can hold scripts, agents and MCP servers, which run with your rights. Pausing protects you from a surprise in an update. It isn't
+a protection from a teammate who means harm: add only repositories whose authors you trust.
+
+**What you accept**
+
+- **Adding a repository** accepts everything that is in it that day, ticked or not. It is the starting point that later updates are
+  compared with. Nothing runs until you tick it. A repository that you remove and add again keeps what you had ticked and accepted.
+- **Ticking** a plugin or an item accepts its scripts, agents and MCP servers as they are now, also what changed while it was unticked. No
+  changes are shown, so read them before (click the item). Unticking a plugin and ticking it again accepts what was paused in it.
+- **A ticked plugin** gets its future items by itself. New skills, rules and commands are active at once; new scripts, agents and MCP servers wait
+  for **Accept**. Tick single items instead, and nothing is added.
+
+**What waits after an update**, until you choose **Show changes** and **Accept** on its row
+
+| Changed or added by someone else | Meanwhile |
+| --- | --- |
+| Script | The version you accepted runs. A new one is left out |
+| Agent, any change in its OpenCode file, its instructions included | The version you accepted runs. A new one isn't loaded |
+| MCP server, any change in its entry of `opencode/mcp.json` | It is stopped, also in its earlier version. Only that entry is shown, not the program it starts |
+| Skill, rule, command | Nothing waits: the new text is used |
+
+- **Accept** takes what **Show changes** showed: if another update arrived meanwhile, look again.
+- An agent or a server that goes back to an earlier version, by a revert or on another branch, waits again. So does an agent that was deleted and
+  comes back. A script goes back to a version you accepted without a question.
+
+**What never waits**
+
+- **Your own commits**, known by their author email: that of your git settings. Anyone can write that email in a commit, so it is a convenience
+  and no proof. Without an email in git, your own commits wait too.
+- **Edits by hand** in the plugin's clones, under `repos/` in the storage folder. Don't work there: when an update changes the same lines, that
+  repository stops updating (see [Troubleshooting](#troubleshooting)).
+- **Everything in a local clone**, scripts included, also what you pull into it. What is in the folder is what runs.
+- **A script that isn't recognized.** A file counts as a script when it has a known extension (`.sh`, `.py`, `.js`, `.ps1`, `.exe` and so on) or is
+  executable in git. A program without either, or commands inside a text file, aren't seen.
+- **What a text asks for.** A new skill, rule or command can tell the agent to run any command or to download a program. Whether that
+  asks you first is decided by OpenCode's permissions, not by this plugin.
+
+**Restarts of MCP servers.** When an automatic update would restart or stop a server that is connected, it isn't installed: a message asks, with **Update
+now**, and the repository's row says `Update available`. **Sync now** and **Sync** install an update without asking.
+
+## Desktop and the command line
+
+**OpenCode Desktop** is the only place to add and remove repositories and local clones, sync, tick, compare and accept. Nothing is synced while it is
+closed.
+
+**The command line** only loads what Desktop published. It never runs git, a sync or a pause calculation. When it sees a change depends
+on its server:
+
+| Session | A change made in Desktop |
+| --- | --- |
+| `opencode`, `opencode run` | Loaded at once: they share Desktop's background server |
+| `opencode --standalone`, `opencode serve` | Loaded at the next start: quit and start it again |
+
+After an update, start a new chat in any of them: an open one goes on with the skills it has read.
+
+**The environment of the background server** decides which git, `PATH` and variables your syncs and MCP servers have. It is that of whoever
+started the server, and stays until the server is restarted, also when you quit Desktop:
+
+- Started by OpenCode Desktop on macOS, it has the variables of your shell's profile (tested with zsh). Windows and Linux weren't
+  tried.
+- Started by `opencode` or `opencode service restart` in a terminal, it has the variables of that terminal.
+
+So after you set a variable or install a program, open a new terminal that has it and run `opencode service restart`. This interrupts chats that are
+still working.
+
+**Names that are taken.** OpenCode's own items and those of you or the project (`.opencode`, `.claude`, `.agents`,
+`opencode.json`/`opencode.jsonc`, global config, managed config) always win over a team item of the same name. Between two ticked
+team items of the same kind and name, the first wins: by repository order, then plugin name, then item ID.
 
 ## The tree
 
@@ -60,7 +173,7 @@ kept, as they are stored elsewhere.
   you left some items out, or ticked items one by one; its tooltip says whether new items will come on. Click a dash to choose the
   whole plugin.
 - **P**, in blue: an update changed a script, an agent or an MCP server, which is paused. **Show changes** and **Accept**
-  are on its row.
+  are on its row. See [What runs, and what waits](#what-runs-and-what-waits).
 - **N** (new, green) and **M** (updated, yellow): what others added or changed since you last looked, ticked or not, their name in the color of the letter. The tooltip says who and when. The
   line above the tree counts them, with what was removed, and **Mark all seen** clears them. It accepts nothing that is paused. When
   a plugin has something paused, its row shows **P** instead. Your own commits aren't marked, nor is what is there when you add a repository.
@@ -91,22 +204,31 @@ overridable via `OPENCODE_TEAM_PLUGINS_CONFIG`):
 ```json
 {
   "repositories": [
-    "https://github.com/org/team-plugins.git",
-    { "url": "git@github.com:org/team-plugins.git", "branch": "main" }
+    "https://github.com/acme/team-plugins.git",
+    { "url": "git@github.com:acme/data-plugins.git", "branch": "develop" }
   ],
-  "localRepositories": ["/Users/me/work/team-plugins"],
   "updateIntervalMinutes": 60,
-  "enabled": [],
-  "excluded": []
+  "enabled": ["acme:review", "data:reports/skills/weekly-report"],
+  "excluded": ["acme:review/mcp/tickets"]
 }
 ```
+
+- **`repositories`**: Git URLs, or objects with a `branch` to follow another branch than the default. A repository counts once: the HTTPS and
+  the SSH address of the same one are the same repository, and only the first entry is used.
+- **`enabled`** and **`excluded`**: what you ticked and left out, best changed with the checkboxes. An ID starts with the name in the repository's
+  `.cursor-plugin/marketplace.json` (here `acme` and `data`; without one, the last part of its address): `acme:review` is a whole plugin,
+  `acme:review/skills/code-review` one item. An agent or a command has its file's extension, as in `acme:review/agents/security/auditor.mdc`. Here the whole
+  plugin `review` is on, with its future items, but for its server `tickets`; and of `reports`, one skill.
+- **`localRepositories`**: folders of yours that are used in place of a repository, see [Local clones](#local-clones).
+
+After an edit by hand, choose **Sync now**.
 
 Runtime storage lives at `$XDG_DATA_HOME/opencode/team-plugins/` (default `~/.local/share/opencode/team-plugins/`,
 overridable via `OPENCODE_TEAM_PLUGINS_DATA`): `repos/`, `snapshots/`, `resolved.json`, `locks/`, `state/`, `accepted/`,
 `code-cache/`, `incoming/`, `seen/`, `repo-names.json`, `user-folders.json`, and `load-errors.log`.
 
 Each update of a repository gets a new folder under `snapshots/`, so an open chat keeps the files it started with. A replaced
-one is deleted after 7 days, except the latest. After an update, start a new chat (Desktop) or a new session (CLI).
+one is deleted after 7 days, except the latest. After an update, start a new chat.
 
 OpenCode asks nothing about these folders by default. If your own `opencode.json` asks about folders outside the project, it
 would ask again after each update; allow the snapshots once instead, with the full path of your storage folder:
@@ -137,7 +259,11 @@ IDs in `team-plugins.json`.
 ## Local clones
 
 **Add local clone** asks for a folder that holds a clone of a team repository (or any folder laid out like one): its plugins
-are used from there, where you edit them. `localRepositories` in `team-plugins.json` lists these folders, as absolute paths.
+are used from there, where you edit them. `localRepositories` in `team-plugins.json` lists these folders, as absolute paths:
+
+```json
+{ "localRepositories": ["/Users/me/work/team-plugins"] }
+```
 
 - A local clone replaces the configured repository of the same name (its row says "replaced by your local clone").
 - The folder is yours: the plugin never syncs it, or writes or deletes a file there. **Remove** only forgets the path.
@@ -147,10 +273,10 @@ are used from there, where you edit them. `localRepositories` in `team-plugins.j
 - An edit is loaded by the open sessions of OpenCode Desktop without a sync. If that doesn't happen, **Sync now** looks again.
 - A symbolic link in one of its plugins fails the whole clone: replace it with an ordinary file. The links that Python makes in
   an environment named `.venv` or `venv` are fine, and a folder that you have no access to is skipped.
-- A clone must not be inside the storage folder below. If one is, all updates stop, and the plugins loaded last stay active,
+- A clone must not be inside the storage folder (see [Configuration](#configuration)). If one is, all updates stop, and the plugins loaded last stay active,
   until you move it (removing its line isn't enough, as the next cleanup would delete it).
 - OpenCode reads the files of the clone, outside your project. If your own `opencode.json` asks about folders outside the
-  project, allow the clone as you would the snapshots (below), for example `"/Users/me/work/team-plugins/*": "allow"`.
+  project, allow the clone as you would the snapshots (above), for example `"/Users/me/work/team-plugins/*": "allow"`.
 
 ## What loads
 
@@ -168,8 +294,9 @@ Nothing is translated from Cursor's syntax to OpenCode's, and nothing is written
 
 ## Agents
 
-Cursor's agent files don't work in OpenCode. A plugin's `opencode/agents/` folder holds an OpenCode version of each, at the
-same path as under `agents/`. In Cursor, **Team Plugins: Convert to OpenCode** writes them; you review, edit and commit them.
+Cursor's agent files don't work in OpenCode. A plugin's `opencode/agents/` folder holds an OpenCode version of each, in the
+same subfolder and with the same name as under `agents/`, always ending in `.md`. In Cursor, right-click the plugin or the agent in the Team Plugins view and
+choose **Convert to OpenCode** to write them; you review, edit and commit them.
 The plugin uses them as they are:
 
 - A version whose Cursor file changed since it was made is still used, and its row says "outdated".
@@ -177,22 +304,25 @@ The plugin uses them as they are:
   is gone.
 - An agent of yours, of the project or of OpenCode with the same name wins: the team's is left out.
 - Your own settings come first and the agent's permissions after them, as for an agent file of yours: a team agent that may
-  not run commands stays so, even if you allow them everywhere.
+  not run commands stays so, even if you allow them everywhere. `ask` still asks you, and `opencode --auto` answers yes in your place: use
+  `deny` for what an agent must never do.
 - A team agent may read the folders that team plugins are used from without a question, unless it or your settings deny them.
 
 ## MCP servers
 
-OpenCode runs a team server from its OpenCode version: its entry in the plugin's `opencode/mcp.json`, which **Team Plugins:
-Convert to OpenCode** writes in Cursor. You review, edit and commit it. As for agents, an outdated version is still used,
+OpenCode runs a team server from its OpenCode version: its entry in the plugin's `opencode/mcp.json`, which **Convert to OpenCode**
+writes in Cursor (right-click the plugin or the server). You review, edit and commit it. As for agents, an outdated version is still used,
 and an invalid one, one with `disabled: true` or one whose Cursor server is gone isn't loaded; its row says why.
 
 - **Variables** are filled in when a project loads the server, and are never written to a file: `${env:NAME}`, `${NAME}`,
   `${NAME:-default}` (the default when `NAME` is unset or empty), `${CURSOR_PLUGIN_ROOT}` (the plugin's folder), `${userHome}`,
   `${workspaceFolder}`, `${workspaceFolderBasename}`, `${pathSeparator}` and `${/}`. They work in the command, `cwd`, the
   address and the values of `environment` and `headers`.
-- **Environment variables are those of OpenCode's process**, which in Desktop isn't your terminal's shell: a variable or a
-  `PATH` entry set only in a shell profile may be missing there. A ticked server's row warns when a variable that it names
-  isn't set.
+- **Environment variables are those of OpenCode's background server**, which may not be those of your terminal: see
+  [Desktop and the command line](#desktop-and-the-command-line). A ticked server's row warns when a variable that it names
+  isn't set. The server is still started: `${env:NAME}` is then empty, and `${NAME}` stays as it is written.
+  It isn't loaded when its
+  address, its `cwd` or its program is then empty. Set the variable, then restart the background server.
 - **Put secrets in `environment` or `headers` only**: OpenCode writes the command line of a server that fails to start to
   its log.
 - A server of yours or of the project with the same name wins, also a disabled one. Between two team servers of one name,
@@ -208,32 +338,158 @@ and an invalid one, one with `disabled: true` or one whose Cursor server is gone
 - A server should keep its data outside the plugin's folder, which is replaced at each update.
 - In a local clone, editing a script doesn't restart the server that runs it: it runs the old code until it restarts.
 
-## Pausing
+## Converting an agent and a server
 
-When an update changes or adds a script (by extension or executable bit) from another author, that script is paused:
+Done once per item, by someone who writes the team's plugins, in the [Cursor extension](https://github.com/mathieugun/cursor-team-plugins#readme). You can
+also write the files of `opencode/` by hand; `converted.json` is then not needed.
 
-- Changed scripts keep their last accepted version in the snapshot (never exposing the unaccepted `HEAD` script).
-- Newly added scripts are omitted from the snapshot until accepted.
-- Text edits (skills, rules, commands) update normally even while something is paused.
-- Inspect changes with **Show changes** (native diff viewer) and approve with **Accept**.
-- Your own commits (matching Git author email) are trusted automatically, and so are edits you make by hand in a clone
-  under `repos/`.
+A plugin `review` has a read-only agent in `review/agents/security/auditor.mdc`:
 
-An agent is paused the same way, when an update changes anything in its OpenCode file, its instructions included, or brings a new
-agent into a plugin that you had ticked. Until you accept it, the version you had keeps running; a new agent isn't loaded. A version
-that you accepted before, and that comes back with a revert or on another branch, waits again, and so does an agent that was
-deleted and comes back.
+```markdown
+---
+name: auditor
+description: Looks for security problems in a change.
+model: claude-4-sonnet
+readonly: true
+---
 
-An MCP server is paused the same way, when an update changes anything in its entry of `opencode/mcp.json` or adds a server
-to a plugin that you had ticked. A paused server doesn't run at all, also not in its version from before. **Show changes**
-shows its entry only.
+Read the changed files and list the security problems you find. Change nothing.
+```
 
-**Accept** takes what **Show changes** showed: if another update arrived meanwhile, look again.
+and a server that needs a token, in `review/mcp.json`:
 
-## When a repository can't be read
+```json
+{
+  "mcpServers": {
+    "tickets": {
+      "command": "node",
+      "args": ["${CURSOR_PLUGIN_ROOT}/servers/tickets.js"],
+      "env": { "TICKETS_TOKEN": "${env:TICKETS_TOKEN}" }
+    }
+  }
+}
+```
 
-Its row shows the error, and the version it last loaded stays active. The other repositories keep syncing. A local clone is
-read where it is, so it has no earlier version: nothing of it loads until it can be read again.
+In Cursor, right-click the plugin and choose **Convert to OpenCode**. It writes three files and commits nothing.
+
+`review/opencode/agents/security/auditor.md`: the subfolder and the name are kept, and the extension becomes `.md`.
+
+```markdown
+---
+name: auditor
+description: Looks for security problems in a change.
+mode: subagent
+permissions:
+  - { action: "*", resource: "*", effect: deny }
+  - { action: read, resource: "*", effect: allow }
+  - { action: read, resource: "*.env", effect: ask }
+  - { action: read, resource: "*.env.*", effect: ask }
+  - { action: read, resource: "*.env.example", effect: allow }
+  - { action: glob, resource: "*", effect: allow }
+  - { action: grep, resource: "*", effect: allow }
+  - { action: webfetch, resource: "*", effect: allow }
+  - { action: websearch, resource: "*", effect: allow }
+  - { action: skill, resource: "*", effect: allow }
+  - { action: shell, resource: "*", effect: ask }
+  - { action: external_directory, resource: "*", effect: ask }
+---
+
+Read the changed files and list the security problems you find. Change nothing.
+```
+
+`review/opencode/mcp.json`:
+
+```json
+{
+  "servers": {
+    "tickets": {
+      "type": "local",
+      "command": [
+        "node",
+        "${CURSOR_PLUGIN_ROOT}/servers/tickets.js"
+      ],
+      "environment": {
+        "TICKETS_TOKEN": "${env:TICKETS_TOKEN}"
+      }
+    }
+  }
+}
+```
+
+`review/opencode/converted.json` records which Cursor text each version was made from, to tell when one is outdated.
+
+**What the permissions mean.** The last rule that matches wins. This agent reads and searches files, uses the web and skills, and asks before a `.env`
+file, a shell command or a folder outside the project. Everything else is refused: edits, and the tools of MCP servers too.
+
+**What to review**
+
+- The message at the end names what has no equivalent, here `model: claude-4-sonnet`. The agent then uses OpenCode's choice, unless you add a
+  `model: provider/model` line.
+- An agent without `readonly: true` gets no `permissions`: it may do what OpenCode lets any agent do. Add rules if that is too much.
+- `shell` asks, because OpenCode can't tell which commands change something. Make it `deny` if the agent never needs one.
+- The server's program and its variables. The token itself is in neither file: each person sets `TICKETS_TOKEN` on their computer.
+
+**What to commit**: the three files, with the Cursor files they were made from. Teammates get them with their next sync, and whoever has the whole
+plugin ticked has to accept the agent and the server.
+
+## Troubleshooting
+
+### An item is missing
+
+An item goes through four steps. Its row in the tree says where it stopped, and its tooltip says why. Look at the **panel beside a chat**: the settings page
+belongs to no project, and doesn't know the project's own items.
+
+| Step | What you see when it stopped there | What to do |
+| --- | --- | --- |
+| **Chosen** | The box is empty, or the row is faint: this item can't load in OpenCode, or has no OpenCode version | Tick it. For a faint row, see [What loads](#what-loads) |
+| **Published** by Desktop | `not published yet`, `paused` or `script to accept` | **Show changes** and **Accept**, or correct the error under the repository's row and choose **Sync now** |
+| **Loaded** in this project | `name already used` | Rename or remove your own item of that name, or keep yours |
+| | `refused by OpenCode` | Its file has to be corrected in the repository. **Sync now** tries again |
+| | `not loaded in this project` | A failed reload: **Sync now** tries again. If a server's row names a variable that isn't set, set it in a terminal and run `opencode service restart` there: **Sync now** doesn't read variables again |
+| **Connected** (MCP servers only) | Nothing in the tree: a loaded server can still fail to start | `opencode mcp list` in the project gives its status (just after a start it can list none: run it again). Run its command by hand in a terminal |
+
+If the row is fine and a chat doesn't know the item, start a new chat, and restart a `--standalone` or `serve` session.
+
+### A whole repository or plugin is missing
+
+- **The Team Plugins page isn't there**: the desktop extension isn't approved, or the server still runs without the plugin. Run
+  `opencode service restart` and restart OpenCode Desktop.
+- **Error under the repository's row**: its last working version stays active, and the other repositories go on syncing. A local clone is
+  read where it is, so it has no earlier version: nothing of it loads until it can be read again.
+- **Git can't sign in, or gets no answer**: run `git ls-remote <url>` in a terminal, answer what it asks, then **Sync now**. If the terminal works and
+  Desktop doesn't, the background server has another environment: run `opencode service restart` in that terminal.
+- **It has no row, though it is in `team-plugins.json`**: another entry is the same repository, also by its other address (HTTPS or SSH). The
+  first entry is used.
+- **`same name as …: not loaded`**: two repositories have the same name, and the first is used. **`replaced by your local clone`** is as
+  intended.
+- **No plugins under the repository**: its layout, on the branch that you follow, isn't that of a
+  [team repository](https://github.com/mathieugun/cursor-team-plugins#the-team-repository). When its `.cursor-plugin/marketplace.json` lists plugins, only those are read.
+- **A command-line session has nothing of a repository**: look in `load-errors.log`, below.
+
+### A branch switch fails
+
+The row names both branches, as in `main (topic requested)`, and the plugins of the first stay active. `waiting to switch` means that the next sync does
+it. With an error, the branch may be misspelt, or deleted after a merge: correct or remove its `branch` in `team-plugins.json`, then
+**Sync now**. There is no menu for the branch in Desktop.
+
+### `updates paused: conflict`
+
+Someone edited a file in the plugin's own clone, and an update changes the same lines. The version from before stays. Copy the edit elsewhere if you want
+to keep it, then **Remove** the repository, which deletes that clone, and add it again: your ticks are kept. For edits that last, use a
+[local clone](#local-clones).
+
+### The configuration is refused
+
+The tree's place shows the path of `team-plugins.json` and what to correct; what was loaded stays active. For a URL with a password and for a linked
+file, see [Configuration](#configuration).
+
+### `load-errors.log`
+
+In the storage folder. A session writes it when it can't load a whole repository, as OpenCode has no place for a plugin's message in a command-line
+session. It has the time, the project's folder and a line for each repository with the reason. The next failure replaces it, and a success
+doesn't delete it: look at its time. It says nothing of single items, variables or servers that don't start.
+
+### A symbolic link in a plugin
 
 A commit with a symbolic link in a plugin is never installed, as in the Cursor extension: a team plugin is made of ordinary
 files and folders. Replace the link in the repository. For a file that several skills use, keep it at the root of the plugin

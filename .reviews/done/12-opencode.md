@@ -2,7 +2,8 @@
 
 Reviewed `main` at `68d7197` on 2026-12-27. Scope includes the shared libraries, conversion in Cursor, the OpenCode
 server and Desktop plugin, packaging, tests and documentation. A, B and H are fixed (82-opencode-settings.md), and so are C
-and E (83-opencode-sync.md) and D, F and G (84-opencode-loaded-items.md). The documentation is open.
+and E (83-opencode-sync.md) and D, F and G (84-opencode-loaded-items.md). The
+documentation is done (85-opencode-documentation.md). Closed on 2026-12-27; `ideas.md` points to the roadmap below.
 
 The split between Desktop and the CLI works well. The main risk is that the configuration, checkout, publication and
 running project can disagree without the user knowing. Fix those cases before extending the feature set.

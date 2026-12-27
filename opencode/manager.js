@@ -17,7 +17,7 @@ const { withLockRetry } = require('../lib/lock');
 const { openCodeServerText } = require('../lib/openCode');
 const pausing = require('../lib/pausing');
 const polling = require('../lib/polling');
-const { hasCredentials, redactUrls, withoutCredentials } = require('../lib/remoteErrors');
+const { hasCredentials, openCodeResult, redactUrls, withoutCredentials } = require('../lib/remoteErrors');
 const repos = require('../lib/repos');
 const selection = require('../lib/selection');
 const sync = require('../lib/sync');
@@ -179,7 +179,7 @@ function createManager({
   function lastResultOf(desc) {
     const own = lastResults.get(desc.key) || null;
     const saved = readJsonOrNull(desc.stateFile);
-    return typeof saved?.kind === 'string' && !(own && !(saved.at >= own.at)) ? saved : own;
+    return openCodeResult(typeof saved?.kind === 'string' && !(own && !(saved.at >= own.at)) ? saved : own);
   }
 
   // The branch that is wanted (that of the settings, else the server's default as the last sync recorded it) and the one
@@ -1105,7 +1105,7 @@ function createManager({
             key: desc.key,
             url: withoutCredentials(desc.url),
             kind: res.kind,
-            ...(res.message ? { message: redactUrls(res.message) } : {}),
+            ...(res.message ? { message: redactUrls(openCodeResult(res).message) } : {}),
             ...(res.head ? { head: res.head } : {}),
           };
         }),

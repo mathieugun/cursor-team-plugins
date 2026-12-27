@@ -8,6 +8,7 @@ const {
   describeRemote,
   remoteResult,
   projectBranchResult,
+  openCodeResult,
   withoutCredentials,
   hasCredentials,
   redactUrls,
@@ -351,6 +352,22 @@ test('projectBranchResult names the project settings for a branch not found, and
   const offline = { kind: 'offline', reason: 'unreachable', message: 'm', actions: ['retry'] };
   assert.equal(projectBranchResult(offline, { url: 'u', branch: 'b' }), offline);
   assert.equal(projectBranchResult(undefined, { url: 'u', branch: 'b' }), undefined);
+});
+
+test('openCodeResult names team-plugins.json where Cursor names its setting, and changes nothing else', () => {
+  const url = 'https://h/o/r.git';
+  for (const [stderr, message] of [
+    ['remote: Permission to o/r denied', `you have no access to ${url} (Permission to o/r denied). Ask for access, or check its URL in team-plugins.json.`],
+    ['fatal: Remote branch nope not found in upstream origin', `branch nope not found on ${url}: deleted after a merge, or misspelt. Correct or remove its "branch" in team-plugins.json, then Sync now.`],
+    ['fatal: Repository not found', `repository ${url} not found, or you have no access to it. Check its URL in team-plugins.json.`],
+  ]) {
+    const result = remoteResult({ code: 128, stderr }, { url, branch: 'nope', op: 'read' }, 'failed');
+    assert.match(result.message, /teamPlugins\.repositories/);
+    assert.deepEqual(openCodeResult(result), { ...result, message });
+  }
+  const offline = { kind: 'offline', reason: 'unreachable', message: 'm' };
+  assert.equal(openCodeResult(offline), offline);
+  assert.equal(openCodeResult(null), null);
 });
 
 test('hasCredentials: a password, a user name of an HTTP URL, but not the user name of SSH nor an @ elsewhere', () => {

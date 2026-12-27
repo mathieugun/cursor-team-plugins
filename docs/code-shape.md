@@ -616,7 +616,7 @@
   - `ctx.command.transform` receives `{ add }` only (no `editor.list`), so built-in command names are read via
     `ctx.command.list()` outside the transform. A command's `execute(invocation)` return value is discarded; it must
     call `await ctx.session.prompt({ ...invocation.prompt, sessionID: invocation.sessionID, text, delivery: invocation.delivery })`.
-  - Agents aren't registered: nothing is translated when OpenCode loads a plugin (requests 70 and 73). For request 73:
+  - Agents and MCP servers are registered from their OpenCode versions only: nothing is translated when OpenCode loads a plugin (requests 70, 73 and 75).
     `ctx.agent.transform` mutates `draft` in place inside `editor.update(id, draft => ...)`, with plural
     `draft.permissions` (`{ action, resource, effect }`). OpenCode appends user/project permissions after plugins, and
     `read * -> allow` needs the `.env` rules after it again (`*.env` and `*.env.*` ask, `*.env.example` allow).
@@ -741,6 +741,11 @@
     doesn't show it, as it names no project and always asks the app's own location (the home folder, not the project on screen).
     That is why each project keeps its own manager: sharing one would only fix that status, and it would have to outlive the
     project that made it and never serve two versions of the plugin (74-opencode-shared-manager.md, closed).
+  - Whose server it is (2.6.7, macOS, probed 2026-12-27 in the sandboxed copy): `opencode` and `opencode run` use the background server that Desktop uses,
+    in the same process, so a tick reaches them as it reaches another project. Only `--standalone` and `opencode serve` have a server of their own,
+    where nothing calls RPC: they keep the list they read at the start. The server has the environment of who started it, and outlives the app. Desktop
+    gives it that of a login shell (`.zprofile` and `.zshrc` were read, though the app had neither variable); started or restarted from a terminal, it has
+    that terminal's, also with Desktop open.
   - A plugin's RPC isn't there at once in a project that was just opened: the first calls answer `rpc.unavailable`.
   - Command line (2.6.7, probed 2026-12-23): `opencode-cli run` sends `/name` to the model as plain text, it runs no command. The
     API does (`POST /api/session/<id>/command`, `{ name, text }`), and `run --server` takes the password in `OPENCODE_PASSWORD`. A

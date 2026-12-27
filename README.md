@@ -24,6 +24,9 @@ improvements never reach everyone else. Team plugins keeps them in normal git re
   <img src="https://raw.githubusercontent.com/mathieugun/cursor-team-plugins/main/docs/media/demo.gif" alt="Edit a shared team skill in place, review the diff under Local changes, and push to a branch" width="944">
 </p>
 
+**Using OpenCode too?** A companion plugin loads the same repositories there: see
+[Team plugins for OpenCode](https://github.com/mathieugun/cursor-team-plugins/blob/main/opencode/README.md).
+
 ## Install
 
 ### From Cursor's marketplace (recommended)
@@ -348,6 +351,8 @@ yours and never pause.
 
 A team that also uses OpenCode keeps OpenCode's version of each agent and MCP server in the plugin's `opencode/` folder.
 Cursor ignores that folder, and a plugin without it looks as before. Skills, commands and rules need no second version.
+Teammates load all of them in OpenCode with the companion plugin: its [guide](https://github.com/mathieugun/cursor-team-plugins/blob/main/opencode/README.md)
+explains the installation and has an example of both conversions.
 
 Right-click a plugin, agent or MCP server and choose **Convert to OpenCode**. It writes the files without committing:
 review them under **Local changes** (managed clone), with your own git tools (local clone), or move the draft to a

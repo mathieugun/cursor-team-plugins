@@ -4,6 +4,7 @@
   "description": "Keeps a team's Cursor plugins (skills, alwaysApply rules, commands, agents and MCP servers) in sync with team Git repositories in OpenCode.",
   "license": "MIT",
   "author": "Mathieu Gunther",
+  "homepage": "https://github.com/mathieugun/cursor-team-plugins/blob/main/opencode/README.md",
   "repository": {
     "type": "git",
     "url": "https://github.com/mathieugun/cursor-team-plugins.git"
