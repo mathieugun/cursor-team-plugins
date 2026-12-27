@@ -1420,3 +1420,77 @@ test('an item that OpenCode refused says so', () => {
   assert.equal(rowOf({}).detail, 'MCP server · not loaded in this project');
   assert.match(rowOf({}).help, /a variable that it needs isn't set/);
 });
+
+const serverRows = (more) => treeRows({
+  repositories: [repository()],
+  plugins: [plugin({ items: [item('lint', { kind: 'mcp', ...more })] })],
+}, { isOpen: () => true }).at(-1);
+const ref = { repoKey: 'r1', id: 'team:p/mcp/lint' };
+const failure = (reason, code) => ({ status: 'failed', reason, code, ref });
+const FULL = 'The full error is in a chat of this project, under Session details, MCP.';
+
+test('a row says whether a loaded server works, and why not', () => {
+  const rowOf = (connection, more) => serverRows({ connection, ...more });
+  for (const [connection, detail, tone, help] of [
+    [{ status: 'connected', ref }, 'MCP server', '', ''],
+    [{ status: 'pending', ref }, 'MCP server · starting', '', 'OpenCode is starting it.'],
+    [{ status: 'needs_auth', ref }, 'MCP server · needs a sign-in', 'warning', 'Its server asks for a sign-in or a valid token. Sign in from a chat of this project, under Session details, MCP, or check its token.'],
+    [{ status: 'disabled', ref }, 'MCP server · turned off in OpenCode', '', 'Turn it on again in a chat of this project, under Session details, MCP.'],
+    ...[
+      [['no-program'], 'Its program wasn\'t found on this computer.'],
+      [['not-allowed'], 'This computer doesn\'t let its program run.'],
+      [['no-folder'], 'The folder it runs in (cwd) doesn\'t exist.'],
+      [['ended', 3], 'Its program ended with code 3.'],
+      [['ended'], 'Its program ended.'],
+      [['no-answer'], 'It didn\'t answer in time.'],
+      [['unreachable'], 'Its address can\'t be reached.'],
+      [['http', 500], 'Its server answered with an error (HTTP 500).'],
+      [['other'], 'OpenCode couldn\'t connect to it.'],
+    ].map(([[reason, code], text]) => [failure(reason, code), 'MCP server · not connected', 'warning', `${text}\n${FULL}`]),
+  ]) {
+    const row = rowOf(connection);
+    assert.deepEqual([row.detail, row.tone, row.help], [detail, tone, help]);
+    const retry = connection.status === 'failed' || connection.status === 'needs_auth';
+    assert.deepEqual(row.actions.map((a) => a.id), retry ? ['retry'] : [], detail);
+    assert.equal(row.alwaysShowActions, retry);
+    assert.equal(row.press, 'file');
+  }
+
+  const unset = { warnings: ['KEY isn\'t set where OpenCode runs'], openable: true, description: 'Lints.' };
+  const down = rowOf(failure('ended', 1), unset);
+  assert.equal(down.detail, 'MCP server · not connected', 'no `warning` beside it');
+  assert.equal(down.help, `KEY isn't set where OpenCode runs\nIts program ended with code 1.\n${FULL}\nLints.`);
+  assert.deepEqual(down.actions.map((a) => a.id), ['retry', 'file']);
+  assert.deepEqual([rowOf({ status: 'pending', ref }, unset).detail, rowOf({ status: 'pending', ref }, unset).tone], ['MCP server · starting · warning', 'warning']);
+
+  // not when something else differs, nor for a paused one
+  for (const more of [{ selected: false }, { loaded: false }, { collision: { winner: 'x' } }, { paused: { id: 'p', reason: 'changed' } }]) {
+    const row = rowOf(failure('other'), more);
+    assert.doesNotMatch(`${row.detail} ${row.help}`, /not connected|couldn't connect/, JSON.stringify(more));
+    assert.ok(!row.actions.some((a) => a.id === 'retry'));
+  }
+});
+
+test('Try again on the row asks for the server it was given, shows an error, and asks for the state again', async () => {
+  let failing = false;
+  const win = openWindow(async (method) => {
+    if (method === 'retryServer' && failing) {
+      throw new Error('no answer');
+    }
+    return method === 'retryServer'
+      ? { retried: 1 }
+      : { repositories: [repository()], plugins: [plugin({ items: [item('lint', { id: ref.id, kind: 'mcp', connection: failure('other') })] })] };
+  });
+  await win.ctrl.loadState();
+  const button = () => byKey(win.settings(), `item:${ref.id}:retry`); // a warning opens the plugin's rows
+  assert.deepEqual([button().props.label, button().props.icon], ['Try again', 'refresh']);
+  win.calls.length = 0;
+  await button().props.onPress();
+  win.settings(); // a stale view is asked again when it is drawn
+  await settled();
+  assert.deepEqual(win.calls.map((c) => [c.method, c.method === 'retryServer' ? c.input : null]), [['retryServer', ref], ['getState', null]]);
+  failing = true;
+  await button().props.onPress();
+  assert.deepEqual(win.toasts, ['no answer']);
+  win.ctrl.dispose();
+});

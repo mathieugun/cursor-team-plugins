@@ -325,6 +325,11 @@ and an invalid one, one with `disabled: true` or one whose Cursor server is gone
   address, its `cwd` or its program is then empty. Set the variable, then restart the background server.
 - **Put secrets in `environment` or `headers` only**: OpenCode writes the command line of a server that fails to start to
   its log.
+- **A loaded server's row says when it doesn't work**: `starting`, `needs a sign-in`, `not connected` or `turned off in OpenCode`,
+  for the project that you look at (the settings page: none, so your home folder). The tooltip gives the reason in a few words.
+  OpenCode's own error, which can hold a token, is in **Session details**, **MCP**, of a chat, where you also sign in and turn a
+  server on or off. **Try again** starts a server that failed or needs a sign-in, in every open project where it is so. It doesn't
+  read variables again: after you set one, run `opencode service restart`.
 - A server of yours or of the project with the same name wins, also a disabled one. Between two team servers of one name,
   the first in order is loaded.
 - **An update restarts** the servers that run from the plugin's folder (`${CURSOR_PLUGIN_ROOT}`), as each update gets a new
@@ -446,7 +451,7 @@ belongs to no project, and doesn't know the project's own items.
 | **Loaded** in this project | `name already used` | Rename or remove your own item of that name, or keep yours |
 | | `refused by OpenCode` | Its file has to be corrected in the repository. **Sync now** tries again |
 | | `not loaded in this project` | A failed reload: **Sync now** tries again. If a server's row names a variable that isn't set, set it in a terminal and run `opencode service restart` there: **Sync now** doesn't read variables again |
-| **Connected** (MCP servers only) | Nothing in the tree: a loaded server can still fail to start | `opencode mcp list` in the project gives its status (just after a start it can list none: run it again). Run its command by hand in a terminal |
+| **Connected** (MCP servers only) | `starting`, `needs a sign-in`, `not connected` or `turned off in OpenCode` | The tooltip says why, and a chat of the project has the full error under **Session details**, **MCP**. Repair the cause, then **Try again** on the row. In a terminal, `opencode mcp list` gives the status (just after a start it can list none: run it again) |
 
 If the row is fine and a chat doesn't know the item, start a new chat, and restart a `--standalone` or `serve` session.
 

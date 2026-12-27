@@ -4,3 +4,4 @@ node_modules/
 __pycache__/
 .codex/
 .DS_Store
+.live-sample/

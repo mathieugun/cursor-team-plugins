@@ -141,7 +141,7 @@ only the current version, with no history). Internals, platform notes, detailed 
 - `biome.json`: read-only JavaScript correctness checks for `extension.js`, `lib/`, `opencode/`, `scripts/` and `test/`.
 - `opencode/`: standalone OpenCode plugin (`@mathieugun/opencode-team-plugins`, plain CommonJS, zero dependencies, shares
   `../lib/` directly): `package.json`, `index.js`, `paths.js`, `config.js`, `convert.js`, `collisions.js`, `agents.js` (permission rules),
-  `effective.js` (what is active, for the publication and `getState`), `servers.js` (MCP variables), `snapshots.js`, `resolved.js`, `localClones.js` (the user's local clones, read in place by each session, never given to
+  `effective.js` (what is active, for the publication and `getState`), `servers.js` (MCP variables), `connection.js` (server states), `snapshots.js`, `resolved.js`, `localClones.js` (the user's local clones, read in place by each session, never given to
   git), `manager.js`, `marks.js` (update marks), `rpc.js`, `README.md`, and self-contained Desktop GUI
   `gui/` (`plugin.toml`, `app.js`, `init.js`, `tree.js`: the rows of the settings page and the side panel).
 - `scripts/package-opencode.js`: zero-dependency POSIX tar + gzip builder/verifier for

@@ -16,6 +16,7 @@ const resolved = require('./resolved');
 const mcpServers = require('./servers');
 const agents = require('./agents');
 const rpcLib = require('./rpc');
+const { connectionOf } = require('./connection');
 const { headOf } = require('../lib/checkout');
 const { parseServer } = require('../lib/openCode');
 const { redactUrls } = require('../lib/remoteErrors');
@@ -25,6 +26,7 @@ const CONFIG_CHECK_MS = 1000;
 const WAITING_RETRY_MS = 5000; // between two publications while another process holds a checkout
 const EDIT_DELAY_MS = 300; // from the first event of a local clone to its check
 const CATCH_UP_MS = 2000; // from a watcher's start until it surely watches
+const STATES_DELAY_MS = 200; // from the first event of a server to the look at all of them: one start gives several
 const INSTANCE_REGISTRY_KEY = Symbol.for('opencode.teamPlugins.instances');
 const WATCHING_KEY = Symbol.for('opencode.teamPlugins.watching');
 // What OpenCode is given, in the order it is reloaded: the kind -> its part of `ctx`, and its name in a message.
@@ -225,6 +227,7 @@ async function setup(ctx, options = {}) {
   const asked = {}; // kind -> the key at its last reload, until its transform runs: that of the servers isn't awaited
   const failed = new Set(); // the kinds to reload though nothing changed: their last reload failed, or a user asks again
   let givenServers = []; // the team servers of the last run of the transform, to tell which of them run
+  const leftOut = new Set(); // the names of the servers that the next run of the transform passes over, to start them again
   const refOf = ({ repoKey, id }) => ({ repoKey, id });
   const refsOf = (items) => items.map(refOf);
 
@@ -256,6 +259,7 @@ async function setup(ctx, options = {}) {
     reload: (force) => reload(force),
     check: () => check(),
     retryRefused: () => retryRefused(),
+    retryServer: (ref) => retryServer(ref),
     canEmit: () => Boolean(rpcRegistration?.events),
     emit: () => emitStateChanged(state.generation),
     runningServers: () => runningServers(),
@@ -392,9 +396,106 @@ async function setup(ctx, options = {}) {
     watchingMap().delete(instanceEntry.dataDir);
   }
 
+  // What OpenCode says of this project's team servers (connection.js), in the order they were given; [] when it can't be told.
+  async function connections() {
+    if (givenServers.length === 0) {
+      return [];
+    }
+    try {
+      const { data } = await ctx.mcp.list();
+      const statuses = new Map(data.map((s) => [s.name, s.status]));
+      return givenServers.flatMap((server) => {
+        const connection = connectionOf(statuses.get(server.name));
+        return connection ? [{ ...refOf(server), ...connection }] : [];
+      });
+    } catch {
+      options.log?.('cannot read the states of the MCP servers');
+      return [];
+    }
+  }
+
+  // Tells the windows when a server's state changes. OpenCode says so by an event, to the instances of all projects: each
+  // keeps its own.
+  let serverEvents = null; // the iterator of the subscription
+  let statesTimer = null;
+  let sentStates = ''; // what the windows were last told, as a text; null once a window was answered something else
+  function followStates() {
+    if (disposed || statesTimer) {
+      return; // later events don't move the look back: a server that keeps changing would never have one
+    }
+    statesTimer = setTimeout(async () => {
+      statesTimer = null;
+      const states = JSON.stringify(await connections());
+      if (!disposed && states !== sentStates) {
+        sentStates = states;
+        emitStateChanged(state.generation);
+      }
+    }, options.statesDelayMs || STATES_DELAY_MS);
+    statesTimer.unref?.();
+  }
+
+  // The states for a window that asks. They aren't what all windows know, so never the new baseline. But one that differs
+  // from it, as `starting` in the middle of a new try, has the next look tell them, though it finds what was sent before.
+  async function answeredStates() {
+    const found = await connections();
+    if (JSON.stringify(found) !== sentStates) {
+      sentStates = null;
+    }
+    return found;
+  }
+
+  function watchServers() {
+    if (disposed || serverEvents || !ctx?.event?.subscribe) {
+      return;
+    }
+    const lost = () => options.log?.('cannot follow the states of the MCP servers');
+    let events;
+    try {
+      events = ctx.event.subscribe({ types: ['mcp.status.changed'] })[Symbol.asyncIterator]();
+    } catch {
+      lost();
+      return;
+    }
+    serverEvents = events;
+    (async () => {
+      try {
+        for (let next = await events.next(); !next.done; next = await events.next()) {
+          const { location, data } = next.value || {};
+          if (location?.directory === ctx.location?.directory && givenServers.some((s) => s.name === data?.server)) {
+            followStates();
+          }
+        }
+      } catch {
+        lost();
+      }
+      serverEvents = null; // the next call subscribes again
+    })();
+  }
+
+  function unwatchServers() {
+    clearTimeout(statesTimer);
+    Promise.resolve(serverEvents?.return?.()).catch(() => {});
+  }
+
+  // Leaves a server that failed, or needs a sign-in, out of one run of the transform and gives it again in the next, which
+  // starts it: a reload alone doesn't. The transform decides when that is, as nothing says when a reload runs it. Returns
+  // whether it was such a server. It must not throw: `inInstances` logs messages.
+  async function retryServer(ref) {
+    const isIt = (one) => one.repoKey === ref.repoKey && one.id === ref.id;
+    const found = (await connections()).find(isIt);
+    const server = givenServers.find(isIt);
+    if (!server || (found?.status !== 'failed' && found?.status !== 'needs_auth')) {
+      return false;
+    }
+    leftOut.add(server.name); // not its id, which starts with the repository's name: that run can already read a new one
+    reloadServers();
+    return true;
+  }
+
   // After a call that manages plugins. Only the desktop part makes one: a command-line session, which can receive `reload`
-  // alone, never gets a watcher or a timer.
+  // alone, never gets a watcher, a timer or a subscription.
   async function followed(pending) {
+    watchServers(); // before the answer is there, or a change between the two is lost
     const answer = await pending;
     if (answer?.configError) {
       followInvalidConfig(answer.configError.message);
@@ -729,6 +830,7 @@ async function setup(ctx, options = {}) {
     await ctx.mcp.transform((editor) => {
       readNames('servers', editor);
       const set = [];
+      let passedOver = false;
       giveItems('servers', (item) => {
         // one of the user's or the project's: never replaced
         if (editor.get(item.openCodeName)) {
@@ -739,12 +841,21 @@ async function setup(ctx, options = {}) {
         if (parseServer(server).error) {
           return false; // an empty address, say
         }
-        editor.set(item.openCodeName, server);
+        // it stays among those given: its row would else say `not loaded in this project` for a moment
+        if (leftOut.delete(item.openCodeName)) {
+          passedOver = true;
+        } else {
+          editor.set(item.openCodeName, server);
+        }
         const { repoKey, id, openCodeName: name } = item;
         set.push({ repoKey, id, name, usesPluginRoot: mcpServers.usesPluginRoot(item.server) });
         return true;
       });
       givenServers = set;
+      leftOut.clear(); // one that is gone by now
+      if (passedOver) {
+        queueMicrotask(reloadServers); // not from inside the transform
+      }
       // a reload isn't awaited: the windows can have asked before this run
       const shown = JSON.stringify([given.servers.items, given.servers.refused, [...builtins.servers]]);
       if (shown !== lastShown) {
@@ -758,7 +869,9 @@ async function setup(ctx, options = {}) {
     const handlers = rpcLib.createRpcHandlers({
       getManager,
       reload,
-      getContextInfo: () => ({
+      retryServer: async (ref) => ({ retried: (await inAllInstances((entry) => entry.retryServer(ref))).filter(Boolean).length }),
+      getContextInfo: async () => ({
+        connections: await answeredStates(), // first: what follows is read after it, as one
         projectDir,
         builtins,
         failedRepos: state.failed,
@@ -790,6 +903,7 @@ async function setup(ctx, options = {}) {
       disposed = true;
       clearInterval(configTimer);
       clearTimeout(waitingTimer);
+      unwatchServers();
       registry.delete(instanceEntry);
       stopWatching();
       if (rpcRegistration && typeof rpcRegistration.dispose === 'function') {

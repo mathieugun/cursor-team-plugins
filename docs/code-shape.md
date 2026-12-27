@@ -884,6 +884,18 @@
       whatever the sync decided; only the servers of the updated repository are checked, not what its new name does to
       another one; the comparison keeps the present name, so a leftover tick that the new one matches goes unseen; and a default branch that the server no longer has is never fetched, so there is nothing to switch to.
     - The transform tells the windows when what OpenCode took has changed: it can run after they asked, as nothing waits for it.
+    - States of the servers (request 86, probes with OpenCode 2.6.7). `mcp.status.changed` reaches the instances of **all** projects,
+      each with `location.directory` spelled as in `ctx.location.directory` (also through a link): an instance keeps its own. One
+      start gives two or three events, so they are gathered. A window's `getState` is never the baseline of what was told, as other
+      windows didn't see it; one that differs from it has the next look tell them, or a row stays on `starting` when a new try
+      ends in the same failure.
+    - `ctx.mcp` can't connect a server, and `reload()` alone doesn't try a failed one again, also once its cause is repaired. One
+      that a reload leaves out and the next gives again is started, in about 50 ms, with neither awaited; the others keep their
+      processes. The transform leaves it out and asks for the second reload itself, as nothing says when a reload runs it. Only the
+      project that does it changes, so **Try again** goes to each. A server turned off in Desktop would come back on: it isn't offered.
+    - A server that hangs is `pending` for 30 s (remote) to 37 s (local), then `failed`.
+    - `status.error` holds the whole command line (a program that isn't found or can't run), the program's stderr (one that
+      ended) or the body of the answer (HTTP 404 and 500): `opencode/connection.js` sorts it into fixed words and numbers.
   - Team agents (request 73, probes with OpenCode 2.6.7):
     - An agent given by `ctx.agent.transform` doesn't get what OpenCode does to an agent file, so `opencode/agents.js` does it: `~` and `$HOME` in paths
       (or a deny of `~/...` would do nothing), two renamed actions, and the order of the rules.

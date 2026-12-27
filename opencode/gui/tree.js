@@ -71,6 +71,44 @@ function difference(item, repo) {
   return item.loaded ? null : { text: 'not loaded in this project', why };
 }
 
+const SERVER_LIST = 'in a chat of this project, under Session details, MCP'; // Desktop's own list
+const FAILURES = {
+  'no-program': () => 'Its program wasn\'t found on this computer.',
+  'not-allowed': () => 'This computer doesn\'t let its program run.',
+  'no-folder': () => 'The folder it runs in (cwd) doesn\'t exist.',
+  ended: (code) => (code === undefined ? 'Its program ended.' : `Its program ended with code ${code}.`),
+  'no-answer': () => 'It didn\'t answer in time.',
+  unreachable: () => 'Its address can\'t be reached.',
+  http: (code) => `Its server answered with an error (HTTP ${code}).`,
+  other: () => 'OpenCode couldn\'t connect to it.',
+};
+
+// Whether a loaded server works, as { text, why, tone, retry }; null when it does, or when nothing is known.
+function connectionNote({ connection }) {
+  switch (connection?.status) {
+    case 'pending':
+      return { text: 'starting', why: 'OpenCode is starting it.' };
+    case 'needs_auth':
+      return {
+        text: 'needs a sign-in',
+        why: 'Its server asks for a sign-in or a valid token. Sign in from a chat of this project, under Session details, MCP, or check its token.',
+        tone: 'warning',
+        retry: true,
+      };
+    case 'failed':
+      return {
+        text: 'not connected',
+        why: lines((FAILURES[connection.reason] || FAILURES.other)(connection.code), `The full error is ${SERVER_LIST}.`),
+        tone: 'warning',
+        retry: true,
+      };
+    case 'disabled':
+      return { text: 'turned off in OpenCode', why: `Turn it on again ${SERVER_LIST}.` };
+    default:
+      return null;
+  }
+}
+
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 // When a repository was last synced.
@@ -166,6 +204,8 @@ function itemRow(item, repo, now) {
   const differs = difference(item, repo);
   const warnings = item.warnings || [];
   const state = item.state?.toLowerCase(); // 'outdated', which its warning says more about
+  const server = item.kind === 'mcp' && item.selected && item.loaded && !differs ? connectionNote(item) : null;
+  const open = openActions(item);
   const row = {
     key: `item:${item.id}`,
     depth: 2,
@@ -174,11 +214,15 @@ function itemRow(item, repo, now) {
     name: item.name,
     mark: item.mark || '',
     ...letterOf(MARK_LETTERS[item.mark]),
-    detail: joined(kindName(item.kind), differs?.text, item.collision && differs?.text !== 'name already used' && 'name already used', state || (warnings.length > 0 && 'warning')),
-    tone: differs || item.collision || warnings.length > 0 ? 'warning' : '',
+    detail: joined(kindName(item.kind), differs?.text, server?.text, item.collision && differs?.text !== 'name already used' && 'name already used', state || (warnings.length > 0 && server?.tone !== 'warning' && 'warning')),
+    tone: differs || item.collision || warnings.length > 0 ? 'warning' : server?.tone || '',
     // A tooltip is plain text, with no bold: what to do comes first.
-    help: lines(differs?.why, item.collision && differs?.text !== 'name already used' && `${item.collision.winner} has the same name.`, ...warnings, markHelp(item, now), item.description),
-    ...openActions(item),
+    help: lines(differs?.why, item.collision && differs?.text !== 'name already used' && `${item.collision.winner} has the same name.`, ...warnings, server?.why, markHelp(item, now), item.description),
+    ...open,
+    ...(server?.retry ? {
+      alwaysShowActions: true,
+      actions: [{ id: 'retry', title: 'Try again', icon: 'refresh', ref: item.connection.ref }, ...open.actions],
+    } : {}),
   };
   return item.paused ? { ...row, ...pausedRow(item) } : row;
 }

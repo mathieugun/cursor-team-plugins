@@ -235,6 +235,7 @@ test('rpc definition exposes Standard Schema input/output/errors/events and thro
     reload: async () => ({ reloaded: false, generation: 0 }),
     getContextInfo: () => ({}),
   });
+  assert.deepEqual(Object.keys(def.methods).sort(), Object.keys(handlers).sort(), 'OpenCode refuses a call that isn\'t declared');
   const fakeErr = (type, message) => Object.assign(new Error(message), { type });
   await assert.rejects(
     () => handlers.addRepository({ url: '' }, { error: fakeErr }),

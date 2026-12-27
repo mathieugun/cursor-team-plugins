@@ -577,9 +577,11 @@ function createManager({
   // holds it; `loaded`, whether the asking project gave it to OpenCode (loadedItems: { repoKey, id }).
   // refusedItems: what OpenCode refused there, in the same form.
   // `shadowedItems`: what that project found published but left out because of its name ({ repoKey, id, collision }).
+  // connections: what OpenCode says of the team servers there ({ repoKey, id, status, reason?, code? }).
   // shown: what the window's views opened themselves at (marks.js rowsToOpen).
   async function getState({
-    projectDir = '', builtins = {}, failedRepos = [], loadedItems = [], refusedItems = [], shadowedItems = null, shown = [],
+    projectDir = '', builtins = {}, failedRepos = [], loadedItems = [], refusedItems = [], shadowedItems = null, connections = [],
+    shown = [],
   } = {}) {
     const manifest = resolved.readResolved(paths.resolvedFile);
     const cfgRes = store.read();
@@ -623,6 +625,9 @@ function createManager({
     const loaded = currentIds(loadedItems);
     const refused = currentIds(refusedItems);
     const shadowed = new Map((shadowedItems || []).flatMap((item) => [...currentIds([item])].map((id) => [id, item.collision])));
+    // `ref`: the server as the project was given it, which `retryServer` takes.
+    const connected = new Map(connections.flatMap(({ repoKey, id, ...connection }) =>
+      [...currentIds([{ repoKey, id }])].map((now) => [now, { ...connection, ref: { repoKey, id } }])));
     // Why a published item isn't loaded is what the project found in the snapshots: the winner can be gone from the clones, or
     // not be published yet. For the others, what is ticked in the clones tells what is coming.
     const collisionOf = ({ id, selected }) => {
@@ -765,6 +770,7 @@ function createManager({
         openCodeName: item.openCodeName,
         description: item.description,
         ...statesOf(item),
+        ...(loaded.has(item.id) && connected.has(item.id) ? { connection: connected.get(item.id) } : {}),
         ...heldOf(item),
         collision: collisionOf(item),
         warnings: [

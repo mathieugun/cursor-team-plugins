@@ -391,6 +391,16 @@ function createWindowController(ctx, ui) {
     }
   }
 
+  // A team server that didn't connect is started again, in every open project where it didn't.
+  async function handleRetryServer(ref) {
+    try {
+      await rpc('retryServer', ref);
+    } catch (err) {
+      notifyError(err && err.message ? err.message : err);
+    }
+    invalidate();
+  }
+
   async function handleAcceptPaused(ids, expectedKeys) {
     try {
       const payload = { ids: Array.isArray(ids) ? ids : [ids] };
@@ -512,6 +522,7 @@ function createWindowController(ctx, ui) {
     changes: ({ item }) => handleShowChanges(item),
     file: ({ item }) => handleOpenFile(item),
     diff: ({ script }) => handleShowDiff(script),
+    retry: ({ ref }) => handleRetryServer(ref),
     accept: ({ script }) => handleAcceptPaused([script.id], script.componentKey ? { [script.id]: script.componentKey } : undefined),
   };
 

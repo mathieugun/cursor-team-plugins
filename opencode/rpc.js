@@ -48,6 +48,7 @@ const RPC_DEFINITION = {
     getItemFile: METHOD_DEF,
     getItemChanges: METHOD_DEF,
     markSeen: METHOD_DEF,
+    retryServer: METHOD_DEF,
     reload: METHOD_DEF,
   },
 };
@@ -68,7 +69,7 @@ function wrapHandler(fn) {
   };
 }
 
-function createRpcHandlers({ getManager, reload, getContextInfo }) {
+function createRpcHandlers({ getManager, reload, getContextInfo, retryServer }) {
   return {
     getState: wrapHandler(async (input) => {
       const mgr = getManager();
@@ -108,6 +109,12 @@ function createRpcHandlers({ getManager, reload, getContextInfo }) {
     markSeen: wrapHandler(async (input) => getManager().markSeen({ seen: input.seen, id: input.id })),
     getItemFile: wrapHandler(async (input) => getManager().getItemFile({ id: input.id })),
     getItemChanges: wrapHandler(async (input) => getManager().getItemChanges({ id: input.id })),
+    retryServer: wrapHandler(async ({ repoKey, id }) => {
+      if (typeof repoKey !== 'string' || typeof id !== 'string') {
+        throw Object.assign(new Error('retryServer needs the repoKey and the id of a server'), { code: 'validation' });
+      }
+      return retryServer({ repoKey, id });
+    }),
     reload: wrapHandler(async (input) => reload(Boolean(input.force))),
   };
 }

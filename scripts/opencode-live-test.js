@@ -1014,6 +1014,70 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     await connected(['lint', 'tickets']);
   });
 
+  await step('a server that doesn\'t work says so without its error, Try again starts it in every project, and one that dies is seen', async () => {
+    const before = fs.readFileSync(path.join(work, 'review', 'opencode', 'mcp.json'), 'utf8');
+    const program = path.join(root, 'needs-repair.js');
+    const repaired = path.join(root, 'repaired');
+    fs.writeFileSync(program, `if (!require('fs').existsSync(${JSON.stringify(repaired)})) {
+  console.error('no access with ' + process.env.TOKEN);
+  process.exit(3);
+}
+${SERVER_TEXT}`);
+    const { servers } = JSON.parse(before);
+    servers.lint = { type: 'local', command: [process.execPath, program, serverLog, 'repaired'], environment: { TOKEN: '${env:TICKETS_TOKEN}' } };
+    commitAndPush(work, { 'review/opencode/mcp.json': serversFile(servers) }, 'a server that ends');
+    await syncNow();
+    await service().rpc('acceptPaused', first, { ids: ['team:review/mcp/lint'] });
+    const lintIn = async (dir) => (await service().rpc('getState', dir)).plugins.flatMap((p) => p.items).find((i) => i.id === 'team:review/mcp/lint');
+    const connectionIn = async (dir) => {
+      const { ref: _ref, ...said } = (await lintIn(dir)).connection || {};
+      return said;
+    };
+    const all = (expected) => until(`every project says ${JSON.stringify(expected)}`, async () => (
+      (await Promise.all(locations.map(connectionIn))).every((said) => isDeepStrictEqual(said, expected))
+    ));
+    const noSecret = async () => {
+      assert.ok(!(await labels()).some((l) => l.includes(SECRET)), 'not on screen');
+      for (const dir of locations) {
+        assert.ok(!JSON.stringify(await service().rpc('getState', dir)).includes(SECRET), 'in no answer');
+      }
+      assert.equal(spawnSync('/usr/bin/grep', ['-rl', SECRET, data], { encoding: 'utf8' }).stdout, '', 'in no file of the plugin');
+    };
+    await all({ status: 'failed', reason: 'ended', code: 3 });
+    const raw = (await service().get('/api/mcp', first)).find((s) => s.name === 'lint').status.error;
+    assert.ok(raw.includes(SECRET), 'OpenCode\'s own error has the token');
+    await drive.see('lint, MCP server · not connected');
+    await drive.screenshot(path.join(root, 'server-failed.png'));
+    await noSecret();
+
+    const asked = remote.tokens.length;
+    fs.writeFileSync(repaired, '');
+    await drive.click('Try again');
+    await connected(['lint', 'tickets']);
+    await all({ status: 'connected' });
+    await until('the row is as before', async () => !(await labels()).some((l) => l.startsWith('lint, MCP server · not connected')));
+    assert.equal(remote.tokens.length, asked, 'the other server was left alone');
+
+    // killed, nothing is clicked: the open page follows. Turned off in one project, it stays off there.
+    await service().post('/api/experimental/mcp/lint/disconnect', {}, second);
+    await until('it is off in the second project', async () => (await connectionIn(second)).status === 'disabled');
+    for (const one of starts().filter((s) => s.version === 'repaired' && isAlive(s))) {
+      process.kill(one.pid, 'SIGKILL');
+    }
+    await drive.see('lint, MCP server · not connected');
+    assert.deepEqual(await connectionIn(first), { status: 'failed', reason: 'ended' });
+    await drive.click('Try again');
+    await until('it runs again in the first project', async () => (await serversOf(service(), first)).lint === 'connected');
+    await delay(500);
+    assert.equal((await serversOf(service(), second)).lint, 'disabled');
+    await noSecret();
+
+    commitAndPush(work, { 'review/opencode/mcp.json': before }, 'the server as it was');
+    await syncNow();
+    await service().rpc('acceptPaused', first, { ids: ['team:review/mcp/lint'] }).catch(() => {}); // accepted before: it may not wait
+    await connected(['lint', 'tickets']);
+  });
+
   await step('a server of the project with the same name wins', async () => {
     const own = path.join(root, 'server-project');
     fs.mkdirSync(own, { recursive: true });
