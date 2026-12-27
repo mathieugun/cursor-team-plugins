@@ -63,7 +63,7 @@ only the current version, with no history). Internals, platform notes, detailed 
   `computeMarks`, `markSeen`, `readSummary`,
   `changedFiles` and more: the update summary), `contribute` (`commitAndPush`, `branchNameError`, `createBranch`, `resetPushedCheckout`, `mergeDefault`, `defaultBranchName`, `commitAll`, `IDENTITY_MESSAGE`), `pullRequest` (`parseRemote`,
   `pullRequestPage`: the hosting service's new pull request page of a pushed branch), `cursorApi`,
-  `registrar`, `remoteErrors` (`classify`, `remoteHost`, `describeRemote`, `remoteResult`, `projectBranchResult`, `withoutCredentials`, `redactUrls`,
+  `registrar`, `remoteErrors` (`classify`, `remoteHost`, `describeRemote`, `remoteResult`, `projectBranchResult`, `withoutCredentials`, `hasCredentials`, `redactUrls`,
   `redactingUi`: classified git failures with a message and the actions to offer, and the credentials of URLs removed
   from settings, the log, messages and notifications), `strictRead` (`noteReadError`,
   `readStrictly`: a failed read is an error for a publication, not a missing file), `gitUrl` (`TRANSPORT`, `parseScp`,

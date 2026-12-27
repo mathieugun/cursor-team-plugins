@@ -7,6 +7,7 @@ const path = require('path');
 const pathsLib = require('../opencode/paths');
 const configLib = require('../opencode/config');
 const { tmpDir, rmDir } = require('./helpers');
+const { linkFile } = require('./opencode-helpers');
 const { caseInsensitive } = require('../lib/fsUtil');
 
 test('XDG path resolution and environment overrides', () => {
@@ -214,4 +215,163 @@ test('openConfig compares the folders of the storage as it compares names', (t) 
   write([path.join(paths.root, 'snapshots', 'Mine')]);
   store.read();
   assert.equal(JSON.parse(fs.readFileSync(paths.userFoldersFile, 'utf8')).folders.length, 1);
+});
+
+test('a setting of a wrong type is refused with its place, never its value, and the file is left as it is', async (t) => {
+  const dir = tmpDir();
+  t.after(() => rmDir(dir));
+  const file = path.join(dir, 'team-plugins.json');
+  const url = 'https://h.invalid/r.git';
+  const cases = [
+    [{ excluded: 'SECRET' }, '"excluded" must be a list'],
+    [{ enabled: { SECRET: true } }, '"enabled" must be a list'],
+    [{ enabled: null }, '"enabled" must be a list'],
+    [{ repositories: 'https://u:SECRET@h.invalid/r' }, '"repositories" must be a list'],
+    [{ localRepositories: '/SECRET' }, '"localRepositories" must be a list'],
+    [{ excluded: ['a:b', 5] }, 'excluded[1] must be an ID'],
+    [{ enabled: ['  '] }, 'enabled[0] must be an ID'],
+    [{ localRepositories: ['/a', { url: 'SECRET' }] }, 'localRepositories[1] must be the path'],
+    [{ repositories: [url, null] }, 'repositories[1] must be a Git URL'],
+    [{ repositories: [[url]] }, 'repositories[0] must be a Git URL'],
+    [{ repositories: [''] }, 'repositories[0] must be a Git URL'],
+    [{ repositories: [{ URL: 'SECRET' }] }, 'repositories[0] must be a Git URL'],
+    [{ repositories: [{ url: 5 }] }, 'repositories[0] must be a Git URL'],
+    [{ repositories: [url, { url, branch: ['SECRET'] }] }, 'repositories[1].branch must be'],
+    [{ repositories: [{ url, branch: null }] }, 'repositories[0].branch must be'],
+    [{ repositories: [url, ' https://u:SECRET@h.invalid/r '] }, 'repositories[1] has a user name or a password'],
+    [{ repositories: [{ url: 'https://SECRET@h.invalid/r', branch: 'x' }] }, 'repositories[0] has a user name or a password'],
+    [{ localRepositories: ['https://u:SECRET@h.invalid/r'] }, 'localRepositories[0] has a user name or a password'],
+    ...['"30"', 'null', '-1', '1e999', 'true', '[]'].map((v) => [`{"updateIntervalMinutes": ${v}}`, '"updateIntervalMinutes" must be a number']),
+  ];
+  for (const [settings, start] of cases) {
+    const text = typeof settings === 'string' ? settings : JSON.stringify(settings);
+    fs.writeFileSync(file, text);
+    const res = configLib.readConfig(file);
+    assert.deepEqual([res.ok, res.config], [false, null], text);
+    assert.ok(res.error.startsWith(start), `${text}: ${res.error}`);
+    assert.ok(!res.error.includes('SECRET'), res.error);
+    await assert.rejects(configLib.updateConfig(file, (cfg) => cfg), (err) => err.code === 'config_invalid' && !err.message.includes('SECRET'));
+    assert.equal(fs.readFileSync(file, 'utf8'), text);
+  }
+});
+
+test('omitted settings have their defaults, and a save keeps the other keys and their order', async (t) => {
+  const dir = tmpDir();
+  t.after(() => rmDir(dir));
+  const file = path.join(dir, 'team-plugins.json');
+  fs.writeFileSync(file, '{}');
+  assert.deepEqual(configLib.readConfig(file).config, configLib.defaultConfig());
+
+  // the limits of the interval are applied where it is used
+  for (const updateIntervalMinutes of [0, 0.5, 1, 20000]) {
+    fs.writeFileSync(file, JSON.stringify({ updateIntervalMinutes, localRepositories: [' /a ', '/a', '/b'], excluded: ['a:b', ' a:b'] }));
+    const { config } = configLib.readConfig(file);
+    assert.deepEqual([config.updateIntervalMinutes, config.localRepositories, config.excluded], [updateIntervalMinutes, ['/a', '/b'], ['a:b']]);
+  }
+
+  const written = {
+    $schema: 'x', excluded: ['a:c'], repositories: [{ note: 1, url: '/srv/a@b.git', branch: 'dev' }, { url: 'git@h:o/r.git', branch: ' ' }, '/srv/a@b.git'],
+    mine: { a: [1] }, updateIntervalMinutes: 0, enabled: ['a:b'], localRepositories: ['relative'],
+  };
+  fs.writeFileSync(file, JSON.stringify(written));
+  await configLib.updateConfig(file, (cfg) => ({ ...cfg, enabled: [...cfg.enabled, 'a:d'] }));
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+  written.repositories[1] = { url: 'git@h:o/r.git' }; // a blank branch is none
+  assert.deepEqual(saved, { ...written, enabled: ['a:b', 'a:d'] });
+  assert.deepEqual(Object.keys(saved), Object.keys(written));
+});
+
+test('a save through symbolic links writes their target, under one lock, and the links stay', async (t) => {
+  const dir = tmpDir();
+  t.after(() => rmDir(dir));
+  fs.mkdirSync(path.join(dir, 'dotfiles'));
+  fs.mkdirSync(path.join(dir, 'config'));
+  const target = path.join(dir, 'dotfiles', 'mine.json');
+  const link = path.join(dir, 'config', 'team-plugins.json');
+  const second = path.join(dir, 'config', 'second.json');
+  fs.writeFileSync(target, '{"updateIntervalMinutes": 30}');
+  if (!linkFile(t, path.join('..', 'dotfiles', 'mine.json'), link)) {
+    return;
+  }
+  linkFile(t, link, second); // a link to a link
+  let holding = 0;
+  await Promise.all([link, second, target, link, second, target].map((file, i) => configLib.updateConfig(file, async (cfg) => {
+    assert.equal(++holding, 1, 'one at a time');
+    assert.deepEqual(fs.readdirSync(path.join(dir, 'config')).sort(), ['second.json', 'team-plugins.json']);
+    await new Promise((resolve) => { setTimeout(resolve, 5); });
+    holding--;
+    return { ...cfg, enabled: [...cfg.enabled, `r:${i}`] };
+  })));
+  for (const file of [link, second]) {
+    assert.ok(fs.lstatSync(file).isSymbolicLink());
+  }
+  const saved = JSON.parse(fs.readFileSync(target, 'utf8'));
+  assert.deepEqual([saved.updateIntervalMinutes, [...saved.enabled].sort()], [30, [0, 1, 2, 3, 4, 5].map((i) => `r:${i}`)]);
+  assert.deepEqual(fs.readdirSync(path.join(dir, 'dotfiles')), ['mine.json']);
+
+  // the link leads elsewhere by the time of the write: neither file gets the other's settings
+  const other = path.join(dir, 'dotfiles', 'other.json');
+  fs.writeFileSync(other, '{}');
+  const before = fs.readFileSync(target, 'utf8');
+  await assert.rejects(configLib.updateConfig(link, (cfg) => {
+    fs.rmSync(link);
+    fs.symlinkSync(other, link);
+    return cfg;
+  }), { code: 'busy' });
+  assert.deepEqual([fs.readFileSync(target, 'utf8'), fs.readFileSync(other, 'utf8')], [before, '{}']);
+
+  // the same while it waits for the lock: the change isn't even started
+  const lock = `${other}.lock`;
+  fs.writeFileSync(lock, 'held');
+  const waiting = configLib.updateConfig(link, () => assert.fail('started'));
+  fs.rmSync(link);
+  fs.symlinkSync(target, link);
+  fs.rmSync(lock);
+  await assert.rejects(waiting, { code: 'busy' });
+
+  // an ordinary file that becomes a link to nothing
+  await assert.rejects(configLib.updateConfig(other, (cfg) => {
+    fs.rmSync(other);
+    fs.symlinkSync('gone.json', other);
+    return cfg;
+  }));
+  assert.ok(fs.lstatSync(other).isSymbolicLink());
+  assert.equal(fs.existsSync(path.join(dir, 'dotfiles', 'gone.json')), false);
+});
+
+test('a symbolic link to nothing is an invalid configuration, and a save makes no file', async (t) => {
+  const dir = tmpDir();
+  t.after(() => rmDir(dir));
+  const file = path.join(dir, 'team-plugins.json');
+  if (!linkFile(t, 'gone.json', file)) {
+    return;
+  }
+  const res = configLib.readConfig(file);
+  assert.deepEqual([res.ok, res.config], [false, null]);
+  assert.match(res.error, /symbolic link/);
+  await assert.rejects(configLib.updateConfig(file, (cfg) => cfg), { code: 'config_invalid' });
+  assert.ok(fs.lstatSync(file).isSymbolicLink());
+  assert.deepEqual(fs.readdirSync(dir), ['team-plugins.json']);
+});
+
+test('a linked folder: its file is used, a missing one means the defaults, but not when the folder is gone', async (t) => {
+  const dir = tmpDir();
+  t.after(() => rmDir(dir));
+  const real = path.join(dir, 'real');
+  const file = path.join(dir, 'config', 'team-plugins.json');
+  fs.mkdirSync(real);
+  fs.symlinkSync(real, path.join(dir, 'config'), 'junction');
+  assert.equal(configLib.readConfig(file).missing, true);
+  await configLib.updateConfig(file, (cfg) => ({ ...cfg, updateIntervalMinutes: 30 }));
+  assert.equal(JSON.parse(fs.readFileSync(path.join(real, 'team-plugins.json'), 'utf8')).updateIntervalMinutes, 30);
+  fs.renameSync(real, `${real}.moved`);
+  assert.equal(configLib.readConfig(file).ok, false);
+  assert.match(configLib.readConfig(file).error, /symbolic link/);
+  await assert.rejects(configLib.updateConfig(file, (cfg) => cfg), { code: 'config_invalid' });
+
+  // the link can be higher up, as `.config`
+  const below = path.join(dir, 'config', 'opencode', 'team-plugins.json');
+  assert.match(configLib.readConfig(below).error, /symbolic link/);
+  await assert.rejects(configLib.updateConfig(below, (cfg) => cfg), { code: 'config_invalid' });
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['config', 'real.moved']);
 });

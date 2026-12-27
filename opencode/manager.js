@@ -17,7 +17,7 @@ const { withLockRetry } = require('../lib/lock');
 const { openCodeServerText } = require('../lib/openCode');
 const pausing = require('../lib/pausing');
 const polling = require('../lib/polling');
-const { redactUrls, withoutCredentials } = require('../lib/remoteErrors');
+const { hasCredentials, redactUrls, withoutCredentials } = require('../lib/remoteErrors');
 const repos = require('../lib/repos');
 const selection = require('../lib/selection');
 const sync = require('../lib/sync');
@@ -1096,6 +1096,9 @@ function createManager({
     if (urlErr) {
       throw codedError('validation', urlErr);
     }
+    if (hasCredentials(trimmedUrl)) {
+      throw codedError('validation', `The URL has a user name or a password in it. ${config.CREDENTIALS_ADVICE}`);
+    }
     if (trimmedBranch) {
       fs.mkdirSync(paths.root, { recursive: true });
       const branchErr = await contribute.branchNameError({ run, cwd: paths.root, name: trimmedBranch });
@@ -1255,11 +1258,15 @@ function createManager({
         throw codedError('not_found', `Item not found: ${itemId}`);
       }
 
-      // Accept newly turned-on items BEFORE updating config so paused scripts stay paused.
-      if (wantChecked) {
-        const pauseByRepo = await evaluatePauses({ activeEntries, merged, rawEff, readErrors, checkouts });
-        const repoPause = pauseByRepo.get(ownerPlugin.repoKey);
-        if (repoPause && repoPause.commit && repoPause.code) {
+      const repoPause = wantChecked
+        ? (await evaluatePauses({ activeEntries, merged, rawEff, readErrors, checkouts })).get(ownerPlugin.repoKey)
+        : null;
+
+      // Preserve individual child selections without auto-promoting to whole-plugin <repo>:<plugin>.
+      await store.update(async (cfg) => {
+        // Accept newly turned-on items before the file is written, so paused scripts stay paused, but only once it is known to
+        // be valid and its folder writable (it holds the lock): a tick that can't be saved accepts nothing.
+        if (repoPause?.commit && repoPause.code) {
           await pausing.acceptTurnedOn({
             recordFile: repoPause.recordFile,
             cloneKey: ownerPlugin.repoKey,
@@ -1271,10 +1278,6 @@ function createManager({
             kinds: OPENCODE_PAUSING_KINDS,
           });
         }
-      }
-
-      // Preserve individual child selections without auto-promoting to whole-plugin <repo>:<plugin>.
-      await store.update((cfg) => {
         const curUser = {
           enabled: repos.normalizeIds(merged, cfg.enabled),
           excluded: repos.normalizeIds(merged, cfg.excluded),

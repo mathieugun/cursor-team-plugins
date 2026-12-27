@@ -489,6 +489,15 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     assert.equal(fs.existsSync(path.join(data, 'repos')), false);
   });
 
+  await step('a setting of a wrong type and a password in a URL are reported the same way, without quoting them', async () => {
+    fs.writeFileSync(configFile, JSON.stringify({ repositories: [team], excluded: 'team:review' }));
+    await drive.see('"excluded" must be a list');
+    fs.writeFileSync(configFile, JSON.stringify({ repositories: [team, `https://someone:${SECRET}@host.invalid/team.git`] }));
+    await drive.see('repositories[1] has a user name or a password');
+    assert.ok(!(await labels()).some((label) => label.includes(SECRET)));
+    assert.equal(fs.existsSync(path.join(data, 'repos')), false);
+  });
+
   await step('sync starts and the open page updates as soon as the file is fixed, without a click', async () => {
     fs.writeFileSync(configFile, JSON.stringify({ repositories: [team], updateIntervalMinutes: 60, enabled: [], excluded: [] }));
     await until('the repository is cloned', () => fs.existsSync(path.join(data, 'resolved.json')));
@@ -521,11 +530,26 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
   });
 
   const reviewer = async () => (await api('/api/agent')).find((a) => (a.id || a.name) === 'reviewer');
+  await step('a password in an added URL is refused in the page and not saved', async () => {
+    await drive.click('Add repository');
+    await drive.answer('Add team repository', `https://someone:${SECRET}@host.invalid/team.git`);
+    await drive.answer('Branch (optional)', '');
+    await drive.see('has a user name or a password');
+    assert.deepEqual(configured().repositories, [team, other]);
+  });
+
+  // from here on the settings are a link, as for someone who keeps them in another folder
+  const linked = path.join(root, 'dotfiles', 'mine.json');
+  fs.mkdirSync(path.dirname(linked));
+  fs.renameSync(configFile, linked);
+  fs.symlinkSync(linked, configFile);
   await step('a ticked plugin loads its skill, command and agent, the agent with the permissions of its OpenCode file', async () => {
     note(`ticked in the page: ${await timed(
       ({ loaded }) => loaded.skills.includes('code-review') && loaded.commands.includes('review-pr'),
       () => drive.click('Review (test)', { role: 'checkbox' }),
     )}`);
+    assert.ok(fs.lstatSync(configFile).isSymbolicLink(), 'the tick is saved through the link');
+    assert.deepEqual(JSON.parse(fs.readFileSync(linked, 'utf8')).enabled, configured().enabled);
     assert.ok((await api('/api/skill')).some((s) => s.name === 'code-review'));
     assert.ok((await api('/api/command')).some((c) => c.name === 'review-pr'));
     const { permissions } = await until('the agent is listed', reviewer);

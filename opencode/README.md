@@ -111,9 +111,23 @@ would ask again after each update; allow the snapshots once instead, with the fu
 { "permission": { "external_directory": { "*": "ask", "/Users/me/.local/share/opencode/team-plugins/snapshots/*": "allow" } } }
 ```
 
-If `team-plugins.json` contains invalid JSON, the last valid `resolved.json` stays active, the tree's place shows the
-place of the error (line and column) and the config path, and config-mutating actions (**Add repository**, **Remove**, checkboxes) are blocked until the file is
-fixed. OpenCode Desktop then syncs at once. Removing a repository deletes its clone and snapshots immediately while keeping its `enabled`/`excluded`
+If `team-plugins.json` can't be used, the plugins loaded last stay active, no repository is synced, and the tree's place shows
+the config path and what to correct. **Add repository**, **Remove**, the checkboxes and the interval are blocked until the file is
+fixed. OpenCode Desktop then syncs at once. The file can't be used when:
+
+- it isn't valid JSON (the message gives the line and column);
+- a setting has the wrong type, such as a text in place of the `excluded` list, or a list has an empty or unusable entry (the
+  message names it, as in `excluded[2]`). A setting you leave out has its default;
+- a repository's URL holds a user name or a password, such as `https://name:token@host/path`. Remove the part before the `@`, and
+  let a [Git credential helper](https://git-scm.com/doc/credential-helpers) keep the password. The next sync also removes it from
+  the clone. **Add repository** refuses such a URL, also one with a user name alone (Azure DevOps and Bitbucket offer these): the
+  URL works without that part. SSH URLs such as `git@host:org/repo.git` are fine;
+- the file, or a folder above it, is a symbolic link to something that isn't there.
+
+The file can be a symbolic link, for example to a folder where you keep all your settings: changes made in Desktop are saved in the
+file it leads to.
+
+Removing a repository deletes its clone and snapshots immediately while keeping its `enabled`/`excluded`
 IDs in `team-plugins.json`.
 
 ## Local clones

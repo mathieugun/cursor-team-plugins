@@ -179,7 +179,7 @@ test('manager end-to-end: add, script-only baseline, selection, pause, diff, acc
   assert.ok(events.length > 0);
 });
 
-test('addRepository redacts URL credentials and rejects duplicates/invalid URLs', async (t) => {
+test('addRepository refuses credentials and invalid URLs before any write or git call, and rejects duplicates', async (t) => {
   const root = tmpDir();
   t.after(() => rmDir(root));
   const cfgFile = path.join(root, 'team-plugins.json');
@@ -189,15 +189,25 @@ test('addRepository redacts URL credentials and rejects duplicates/invalid URLs'
   await assert.rejects(() => mgr.addRepository({ url: 'relative/path' }), (e) => e.code === 'validation');
   await assert.rejects(() => mgr.addRepository({ url: '-bad' }), (e) => e.code === 'validation');
 
-  const added = await mgr.addRepository({ url: 'https://user:SUPER_SECRET_TOKEN@127.0.0.1:1/org/team.git' });
-  assert.ok(added.key);
-  const state = await mgr.getState();
-  const serialized = JSON.stringify(state);
-  assert.ok(!serialized.includes('SUPER_SECRET_TOKEN'), 'credentials must be redacted everywhere in state');
+  for (const url of ['https://user:SECRET@h.invalid/team.git', ' https://SECRET@h.invalid/team.git', 'https://user:SEC/RET@h.invalid/team.git']) {
+    for (const branch of ['', 'topic', '..bad']) {
+      await assert.rejects(
+        () => mgr.addRepository({ url, branch }),
+        (e) => e.code === 'validation' && /has a user name or a password/.test(e.message) && !/SEC|RET/.test(e.message),
+      );
+    }
+  }
+  // git runs in the storage folder, made just before the first call
+  assert.deepEqual(fs.readdirSync(root), [], 'no configuration, no storage folder');
 
+  // `git@` and an ordinary HTTPS URL are saved as typed (nothing answers there)
+  for (const url of ['https://127.0.0.1:1/org/team.git', 'ssh://git@127.0.0.1:1/org/second.git']) {
+    assert.ok((await mgr.addRepository({ url })).key);
+    assert.equal(configLib.readConfig(cfgFile).config.repositories.at(-1), url);
+  }
   await assert.rejects(
-    () => mgr.addRepository({ url: 'https://127.0.0.1:1/org/team.git' }),
-    (e) => e.code === 'validation',
+    () => mgr.addRepository({ url: 'https://127.0.0.1:1/org/team' }),
+    (e) => e.code === 'validation' && /already configured/.test(e.message),
   );
 });
 

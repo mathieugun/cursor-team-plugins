@@ -201,6 +201,20 @@ function makeBase(t, { dataDir } = {}) {
   return { root, options, remote, clone, write, read, push, manager, load };
 }
 
+// A symbolic link to a file, or false after skipping the test: Windows can refuse it to an ordinary user.
+function linkFile(t, target, link) {
+  try {
+    fs.symlinkSync(target, link, 'file');
+    return true;
+  } catch (err) {
+    if (err.code !== 'EPERM') {
+      throw err;
+    }
+    t.skip('this account cannot make symbolic links');
+    return false;
+  }
+}
+
 const publishedIds = (mgr) => resolvedLib.readResolved(mgr.paths.resolvedFile).items.map((i) => i.id);
 const skillOf = (loaded, name) => loaded.active.skills.find((s) => s.name === name);
 const rows = async (mgr) => (await mgr.getState()).repositories;
@@ -220,6 +234,7 @@ module.exports = {
   makeManager,
   openProject,
   makeBase,
+  linkFile,
   publishedIds,
   skillOf,
   rows,

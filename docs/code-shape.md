@@ -703,6 +703,18 @@
     wins over an instance's own older one: each project has its own instance, and any of them may do the work.
   - `opencode/config.js` finds the place of a JSON error itself: the message of `JSON.parse` quotes the text around the error,
     which can be part of a password in a URL.
+  - A setting of a wrong type makes the whole `team-plugins.json` invalid (`settingsError`, request 82). 0.1.0 read it as its default: an
+    `excluded` that was a text turned an excluded MCP server on, and an `enabled` that was an object unloaded everything. The message
+    names the place, never the value.
+  - Credentials in a URL make it invalid too, instead of stopping that repository alone: with one rule there is no second kind of
+    error, and no save rewrites a file that holds a password. A user name alone counts, as a token is often pasted there
+    (`hasCredentials`). `localRepositories` is checked as well: its rows show the path as written. Correcting the URL keeps the clone,
+    whose key ignores credentials, and the next sync changes its `origin`. Cursor's settings are unchanged. Not covered: a token in the
+    path or the query of a URL.
+  - A save through a symbolic link replaces the link's target, with the lock beside that target, so all links to it share one. Refusing
+    the save was considered: it needs a check before every action, and people who keep their settings in another folder couldn't
+    tick anything. A link to nothing, the file's or a folder's above it, is invalid: as a missing file it would mean the defaults, and unload everything.
+  - `toggleItem` accepts the items turned on inside the config's lock: a file that can't be saved has accepted nothing.
   - `opencode/snapshots.js` copies uncommitted edits of a clone, scripts included: they are the user's own work, never paused,
     as in Cursor (request 60). A held script takes nothing from the clone.
   - A clone that can't be read (`evaluatePauses`, `readErrors`), or that is gone although it has published items, keeps its

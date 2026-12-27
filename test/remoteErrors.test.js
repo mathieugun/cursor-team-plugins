@@ -9,6 +9,7 @@ const {
   remoteResult,
   projectBranchResult,
   withoutCredentials,
+  hasCredentials,
   redactUrls,
   redactingUi,
 } = require('../lib/remoteErrors');
@@ -350,4 +351,19 @@ test('projectBranchResult names the project settings for a branch not found, and
   const offline = { kind: 'offline', reason: 'unreachable', message: 'm', actions: ['retry'] };
   assert.equal(projectBranchResult(offline, { url: 'u', branch: 'b' }), offline);
   assert.equal(projectBranchResult(undefined, { url: 'u', branch: 'b' }), undefined);
+});
+
+test('hasCredentials: a password, a user name of an HTTP URL, but not the user name of SSH nor an @ elsewhere', () => {
+  for (const url of [
+    'https://u:pw@h/r.git', 'https://token@h/r.git', 'HTTP://u:p@h/r', 'https::https://u:p@h/r', 'https:///u:p@h/r',
+    'https://u:p@w@h/r', 'https://u:p w@h/r', 'https://u:p/w@h/r', 'https://u:p#w@h/r', 'https://u:p?w@h/r', 'http://u:p/w@h/r', 'ssh://git:pw@h/r',
+  ]) {
+    assert.equal(hasCredentials(url), true, url);
+  }
+  for (const url of [
+    'https://h/r.git', 'https://h:8443/r.git', 'https://h:/r', 'https://[::1]:80/r', 'https://h/@scope/r', 'https://h/r?u=https://b@m/p',
+    'git@h:o/r.git', 'ssh://git@h/r', 'ssh://git@h:22/r', 'ssh://git@h:org/r', 'file:///alice@work/x', '/srv/a@b/team.git', 'C:/a@b/x', 'C://dir@x/y', '', null, undefined,
+  ]) {
+    assert.equal(hasCredentials(url), false, url);
+  }
 });

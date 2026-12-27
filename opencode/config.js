@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const { caseInsensitive, writeFileAtomic } = require('../lib/fsUtil');
 const { withLockRetry, withLockSync } = require('../lib/lock');
+const { hasCredentials } = require('../lib/remoteErrors');
 const repos = require('../lib/repos');
 
 const DEFAULT_INTERVAL_MINUTES = 60;
@@ -38,50 +39,63 @@ function stripBom(text) {
   return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
 }
 
-function stringArray(value) {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-  return [...new Set(value.filter((v) => typeof v === 'string').map((v) => v.trim()).filter(Boolean))];
-}
+const isText = (v) => typeof v === 'string' && v.trim() !== '';
 
-function rawRepositories(value) {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-  const out = [];
-  for (const item of value) {
-    if (typeof item === 'string') {
-      const url = item.trim();
-      if (url) {
-        out.push(url);
+const CREDENTIALS_ADVICE = 'Write the URL without the part before the @ (https://host/path), and let a Git credential helper keep the password or token. An SSH URL keeps its user name, but no password';
+
+// What is wrong with the known settings as written, or ''. An omitted one has its default, but a wrong one never does: an
+// `excluded` read as an empty list would turn on what the user turned off. It names the place and never quotes the value,
+// which can be a password.
+function settingsError(obj) {
+  const lists = { repositories: 'a Git URL, or an object with a "url"', localRepositories: 'the path of a folder', enabled: 'an ID', excluded: 'an ID' };
+  for (const [name, what] of Object.entries(lists)) {
+    if (!Object.hasOwn(obj, name)) {
+      continue;
+    }
+    if (!Array.isArray(obj[name])) {
+      return `"${name}" must be a list`;
+    }
+    for (const [i, item] of obj[name].entries()) {
+      const place = `${name}[${i}]`;
+      const entry = name === 'repositories' && isPlainObject(item) ? item : { url: item };
+      if (!isText(entry.url)) {
+        return `${place} must be ${what}`;
       }
-    } else if (isPlainObject(item) && typeof item.url === 'string') {
-      const url = item.url.trim();
-      if (!url) {
-        continue;
+      if (Object.hasOwn(entry, 'branch') && typeof entry.branch !== 'string') {
+        return `${place}.branch must be the name of a branch`;
       }
-      const branch = typeof item.branch === 'string' ? item.branch.trim() : '';
-      out.push(branch ? { ...item, url, branch } : { ...item, url });
+      // a URL can be in the wrong list
+      if (name.endsWith('epositories') && hasCredentials(entry.url.trim())) {
+        return `${place} has a user name or a password in its URL. ${CREDENTIALS_ADVICE}`;
+      }
     }
   }
-  return out;
+  const minutes = obj.updateIntervalMinutes;
+  if (Object.hasOwn(obj, 'updateIntervalMinutes') && !(Number.isFinite(minutes) && minutes >= 0)) {
+    return '"updateIntervalMinutes" must be a number of minutes, or 0 for off';
+  }
+  return '';
 }
 
+function normalizeRepository(item) {
+  if (typeof item === 'string') {
+    return item.trim();
+  }
+  const { branch, ...rest } = item;
+  return { ...rest, url: item.url.trim(), ...(isText(branch) ? { branch: branch.trim() } : {}) };
+}
+
+// obj: settings that settingsError accepts.
 function normalizeConfig(obj) {
-  const rawRepos = rawRepositories(obj.repositories);
-  const intervalRaw = obj.updateIntervalMinutes;
-  const updateIntervalMinutes =
-    typeof intervalRaw === 'number' && Number.isFinite(intervalRaw) && intervalRaw >= 0
-      ? intervalRaw
-      : DEFAULT_INTERVAL_MINUTES;
+  const all = { ...defaultConfig(), ...obj };
+  const texts = (list) => [...new Set(list.map((v) => v.trim()))];
   return {
     ...obj,
-    repositories: rawRepos,
-    localRepositories: stringArray(obj.localRepositories),
-    updateIntervalMinutes,
-    enabled: stringArray(obj.enabled),
-    excluded: stringArray(obj.excluded),
+    updateIntervalMinutes: all.updateIntervalMinutes,
+    repositories: all.repositories.map(normalizeRepository),
+    localRepositories: texts(all.localRepositories),
+    enabled: texts(all.enabled),
+    excluded: texts(all.excluded),
   };
 }
 
@@ -128,35 +142,48 @@ function jsonErrorPlace(text) {
   return `line ${lines.length}, column ${lines.at(-1).length + 1}${at === text.length ? ' (the end of the file)' : ''}`;
 }
 
+function isLink(file) {
+  return Boolean(fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink());
+}
+
+// Whether a file isn't there because it, or a folder above it, is a symbolic link to nothing.
+function leadsNowhere(file) {
+  for (let place = file; !fs.existsSync(place) && path.dirname(place) !== place; place = path.dirname(place)) {
+    if (isLink(place)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // The file alone, without the rule of `openConfig`.
 function readConfig(file) {
+  const failed = (error) => ({ ok: false, missing: false, file, config: null, parsedRepositories: [], raw: null, error });
   let raw;
   try {
     raw = fs.readFileSync(file, 'utf8');
   } catch (err) {
+    if (err.code === 'ENOENT' && leadsNowhere(file)) {
+      return failed("The file, or a folder above it, is a symbolic link to something that isn't there"); // no defaults: they would unload everything
+    }
     if (err.code === 'ENOENT') {
       return { ok: true, missing: true, file, config: defaultConfig(), parsedRepositories: [], raw: null, error: null };
     }
-    return { ok: false, missing: false, file, config: null, parsedRepositories: [], raw: null, error: err.message };
+    return failed(err.message);
   }
   const text = stripBom(raw);
   let parsed;
   try {
     parsed = JSON.parse(text);
   } catch {
-    const error = `Invalid JSON at ${jsonErrorPlace(text)}`;
-    return { ok: false, missing: false, file, config: null, parsedRepositories: [], raw: null, error };
+    return failed(`Invalid JSON at ${jsonErrorPlace(text)}`);
   }
   if (!isPlainObject(parsed)) {
-    return {
-      ok: false,
-      missing: false,
-      file,
-      config: null,
-      parsedRepositories: [],
-      raw: null,
-      error: 'Configuration root must be a JSON object',
-    };
+    return failed('Configuration root must be a JSON object');
+  }
+  const wrong = settingsError(parsed);
+  if (wrong) {
+    return failed(wrong);
   }
   const config = normalizeConfig(parsed);
   return {
@@ -170,17 +197,36 @@ function readConfig(file) {
   };
 }
 
+// The file that a save replaces: the target of a symbolic link, so that the link stays. The lock is beside it, one for all
+// the links to it. Throws for a link that leads nowhere.
+function writtenFile(file) {
+  return isLink(file) ? fs.realpathSync.native(file) : file;
+}
+
 async function updateConfig(file, mutateFn, read = () => readConfig(file)) {
-  const lockFile = `${file}.lock`;
-  const locked = await withLockRetry({ lockFile, attempts: 100, delayMs: 50 }, async () => {
+  const valid = () => {
     const res = read();
     if (!res.ok) {
       throw new ConfigInvalidError(`Invalid configuration in ${file}: ${res.error}`, file);
     }
+    return res;
+  };
+  valid(); // first: no folder for a lock can be made behind a link to nothing
+  const written = writtenFile(file);
+  const checkPlace = () => {
+    if (writtenFile(file) !== written) {
+      throw Object.assign(new Error(`${file} was replaced during the change; try again`), { code: 'busy' });
+    }
+  };
+  const lockFile = `${written}.lock`;
+  const locked = await withLockRetry({ lockFile, attempts: 100, delayMs: 50 }, async () => {
+    checkPlace();
+    const res = valid();
     const next = await mutateFn(res.config, res);
     if (next !== undefined) {
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      writeFileAtomic(file, `${JSON.stringify(next, null, 2)}\n`);
+      checkPlace();
+      fs.mkdirSync(path.dirname(written), { recursive: true });
+      writeFileAtomic(written, `${JSON.stringify(next, null, 2)}\n`);
       return next;
     }
     return res.config;
@@ -316,6 +362,7 @@ function openConfig({ file, paths }) {
 
 module.exports = {
   DEFAULT_INTERVAL_MINUTES,
+  CREDENTIALS_ADVICE,
   ConfigInvalidError,
   defaultConfig,
   readConfig,
