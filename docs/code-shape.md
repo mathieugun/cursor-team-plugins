@@ -726,7 +726,7 @@
     already in order: nothing is sorted a second time.
   - `getState` tells three things apart for each item: `selected` (the user's tick), `published` (in the current generation; not
     yet when its repository can't be read) and `loaded` (this project gave it to OpenCode). `loaded` is noted by each transform of
-    `opencode/index.js`, not read from the list: a reload can fail for the commands after the skills were taken.
+    `opencode/index.js`, not read from the list: a reload can fail for the commands after the skills were taken. So is `refused`.
     Items that OpenCode can't load have the three too: a rule that is no longer always applied still runs while its new version
     can't be published. Published and loaded items are matched by `repoKey` as well as id: two repositories can have the same name,
     and the second takes over the ids of the first when that one goes away.
@@ -746,6 +746,8 @@
     API does (`POST /api/session/<id>/command`, `{ name, text }`), and `run --server` takes the password in `OPENCODE_PASSWORD`. A
     request names its project with `?location[directory]=`. An `@ai-sdk/openai-compatible` provider on `localhost` needs no network.
   - The tree (`opencode/gui/tree.js`, drawn by `init.js`; OpenCode 2.6.7, request 72, 2026-12-23):
+    - An item that can't load has a checkbox only when it is ticked and a version from before is published or loaded (the user's decision). On every ticked
+      one, a plugin ticked as a whole would show ticked hooks that never run.
     - A plugin's box shows the choice in `team-plugins.json` (`whole`, `checked` and `indeterminate` in `getState`), never what its
       items add up to: with every item ticked one by one, future items stay off. "2/3" counts the items that can load, but a
       left-out item that can't load makes a dash too.
@@ -795,6 +797,18 @@
     and left those of the other projects open when a clone was removed. Only a call that manages plugins starts them; `reload` and
     `check` close those of folders that left the published list; the last project that used them closes them. The `reload` and
     `check` of one project run one after the other, or an earlier one would clear `behind` after a later one failed.
+  - What a project gave to OpenCode (request 84, probes with OpenCode 2.6.7, 2026-12-27; `given` in `opencode/index.js`):
+    - OpenCode runs the first transforms after `setup` returned, and all of them again by itself when a skill of the project or a settings file
+      changes: MCP twice, then skills, commands and agents, over about 100 ms. Each reads the clones again. An edit that came between two of them was
+      lost, even to **Sync now**, as the next check compared two readings of the new text. So each kind is compared with what its own
+      transform last had. Ids and the generation don't change with an edit: the texts, paths, permissions and order are compared.
+    - Only the kinds that differ are reloaded. A rule is read at each message: its edit reloads nothing and only tells the windows.
+    - `asked` keeps a check from asking again for a list whose reload is still to run its transform: the MCP reload isn't awaited.
+    - **An error that leaves a transform ends every later reload of the project, of every kind**, until OpenCode restarts. `reload()` still resolves, and
+      nothing is logged. So each item is given in a `try`. An agent whose `update` threw stays in the editor, half made: it is removed. When
+      the second transform can't put the rules of an agent last, its messages fail.
+    - `editor.set` and `editor.add` only check the shape, so the same entry is refused each time. A manual sync still gives it again (the user's
+      decision), in case a later OpenCode refuses for a passing reason; at each check it would be a reload for nothing.
   - `Dialog.PromptAsync` resolves with text when submitted (`''` when blank) and `null` or `undefined` when cancelled.
   - Update marks and the message (OpenCode 2.6.7, request 76, probed 2026-12-25):
     - Colors follow Cursor's: new green, updated yellow, paused blue, on the name and the letter. Cursor takes the first two from the git colors
@@ -835,7 +849,7 @@
     loaded has accepted none of them.
   - Team MCP servers (request 75, probes with OpenCode 2.6.7):
     - `ctx.mcp.reload()` isn't awaited: it lasts until every new server has started or failed (12 s for two slow ones, 30 s for
-      one that hangs), and a tick or a sync would wait with it. OpenCode runs overlapping reloads in turn.
+      one that hangs), and a tick or a sync would wait with it. Its transform runs at once all the same, also while an earlier reload waits.
     - OpenCode expands no variable in a server that a plugin gives, so the entry point does, in memory. Neither an expanded value
       nor OpenCode's `status.error` (or a reload's error) is stored, answered or logged: they hold the command line.
     - The editor of the transform is built again at each run, with the user's and the project's servers in it: a name that

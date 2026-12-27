@@ -575,10 +575,11 @@ function createManager({
 
   // Each item says three things that can differ: `selected`, what the user ticked; `published`, whether the current generation
   // holds it; `loaded`, whether the asking project gave it to OpenCode (loadedItems: { repoKey, id }).
+  // refusedItems: what OpenCode refused there, in the same form.
   // `shadowedItems`: what that project found published but left out because of its name ({ repoKey, id, collision }).
   // shown: what the window's views opened themselves at (marks.js rowsToOpen).
   async function getState({
-    projectDir = '', builtins = {}, failedRepos = [], loadedItems = [], shadowedItems = null, shown = [],
+    projectDir = '', builtins = {}, failedRepos = [], loadedItems = [], refusedItems = [], shadowedItems = null, shown = [],
   } = {}) {
     const manifest = resolved.readResolved(paths.resolvedFile);
     const cfgRes = store.read();
@@ -620,6 +621,7 @@ function createManager({
     };
     const published = currentIds([...manifest.items, ...localClones.readAll(manifest.local, paths.root).items]);
     const loaded = currentIds(loadedItems);
+    const refused = currentIds(refusedItems);
     const shadowed = new Map((shadowedItems || []).flatMap((item) => [...currentIds([item])].map((id) => [id, item.collision])));
     // Why a published item isn't loaded is what the project found in the snapshots: the winner can be gone from the clones, or
     // not be published yet. For the others, what is ticked in the clones tells what is coming.
@@ -628,7 +630,9 @@ function createManager({
       return (left ? shadowed : collisionMap).get(id) || null;
     };
     // also for an item that can't be loaded any more: its previous version may still be published and loaded
-    const statesOf = ({ id, selected }) => ({ selected, published: published.has(id), loaded: loaded.has(id) });
+    const statesOf = ({ id, selected }) => ({
+      selected, published: published.has(id), loaded: loaded.has(id), ...(refused.has(id) ? { refused: true } : {}),
+    });
 
     const pluginCountsByRepo = new Map();
     for (const plugin of merged.plugins) {

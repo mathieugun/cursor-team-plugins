@@ -54,3 +54,32 @@ registered are separate feature ideas.
   and `docs/code-shape.md`.
 
 No shared manager, new on-disk registration record or general reorganization of `opencode/manager.js` is requested.
+
+## Measured (OpenCode 2.6.7, macOS, 2026-12-27)
+
+A probe plugin in the app's own command-line server, with a home of its own, in the sandbox of `scripts/opencode-live-test.js`.
+
+- D, F and G reproduce at `6da6bbf` as in the review. For G, `toggleItem` with `checked: false` already works: only the checkbox is missing.
+- OpenCode runs the first transforms after `setup` has returned. `ctx.<kind>.reload()` runs its transform before it gives control back, also
+  while an earlier MCP reload waits for a server.
+- OpenCode runs all transforms again by itself when a skill of the project, its settings or the global ones change: MCP twice, then
+  skills, commands and agents, over about 100 ms. An edit that lands between two of them is the real case of D.
+- **An error that leaves a transform ends every later reload of that project, of every kind.** `reload()` still resolves, no transform runs,
+  and a change of the settings doesn't help. Only `ctx.mcp.transform` caught the errors of its editor.
+- `editor.set` and `editor.add` only check the shape (`SchemaError`). The same entry is refused each time. Refused: a number as `timeout`
+  (`Expected object`), a fraction in it, an unknown `protocol`. Not refused: a missing program, a bad address, an empty command.
+  `parseServer` accepted a number as `timeout`, so such a server never loaded.
+- No name, description or text of a skill, command or agent that was tried is refused.
+
+## Decisions (the user, 2026-12-27)
+
+- **F: a refused item says so, and a manual sync tries again.** The row says that OpenCode refused the entry and that it probably has to be
+  corrected in the repository. **Sync now** and a repository's **Sync** give it again, once each. Startup, timed syncs and the check
+  after an edit don't. The user knows that the retry can't succeed today with unchanged files.
+- **G: a checkbox only while there is something to stop**: the item is ticked and an earlier version is published or loaded. Hooks,
+  unsupported rules and what never ran keep a plain row. Once unticked, the checkbox is gone until a version that loads arrives; its tooltip says so.
+- **Two bugs found by the probes are fixed here too**:
+  - a `timeout` that isn't an object of whole numbers is an error of the entry, in both hosts;
+  - no error leaves a transform. A refused skill, command or agent is left out and noted, as a server is. When the team's rules can't be put
+    after the user's for one agent, its messages fail, as when that transform can't be registered.
+- The reviewer is agy.

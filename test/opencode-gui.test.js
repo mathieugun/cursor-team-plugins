@@ -672,8 +672,8 @@ test('the rows: repository, plugin, paused scripts, items, then what is not load
     [2, 'reviewer', 'agent · not converted', 'faint', '', false],
     [2, 'lint', 'MCP server · not supported', 'faint', '', false],
     [2, 'style', 'rule · not always applied', 'faint', '', false],
-    [2, 'was', 'rule · its previous version is loaded', 'faint', '', false],
-    [2, 'shadowed', 'rule · not always applied', 'faint', '', false],
+    [2, 'was', 'rule · its previous version is loaded', 'faint', '', true],
+    [2, 'shadowed', 'rule · not always applied', 'faint', '', true],
     [0, 'other', 'error', 'danger', '', false],
     [1, 'Q', '', '', '', true],
   ]);
@@ -1388,4 +1388,35 @@ test('the message of an update that waits has Update now, which syncs those repo
   await toast.actions[0].run();
   assert.deepEqual(win.calls.filter((c) => c.method === 'syncNow').map((c) => c.input), [{ repoKeys: ['a', 'b'] }]);
   win.ctrl.dispose();
+});
+
+test('an item that can\'t load has a checkbox only while a version from before is there to stop', () => {
+  const rowsOf = (more, kind = 'agent') => treeRows({
+    repositories: [{ key: 'r1', name: 'team', text: '' }],
+    plugins: [plugin({ unsupported: [{ id: 'team:p/x', name: 'x', kind, state: 'Disabled', reason: 'It is off', selected: true, published: false, loaded: false, ...more }] })],
+  }, { isOpen: () => true }).at(-1);
+  assert.equal(rowsOf({}).box, undefined, 'nothing runs');
+  assert.equal(rowsOf({}, 'hooks').box, undefined);
+  assert.equal(rowsOf({ selected: false, loaded: true }).box, undefined, 'it can\'t be ticked');
+  for (const runs of [{ published: true }, { loaded: true }]) {
+    const { box } = rowsOf(runs);
+    assert.deepEqual([box.id, box.checked, box.indeterminate], ['team:p/x', true, false]);
+    assert.match(box.help, /only be ticked again/);
+  }
+  const waiting = rowsOf({ published: true, loaded: true, paused: { id: 'team:p/x', reason: 'changed' } });
+  assert.equal(waiting.box.checked, true);
+  assert.equal(waiting.detail, 'agent · paused');
+  assert.match(waiting.help, /the version accepted before is used until you accept it\.\nThe new version can't be loaded: It is off/);
+  assert.deepEqual(waiting.actions.map((a) => a.id), ['diff', 'accept']);
+});
+
+test('an item that OpenCode refused says so', () => {
+  const rowOf = (more) => treeRows({
+    repositories: [{ key: 'r1', name: 'team', text: '' }],
+    plugins: [plugin({ items: [{ id: 'team:p/mcp/x', name: 'x', kind: 'mcp', selected: true, published: true, loaded: false, ...more }] })],
+  }, { isOpen: () => true }).at(-1);
+  assert.equal(rowOf({ refused: true }).detail, 'MCP server · refused by OpenCode');
+  assert.match(rowOf({ refused: true }).help, /corrected in the repository\. Sync now tries again/);
+  assert.equal(rowOf({}).detail, 'MCP server · not loaded in this project');
+  assert.match(rowOf({}).help, /a variable that it needs isn't set/);
 });

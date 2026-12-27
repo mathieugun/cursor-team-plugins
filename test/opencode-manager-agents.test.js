@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const codeVersions = require('../lib/codeVersions');
 const openCodeLib = require('../lib/openCode');
+const { treeRows } = require('../opencode/gui/tree');
 const managerLib = require('../opencode/manager');
 const resolvedLib = require('../opencode/resolved');
 const { git } = require('./helpers');
@@ -322,3 +323,35 @@ test('a local clone\'s agent loads from its OpenCode version as it is on disk, a
   const { row, plugin } = await rowOf(m);
   assert.deepEqual([row.paused, plugin.pausedCount], [undefined, 0]);
 });
+
+for (const single of [false, true]) {
+  test(`an agent that a teammate disabled can be unticked while its old version runs (${single ? 'ticked by itself' : 'whole plugin ticked'})`, async (t) => {
+    const m = await withAgent(t, agentText(RO, 'Old'));
+    const SKILL_ID = 'team-test:review/skills/code-review';
+    if (single) {
+      await m.mgr.toggleItem({ id: 'team-test:review', checked: false });
+      await m.mgr.toggleItem({ id: ID, checked: true });
+      await m.mgr.toggleItem({ id: SKILL_ID, checked: true });
+    }
+    await update(m, { [FILE]: agentText(RO, 'New', 'disabled: true\n') });
+    assert.equal(loaded(m).body, 'Old');
+    const treeRow = async () => {
+      const { active } = loadAll(m.mgr, m.root);
+      const loadedItems = Object.values(active).flat().map(({ repoKey, id }) => ({ repoKey, id }));
+      return treeRows(await m.mgr.getState({ loadedItems }), { isOpen: () => true }).find((r) => r.key === `item:${ID}`);
+    };
+    const row = await treeRow();
+    assert.deepEqual([row.box.id, row.box.checked, row.actions.map((a) => a.id)], [ID, true, ['diff', 'accept', 'file']]);
+    assert.match(row.help, /disabled: true/);
+
+    const before = idsOf(m.mgr);
+    const record = fs.readFileSync(recordOf(m), 'utf8');
+    await m.mgr.toggleItem({ id: row.box.id, checked: false });
+    assert.equal(loaded(m), undefined);
+    assert.deepEqual(idsOf(m.mgr), before.filter((id) => id !== ID), 'its siblings stay');
+    assert.equal(fs.readFileSync(recordOf(m), 'utf8'), record, 'nothing was accepted');
+    const { enabled, excluded } = JSON.parse(fs.readFileSync(m.options.configFile, 'utf8'));
+    assert.deepEqual([enabled, excluded], single ? [[SKILL_ID], []] : [['team-test:review'], [ID]]);
+    assert.equal((await treeRow()).box, undefined, 'it can\'t be ticked while it can\'t load');
+  });
+}

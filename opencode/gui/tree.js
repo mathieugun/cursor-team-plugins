@@ -59,8 +59,14 @@ function difference(item, repo) {
       why: item.loaded ? `Still loaded, until ${winner} takes its name.` : `Not loaded in this project: ${winner} has the same name.`,
     };
   }
+  if (item.refused && !item.loaded) {
+    return {
+      text: 'refused by OpenCode',
+      why: `Not loaded in this project: OpenCode refused ${item.kind === 'mcp' ? 'its entry in opencode/mcp.json' : 'it'}, which probably has to be corrected in the repository. Sync now tries again.`,
+    };
+  }
   const why = item.kind === 'mcp'
-    ? 'Not loaded in this project: OpenCode didn\'t take it, or a variable that it needs isn\'t set. Sync now tries again.'
+    ? 'Not loaded in this project: a variable that it needs isn\'t set, or the last reload failed. Sync now tries again.'
     : 'Not loaded in this project: its last reload failed. Sync now tries again.';
   return item.loaded ? null : { text: 'not loaded in this project', why };
 }
@@ -177,10 +183,18 @@ function itemRow(item, repo, now) {
   return item.paused ? { ...row, ...pausedRow(item) } : row;
 }
 
+// An item whose version in the repository can't load. It has a checkbox only while a version from before is there to stop.
 function unloadedRow(item) {
+  const stoppable = item.selected && (item.published || item.loaded);
   const row = {
     key: `item:${item.id}`,
     depth: 2,
+    ...(stoppable ? {
+      box: {
+        id: item.id, checked: true, indeterminate: false,
+        help: 'Untick to stop its previous version. It can only be ticked again once the repository has a version that loads.',
+      },
+    } : {}),
     icon: KIND_ICONS[item.kind] || 'file-document',
     name: item.name,
     detail: joined(kindName(item.kind), item.loaded ? 'its previous version is loaded' : shortReason(item)),
@@ -189,7 +203,11 @@ function unloadedRow(item) {
     ...openActions(item),
   };
   // a version that is paused, while the file in the folder is edited into one that doesn't load
-  return item.paused ? { ...row, ...pausedRow(item) } : row;
+  if (!item.paused) {
+    return row;
+  }
+  const paused = pausedRow(item);
+  return { ...row, ...paused, help: lines(paused.help, `The new version can't be loaded: ${item.reason}`) };
 }
 
 // The paused items of a plugin; kind: those of one kind only.

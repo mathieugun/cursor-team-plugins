@@ -27,6 +27,13 @@ const EDIT_DELAY_MS = 300; // from the first event of a local clone to its check
 const CATCH_UP_MS = 2000; // from a watcher's start until it surely watches
 const INSTANCE_REGISTRY_KEY = Symbol.for('opencode.teamPlugins.instances');
 const WATCHING_KEY = Symbol.for('opencode.teamPlugins.watching');
+// What OpenCode is given, in the order it is reloaded: the kind -> its part of `ctx`, and its name in a message.
+const KINDS = {
+  skills: { part: 'skill', name: 'skill' },
+  commands: { part: 'command', name: 'command' },
+  agents: { part: 'agent', name: 'agent' },
+  servers: { part: 'mcp', name: 'MCP server' },
+};
 
 function getInstanceRegistry() {
   if (!globalThis[INSTANCE_REGISTRY_KEY]) {
@@ -211,12 +218,27 @@ async function setup(ctx, options = {}) {
     reported = text;
   }
 
-  // What OpenCode was last given, as { repoKey, id }: a reload can fail for one of the two, which then keeps what it had.
-  const given = { skills: [], commands: [], agents: [], servers: [] };
+  // What the last run of each kind's transform worked with. key: the text of the list it had (keyOf), null before the first run.
+  // items: what OpenCode took of it, and refused: what it didn't, as { repoKey, id }. Only that transform writes them: `state`
+  // is refreshed by any of them, so it doesn't say what another kind was given.
+  const given = Object.fromEntries(Object.keys(KINDS).map((kind) => [kind, { key: null, items: [], refused: [] }]));
+  const asked = {}; // kind -> the key at its last reload, until its transform runs: that of the servers isn't awaited
+  const failed = new Set(); // the kinds to reload though nothing changed: their last reload failed, or a user asks again
   let givenServers = []; // the team servers of the last run of the transform, to tell which of them run
-  const refsOf = (items) => items.map(({ repoKey, id }) => ({ repoKey, id }));
+  const refOf = ({ repoKey, id }) => ({ repoKey, id });
+  const refsOf = (items) => items.map(refOf);
+
+  // The path counts: a skill moved with the same text would lose its other files. So does the order. A server is as it is
+  // written, without the values of its variables.
+  const textOf = (items) => items
+    .map((item) => [item.repoKey, item.id, item.kind, item.openCodeName, item.description, item.body, item.file, item.agent, item.server]);
+  // What a kind should have now. The rules of an agent also name the folders.
+  const keyOf = (kind) => JSON.stringify([kind === 'agents' ? state.folders : null, textOf(state.active[kind])]);
+  // What else the windows show of a project: also an item that isn't ticked, or a clone that can't be loaded any more.
+  const shownText = () => JSON.stringify([state.listed, state.failed, textOf(state.active.rules)]);
 
   refreshLocalState();
+  let told = shownText(); // as the windows were last told
   let applied = loadedGeneration(); // the generation OpenCode's skills and commands were last loaded from
 
   // -1 when a managed repository is missing from what was loaded: the next reload then tries again. A local clone is looked at
@@ -233,6 +255,7 @@ async function setup(ctx, options = {}) {
     dataDir: path.resolve(dataDir),
     reload: (force) => reload(force),
     check: () => check(),
+    retryRefused: () => retryRefused(),
     canEmit: () => Boolean(rpcRegistration?.events),
     emit: () => emitStateChanged(state.generation),
     runningServers: () => runningServers(),
@@ -446,77 +469,123 @@ async function setup(ctx, options = {}) {
     return inTurn(async () => {
       closeLeftClones();
       const manifest = resolved.readResolved(paths.resolvedFile);
-      if (!force && !behind && manifest.generation === applied) {
+      if (!force && failed.size === 0 && manifest.generation === applied) {
         return { reloaded: false, generation: applied };
       }
       const { generation } = refreshLocalState();
-      await giveToOpenCode();
+      await giveToOpenCode(Object.keys(KINDS));
+      if (force) {
+        told = shownText(); // whoever forces it tells the windows
+      }
       return { reloaded: true, generation };
     });
   }
 
-  let behind = false; // OpenCode didn't take the last list
+  // Whether OpenCode has another list of a kind than it should. A list that it was already asked to take isn't asked for again,
+  // and the first run of a transform, which comes after `setup`, reads the list as it is then.
+  function isBehind(kind) {
+    if (!ctx?.[KINDS[kind].part]?.reload) {
+      return false;
+    }
+    const had = given[kind].key;
+    const key = keyOf(kind);
+    return failed.has(kind) || (had !== null && key !== had && key !== asked[kind]);
+  }
 
-  async function giveToOpenCode() {
-    behind = true;
-    if (ctx?.skill?.reload) {
-      await ctx.skill.reload();
+  // A sync that the user asks for gives once more what OpenCode refused. Nothing else does: it would be refused at each check.
+  function retryRefused() {
+    for (const kind of Object.keys(KINDS)) {
+      if (given[kind].refused.length > 0) {
+        failed.add(kind);
+      }
     }
-    if (ctx?.command?.reload) {
-      await ctx.command.reload();
+  }
+
+  async function giveToOpenCode(kinds) {
+    for (const kind of kinds) {
+      failed.add(kind); // one that fails stops here: those after it are tried again too
     }
-    if (ctx?.agent?.reload) {
-      await ctx.agent.reload();
+    for (const kind of kinds.filter((k) => k !== 'servers')) {
+      asked[kind] = keyOf(kind);
+      await ctx?.[KINDS[kind].part]?.reload?.();
+      failed.delete(kind);
     }
-    behind = false;
     applied = loadedGeneration();
-    reloadServers();
+    if (kinds.includes('servers')) {
+      reloadServers();
+    }
   }
 
   // Not awaited: it lasts until every new server has started or failed. OpenCode runs overlapping reloads in turn. Its error
   // is not logged: it can hold a server's command line, with the values of its variables.
   function reloadServers() {
-    const failed = () => {
-      behind = true;
+    const onError = () => {
+      failed.add('servers');
       options.log?.('cannot reload the MCP servers');
     };
+    asked.servers = keyOf('servers');
+    failed.delete('servers');
     try {
-      Promise.resolve(ctx?.mcp?.reload?.()).catch(failed);
+      Promise.resolve(ctx?.mcp?.reload?.()).catch(onError);
     } catch {
-      failed();
+      onError();
     }
   }
 
-  // What is loaded, in order. The path counts: a skill moved with the same text would lose its other files.
-  const loadedList = () => {
-    const { skills, commands, rules, agents: loaded, servers } = state.active;
-    return JSON.stringify([state.folders, ...[...skills, ...commands, ...rules, ...loaded, ...servers]
-      .map((item) => [item.id, item.kind, item.openCodeName, item.description, item.body, item.file, item.agent, item.server])]);
-  };
-
-  // Reads the local clones again, and reloads only what an edit changed. Returns whether the settings page has something new
-  // to show: also an item that isn't ticked, or a clone that can't be loaded any more.
+  // Reads the local clones again, and reloads only the kinds that an edit changed; a rule is read at each message. Returns
+  // whether the settings page has something new to show.
   function check() {
     return inTurn(async () => {
       closeLeftClones();
-      const before = loadedList();
-      const { listed, failed } = state;
       refreshLocalState();
-      const reloads = behind || loadedList() !== before;
-      if (reloads) {
-        await giveToOpenCode();
+      const kinds = Object.keys(KINDS).filter(isBehind);
+      if (kinds.length > 0) {
+        await giveToOpenCode(kinds);
       }
-      return reloads || JSON.stringify([listed, failed]) !== JSON.stringify([state.listed, state.failed]);
+      const shown = shownText();
+      const news = kinds.length > 0 || shown !== told;
+      told = shown;
+      return news;
     });
+  }
+
+  // No error may leave a transform: OpenCode 2.6.7 then runs none of this project's any more, whatever is reloaded, and says
+  // nothing.
+  // The names that OpenCode has already, and the state that follows from them.
+  function readNames(kind, editor) {
+    if (typeof editor?.list !== 'function') {
+      return;
+    }
+    try {
+      builtins[kind] = namesFromList(editor.list());
+      refreshLocalState();
+    } catch {
+      options.log?.(`cannot read the ${KINDS[kind].name}s of OpenCode`); // the state stays as it was: the next check looks again
+    }
+  }
+
+  // Gives the items of a kind, and notes which OpenCode took. give(item): false for one that isn't given. An error isn't
+  // logged: it can hold the values of a server's variables.
+  function giveItems(kind, give) {
+    const next = { key: keyOf(kind), items: [], refused: [] };
+    for (const item of state.active[kind]) {
+      try {
+        if (give(item) !== false) {
+          next.items.push(refOf(item));
+        }
+      } catch {
+        next.refused.push(refOf(item));
+        options.log?.(`cannot add the ${KINDS[kind].name} ${item.openCodeName}`);
+      }
+    }
+    given[kind] = next;
+    asked[kind] = null;
   }
 
   if (ctx?.skill?.transform) {
     await ctx.skill.transform((editor) => {
-      if (editor && typeof editor.list === 'function') {
-        builtins.skills = namesFromList(editor.list());
-        refreshLocalState();
-      }
-      for (const skill of state.active.skills) {
+      readNames('skills', editor);
+      giveItems('skills', (skill) => {
         editor.add({
           id: skill.openCodeName,
           name: skill.openCodeName,
@@ -524,14 +593,13 @@ async function setup(ctx, options = {}) {
           content: skill.body,
           path: path.resolve(skill.file),
         });
-      }
-      given.skills = refsOf(state.active.skills);
+      });
     });
   }
 
   if (ctx?.command?.transform) {
     await ctx.command.transform(({ add }) => {
-      for (const cmd of state.active.commands) {
+      giveItems('commands', (cmd) => {
         add({
           name: cmd.openCodeName,
           description: cmd.description,
@@ -548,13 +616,13 @@ async function setup(ctx, options = {}) {
             }
           },
         });
-      }
-      given.commands = refsOf(state.active.commands);
+      });
     });
   }
 
   // What was given to each team agent, by its name: `own`, the rules of its file, and `given`, with the folders.
   let teamRules = new Map();
+  let withoutRules = new Set(); // the team agents that OpenCode has, and whose rules it didn't take: their messages fail
   const bothPaths = (folder) => [folder, realPath(folder)];
   function giveAgent(editor, item, folders) {
     const { agent } = item;
@@ -562,7 +630,7 @@ async function setup(ctx, options = {}) {
       const own = agents.fileRules(agent.permissions, home);
       const rules = agents.allowFolders({ defaults: draft.permissions, rules: own, folders, platform });
       draft.permissions.push(...rules.map((r) => ({ ...r })));
-      teamRules.set(item.openCodeName, { own, given: rules, folders });
+      teamRules.set(item.openCodeName, { ref: refOf(item), own, given: rules, folders });
       draft.system = item.body;
       for (const key of ['description', 'mode', 'model', 'steps', 'color', 'hidden']) {
         if (agent[key] !== undefined && agent[key] !== '') {
@@ -574,18 +642,28 @@ async function setup(ctx, options = {}) {
 
   if (ctx?.agent?.transform) {
     await ctx.agent.transform((editor) => {
-      if (editor && typeof editor.list === 'function') {
-        builtins.agents = namesFromList(editor.list());
-        refreshLocalState();
-      }
+      readNames('agents', editor);
       teamRules = new Map();
+      withoutRules = new Set();
       const folders = [...new Set(state.folders.flatMap(bothPaths))];
-      // one that is there already is left alone: `update` would merge the two
-      const added = state.active.agents.filter((item) => !editor.get?.(item.openCodeName));
-      for (const item of added) {
-        giveAgent(editor, item, folders);
-      }
-      given.agents = refsOf(added);
+      giveItems('agents', (item) => {
+        const name = item.openCodeName;
+        if (editor.get?.(name)) {
+          return false; // one that is there already is left alone: `update` would merge the two
+        }
+        try {
+          giveAgent(editor, item, folders);
+        } catch (err) {
+          teamRules.delete(name);
+          withoutRules.add(name); // before `remove`, which can fail too: it may be there with a part of its rules
+          editor.remove?.(name);
+          if (!editor.get?.(name)) {
+            withoutRules.delete(name);
+          }
+          throw err;
+        }
+        return true;
+      });
     });
   }
 
@@ -608,13 +686,20 @@ async function setup(ctx, options = {}) {
     return again;
   }
   function putRulesLast(editor) {
-    for (const [name, { own, given: first, folders }] of teamRules) {
-      if (!editor.get || editor.get(name)) {
-        editor.update(name, (draft) => {
-          // decided again with the user's rules in the list: a folder that they deny stays denied
-          const defaults = agents.without(draft.permissions, first);
-          agents.appendBeforeDenials(draft.permissions, agents.allowFolders({ defaults, rules: own, folders, platform }));
-        });
+    for (const [name, { ref, own, given: first, folders }] of teamRules) {
+      try {
+        if (!editor.get || editor.get(name)) {
+          editor.update(name, (draft) => {
+            // decided again with the user's rules in the list: a folder that they deny stays denied
+            const defaults = agents.without(draft.permissions, first);
+            agents.appendBeforeDenials(draft.permissions, agents.allowFolders({ defaults, rules: own, folders, platform }));
+          });
+        }
+      } catch {
+        withoutRules.add(name);
+        given.agents.items = given.agents.items.filter(({ repoKey, id }) => repoKey !== ref.repoKey || id !== ref.id);
+        given.agents.refused.push(ref);
+        options.log?.(`cannot put the permissions of the team agent ${name} after yours`);
       }
     }
   }
@@ -622,9 +707,12 @@ async function setup(ctx, options = {}) {
   if (ctx?.session?.hook) {
     await ctx.session.hook('context', async (input) => {
       // a team agent never runs under the user's rules alone: only its message fails, and the next one tries again
-      const failed = await addRulesAgain();
-      if (failed && teamRules.has(input?.agent)) {
-        throw new Error(`The permissions of the team agent ${input.agent} can't be applied: ${failed.message}`);
+      const error = await addRulesAgain();
+      if (error && teamRules.has(input?.agent)) {
+        throw new Error(`The permissions of the team agent ${input.agent} can't be applied: ${error.message}`);
+      }
+      if (withoutRules.has(input?.agent)) {
+        throw new Error(`The permissions of the team agent ${input.agent} can't be applied: OpenCode refused them. Sync now tries again`);
       }
       if (!input || !Array.isArray(input.system)) {
         return;
@@ -635,39 +723,30 @@ async function setup(ctx, options = {}) {
     });
   }
 
-  // The variables are replaced here, in memory, with those of this process. No error of OpenCode's is logged: it can hold
-  // what they gave.
+  // The variables are replaced here, in memory, with those of this process.
   if (ctx?.mcp?.transform) {
     let lastShown = '';
     await ctx.mcp.transform((editor) => {
-      if (editor && typeof editor.list === 'function') {
-        builtins.servers = namesFromList(editor.list());
-        refreshLocalState();
-      }
+      readNames('servers', editor);
       const set = [];
-      for (const item of state.active.servers) {
+      giveItems('servers', (item) => {
         // one of the user's or the project's: never replaced
         if (editor.get(item.openCodeName)) {
-          continue;
+          return false;
         }
         const pluginDir = mcpServers.pluginDirOf(item.file);
         const { server } = mcpServers.expandServer(item.server, { env, pluginDir, projectDir, home });
         if (parseServer(server).error) {
-          continue; // an empty address, say
+          return false; // an empty address, say
         }
-        try {
-          editor.set(item.openCodeName, server);
-        } catch {
-          options.log?.(`cannot add the MCP server ${item.openCodeName}`);
-          continue;
-        }
+        editor.set(item.openCodeName, server);
         const { repoKey, id, openCodeName: name } = item;
         set.push({ repoKey, id, name, usesPluginRoot: mcpServers.usesPluginRoot(item.server) });
-      }
+        return true;
+      });
       givenServers = set;
-      given.servers = refsOf(set);
       // a reload isn't awaited: the windows can have asked before this run
-      const shown = JSON.stringify([given.servers, [...builtins.servers]]);
+      const shown = JSON.stringify([given.servers.items, given.servers.refused, [...builtins.servers]]);
       if (shown !== lastShown) {
         lastShown = shown;
         emitStateChanged(state.generation);
@@ -684,10 +763,18 @@ async function setup(ctx, options = {}) {
         builtins,
         failedRepos: state.failed,
         // a rule is read at each message
-        loadedItems: [...given.skills, ...given.commands, ...given.agents, ...given.servers, ...refsOf(state.active.rules)],
+        loadedItems: [...Object.values(given).flatMap((one) => one.items), ...refsOf(state.active.rules)],
+        refusedItems: Object.values(given).flatMap((one) => one.refused),
         shadowedItems: state.shadowed,
       }),
     });
+    const { syncNow } = handlers;
+    handlers.syncNow = async (input, ...rest) => {
+      if (!input?.startup && !input?.timed) {
+        await inAllInstances((entry) => entry.retryRefused());
+      }
+      return syncNow(input, ...rest);
+    };
     for (const [method, handler] of Object.entries(handlers)) {
       if (method !== 'reload') {
         handlers[method] = (...args) => followed(handler(...args));

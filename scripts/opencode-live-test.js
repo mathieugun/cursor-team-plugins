@@ -773,6 +773,29 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     await markAllSeen();
   });
 
+  await step('an agent that a teammate disabled keeps its checkbox while its old version runs, and stops once unticked', async () => {
+    const text = fs.readFileSync(path.join(work, REVIEWER), 'utf8');
+    const boxes = async () => (await drive.nodes()).filter((n) => n.role === 'checkbox' && n.label === 'reviewer').length;
+    const { skills } = await teamItems(first);
+    commitAndPush(work, { [REVIEWER]: text.replace('mode: all', 'mode: all\ndisabled: true') }, 'disable the reviewer');
+    await syncNow();
+    await drive.see('reviewer, agent · paused');
+    assert.ok((await reviewer()).system.includes('UNSEEN PROMPT'), 'its old version runs');
+    await drive.click('reviewer', { role: 'checkbox' });
+    for (const dir of projects) {
+      await until('the agent is gone', async () => !(await service().get('/api/agent', dir)).some((a) => (a.id || a.name) === 'reviewer'));
+    }
+    await drive.see('reviewer, agent · disabled');
+    assert.equal(await boxes(), 0, 'nothing to turn on');
+    assert.deepEqual((await teamItems(first)).skills, skills, 'its siblings stay');
+    commitAndPush(work, { [REVIEWER]: text }, 'enable the reviewer');
+    await syncNow();
+    await until('it can be ticked again', async () => (await boxes()) === 1);
+    assert.equal(await reviewer(), undefined, 'not by itself');
+    await drive.click('reviewer', { role: 'checkbox' });
+    await until('the agent is back', reviewer);
+  });
+
   await step('the panel needs a session, opens beside it, and shows what is changed in the settings', async () => {
     await drive.click('Open as panel');
     await drive.see('Open a session first');
@@ -971,6 +994,24 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     await connected(['lint', 'tickets']);
     assert.equal(starts().at(-1).version, 'v2');
     await markAllSeen();
+  });
+
+  await step('a server that OpenCode refuses says so, and stops neither the others nor later changes', async () => {
+    const text = fs.readFileSync(path.join(work, 'review', 'opencode', 'mcp.json'), 'utf8');
+    const file = JSON.parse(text);
+    file.servers.lint.protocol = 'no-such-protocol'; // our reader takes any text, OpenCode doesn't
+    commitAndPush(work, { 'review/opencode/mcp.json': serversFile(file.servers) }, 'an unknown protocol');
+    await syncNow();
+    await service().rpc('acceptPaused', first, { ids: ['team:review/mcp/lint'] });
+    await drive.see('lint, MCP server · refused by OpenCode');
+    assert.deepEqual(await serversOf(service(), first), { tickets: 'connected' });
+    await syncNow();
+    await drive.see('lint, MCP server · refused by OpenCode');
+    await drive.screenshot(path.join(root, 'server-refused.png'));
+    commitAndPush(work, { 'review/opencode/mcp.json': text }, 'correct the protocol');
+    await syncNow();
+    await service().rpc('acceptPaused', first, { ids: ['team:review/mcp/lint'] }).catch(() => {}); // accepted before: it may not wait
+    await connected(['lint', 'tickets']);
   });
 
   await step('a server of the project with the same name wins', async () => {

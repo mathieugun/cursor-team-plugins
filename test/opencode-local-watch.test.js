@@ -382,7 +382,7 @@ test('an edit that OpenCode refused is given again by the reload that a window a
   const handle = await opencodePlugin.setup({
     location: { directory: path.join(base.root, 'project') },
     skill: {
-      transform: async () => {},
+      transform: async (fn) => fn({ add: () => {}, list: () => [] }),
       reload: async () => {
         calls++;
         if (refused) {

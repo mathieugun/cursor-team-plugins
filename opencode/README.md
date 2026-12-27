@@ -66,8 +66,11 @@ kept, as they are stored elsewhere.
   a plugin has something paused, its row shows **P** instead. Your own commits aren't marked, nor is what is there when you add a repository.
 - When an update comes by itself, a message says what changed, in the window you used last. It stays until you close it or the next one
   comes.
-- **Faint rows** aren't loaded in OpenCode. The tooltip says why.
-- A row also says when what you ticked isn't what runs: not published yet, or not loaded in this project.
+- **Faint rows** aren't loaded in OpenCode. The tooltip says why. One has a checkbox while an earlier version of it still runs, as when
+  a teammate disabled an agent and you haven't accepted that yet: untick it to stop that version. You can tick it again once the
+  repository has a version that loads.
+- A row also says when what you ticked isn't what runs: not published yet, not loaded in this project, or refused by OpenCode. An
+  item that OpenCode refuses probably has to be corrected in the repository; **Sync now** gives it once more, automatic syncs don't.
 - Click a marked item to see what changed since you last looked: every changed file of a skill, or the whole text of a new one. The item then
   counts as seen. Its **Show last change** button keeps the last change within reach. Click any other item to read its file, also
   one that OpenCode can't load. Files open for reading only.
@@ -201,6 +204,7 @@ and an invalid one, one with `disabled: true` or one whose Cursor server is gone
   "Update available". **Sync now** installs it too.
 - A change of the server's default branch, or going back to it by editing the settings by hand, waits in the same way. A branch
   that you name in the settings is loaded without a question.
+- `timeout` is an object of whole milliseconds, such as `{ "startup": 5000 }`. OpenCode refuses a number alone, so such an entry is invalid.
 - A server should keep its data outside the plugin's folder, which is replaced at each update.
 - In a local clone, editing a script doesn't restart the server that runs it: it runs the old code until it restarts.
 

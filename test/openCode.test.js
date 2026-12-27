@@ -171,6 +171,10 @@ test('convertServer: OpenCode\'s structure, variables as they are written', () =
 
 test('parseServer refuses what OpenCode would not run as written', () => {
   assert.ok(oc.parseServer({ type: 'local', command: ['x'], timeout: { startup: 5 }, disabled: true }).server);
+  // OpenCode 2.6.7 refuses these when a plugin gives them
+  for (const timeout of [5000, { startup: 1.5 }, { startup: 0 }, { startup: '5' }]) {
+    assert.match(oc.parseServer({ type: 'local', command: ['x'], timeout }).error, /"timeout" must be an object of whole milliseconds/);
+  }
   assert.ok(oc.parseServer({ type: 'remote', url: 'https://x.test', oauth: false }).server);
   for (const bad of [[], { command: ['x'] }, { type: 'toString' }, { type: { toString: null }, command: ['x'] }, { type: ['local'], command: ['x'] }, { type: 'local' }, { type: 'local', command: 'x' }, { type: 'local', command: [] },
     { type: 'local', command: ['x'], env: {} }, { type: 'remote', url: '' }, { type: 'remote', url: 'x', headers: { a: 1 } }]) {
