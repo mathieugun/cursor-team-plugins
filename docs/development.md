@@ -1377,7 +1377,7 @@ blobs with `git cat-file --batch` into an in-memory `fs` passed to `readCatalog`
 
 ## OpenCode plugin (`opencode/`)
 
-- Lives under `opencode/` with its own `opencode/package.json` (`@mathieugun/opencode-team-plugins`, version `0.1.0`,
+- Lives under `opencode/` with its own `opencode/package.json` (`@mathieugun/opencode-team-plugins`, version `0.1.1`,
   plain CommonJS, zero dependencies). Requires shared modules via `../lib/...` directly (`lib/` is never duplicated).
 - `node scripts/opencode-live-test.js [--npm] [--keep]` (macOS, about 1.5 min) runs the packed plugin in the real OpenCode Desktop
   (`OPENCODE_APP`, else `/Applications/OpenCode.app`, only read) with no window: a copy with its own home folder, in a
