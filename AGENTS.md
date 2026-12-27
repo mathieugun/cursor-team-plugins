@@ -108,10 +108,9 @@ only the current version, with no history). Internals, platform notes, detailed 
   (hand live tests in the user's Cursor: logs since an install or reload, installed files against the working tree,
   install, settings backup and restore; local or over SSH; `test`: the suite here and on a Linux host at once, before
   a merge; stdlib Python, not packaged), `live_check_test.py` (stdlib `unittest` of `live_check.py`'s archive check,
-  `working_tree_archive` and a stalled test run (fake local and ssh commands), run by CI on Ubuntu and Windows: `python scripts/live_check_test.py`), `check_vsix.py` (stdlib Python, independent check of a
-  VSIX: CRCs, XML, manifest assets, content types; not packaged) and `check_vsix_test.py` (its `unittest`, run by CI on
-  Ubuntu and Windows), `release.py` (checks the tag is on `main` and prepares its GitHub release; not packaged),
-  `release_test.py` (Git fixtures and GitHub stubs, run by CI on Ubuntu and Windows; not packaged), and `make_icon.py`
+  `working_tree_archive` and a stalled test run (fake local and ssh commands), run by CI: `python scripts/live_check_test.py`), `check_vsix.py` (stdlib Python, independent check of a
+  VSIX: CRCs, XML, manifest assets, content types; not packaged) and `check_vsix_test.py` (its `unittest`, run by CI), `release.py` (checks the tag is on `main` and prepares its GitHub release; not packaged),
+  `release_test.py` (Git fixtures and GitHub stubs, run by CI; not packaged), and `make_icon.py`
   (regenerates `resources/icon.png`: three stacked package boxes on a blue rounded square, drawn from no source image:
   `uv run --with pillow python scripts/make_icon.py`; not packaged). Nothing under `lib/` or `scripts/` may require `vscode`.
 - `test/`: one test file per module (`*.test.js`, `node:test`; `contribute` is split in five, `sync` in three,
@@ -152,8 +151,8 @@ only the current version, with no history). Internals, platform notes, detailed 
 - `.githooks/pre-commit`: Python, the same Biome lint as CI before each commit (LF line endings: `.gitattributes`).
 - `.claude/settings.json` and `.claude/hooks/lint.py`: Claude Code `Stop` and `SubagentStop` hooks that run the
   pre-commit hook, so an agent fixes the lint before it finishes (not `PostToolUse`: half-written code would be flagged).
-- `.github/workflows/checks.yml`: on branch pushes, runs tests on Ubuntu and Windows (2-way sharded, `TEMP` on
-  `$RUNNER_TEMP`, native `ucrt64\bin` git), lint on Ubuntu and the Python checks in parallel on both. For a
+- `.github/workflows/checks.yml`: on branch pushes, runs tests on Ubuntu, macOS and Windows (2-way sharded, `TEMP` on
+  `$RUNNER_TEMP`, native `ucrt64\bin` git), lint on Ubuntu and the Python checks in parallel on all. For a
   `Release: v<version>` commit pushed to `main`, it calls the release job after checks pass.
 - `.github/workflows/release.yml`: checks the release commit subject against `package.json`, builds the VSIX,
   checks it with `check_vsix.py`, and uses `release.py` to verify the checked commit is on `origin/main` and matches the remote tag before publishing

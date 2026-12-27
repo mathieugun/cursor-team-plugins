@@ -55,7 +55,7 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
 - `.github/workflows/checks.yml` runs the same lint command on Ubuntu on every branch push, including releases. CI
   verifies the Linux binary's SHA-256 before running it. Lint still runs after a test failure unless the job is
   cancelled. The last step, `Python checks`, runs `scripts/live_check_test.py`, `scripts/check_vsix_test.py` and
-  `scripts/release_test.py` on both systems.
+  `scripts/release_test.py` on the three systems.
 
 ## Tests
 
@@ -80,8 +80,8 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   less than the cores). On Windows CI (`checks.yml`), the suite is sharded across two runners (`--test-shard=1/2`,
   `2/2`), `TEMP`/`TMP` point into `$RUNNER_TEMP` (on the local `D:` SSD instead of the slower `C:` OS disk; 2–3.4×
   faster file I/O), native `Git\ucrt64\bin` is prepended to `PATH` (skipping the `Git\bin\git.exe` launcher shim,
-  saving ~7 ms per git call), and the three Python test scripts run in parallel. CI runs checks on Ubuntu and Windows
-  with Node 24 on branch pushes, including releases.
+  saving ~7 ms per git call), and the three Python test scripts run in parallel. CI runs checks on Ubuntu, macOS
+  and Windows with Node 24 on branch pushes, including releases.
   **Keeping tests fast when adding new ones:** avoid spawning Git in unit tests when pure JS or filesystem fixtures
   suffice. When multiple tests share the same starting Git state (bare origin, work clone, initial commit/push, synced
   managed clone), cache the template with `copyFixture` (`test/helpers.js`) or reuse `cachedTestRepo`/`cachedClone`
@@ -266,7 +266,7 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   resolved path comes back inside), resolves outside the destination (checked by path components), is anything but a
   regular file or a folder, would overwrite the archive itself, or on Windows has a device name (`NUL`, `COM1`, `COM¹`,
   with any extension). `python
-  scripts/live_check_test.py` (stdlib `unittest`, run by CI on Ubuntu and Windows: the device-name cases run only on
+  scripts/live_check_test.py` (stdlib `unittest`, run by CI on the three systems: the device-name cases run only on
   Windows) tests it, and also `working_tree_archive` (line endings, the index left alone, `export-ignore` refused) and
   a stalled run: `cmd_test`'s `local_command` and `ssh_command` arguments put fakes in place of node and ssh.
 

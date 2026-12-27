@@ -18,6 +18,11 @@ jobs:
             shard: ''
             lint: true
             python: true
+          - name: macos-latest
+            os: macos-latest
+            shard: ''
+            lint: false
+            python: true
           - name: windows-latest (1/2)
             os: windows-latest
             shard: --test-shard=1/2
@@ -66,7 +71,7 @@ jobs:
           chmod +x "$biome"
           "$biome" lint --error-on-warnings extension.js lib opencode scripts test
 
-      # both systems: the Windows device-name cases run only on Windows; run the three suites in parallel
+      # every system: the Windows device-name cases run only on Windows; run the three suites in parallel
       - name: Python checks
         if: ${{ matrix.python && !cancelled() }}
         run: |

@@ -36,9 +36,8 @@ healthy.
 - **File patterns per plugin** (taken out of request 29 on 2026-11-28). A plugin declares patterns such as `**/*.py`
   in `marketplace.json`, and a project that matches them and has no `projectPlugins` list suggests the plugin. A weaker
   signal than a project list.
-- **Check macOS** (no Mac available yet, 2026-11-28). Add `macos-latest` to the CI matrix and do one hand pass in
-  Cursor on a Mac. Never run there: the case-folding code (APFS is case-insensitive by default, like NTFS), the
-  process-group kill of a stopped git, `scripts/live-test.js`.
+- **Check Cursor on macOS by hand.** The suite runs on macOS in CI and `scripts/live-test.js` runs there; what is left is one hand
+  pass of the extension in Cursor on a Mac.
 - **Author hooks and scripts from the tree.** On a plugin's right-click menu, offer **Add new hook** to choose an
   event and add a command to the plugin's hook configuration. Offer **Add new script** on both plugin and skill
   menus. Create the script in the selected plugin or skill and open it for editing.
@@ -64,7 +63,7 @@ healthy.
 - Isolated live runs in a Remote-SSH window (not probed).
 - Hiding Cursor's sign-in screen during the isolated live runs.
 - Running `scripts/live-test.js` on Linux (not checked: the Cursor path and the kill are written for it, but never
-  run; macOS: see **Check macOS**).
+  run).
 - **Align team `readCatalog` with undeclared root `SKILL.md` and recursive default `rules/`** (2026-11-30 review of
   request 35). Cursor's `72467.Y_` loader loads an undeclared root `SKILL.md` and walks default `rules/` recursively
   (`.md`/`.mdc`/`.markdown`), while `readCatalog` (`includeDeclared: false`) reads only flat `rules/*.{md,mdc}` and no
