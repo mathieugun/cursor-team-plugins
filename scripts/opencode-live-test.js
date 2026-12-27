@@ -2,7 +2,7 @@
 
 // Runs the OpenCode plugin in the real OpenCode Desktop, on macOS, without a window.
 //
-//   node scripts/opencode-live-test.js [--keep]
+//   node scripts/opencode-live-test.js [--npm] [--keep]
 //
 // The app is OPENCODE_APP, else /Applications/OpenCode.app; it is only read. A copy of it runs with its own home folder
 // in a sandbox that can't reach the window server: nothing can appear or take the focus, whatever the app does. The
@@ -11,6 +11,8 @@
 // The app is driven through its own automation interface ("Drive", OPENCODE_DRIVE): the elements on screen, clicks,
 // keys and screenshots over a local WebSocket. --keep leaves the run's folder, with a screenshot of the end.
 // Then the app is stopped, and its command-line program loads what was published, with a fake model on this machine.
+// The plugin is unpacked into the plugins folder. With --npm it is installed as a user would from npm: `npm publish` to a
+// registry on this machine, then OpenCode's `plugin add`. Nothing goes to the real registry.
 // The copy of the plugin has shorter limits (lib/polling.js), so that a new update interval takes seconds, not minutes.
 
 const assert = require('node:assert/strict');
@@ -24,6 +26,7 @@ const { spawn, spawnSync } = require('child_process');
 const { convertAgent, emptyRecord, recordText, serverHash, textHash } = require('../lib/openCode');
 const { matches } = require('../opencode/agents');
 const { makeTestRepo } = require('./make-test-repo');
+const { name: PACKAGE } = require('../opencode/package.json');
 const { buildTarball } = require('./package-opencode');
 const { gitConfigText, testEnv } = require('./test');
 
@@ -278,13 +281,75 @@ function prepareApp(root) {
   return app;
 }
 
-function installPlugin(root, configDir) {
+function unpackPlugin(root, configDir) {
   const tarball = path.join(root, 'plugin.tgz');
   buildTarball(tarball);
   const dir = path.join(configDir, 'plugins', 'team-plugins');
   fs.mkdirSync(dir, { recursive: true });
   run('/usr/bin/tar', ['xzf', tarball, '-C', dir, '--strip-components', '1']);
   shortenLimits(path.join(dir, 'lib', 'polling.js'));
+}
+
+// An npm registry on this machine, for one version of one package. published(): its package, once `npm publish` sent it.
+async function npmRegistry() {
+  let doc = null;
+  let tarball = null;
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (chunk) => chunks.push(chunk));
+    req.on('end', () => {
+      const route = decodeURIComponent(req.url.split('?')[0]).slice(1);
+      let answer = null;
+      if (req.method === 'PUT') {
+        const { _attachments: files, ...sent } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        tarball = Buffer.from(Object.values(files)[0].data, 'base64');
+        Object.values(sent.versions)[0].dist.tarball = `http://${req.headers.host}/plugin.tgz`;
+        doc = sent;
+        answer = '{}';
+      } else if (route === 'plugin.tgz') {
+        answer = tarball;
+      } else if (doc && route === doc.name) {
+        answer = JSON.stringify(doc);
+      }
+      res.writeHead(answer ? 200 : 404, { 'content-type': route === 'plugin.tgz' ? 'application/octet-stream' : 'application/json' });
+      res.end(answer || '{}');
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  server.unref();
+  return { published: () => doc, host: `127.0.0.1:${server.address().port}` };
+}
+
+// Not `run`: the registry answers in this process.
+function runAsync(command, args, options) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'], timeout: 60000 });
+    let output = '';
+    for (const stream of [child.stdout, child.stderr]) {
+      stream.on('data', (chunk) => { output += chunk; });
+    }
+    child.on('error', reject);
+    child.on('close', (code) => (code === 0 ? resolve(output) : reject(new Error(`${command} ${args.join(' ')}: ${code}\n${output}`))));
+  });
+}
+
+// cli: the start of a command that runs OpenCode's command-line program in the sandbox. env: its environment.
+async function installFromNpm({ root, configDir, cli, env }) {
+  const tarball = path.join(root, 'plugin.tgz');
+  buildTarball(tarball);
+  const { host, published } = await npmRegistry();
+  // The run's own home and settings, so that npm never sees the user's token or registry.
+  fs.writeFileSync(path.join(env.HOME, '.npmrc'), `registry=http://${host}/\n//${host}/:_authToken=not-a-token\n`);
+  const npmEnv = { ...env, npm_config_globalconfig: path.join(root, 'no-npmrc'), npm_config_cache: path.join(root, 'npm-cache'), npm_config_update_notifier: 'false' };
+  await runAsync('npm', ['publish', tarball, '--access', 'public', '--registry', `http://${host}/`], { cwd: root, env: npmEnv });
+  assert.equal(published()?.name, PACKAGE);
+  const [command, ...args] = cli;
+  await runAsync(command, [...args, 'plugin', 'add', PACKAGE], { cwd: root, env });
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(configDir, 'opencode.json'), 'utf8')).plugins, [PACKAGE]);
+  assert.equal(fs.existsSync(path.join(configDir, 'plugins')), false, 'only the npm copy is there');
+  const installed = fs.globSync(`**/node_modules/${PACKAGE}/lib/polling.js`, { cwd: env.XDG_CACHE_HOME });
+  assert.equal(installed.length, 1, installed.join());
+  shortenLimits(path.join(env.XDG_CACHE_HOME, installed[0]));
 }
 
 // The limits of the update interval in the installed copy: from 1.2 s, and the app asks for the state every 2 s.
@@ -1035,8 +1100,9 @@ async function fakeModel() {
 // The app is stopped: its command-line program loads what it published. start(args, env): runs that program.
 async function commandLineScenario({ step, start, root, data, configDir, project, localDir }) {
   const model = await fakeModel();
-  fs.writeFileSync(path.join(configDir, 'opencode.json'), JSON.stringify({
-    permissions: USER_PERMISSIONS,
+  const settings = path.join(configDir, 'opencode.json');
+  fs.writeFileSync(settings, JSON.stringify({
+    ...JSON.parse(fs.readFileSync(settings, 'utf8')),
     provider: { fake: { name: 'Fake', npm: '@ai-sdk/openai-compatible', options: { baseURL: model.url, apiKey: 'x' }, models: { fake: { name: 'Fake', limit: { context: 100000, output: 1000 } } } } },
   }));
   // The server that every command-line session has, on a port of ours so that the test can ask it too.
@@ -1151,6 +1217,10 @@ async function main(argv) {
   if (process.platform !== 'darwin') {
     throw new Error('this test needs macOS: its sandbox is what keeps the window away');
   }
+  const unknown = argv.find((arg) => !['--npm', '--keep'].includes(arg));
+  if (unknown) {
+    throw new Error(`unknown argument: ${unknown}`);
+  }
   const keep = argv.includes('--keep');
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'team-plugins-')));
   const home = path.join(root, 'home');
@@ -1203,8 +1273,15 @@ async function main(argv) {
     fs.writeFileSync(path.join(configDir, 'opencode.json'), JSON.stringify({ permissions: USER_PERMISSIONS }));
     const localDir = path.join(root, 'mine');
     run('git', ['clone', '-q', makeTestRepo(path.join(root, 'mine.git'), { name: 'mine' }), localDir]);
-    installPlugin(root, configDir);
     const bundle = prepareApp(root);
+    const { OPENCODE_DRIVE: _drive, ...cliEnv } = env;
+    const cli = ['/usr/bin/sandbox-exec', '-f', profile, path.join(bundle, 'Contents', 'Resources', 'opencode-cli')];
+    if (argv.includes('--npm')) {
+      await installFromNpm({ root, configDir, cli, env: cliEnv });
+      console.log('ok   the plugin is published to a registry on this machine and installed from it');
+    } else {
+      unpackPlugin(root, configDir);
+    }
 
     const log = fs.openSync(logFile, 'w');
     app = spawn('/usr/bin/sandbox-exec', ['-f', profile, path.join(bundle, 'Contents', 'MacOS', 'OpenCode')], {
@@ -1230,9 +1307,8 @@ async function main(argv) {
     app.kill('SIGKILL');
     stopAll(root);
     const start = (args, more = {}) => {
-      const { OPENCODE_DRIVE: _drive, ...rest } = env;
-      const child = spawn('/usr/bin/sandbox-exec', ['-f', profile, path.join(bundle, 'Contents', 'Resources', 'opencode-cli'), ...args], {
-        cwd: project, env: { ...rest, ...more }, stdio: ['ignore', 'pipe', 'pipe'],
+      const child = spawn(cli[0], [...cli.slice(1), ...args], {
+        cwd: project, env: { ...cliEnv, ...more }, stdio: ['ignore', 'pipe', 'pipe'],
       });
       let output = '';
       for (const stream of [child.stdout, child.stderr]) {

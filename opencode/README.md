@@ -6,17 +6,30 @@ inside OpenCode. Plain CommonJS, zero dependencies.
 
 ## Install
 
-From npm or a packaged tarball (`dist/opencode-team-plugins-<version>.tgz`):
+From npm:
 
 ```bash
 opencode plugin add @mathieugun/opencode-team-plugins
 ```
 
-Or unpack the tarball into `~/.config/opencode/plugins/team-plugins/` and enable both exports (`.` and
-`./gui-experimental`).
+To update it, run `opencode plugin update`, then `opencode service restart`, and restart OpenCode Desktop.
 
-To update an unpacked copy, replace its files, then run `opencode service restart` and restart OpenCode Desktop. Its background server
-keeps running when you quit the app, with the old version in memory. The restart interrupts chats that are still working.
+Without npm, unpack the tarball of a [release](https://github.com/mathieugun/cursor-team-plugins/releases)
+(`opencode-team-plugins-<version>.tgz`) into the plugins folder. `opencode plugin add` doesn't take a tarball.
+
+```bash
+mkdir -p ~/.config/opencode/plugins/team-plugins
+tar xzf opencode-team-plugins-<version>.tgz -C ~/.config/opencode/plugins/team-plugins --strip-components 1
+```
+
+To update an unpacked copy, replace its files, then restart both as above.
+
+The background server keeps running when you quit OpenCode Desktop, with the old version in memory: that is why it is restarted too.
+The restart interrupts chats that are still working.
+
+**Install it one way only.** With both, OpenCode uses the unpacked copy and the npm one fails with `Duplicate plugin ID:
+team-plugins`. Before you install from npm, delete `~/.config/opencode/plugins/team-plugins`: your repositories and what you ticked are
+kept, as they are stored elsewhere.
 
 > **Approval note:** OpenCode loads the server plugin immediately on install, while OpenCode Desktop prompts for
 > approval for the `./gui-experimental` desktop extension. All mutable state lives outside the plugin folder, so syncs

@@ -1365,7 +1365,7 @@ blobs with `git cat-file --batch` into an in-memory `fs` passed to `readCatalog`
 
 - Lives under `opencode/` with its own `opencode/package.json` (`@mathieugun/opencode-team-plugins`, version `0.1.0`,
   plain CommonJS, zero dependencies). Requires shared modules via `../lib/...` directly (`lib/` is never duplicated).
-- `node scripts/opencode-live-test.js [--keep]` (macOS, about 1 min) runs the packed plugin in the real OpenCode Desktop
+- `node scripts/opencode-live-test.js [--npm] [--keep]` (macOS, about 1.5 min) runs the packed plugin in the real OpenCode Desktop
   (`OPENCODE_APP`, else `/Applications/OpenCode.app`, only read) with no window: a copy with its own home folder, in a
   sandbox without the window server, the Keychain, the internet or the user's OpenCode files. It covers an invalid
   `team-plugins.json` and its recovery, adding and removing a repository, the tree (dash, folding, keyboard, hover buttons,
@@ -1376,6 +1376,8 @@ blobs with `git cat-file --batch` into an in-memory `fs` passed to `readCatalog`
   global `shell: allow`, and a repository that can't be read. A failure keeps the run's folder (log, screenshot, elements on screen). The run's
   `service.json` gives its background server a port of its own, so it can run beside the user's OpenCode, whose server stays up
   after the app is closed, and beside another run: on the same port, the second server waits without a word.
+  With `--npm` (needs `npm`), the plugin is installed as a user would: `npm publish` to a registry that the test runs on this
+  machine, then `opencode plugin add`. Run it before a release, and after a change to `scripts/package-opencode.js`.
 - `opencode/gui/` (`plugin.toml`, `app.js`, `init.js`, `tree.js`) is self-contained for OpenCode Desktop's sandbox (no `../../lib/`
   requires: they fail there). `app.js` runs once per Desktop process for startup and periodic syncs; `init.js` runs per window for
   the settings page, the side panel, diff dialogs, and live reloads via `rpc.team-plugins.stateChanged`. `tree.js` turns the answer

@@ -182,7 +182,7 @@ node scripts/package.js
 node scripts/package-opencode.js [--verify <tgz>]
 node scripts/make-test-repo.js <target.git> [--name <marketplace name>] [--presets]
 node scripts/live-test.js [scenario ...] [--jobs <n>] [--timeout <seconds>] [--visible]
-node scripts/opencode-live-test.js [--keep]
+node scripts/opencode-live-test.js [--npm] [--keep]
 python scripts/live_check_test.py
 python scripts/check_vsix_test.py
 python scripts/release_test.py

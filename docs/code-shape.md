@@ -636,6 +636,10 @@
     re-approval. In `AddDialog` (`size: 'large'`), the body `ui.col` must set `w: 'full', h: 'full'` and `ui.diffView`
     must set `grow: 1, minH: 0, w: 'full'` plus `file` (with `Diff.FromFiles` created once per open and closed on
     dismiss), otherwise the diff viewport collapses empty.
+  - Installing (2.6.7, probed 2026-12-27): `opencode plugin add` takes an npm or Git package only, not a tarball, and installs into
+    `$XDG_CACHE_HOME/opencode/npm/<package>@<version or latest>/<time>/`. A copy in `plugins/` is loaded before it, and the npm one then fails with
+    `Duplicate plugin ID: team-plugins`. `opencode plugin list` can say "No plugins found" right after the server starts: it
+    doesn't wait for the plugins.
   - OpenCode Desktop without a window (2.6.7, macOS 27.3, 2026-12-23, `scripts/opencode-live-test.js`): it is a native app, so
     the background-only copy used for Cursor isn't enough: a native process can call `setActivationPolicy(.regular)`, and a
     probe that did took the focus in spite of `LSBackgroundOnly`. With `OPENCODE_DRIVE=<name>` the app draws off screen and
