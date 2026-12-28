@@ -191,14 +191,14 @@ The VSIX is written to `dist/cursor-team-plugins-<version>.vsix`. The runner pas
 `--test`: with Cursor's runtime (a Cursor server's node) a directory argument fails.
 
 Branches: work on a branch (`request/<NN>-<name>` for a numbered request, `fix/<name>` for anything else), never
-directly on `main`. Everything a change needs is written on its branch and lands in its commit: the request, its plan,
-the `ideas.md` entry it takes, and the lines of the docs, `AGENTS.md` and `.claude/implement.md` it changes. A branch
-holds one commit when it is merged: fold follow-up fixes and doc edits into it (`git commit --amend`, or
-`git reset --soft <base>` and commit again) while the branch is unpushed. Exception: a change with no code that
+directly on `main`. Everything a change needs is written on its branch and lands with it: the request, its plan,
+the `ideas.md` entry it takes, and the lines of the docs, `AGENTS.md` and `.claude/implement.md` it changes. Each
+review round's fixes are a new commit on the branch, so the user sees what that round changed: don't amend, squash or
+rebase before the merge. Exception: a change with no code that
 belongs to no feature (a review, a batch of new requests, an idea, a project rule) is one commit directly on `main`.
 Never rewrite a pushed commit.
-When it is ready, squash it into `main` locally (`git merge --squash <branch>`, then `git commit -C <branch>` to keep its
-message): one maintainer, so no pull request. `main` gets exactly one commit per branch and no merge commit; branches built on
+When it is ready, squash it into `main` locally (`git merge --squash <branch>`, then `git commit` with one
+message for the whole change): one maintainer, so no pull request. `main` gets exactly one commit per branch and no merge commit; branches built on
 one another are squashed in order, each after the one before.
 Before the merge, the suite passes on Windows and on Linux: `python scripts/live_check.py test --host <ssh host>` runs
 it on this machine and on a Linux host at once, on the working tree, and fails if either run fails; the lint runs in
