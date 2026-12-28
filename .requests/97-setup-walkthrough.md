@@ -52,10 +52,13 @@ as it lands. Bring the scenarios together for these end-to-end checks.
    outstanding. Check that the other project never acquired them.
 4. **Protect existing work.** Exercise a branch pin, a multi-root project, Remote-SSH, paused executable
    changes and an unsent edit in a copy. Check ordinary use leaves Git clean. Separately author a team
-   preset and verify exactly the intended repository change. Include the agreed global settings upgrade
-   case from 92-project-selection.md.
+   preset and verify exactly the intended repository change.
 5. **Inspect the UI.** Check keyboard access, narrow widths, two similarly named items, the empty state,
    an update while the view is folded and recovery of a blank view. Record what still needs a hand check.
+6. **Upgrade without reselecting tools.** Exercise 92-project-selection.md with settings from 1.1.0 and
+   1.2.0. Compare the old global selection with what Cursor receives through **Default** in two projects.
+   Check exclusions, repository configurations and branch pins. Change the preset, restart and verify
+   the import never runs again. With a fresh profile, verify **Default** starts empty.
 
 Follow the repository release process after the requests land. The target is one Cursor release,
 v2.0.0, with its own version commit.

@@ -53,12 +53,21 @@ Keep the separate **Switch branch…** and **Use global branch** behaviour. Toda
 Check the other ways a tick happens, including creating, sharing, moving and renaming items, applying a
 preset and opening a sample. None should silently change every project.
 
+## Upgrade to v2.0.0 (agreed)
+
+On the first upgrade, automatically create the personal **Default** preset from `teamPlugins.enabled`
+and `teamPlugins.excluded`. Support the current settings format used by recent 1.x releases, including
+1.1.0 (December 15) and 1.2.0 (December 27). Preserve whole-plugin selections, individually selected
+items and exclusions so users can keep working without ticking anything again.
+
+All projects initially follow **Default**. Keep repository configurations and project branch pins.
+Ignore the retired project enable and disable settings. Leave the old settings untouched.
+
+Import once, even if several windows open together. Reopening Cursor must never restore old ticks over
+later choices, including an intentionally emptied preset. New users start with an empty **Default**.
+
 ## Before the plan
 
-- Confirm which global choices to carry over under 04-simple-rules.md. Proposed for recent 1.x users,
-  including 1.1.0 (December 15) and 1.2.0 (December 27), is to start Default from `teamPlugins.enabled`
-  and `teamPlugins.excluded`. Without that step they would have to reselect their tools. Keep the old
-  settings intact and check that reopening never overwrites later choices.
 - Define the project boundary for a multi-root workspace, a window with no folder and Remote-SSH. Verify how
   private choices survive reopening, and how two windows learn of a change to the same personal preset.
 - Check the assumptions in docs/code-shape.md and 80-one-copy-system.md. Today all windows share user ticks
@@ -77,3 +86,6 @@ preset and opening a sample. None should silently change every project.
    subject to their own choices. Verify the files Cursor receives in both windows and the unchanged project files.
 3. Open an old workspace with both shared selection settings and a branch pin. Only the pin still takes effect.
    Switching setups leaves the pin intact. No prompt offers to follow a recommended repository.
+4. Upgrade with one whole plugin, an exclusion in it and one skill from another plugin. Open two projects
+   together. Both follow the same Default and match the old global selection. Empty Default, restart and
+   open a third project. Default stays empty and the original settings remain intact.
