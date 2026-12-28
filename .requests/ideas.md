@@ -16,11 +16,13 @@ demo. Pausing what an update changes (request 60) is the gate for an organisatio
 (request 15) kept the value visible after day one. The check before pushing (request 16) keeps an adopted repository
 healthy.
 
-1. **One repository for Cursor and Claude Code** (to check). Claude Code's plugin format
-   (`.claude-plugin/marketplace.json`, skills, commands, agents, `.mcp.json`) is close to Cursor's: a repository that
-   serves both lets a team using both tools adopt it as its one source of truth. Writing both manifests (when creating
-   a repository or a plugin) looks cheap; syncing into Claude Code itself is out of scope. First check how far the two
-   formats really match.
+1. **Check a team repository without the extension** (2026-12-28). The check before a push runs only in Cursor. Whoever
+   edits the repository with Git, from OpenCode, or on the hosting service's page can merge a skill with broken
+   frontmatter, which every teammate then gets, or a link, which stops their updates. `lib/` needs neither Cursor nor a
+   dependency (`readCatalog`, `pushProblems` in `lib/checks.js`, `lib/teamLinks.js`), so a command that prints the same problems and
+   fails could run in the repository's own CI. To settle: where it is published (the npm package of the OpenCode plugin
+   already carries `lib/`), and whether **Create team repository** offers the CI file. It matters more once
+   90-one-repository-for-more-tools.md brings in people who don't have the extension.
 
 ## Onboarding follow-ups
 
@@ -31,6 +33,9 @@ healthy.
 
 ## Smaller follow-ups
 
+- **Ask before new text too** (2026-12-28). Skills, rules and commands that others change are used at once: only code
+  is paused. A text can still tell the agent to run anything, which the guides say. An option, off by default, could
+  hold a repository's updates until they were looked at. Compare with pinning, below: it may be enough.
 - **Pin and roll back updates** (after `60-review-executable-updates.md`, which is done: it can be picked now). Pin a
   tag or commit, and roll back the last applied update.
 - **File patterns per plugin** (taken out of request 29 on 2026-11-28). A plugin declares patterns such as `**/*.py`
@@ -41,20 +46,14 @@ healthy.
 - **Author hooks and scripts from the tree.** On a plugin's right-click menu, offer **Add new hook** to choose an
   event and add a command to the plugin's hook configuration. Offer **Add new script** on both plugin and skill
   menus. Create the script in the selected plugin or skill and open it for editing.
-- **MCP server readiness** (reworked 2026-11-28). A server that misses its token or its command fails silently in
-  Cursor, which is the worst first day after an invite. Tokens passed as environment variables (`${env:NAME}` in
-  `env`, `headers` or `url`) are cumbersome: a lasting variable to set, and a Cursor restart before it is seen. Cursor's
-  stdio servers also accept `envFile`, so the team convention can be one file per user outside the repository, such
-  as `"envFile": "${userHome}/.cursor/team.env"`: the shared `mcp.json` holds no secret and each person fills their
-  own file. Remote (HTTP) servers have no `envFile`; most use OAuth, where Cursor shows the sign-in and no token is
-  handled.
-  - Show on an MCP server item what is missing: the `envFile` itself, a name a server references that the file or
-    the environment doesn't hold, its command not on PATH (`npx` needs Node, `uvx` needs uv, `docker`).
-  - Suggest `envFile` with a per-user file in the authoring and Create team repository flows (the latter already
-    removes secrets from scanned servers).
-  - Probe first (Cursor docs, 2026-11-28, don't say): whether `${userHome}` is expanded in `envFile` (the documented
-    interpolation fields are `command`, `args`, `env`, `url` and `headers`), how a relative path is resolved, and
-    whether `envFile` works in a plugin's `mcp.json` and in a Remote-SSH window.
+- **Read repositories in the Agent Plugins layout** (parked 2026-12-28). The open standard
+  (https://agent-plugins.org/specification, supported by Cursor, VS Code, Codex and Copilot) puts `plugin.json` at the
+  plugin's root, with `skills/` and `mcp.json`. Tested with `readCatalog` on `main` at `3d4b988`: listed by
+  `.cursor-plugin/marketplace.json`, such a plugin is already read, with its skill and its server. Without that file,
+  nothing is found, whether the repository is the plugin or its folders are. The work: find those two layouts in both
+  hosts, take the name, description and version from the root `plugin.json`, and deal with `${PLUGIN_ROOT}` in
+  `mcp.json`, which Cursor doesn't expand (its documentation). Not checked: that Cursor loads such a plugin when the
+  extension registers it. Worth picking when a team wants to follow a repository that has no Cursor files.
 - Search and filter in the view.
 - **Pick the files to commit**: checkboxes in Local changes, so **Commit and push** leaves half-done edits out.
 - Show in the view the `projectPlugins` entries that match nothing, instead of only in the log (the catalog warnings

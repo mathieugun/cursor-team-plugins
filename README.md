@@ -27,6 +27,10 @@ improvements never reach everyone else. Team plugins keeps them in normal git re
 **Using OpenCode too?** A companion plugin loads the same repositories there: see
 [Team plugins for OpenCode](https://github.com/mathieugun/cursor-team-plugins/blob/main/opencode/README.md).
 
+> **Editor windows only.** The plugins you tick don't reach Cursor's Agents Window, although the Team Plugins view in the
+> editor still shows them ticked: their skills, rules and MCP servers are missing there. Run your agents from an editor
+> window (from the Agents Window: **Open IDE** in the Command Palette).
+
 ## Install
 
 ### From Cursor's marketplace (recommended)
