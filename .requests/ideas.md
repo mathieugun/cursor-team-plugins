@@ -24,13 +24,6 @@ healthy.
    already carries `lib/`), and whether **Create team repository** offers the CI file. It matters more once
    90-one-repository-for-more-tools.md brings in people who don't have the extension.
 
-## Onboarding follow-ups
-
-- **Set up this project for the team.** Let the maintainer pick the plugins a project needs and review a diff that
-  adds the repository and selection to `.vscode/settings.json`. Commit the setup so teammates discover it when they
-  open the project. Builds on **Add to this project**. Not recommending the extension in `.vscode/extensions.json`:
-  pushing people to install something puts them off rather than convincing them.
-
 ## Smaller follow-ups
 
 - **Ask before new text too** (2026-12-28). Skills, rules and commands that others change are used at once: only code
@@ -39,8 +32,7 @@ healthy.
 - **Pin and roll back updates** (after `60-review-executable-updates.md`, which is done: it can be picked now). Pin a
   tag or commit, and roll back the last applied update.
 - **File patterns per plugin** (taken out of request 29 on 2026-11-28). A plugin declares patterns such as `**/*.py`
-  in `marketplace.json`, and a project that matches them and has no `projectPlugins` list suggests the plugin. A weaker
-  signal than a project list.
+  in `marketplace.json`. Consider matching these in Catalog search.
 - **Check Cursor on macOS by hand.** The suite runs on macOS in CI and `scripts/live-test.js` runs there; what is left is one hand
   pass of the extension in Cursor on a Mac.
 - **Author hooks and scripts from the tree.** On a plugin's right-click menu, offer **Add new hook** to choose an
@@ -54,10 +46,12 @@ healthy.
   hosts, take the name, description and version from the root `plugin.json`, and deal with `${PLUGIN_ROOT}` in
   `mcp.json`, which Cursor doesn't expand (its documentation). Not checked: that Cursor loads such a plugin when the
   extension registers it. Worth picking when a team wants to follow a repository that has no Cursor files.
-- Search and filter in the view.
+- **Search and filter the Catalog.** Separate brainstorm after 94-my-setup-and-catalog.md. Find a skill
+  across repositories, preview it and add it for this project or temporarily. The searchable picker in
+  95-temporary-additions.md covers only the temporary action.
 - **Pick the files to commit**: checkboxes in Local changes, so **Commit and push** leaves half-done edits out.
-- Show in the view the `projectPlugins` entries that match nothing, instead of only in the log (the catalog warnings
-  show in the view since request 16).
+- Show personal preset entries and project customizations that match nothing in the current catalog
+  (92-project-selection.md and 93-personal-presets.md).
 - Sync when the window gets focus again, if the last check is older than a few minutes.
 - Isolated live runs in a Remote-SSH window (not probed).
 - Hiding Cursor's sign-in screen during the isolated live runs.
@@ -87,8 +81,7 @@ From the roadmap and architecture advice of 12-opencode.md. MCP server status an
 
 ## Parked
 
-- A company index repository that lists the team repositories: only worth it beyond a handful of teams; presets and
-  `projectRepositories` cover discovery meanwhile.
+- A company index repository that lists the team repositories: only worth it beyond a handful of teams.
 - A commit message proposed from the list of changed files: small value.
 - Preview a skill before enabling it: clicking an item already opens its file.
 - Usage statistics (which skills the agent actually uses): Cursor exposes no API for it.
@@ -104,6 +97,9 @@ From the roadmap and architecture advice of 12-opencode.md. MCP server status an
   first two overlap with what Cursor does, the others need a clear account of how their behaviour would carry over.
 
 ## Dropped
+
+- **Set up this project for the team.** 92-project-selection.md drops shared project selection for Cursor
+  v2.0.0. Teams can offer presets in their plugin repositories. Each person chooses their own project setup.
 
 - Self-update from a VSIX carried by the team repository: publishing to Open VSX gives auto-update, local and remote.
 - One window runs the update timer for all windows: `recentlySynced` (0.2.3) already skips redundant syncs; one timer
