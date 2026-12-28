@@ -4,13 +4,10 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { readCatalog } = require('../lib/catalog');
 const { NAME_RULE } = require('../lib/authoring');
-const { costOf } = require('../lib/context');
 const { mergeCatalogs } = require('../lib/repos');
 const {
   parsePresets,
   presetChanges,
-  rowDetail,
-  confirmText,
   presetOfSelection,
   renamePresetIds,
   editableMarketplace,
@@ -164,10 +161,10 @@ test('a project exclusion can block some or all of a team preset, even when it n
   const partial = presetChanges(catalog, {}, [name], project);
   assert.deepEqual(partial.project, { enabled: [name], disabled: [skill] });
   assert.ok(partial.items.length && !partial.items.some((item) => item.id === skill));
-  assert.match(rowDetail(['review'], partial), /project exclusions apply/);
+  assert.equal(partial.blocked, true);
   const none = presetChanges(catalog, {}, [name], partial.project);
   assert.deepEqual(none.items, []);
-  assert.equal(rowDetail(['review'], none), 'review · project exclusions apply');
+  assert.equal(none.blocked, true);
   const off = presetChanges(catalog, {}, [skill], { enabled: [], disabled: [name] });
   assert.equal(off.blocked, true);
   assert.deepEqual(off.items, []);
@@ -224,58 +221,51 @@ test('presetChanges lists a plugin without children in plugins', () => {
   );
 });
 
-test('rowDetail says what a preset adds', () => {
+test('presetOfSelection keeps individually enabled items even if they cover the whole plugin', () => {
   const catalog = merged();
-  const all = presetChanges(catalog, { enabled: [], excluded: [] }, ['team-test:review']);
-  const detail = rowDetail(['review'], all);
-  assert.ok(detail.startsWith('review · adds 7 items'), detail);
-  assert.ok(costOf(all.items).total > 0, 'the fixture review plugin has a context cost');
-  assert.match(detail, / · ~\d+(\.\d)?k? tokens per chat/);
-  assert.ok(detail.endsWith(' · runs commands (MCP servers or hooks)'), detail);
-  const none = presetChanges(catalog, { enabled: ['team-test:review'], excluded: [] }, ['team-test:review']);
-  assert.equal(rowDetail(['review'], none), 'review · already enabled');
-  const one = presetChanges(catalog, { enabled: [], excluded: [] }, ['team-test:review/skills/code-review']);
-  assert.ok(rowDetail(['review'], one).startsWith('review · adds 1 item'));
-  assert.ok(!rowDetail(['review'], one).includes('adds 1 items'));
-  assert.ok(!rowDetail(['review'], one).includes('runs commands'));
-  assert.equal(rowDetail([], none), 'nothing in this repository');
-  assert.equal(rowDetail([], all), 'nothing in this repository');
-  assert.equal(rowDetail(['a', 'b'], none), 'a, b · already enabled');
-});
-
-test('confirmText names the MCP servers and hooks, and is null without them', () => {
-  const catalog = merged();
-  const skills = presetChanges(catalog, { enabled: [], excluded: [] }, ['team-test:docs']);
-  assert.equal(confirmText(['writer'], 'team-test', skills), null);
-  const reviewer = presetChanges(catalog, { enabled: [], excluded: [] }, ['team-test:review']);
-  assert.deepEqual(confirmText(['reviewer'], 'team-test', reviewer), {
-    message: 'Enable reviewer from team-test?',
-    detail: 'MCP servers it turns on: review/mcp/lint, review/mcp/tickets\nThey run commands on your machine.',
-  });
-  const hooks = { items: [{ id: 'r:p/hooks', kind: 'hooks' }], plugins: [] };
-  assert.deepEqual(confirmText(['a', 'b'], 'r', hooks), {
-    message: 'Enable a, b from r?',
-    detail: 'Hooks it turns on: p\nThey run commands on your machine.',
+  const user = { enabled: ['team-test:review'], excluded: [] };
+  const project = { enabled: ['team-test:docs/skills/write-readme'], disabled: [] };
+  const repo = { name: 'team-test', key: 'k1' };
+  assert.deepEqual(presetOfSelection(catalog, user, project, repo), {
+    ids: ['review', 'docs/skills/write-readme'], unavailable: [], excluded: [],
   });
 });
 
-test('presetOfSelection lists the plugins that are full and the items of the others', () => {
+test('presetOfSelection saves the selected items of a partial whole plugin and shows the exclusions', () => {
   const catalog = merged();
-  const user = { enabled: ['team-test:review', 'team-test:docs/skills/write-readme'], excluded: [] };
-  assert.deepEqual(presetOfSelection(catalog, user, 'k1'), ['review', 'docs']);
-  const partial = { enabled: ['team-test:review'], excluded: ['team-test:review/skills/security-check'] };
-  assert.deepEqual(
-    presetOfSelection(catalog, partial, 'k1'),
-    REVIEW_ITEMS.filter((id) => !id.endsWith('security-check')).map((id) => id.slice('team-test:'.length)),
-  );
-  assert.deepEqual(presetOfSelection(catalog, { enabled: [], excluded: [] }, 'k1'), []);
+  const user = { enabled: ['team-test:review'], excluded: ['team-test:review/skills/security-check'] };
+  const project = { enabled: [], disabled: ['team-test:review/mcp/tickets'] };
+  const repo = { name: 'team-test', key: 'k1' };
+  assert.deepEqual(presetOfSelection(catalog, user, project, repo), {
+    ids: REVIEW_ITEMS.filter((id) => !user.excluded.includes(id) && !project.disabled.includes(id))
+      .map((id) => id.slice('team-test:'.length)),
+    unavailable: [],
+    excluded: ['review/mcp/tickets', 'review/skills/security-check'],
+  });
 });
 
-test('presetOfSelection leaves out the other repositories', () => {
+test('presetOfSelection saves the name of an active plugin without items, also when an old exclusion is left', () => {
+  const catalog = { plugins: [{ name: 'r:tool', pluginName: 'tool', repoKey: 'k', children: [], customPaths: ['mcpServers'] }] };
+  const repo = { name: 'r', key: 'k' };
+  const none = { enabled: [], disabled: [] };
+  assert.deepEqual(presetOfSelection(catalog, { enabled: ['r:tool'], excluded: ['r:tool/hooks'] }, none, repo), {
+    ids: ['tool'], unavailable: ['tool/hooks'], excluded: [],
+  });
+  assert.deepEqual(presetOfSelection(catalog, { enabled: ['r:tool'], excluded: [] }, { enabled: [], disabled: ['r:tool'] }, repo).ids, []);
+});
+
+test('presetOfSelection limits entries and omissions to the target repository', () => {
   const catalog = twoRepos();
-  const user = { enabled: ['team-test:review', 'team-two:docs'], excluded: [] };
-  assert.deepEqual(presetOfSelection(catalog, user, 'k1'), ['review']);
-  assert.deepEqual(presetOfSelection(catalog, user, 'k2'), ['docs']);
+  const user = { enabled: ['team-test:docs', 'team-two:review', 'team-test:appears-on-another-branch'], excluded: [] };
+  const project = { enabled: ['team-test:docs/skills/a-missing-skill'], disabled: ['team-test:docs/hooks', 'team-two:docs'] };
+  assert.deepEqual(presetOfSelection(catalog, user, project, { name: 'team-test', key: 'k1' }), {
+    ids: ['docs/skills/write-readme'],
+    unavailable: ['appears-on-another-branch', 'docs/hooks', 'docs/skills/a-missing-skill'],
+    excluded: [],
+  });
+  assert.deepEqual(presetOfSelection(catalog, user, project, { name: 'team-two', key: 'k2' }), {
+    ids: ['review'], unavailable: [], excluded: ['docs'],
+  });
 });
 
 test('renamePresetIds follows a plugin and its items, not a plugin that starts the same', () => {

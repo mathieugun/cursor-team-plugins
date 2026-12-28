@@ -37,10 +37,20 @@ module.exports = {
     const copy = registered('team-test:review');
     const config = () => vscode.workspace.getConfiguration('teamPlugins');
     const choose = async (label, confirm) => {
-      hook.respond((c) => c.kind === 'showQuickPick' ? label : c.modal ? confirm : undefined);
+      hook.respond((c) => {
+        if (c.kind === 'showQuickPick') {
+          return c.items.includes('Use in this project') ? 'Use in this project' : label;
+        }
+        return c.modal ? confirm : undefined;
+      });
       await vscode.commands.executeCommand('teamPlugins.usePersonalPreset');
     };
-    hook.respond((c) => c.kind === 'showInputBox' ? 'Backend' : undefined);
+    hook.respond((c) => {
+      if (c.kind === 'showInputBox') {
+        return 'Backend';
+      }
+      return c.items?.includes('Follow whole plugins') ? 'Follow whole plugins' : undefined;
+    });
     await vscode.commands.executeCommand('teamPlugins.savePersonalPreset');
     assert.equal(hook.setup().preset.name, 'Default');
 
@@ -56,7 +66,7 @@ module.exports = {
     await hook.newWindow();
     await choose('Backend');
     assert.equal(hook.setup().preset.name, 'Frontend', 'cancelling the server confirmation keeps the setup');
-    await choose('Backend', 'Enable');
+    await choose('Backend', 'Use');
     assert.equal(hook.setup().preset.name, 'Backend');
     assert.equal(registered('team-test:review'), copy);
     await t.waitFor(() => registered('team-test:review') && !fs.existsSync(path.join(registered('team-test:review'), 'skills', 'security-check')), 'exclusion applied');

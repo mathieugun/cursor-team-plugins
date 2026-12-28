@@ -571,10 +571,16 @@
   `$handleExternalUri` calls `handleUri` inside a synchronous `try/catch` and does not await the returned Promise.
   `PluginTree` implements `getParent` so `treeView.reveal` can focus and expand a repository node. The `preset`
   parameter is double-encoded like `url` and validated with the plugin name rule (`authoring.nameError`); a link for a
-  repository already followed opens the preset picker instead of the "already configured" message (the picker is the
-  confirmation, and a modal still asks before MCP servers or hooks are enabled).
-- Presets (request 55): `lib/catalog.js` requires `lib/presets.js` inside `readCatalog`, not at the top, because
-  presets requires `authoring`, which destructures `catalog` when it loads (a cycle at load time). The picker after a
+  repository already followed opens the preset picker instead of the "already configured" message (the suggestion only opens a
+  preview and switching always needs a separate confirmation).
+- Personal presets (request 93) reuse the private setup. A plugin id means its future items are included.
+  The editor shows the future choice separately from the current ones, so selecting all items individually
+  never opts into a later addition. A personal copy stores no reference to the team preset. Saving changes
+  into the current preset clears the source project's choices in the same write, or they would hide the next
+  edit. For a shared change, review the base selections without project overrides. A local exclusion could
+  hide a server another project would start. Preset actions never call `acceptTurnedOn`, since selecting
+  a group must leave changed executable code paused for review.
+- Team presets (requests 55 and 93). The picker after a
   repository is added starts from `doApply` in a `setTimeout`, never inside `enqueue`: it waits for the user, and
   every apply and sync would wait behind it, the apply of the preset's own settings change included. `pickRepo`
   returns the repository a menu passes without running its `filter`, so `offerPresets` checks `isActive` itself: a

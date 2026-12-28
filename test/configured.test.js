@@ -45,8 +45,8 @@ test('a rename is remembered, and still followed while another window holds the 
   const { root } = setup(t);
   const file = path.join(root, 'storage', 'repo-names.json');
   const lines = [];
-  const remember = (name) => rememberRepoNames({
-    file, named: [{ key: 'k', kind: 'managed', name, duplicateOf: null, hiddenBy: null }], readable: () => true, log: (l) => lines.push(l),
+  const remember = (name, preview = false) => rememberRepoNames({
+    file, preview, named: [{ key: 'k', kind: 'managed', name, duplicateOf: null, hiddenBy: null }], readable: () => true, log: (l) => lines.push(l),
   });
   assert.deepEqual(await remember('old'), { k: [] });
   assert.deepEqual(await remember('new'), { k: ['old'] });
@@ -54,6 +54,9 @@ test('a rename is remembered, and still followed while another window holds the 
   assert.match(lines.join('\n'), /repository old is now named new/);
 
   const before = fs.readFileSync(file, 'utf8');
+  assert.deepEqual(await remember('preview', true), { k: ['old', 'new'] });
+  assert.equal(fs.readFileSync(file, 'utf8'), before, 'a preview only follows names in memory');
+  assert.doesNotMatch(lines.join('\n'), /now named preview/);
   assert.ok(acquireLock(`${file}.lock`));
   assert.deepEqual(await remember('newer'), { k: ['old', 'new'] });
   assert.equal(fs.readFileSync(file, 'utf8'), before);

@@ -50,7 +50,6 @@ healthy.
   across repositories, preview it and add it for this project or temporarily. The searchable picker in
   95-temporary-additions.md covers only the temporary action.
 - **Pick the files to commit**: checkboxes in Local changes, so **Commit and push** leaves half-done edits out.
-- Show personal preset entries that match nothing in the current catalog (93-personal-presets.md).
 - Sync when the window gets focus again, if the last check is older than a few minutes.
 - Isolated live runs in a Remote-SSH window (not probed).
 - Hiding Cursor's sign-in screen during the isolated live runs.

@@ -16,6 +16,8 @@ const projectSettings = require('./lib/projectSettings');
 const rename = require('./lib/rename');
 const invite = require('./lib/invite');
 const presetLib = require('./lib/presets'); // not `presets`: the commands name their list of presets that
+const personal = require('./lib/personal');
+const presetActions = require('./lib/presetActions');
 const selection = require('./lib/selection');
 const setup = require('./lib/setup');
 const copyState = require('./lib/copyState');
@@ -388,8 +390,8 @@ async function openSetup() {
   return !setupProblem;
 }
 
-function normalizedSetup({ preset, project } = currentSetup) {
-  const { user, project: overrides } = configured.selectionOf({ catalog, user: preset, project });
+function normalizedSetup({ preset, project } = currentSetup, shown = catalog) {
+  const { user, project: overrides } = configured.selectionOf({ catalog: shown, user: preset, project });
   return { preset: { name: preset.name, ...user }, project: overrides };
 }
 
@@ -947,17 +949,17 @@ function pauseCheck(d, run, ask) {
     if (switching || !ask) {
       return [];
     }
-    const repos = await reposAndCatalogs();
-    const self = repos.find((r) => r.desc.key === d.key);
+    const { descs, repos } = await reposAndCatalogs();
+    const self = descs.find((r) => r.key === d.key);
     if (!self) {
       return []; // removed from the settings during the fetch: nothing of it runs
     }
-    const prefix = `${self.desc.name}:`;
+    const prefix = `${self.name}:`;
     const data = await setup.loadSetup(setupFile, oldSelection);
     const { preset, project } = setup.setupOf(data, projectKey);
     const selectionWith = (own) => {
       const { merged, eff } = configured.selectionWith({
-        entries: repos.filter((r) => isActive(r.desc)), key: d.key, catalog: own, user: preset, project,
+        entries: repos, key: d.key, catalog: own, user: preset, project,
       });
       return { eff, all: configured.selectionOfAll({ catalog: merged, setups: setup.allSetups(data) }) };
     };
@@ -977,13 +979,16 @@ function pauseCheck(d, run, ask) {
   };
 }
 
-// Every configured repository with its name and catalog: [{ desc, catalog }]. Not `descs` and `catalogs`: the first
-// sync of a session runs before any apply has filled them, and a question that found no repository would never be asked.
+// The first sync runs before an apply fills descs and catalogs. Use one snapshot for repository
+// names (including aliases), the active repositories and their merged catalog.
 async function reposAndCatalogs() {
   const list = rawRepos().filter((d) => !d.duplicateOf);
   const read = new Map(list.map((d) => [d.key, catalogs.get(d.key) || readCatalog(d.dir)]));
-  const named = await configured.nameAndMerge({ list, catalogs: read, remember: rememberRepoNames });
-  return named.descs.map((desc) => ({ desc, catalog: read.get(desc.key) }));
+  const { descs, active, merged } = await configured.nameAndMerge({
+    list, catalogs: read, remember: (named) => rememberRepoNames(named, read),
+  });
+  const repos = active.map((desc) => ({ desc, catalog: read.get(desc.key) }));
+  return { descs, repos, catalog: merged };
 }
 
 // The question of an update that would pause something (state `waiting`): once a day per repository, whatever the
@@ -1327,9 +1332,11 @@ async function doApply() {
 }
 
 // The former names of the repositories this window follows; repo-names.json is outside state/, which is watched.
-function rememberRepoNames(named) {
+function rememberRepoNames(named, previewCatalogs) {
+  const read = previewCatalogs || catalogs;
   return configured.rememberRepoNames({
-    file: path.join(storage, 'repo-names.json'), named, readable: (d) => catalogs.has(d.key) && fs.existsSync(d.dir), log,
+    file: path.join(storage, 'repo-names.json'), named, readable: (d) => read.has(d.key) && fs.existsSync(d.dir),
+    log, preview: !!previewCatalogs,
   });
 }
 
@@ -2380,6 +2387,7 @@ function updateStatus() {
 
 // Codicons per node kind (shown after the checkbox).
 const TREE_ICONS = {
+  preset: 'list-selection',
   plugin: 'package',
   skill: 'sparkle',
   rule: 'law',
@@ -2715,6 +2723,14 @@ class PluginTree {
       machine: remoteMachine(),
       paused,
     });
+    // Leave an empty tree for Cursor's welcome content when there is no repository yet.
+    if (roots.length && currentSetup.preset.id) {
+      roots.unshift({
+        id: 'active-preset', kind: 'preset', label: preset.name,
+        description: currentSetup.project.presetId ? 'Personal preset' : 'Following default',
+        tooltip: 'Choose or manage personal and team presets', children: [],
+      });
+    }
     updateRowStates(pluginNodes);
     this._parents.clear();
     this._nodes.clear();
@@ -2814,7 +2830,9 @@ class PluginTree {
       item.iconPath = new vscode.ThemeIcon(TREE_ICONS[node.kind], new vscode.ThemeColor(CONFLICT_COLOR));
       item.resourceUri = conflictUri(node.id);
     }
-    if (node.kind === 'error') {
+    if (node.kind === 'preset') {
+      item.command = { command: 'teamPlugins.usePersonalPreset', title: 'Choose or manage presets' };
+    } else if (node.kind === 'error') {
       item.command = { command: 'teamPlugins.showLog', title: 'Show log' };
     } else if (node.kind === 'change') {
       item.command = { command: 'teamPlugins.openChange', title: 'Open changes', arguments: [node] };
@@ -2837,16 +2855,12 @@ class PluginTree {
 
 // change(data, key): changes setup.json as it is now, for the project `key`. It is written at once, in the order asked for and
 // outside the queue: a sync can hold that for minutes, and the window can close meanwhile. The apply that follows is queued.
-// expected: the setup that a dialog showed, which must still be the stored one. Another project can change freely meanwhile.
-function editSetup(change, { expected = null } = {}) {
+function editSetup(change) {
   const key = projectKey;
   const written = setupEdits.then(async () => {
     await setup.updateSetup(setupFile, async (data) => {
       if (projectKey !== key) {
         throw new Error('The project changed. Try again.');
-      }
-      if (expected && JSON.stringify(setup.setupOf(data, key)) !== JSON.stringify(expected)) {
-        throw new Error('Your setup changed in another window. Try again.');
       }
       await change(data, key);
     }, oldSelection);
@@ -2919,63 +2933,327 @@ function changeCustomization(id) {
   });
 }
 
-async function usePersonalPresetCommand() {
-  const data = setup.readSetup(setupFile);
-  const expected = currentSetup;
-  const items = [
-    { label: 'Use default', description: data.presets.find((p) => p.id === data.defaultId).name },
-    ...data.presets.map((p) => ({ label: p.name, id: p.id })),
-  ];
-  for (const item of items) {
-    if (item.id === expected.project.presetId) {
-      item.description = [item.description, 'current'].filter(Boolean).join(' · ');
+// ---- personal presets --------------------------------------------------------------------------------------------
+
+// A picker can outlive a refresh or a switch of project. Keep the catalog the user saw, including which clone
+// supplies each name. A refresh with the same choices is harmless. Not `descs` and `catalogs`: at startup they stay
+// empty until the first sync ends.
+async function presetSession() {
+  const { repos, catalog: shown } = await reposAndCatalogs();
+  const data = await setup.loadSetup(setupFile, oldSelection);
+  const key = projectKey;
+  const seen = new Map(repos.map((r) => [r.desc.key, copyState.catalogKey(r.catalog)]));
+  const save = (action, team) => editSetup(async (latest) => {
+    const { repos: now, catalog: latestCatalog } = await reposAndCatalogs();
+    const stale = () => new Error('The project or its catalog changed. Review the preset again.');
+    if (key !== projectKey || now.length !== repos.length ||
+        JSON.stringify([...shown.formerNames]) !== JSON.stringify([...latestCatalog.formerNames])) {
+      throw stale();
     }
+    for (const { desc: d } of repos) {
+      const current = now.find((r) => r.desc.key === d.key);
+      if (!current || d.name !== current.desc.name || d.branch !== current.desc.branch || !samePath(d.dir, current.desc.dir) ||
+          seen.get(d.key) !== copyState.catalogKey(current.catalog)) {
+        throw stale();
+      }
+      const { syncing } = stateOf(d.key);
+      const importing = team?.source.key === d.key;
+      // While a repository syncs, its folder is changing under git and the last catalog read stays in use, as for a tick:
+      // the apply that follows the sync reads the new one, and what changed there waits for a review.
+      if (!importing && (syncing || action.type === 'rename' || action.type === 'create')) {
+        continue;
+      }
+      if (syncing) {
+        throw new Error(`${d.name} is syncing. Try again when the sync finishes.`);
+      }
+      // A file watcher may still be waiting for its debounce. Check the choices on disk as well
+      // before a switch or a shared edit can start any new servers or hooks.
+      const read = readCatalog(d.dir);
+      if (seen.get(d.key) !== copyState.catalogKey(read)) {
+        throw stale();
+      }
+      if (importing) {
+        const declared = read.presets.find((p) => p.name === team.preset.name);
+        if (JSON.stringify(declared) !== JSON.stringify(team.preset)) {
+          throw new Error('The team preset changed. Preview it again.');
+        }
+      }
+    }
+    presetActions.applyAction(latest, key, data, action);
+  });
+  return { data, ...setup.setupOf(data, key), repos, catalog: shown, save };
+}
+
+function personalRows({ data, preset, project, catalog }) {
+  return data.presets.map((p) => ({
+    label: p.name,
+    description: [
+      p.id === preset.id && 'current',
+      p.id === data.defaultId && (project.presetId ? 'default' : 'following default'),
+    ].filter(Boolean).join(' · '),
+    detail: personal.summary(catalog, p),
+    preset: p,
+  }));
+}
+
+function teamRows(session, { desc: source, catalog }, preselect) {
+  return (catalog.presets || []).map((preset) => {
+    const value = { enabled: preset.enable.map((id) => `${source.name}:${id}`), excluded: [] };
+    return {
+      label: preset.name,
+      description: [source.name, preset.name === preselect && 'invited', preset.description].filter(Boolean).join(' · '),
+      detail: personal.summary(session.catalog, value),
+      source, preset, value,
+    };
+  });
+}
+
+// The same single-choice picker opens from the active name, the palette and a repository or invite.
+// An invite moves its suggestion to the top. Enter only opens the preview.
+async function pickPreset(session, source, preselect = '') {
+  const separator = (label) => ({ label, kind: vscode.QuickPickItemKind.Separator });
+  const { preset, project, data } = session;
+  const def = data.presets.find((p) => p.id === data.defaultId);
+  let rows;
+  let placeHolder;
+  if (source) {
+    rows = session.repos.filter((r) => r.desc.key === source.key).flatMap((r) => teamRows(session, r, preselect));
+    const index = rows.findIndex((r) => r.label === preselect);
+    if (index > 0) {
+      rows.unshift(...rows.splice(index, 1));
+    }
+    const note = preselect && index < 0 ? `${source.name} has no preset named ${preselect}. ` : '';
+    placeHolder = `${note}Team presets from ${source.name} · Select one to preview or Esc to skip`;
+  } else {
+    const teams = session.repos.filter((r) => r.desc.kind !== 'drafts').flatMap((r) => teamRows(session, r));
+    rows = [
+      separator('My presets'), ...personalRows(session),
+      { label: 'Use default', description: `Follow ${def.name}${project.presetId ? '' : ' · current'}`, action: 'use' },
+      { label: 'New preset…', action: 'new' },
+      { label: 'Save current setup as…', description: 'Include project customizations', action: 'save' },
+      { label: 'Save customizations to preset…', description: `Update ${preset.name} and clear customizations here`, action: 'absorb' },
+      ...(teams.length ? [separator('Team presets'), ...teams] : []),
+    ];
+    placeHolder = `Current preset · ${preset.name} — Choose a preset to use, manage or preview`;
   }
-  const picked = await ui.showQuickPick(items, { placeHolder: 'Use in this project and keep its customizations' });
+  const picked = await ui.showQuickPick(rows, { placeHolder, matchOnDescription: true, ignoreFocusOut: true });
   if (!picked) {
     return;
   }
-  const id = picked.id || data.defaultId;
-  const preset = data.presets.find((p) => p.id === id);
-  const review = () => {
-    const before = effectiveSelection().raw;
-    const after = configured.selectionOf({ catalog, user: preset, project: expected.project }).eff;
-    return presetLib.confirmText([preset.name], 'your personal presets', presetLib.additions(catalog, before, after));
-  };
-  const confirm = review();
-  if (confirm && await ui.showWarningMessage(confirm.message, { modal: true, detail: confirm.detail }, 'Enable') !== 'Enable') {
-    return;
+  if (picked.source) {
+    return copyTeamPreset(session, picked);
   }
-  await editSetup((latest, key) => {
-    const target = latest.presets.find((p) => p.id === (picked.id || latest.defaultId));
-    if (JSON.stringify(target) !== JSON.stringify(preset) || JSON.stringify(review()) !== JSON.stringify(confirm)) {
-      throw new Error('The preset changed. Choose it again to review the changes.');
-    }
-    setup.choosePreset(latest, key, picked.id);
-  }, { expected });
+  switch (picked.action) {
+    case 'use': return switchPreset(session, def, true);
+    case 'new': return editPersonalPreset(session);
+    case 'save': return saveCurrentSetup(session);
+    case 'absorb': return saveCustomizations(session);
+    default: return managePreset(session, picked.preset);
+  }
 }
 
-async function savePersonalPresetCommand() {
-  const name = (await ui.showInputBox({ prompt: 'Save current setup as personal preset' }))?.trim();
+async function personalName({ data }, prompt, value, exceptId) {
+  const validateInput = (text) => presetActions.nameError(data, text, exceptId);
+  const name = (await ui.showInputBox({ prompt, value, validateInput, ignoreFocusOut: true }))?.trim();
+  return name && !validateInput(name) ? name : undefined;
+}
+
+async function confirmPreset(message, detail, button) {
+  return await ui.showWarningMessage(message, { modal: true, detail }, button) === button;
+}
+
+async function switchPreset(session, target, followDefault = false) {
+  const { preset, project, catalog } = session;
+  const change = presetActions.preview(catalog, preset, target, project);
+  if (change.runsCommands && !await confirmPreset(
+    `Use ${target.name} in this project?`, `Your project customizations stay in place.\n${change.detail}`, 'Use',
+  )) {
+    return;
+  }
+  await session.save({ type: 'use', id: followDefault ? undefined : target.id });
+}
+
+async function managePreset(session, target) {
+  const { data } = session;
+  const { name, id } = target;
+  const picked = await ui.showQuickPick([
+    { label: 'Use in this project', description: 'Keep project customizations', action: 'use' },
+    { label: 'Edit…', description: 'Change this preset for every project using it', action: 'edit' },
+    { label: 'Duplicate', action: 'duplicate' },
+    { label: 'Rename', action: 'rename' },
+    ...(data.defaultId === id ? [] : [{ label: 'Make default', action: 'default' }]),
+    { label: 'Delete', action: 'delete' },
+  ], { placeHolder: `My presets · ${name} · ${personal.summary(session.catalog, target)}` });
+  switch (picked?.action) {
+    case 'use': return switchPreset(session, target);
+    case 'edit': return editPersonalPreset(session, target);
+    case 'duplicate': {
+      const copy = await personalName(session, `Name of your copy of ${name}`, `${name} copy`);
+      if (copy) {
+        await session.save({ type: 'create', name: copy, value: target });
+      }
+      break;
+    }
+    case 'rename': {
+      const next = await personalName(session, `Rename personal preset ${name}`, name, id);
+      if (next && next !== name) {
+        await session.save({ type: 'rename', id, name: next });
+      }
+      break;
+    }
+    case 'default': {
+      const old = data.presets.find((p) => p.id === data.defaultId);
+      const change = presetActions.preview(session.catalog, old, target);
+      const detail = `Projects following the default switch from ${old.name} to ${name}. Explicit choices and customizations stay in place.\n${change.detail}`;
+      if (await confirmPreset(`Make ${name} your default preset?`, detail, 'Make default')) {
+        await session.save({ type: 'default', id });
+      }
+      break;
+    }
+    case 'delete': return deletePersonalPreset(session, target);
+  }
+}
+
+async function deletePersonalPreset(session, target) {
+  const { count, inUse, isDefault } = presetActions.usage(session.data, target.id);
+  let replacement;
+  let detail = 'No project uses this preset.';
+  if (inUse) {
+    const choices = personalRows(session).filter((r) => r.preset.id !== target.id);
+    if (!choices.length) {
+      ui.showInformationMessage('Create another personal preset before deleting your only preset.');
+      return;
+    }
+    const picked = await ui.showQuickPick(choices, { placeHolder: `Replace ${target.name} wherever it is used` });
+    if (!picked) {
+      return;
+    }
+    replacement = picked.preset.id;
+    detail = [
+      isDefault && `${picked.label} becomes the default for all projects following it.`,
+      count && `${count} project${count === 1 ? '' : 's'} explicitly using ${target.name} will use ${picked.label}.`,
+      'Each project keeps its customizations.',
+      presetActions.preview(session.catalog, target, picked.preset).detail,
+    ].filter(Boolean).join('\n');
+  }
+  if (await confirmPreset(`Delete personal preset ${target.name}?`, detail, 'Delete')) {
+    await session.save({ type: 'delete', id: target.id, replacement });
+  }
+}
+
+async function editPersonalPreset(session, target) {
+  const name = target?.name || await personalName(session, 'Name of your new personal preset');
   if (!name) {
     return;
   }
-  const expected = currentSetup;
-  const { preset, project } = normalizedSetup();
-  const value = selection.combinedSelection(preset, project);
-  const existing = setup.readSetup(setupFile).presets.find((p) => p.name === name);
-  if (existing && await ui.showWarningMessage(
-    `Replace ${name} in every project using it?`, { modal: true, detail: 'Each project keeps its customizations.' }, 'Replace',
-  ) !== 'Replace') {
+  const original = target || { enabled: [], excluded: [] };
+  const rows = personal.editorRows(session.catalog, original);
+  const picked = await ui.showQuickPick(rows, {
+    title: `My presets · ${name}`, canPickMany: true, matchOnDescription: true, ignoreFocusOut: true,
+    placeHolder: 'Choose current items and whether to follow future ones. Esc cancels.',
+  });
+  if (!picked) {
     return;
   }
-  await editSetup((latest) => {
-    if (JSON.stringify(latest.presets.find((p) => p.name === name)) !== JSON.stringify(existing)) {
-      throw new Error('The preset changed. Save it again to review the changes.');
+  const value = personal.editedSelection(session.catalog, original, picked);
+  if (target) {
+    return saveEditedPreset(session, target, value, false);
+  }
+  await session.save({ type: 'create', name, value });
+}
+
+async function saveEditedPreset(session, target, value, absorb) {
+  const change = presetActions.preview(session.catalog, target, value);
+  const detail = [
+    `Every project using ${target.name} gets these changes, subject to its own customizations and available items.`,
+    absorb ? 'This saves your customizations into the preset and clears them in this project only, including redundant choices.'
+      : 'Each project keeps its customizations.',
+    change.detail,
+  ].join('\n');
+  if (await confirmPreset(`Save changes to ${target.name}?`, detail, 'Save')) {
+    await session.save({ type: 'edit', id: target.id, value, absorb });
+  }
+}
+
+async function saveCustomizations(session) {
+  const { preset, project } = session;
+  if (!project.enabled.length && !project.excluded.length) {
+    ui.showInformationMessage('There are no project customizations to save.');
+    return;
+  }
+  const value = personal.snapshot(session.catalog, preset, project, true);
+  await saveEditedPreset(session, preset, value, true);
+}
+
+async function snapshotChoice(session, preset, project) {
+  const whole = personal.snapshot(session.catalog, preset, project, true);
+  const current = personal.snapshot(session.catalog, preset, project, false);
+  const plugins = whole.enabled.filter((id) => !id.includes('/') && !current.enabled.includes(id));
+  if (!plugins.length) {
+    return whole;
+  }
+  const picked = await ui.showQuickPick([
+    { label: 'Only current items', detail: 'Skip empty plugins. Unavailable plugins and those without separate items keep their saved choices.' },
+    { label: 'Follow whole plugins', detail: `Also include future items in ${plugins.join(', ')}. Keep exclusions.`, follow: true },
+  ], { placeHolder: 'What should happen when a plugin gets new items?' });
+  if (picked) {
+    return picked.follow ? whole : current;
+  }
+}
+
+async function saveCurrentSetup(session) {
+  const name = await personalName(session, 'Save current setup as a new personal preset');
+  if (!name) {
+    return;
+  }
+  const value = await snapshotChoice(session, session.preset, session.project);
+  if (value) {
+    await session.save({ type: 'create', name, value });
+    ui.showInformationMessage(`Saved ${name} in My presets. This project still uses ${session.preset.name}.`);
+  }
+}
+
+async function copyTeamPreset(session, team) {
+  const { source, preset, value } = team;
+  const { catalog, project } = session;
+  const title = `${source.name} · ${preset.name} · ${personal.summary(catalog, value)}`;
+  const { items, plugins } = presetLib.additions(catalog, selection.effective(catalog, {}), selection.effective(catalog, value));
+  const choice = await ui.showQuickPick([
+    { label: 'Make a personal copy…', detail: 'Save in My presets without changing this project.' },
+    { label: 'Copy and use in this project…', detail: `Replace ${session.preset.name} here and keep project customizations.`, use: true },
+    { label: 'Included in the preset · Select to preview a file', kind: vscode.QuickPickItemKind.Separator },
+    ...plugins.filter(personal.onlyWhole).map((plugin) => ({
+      label: plugin.name, description: 'Whole plugin, including future items',
+      file: path.join(plugin.dir, '.cursor-plugin', 'plugin.json'),
+    })),
+    ...items.map((item) => ({ label: item.id, description: item.name, file: item.file })),
+  ], { title, placeHolder: 'Preview the team preset and choose how to copy it', matchOnDescription: true, ignoreFocusOut: true });
+  if (!choice) {
+    return;
+  }
+  if (choice.file) {
+    await vscode.window.showTextDocument(vscode.Uri.file(choice.file), { preview: true });
+    return;
+  }
+  const name = await personalName(session, `Name of your personal preset copied from ${source.name} · ${preset.name}`, preset.name);
+  if (!name) {
+    return;
+  }
+  const copy = await snapshotChoice(session, value);
+  if (!copy) {
+    return;
+  }
+  if (choice.use) {
+    const change = presetActions.preview(catalog, session.preset, copy, project);
+    const detail = `This replaces ${session.preset.name} in this project and keeps all project customizations.\n${change.detail}`;
+    if (!await confirmPreset(`Copy ${preset.name} from ${source.name} and use ${name}?`, detail, 'Copy and use')) {
+      return;
     }
-    setup.savePreset(latest, name, selection.preserveAliases(catalog, [expected.preset, expected.project], value));
-  }, { expected });
-  ui.showInformationMessage(`Team plugins: saved personal preset ${name}. Use personal preset… to choose it in a project.`);
+  }
+  await session.save({ type: 'create', name, value: copy, use: choice.use }, team);
+  if (!choice.use) {
+    ui.showInformationMessage(`Saved ${name} in My presets. This project still uses ${session.preset.name}.`);
+  }
 }
 
 // ---- timer and watchers ------------------------------------------------------------------------------------------
@@ -3205,12 +3483,12 @@ function repoFromArg(arg) {
 
 // The repository a command acts on: the one it was invoked on, else the only one that passes filter, else the user's
 // pick; undefined when there is none (or the pick was cancelled).
-async function pickRepo(arg, { filter = () => true, placeHolder } = {}) {
+async function pickRepo(arg, { filter = () => true, placeHolder, candidates } = {}) {
   const given = repoFromArg(arg);
   if (given) {
     return given;
   }
-  const list = listConfigured().filter(filter);
+  const list = (candidates || listConfigured()).filter(filter);
   if (list.length === 0) {
     return undefined;
   }
@@ -3413,7 +3691,7 @@ async function handleInviteUri(uri) {
     detailLines.push(`Preset: ${parsed.preset}`);
   }
   detailLines.push(
-    'Team plugins will clone this repository with your git credentials. Its plugins stay unticked until you pick a preset or enable them in the Team Plugins view.',
+    'Team plugins will clone this repository with your git credentials. Previewing a preset leaves your selection unchanged. You can choose a preset or tick items in the Team Plugins view.',
   );
   const choice = await ui.showInformationMessage(
     'Add team plugin repository?',
@@ -4206,8 +4484,8 @@ async function newBranchFlow(
 // ---- writing plugins: new plugin, new items, drafts ---------------------------------------------------------------
 
 // The repositories a plugin can be written in: loaded, and on disk (a managed clone not cloned yet is left out).
-function authoringTargets() {
-  return descs.filter((d) => isActive(d) && d.kind !== 'drafts' && fs.existsSync(d.dir));
+function authoringTargets(list = descs) {
+  return list.filter((d) => isActive(d) && d.kind !== 'drafts' && fs.existsSync(d.dir));
 }
 
 function targetPickItem(d) {
@@ -4303,17 +4581,16 @@ function openPendingPresets() {
     // offerPresets refuses a repository hidden by another of the same name (with a message for a link only).
     setTimeout(
       () =>
-        offerPresets(d, { preselect, quiet: !link }).catch((err) =>
-          log(`cannot offer the presets of ${labelOf(d)}: ${err.message}`),
-        ),
+        offerPresets(d, { preselect, quiet: !link }).catch((err) => {
+          log(`cannot offer the presets of ${labelOf(d)}: ${err.message}`);
+          ui.showErrorMessage(`Team plugins: ${err.message}`);
+        }),
       0,
     );
   }
 }
 
-// Offers the presets of a repository in one multi-select pick and adds their choices to this project, preserving
-// exclusions. preselect: the preset an invite link names; quiet: no message when the
-// repository declares none. Never call it inside enqueue: it waits for the user.
+// A repository command or invite starts in the team section, limited to this repository.
 async function offerPresets(d, { preselect = '', quiet = false } = {}) {
   const label = labelOf(d);
   if (!isActive(d)) {
@@ -4325,77 +4602,21 @@ async function offerPresets(d, { preselect = '', quiet = false } = {}) {
     }
     return;
   }
-  const list = (catalogs.get(d.key) || {}).presets || [];
-  if (list.length === 0) {
+  const session = await presetSession();
+  const source = session.repos.find((r) => r.desc.key === d.key);
+  if (!source?.catalog.presets?.length) {
     if (!quiet) {
       ui.showInformationMessage(`Team plugins: ${label} declares no presets.`);
     }
     return;
   }
-  const prefixed = (preset) => preset.enable.map((id) => `${d.name}:${id}`);
-  const { preset: user, project } = normalizedSetup();
-  const items = list.map((preset) => {
-    const ids = prefixed(preset);
-    const owners = catalog.plugins.filter((p) => ids.some((id) => p.name === id || p.children.some((c) => c.id === id)));
-    return {
-      label: preset.name,
-      description: preset.description,
-      detail: presetLib.rowDetail(
-        owners.map((p) => p.pluginName),
-        presetLib.presetChanges(catalog, user, ids, project),
-      ),
-      picked: preset.name === preselect,
-      preset,
-    };
-  });
-  const unknown = preselect !== '' && !list.some((p) => p.name === preselect);
-  const esc = '(Esc: pick plugins in the view yourself)';
-  const placeHolder = unknown
-    ? `${label} has no preset named ${preselect}. Presets to enable ${esc}`
-    : `Presets of ${label} to enable ${esc}`;
-  const picked = await ui.showQuickPick(items, { canPickMany: true, placeHolder, ignoreFocusOut: true });
-  if (!picked || picked.length === 0) {
-    return;
-  }
-  const names = picked.map((i) => i.preset.name);
-  const ids = [...new Set(picked.flatMap((i) => prefixed(i.preset)))];
-  // the catalog the user confirms: an apply while the dialog is open must not enable what the dialog didn't name
-  const confirmed = catalog;
-  const expected = currentSetup;
-  const before = normalizedSetup();
-  const changes = presetLib.presetChanges(confirmed, before.preset, ids, before.project);
-  if (changes.items.length === 0 && changes.plugins.length === 0) {
-    ui.showInformationMessage(changes.blocked
-      ? `Team plugins: project customizations keep some items in ${names.join(', ')} off.`
-      : `Team plugins: everything in ${names.join(', ')} is already enabled.`);
-    return;
-  }
-  const confirm = presetLib.confirmText(names, label, changes);
-  if (confirm) {
-    const choice = await ui.showWarningMessage(confirm.message, { modal: true, detail: confirm.detail }, 'Enable');
-    if (choice !== 'Enable') {
-      return;
-    }
-  }
-  await editSetup(async (data, key) => {
-    const latest = presetLib.presetChanges(catalog, before.preset, ids, before.project);
-    if (JSON.stringify(presetLib.confirmText(names, label, latest)) !== JSON.stringify(confirm)) {
-      throw new Error('The preset changed. Choose it again to review the changes.');
-    }
-    await acceptTurnedOn(
-      [...latest.items.map((c) => c.id), ...latest.plugins.filter((p) => !p.children.length).map((p) => p.name)], data,
-    );
-    setProjectChoices(data, key, latest.project);
-  }, { expected });
-  log(`applied preset(s) ${names.join(', ')} of ${label}`);
-  const note = changes.blocked ? ' Project exclusions still apply.' : '';
-  ui.showInformationMessage(`Team plugins: enabled ${names.join(', ')} from ${label}.${note}`);
+  await pickPreset(session, source.desc, preselect);
 }
 
 async function applyPresetCommand(arg) {
   const d = await pickRepo(arg, {
     filter: (x) => x.kind !== 'drafts' && isActive(x),
-    placeHolder: 'Repository to apply a preset of',
+    placeHolder: 'Repository to preview team presets from',
   });
   if (!d) {
     return;
@@ -4423,6 +4644,10 @@ async function editMarketplace(d, file, edit) {
   return enqueue(() =>
     withRepoLock(d, () => {
       try {
+        const active = listConfigured().filter((current) => isActive(current) && current.name === d.name);
+        if (stateOf(d.key).syncing || !matchesCopyRepo(d, active)) {
+          return { error: 'The repository changed. Open the team preset command again to review it.' };
+        }
         const bad = authoring.destinationError(d.dir, file);
         if (bad) {
           return { error: bad };
@@ -4449,17 +4674,16 @@ async function editMarketplace(d, file, edit) {
   );
 }
 
-// The repository a preset is saved in or removed from, with what its marketplace.json holds now: { d, file, obj } or
-// undefined (the user was told or cancelled).
+// Use the same on-disk fallback as the personal picker before the first apply. The actual write
+// waits behind any sync and checks the result against what the user saw.
 async function pickPresetRepo(arg, placeHolder) {
-  const given = await pickRepo(arg, {
-    filter: (x) => authoringTargets().some((t) => t.key === x.key),
-    placeHolder,
-  });
+  const { repos, catalog: shown } = await reposAndCatalogs();
+  const candidates = authoringTargets(repos.map((r) => r.desc));
+  const given = await pickRepo(arg, { candidates, placeHolder });
   if (!given) {
     return undefined;
   }
-  const d = authoringTargets().find((t) => t.key === given.key);
+  const d = candidates.find((t) => t.key === given.key);
   if (!d) {
     ui.showInformationMessage(`Team plugins: ${labelOf(given)} is not available yet (not cloned, listed twice or replaced).`);
     return undefined;
@@ -4471,20 +4695,35 @@ async function pickPresetRepo(arg, placeHolder) {
     ui.showErrorMessage(`Team plugins: ${m.error}`);
     return undefined;
   }
-  return { d, file, obj: m.obj };
+  return { d, file, obj: m.obj, shown, source: repos.find((r) => r.desc.key === d.key).catalog };
 }
 
 async function savePresetCommand(arg) {
-  const found = await pickPresetRepo(arg, 'Repository to save a preset in');
+  const found = await pickPresetRepo(arg, 'Repository to save a team preset in');
   if (!found) {
     return;
   }
-  const { d, file, obj } = found;
+  const { d, file, obj, shown, source } = found;
   const label = labelOf(d);
-  const { preset, project } = normalizedSetup();
-  const ids = presetLib.presetOfSelection(catalog, selection.combinedSelection(preset, project), d.key);
+  const key = projectKey;
+  const expected = readCurrentSetup();
+  const checkout = headOf(d.dir);
+  const sourceCatalog = copyState.catalogKey(source);
+  const { preset, project } = normalizedSetup(expected, shown);
+  const plan = presetLib.presetOfSelection(shown, preset, project, d);
+  const { ids, unavailable, excluded } = plan;
+  const omitted = [
+    ...(excluded.length ? ['', 'Excluded choices omitted', ...excluded] : []),
+    ...(unavailable.length ? ['', 'Unavailable choices omitted', ...unavailable] : []),
+  ];
   if (ids.length === 0) {
-    ui.showInformationMessage(`Team plugins: nothing of ${label} is ticked. Tick its plugins or items, then save them as a preset.`);
+    if (omitted.length) {
+      await ui.showInformationMessage(`No choices in ${label} can be saved as a team preset.`, {
+        modal: true, detail: omitted.slice(1).join('\n'),
+      });
+    } else {
+      ui.showInformationMessage(`Team plugins: nothing of ${label} is ticked. Tick its plugins or items, then save them as a preset.`);
+    }
     return;
   }
   const existing = Object.keys(obj.teamPresets || {});
@@ -4531,8 +4770,36 @@ async function savePresetCommand(arg) {
   if (description === undefined) {
     return;
   }
+  const title = existing.includes(name)
+    ? `Replace the team preset ${name} in ${label}?`
+    : `Save ${name} as a team preset in ${label}?`;
+  const detail = [
+    `This edits .cursor-plugin/marketplace.json in ${label}.`,
+    '',
+    'Included in the team preset',
+    ...ids.map((id) => id.includes('/') ? id : `${id} (whole plugin, including future items)`),
+    ...omitted,
+  ].join('\n');
+  const save = 'Save team preset';
+  if (await ui.showWarningMessage(title, { modal: true, detail }, save) !== save) {
+    return;
+  }
   const value = description.trim() ? { description: description.trim(), enable: ids } : { enable: ids };
-  const result = await editMarketplace(d, file, (text) => ({ text: presetLib.savePreset(text, name, value) }));
+  const result = await editMarketplace(d, file, (text, latest) => {
+    if (checkout !== headOf(d.dir) || sourceCatalog !== copyState.catalogKey(readCatalog(d.dir))) {
+      return { error: 'The repository changed. Open Save as team preset again to review it.' };
+    }
+    const currentSetup = readCurrentSetup();
+    const { preset, project } = normalizedSetup(currentSetup);
+    if (projectKey !== key || JSON.stringify(currentSetup) !== JSON.stringify(expected) ||
+        JSON.stringify(presetLib.presetOfSelection(catalog, preset, project, d)) !== JSON.stringify(plan)) {
+      return { error: 'Your selection changed. Open Save as team preset again to review it.' };
+    }
+    if (JSON.stringify(latest.teamPresets?.[name]) !== JSON.stringify(obj.teamPresets?.[name])) {
+      return { error: `The team preset ${name} changed. Open Save as team preset again to review it.` };
+    }
+    return { text: presetLib.savePreset(text, name, value) };
+  });
   if (!result) {
     return;
   }
@@ -4576,11 +4843,15 @@ async function removePresetCommand(arg) {
   if (sure !== 'Remove') {
     return;
   }
-  const result = await editMarketplace(d, file, (text, current) =>
-    Object.keys(current.teamPresets || {}).includes(name)
-      ? { text: presetLib.removePreset(text, name) }
-      : { error: `${name} is no longer in marketplace.json.` },
-  );
+  const result = await editMarketplace(d, file, (text, current) => {
+    if (!Object.keys(current.teamPresets || {}).includes(name)) {
+      return { error: `${name} is no longer in marketplace.json.` };
+    }
+    if (JSON.stringify(current.teamPresets[name]) !== JSON.stringify(obj.teamPresets[name])) {
+      return { error: `The team preset ${name} changed. Open Remove team preset again to review it.` };
+    }
+    return { text: presetLib.removePreset(text, name) };
+  });
   if (!result) {
     return;
   }
@@ -6771,8 +7042,9 @@ function registerCommands(context) {
   reg('teamPlugins.removeRepository', removeRepositoryCommand);
   reg('teamPlugins.switchBranch', switchBranchCommand);
   reg('teamPlugins.useGlobalBranch', useGlobalBranchCommand);
-  reg('teamPlugins.usePersonalPreset', usePersonalPresetCommand);
-  reg('teamPlugins.savePersonalPreset', savePersonalPresetCommand);
+  reg('teamPlugins.usePersonalPreset', async () => pickPreset(await presetSession()));
+  reg('teamPlugins.savePersonalPreset', async () => saveCurrentSetup(await presetSession()));
+  reg('teamPlugins.saveCustomizations', async () => saveCustomizations(await presetSession()));
   reg('teamPlugins.removeCustomization', (node) => node?.key && changeCustomization(node.key));
   reg('teamPlugins.resetProjectCustomizations', () => changeCustomization());
   reg('teamPlugins.setWholePluginOn', (node) => setWholePlugin(node, true));

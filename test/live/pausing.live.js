@@ -37,7 +37,7 @@ module.exports = {
     writeFile(seed, '.cursor-plugin/marketplace.json', JSON.stringify({
       name: 'acme',
       plugins: ['full', 'part', 'text', 'decl', 'run', 'calm'].map((name) => ({ name, source: `./${name}` })),
-      teamPresets: { more: { description: 'More servers', enable: ['part/mcp/epsilon'] } },
+      teamPresets: { more: { description: 'More tools', enable: ['part/mcp/epsilon', 'calm/hooks'] } },
     }));
     makePlugin(seed, 'full', { skills: ['check'], rules: ['style.mdc'], extra: {
       'hooks/hooks.json': HOOKS,
@@ -46,7 +46,7 @@ module.exports = {
       'mcp.json': servers(1),
     } });
     makePlugin(seed, 'part', { skills: ['one', 'two'], extra: { 'mcp.json': gamma(1) } });
-    makePlugin(seed, 'calm', { skills: ['rest'] });
+    makePlugin(seed, 'calm', { skills: ['rest'], extra: { 'hooks/hooks.json': HOOKS } });
     makePlugin(seed, 'text', { skills: ['read'], rules: ['notes.mdc'] });
     makePlugin(seed, 'decl', { rules: ['d.mdc'], manifest: false, extra: { '.cursor-plugin/plugin.json': declared(1) } });
     makePlugin(seed, 'run', { extra: { 'mcp.json': probe(marker, 'v1'), 'hooks/hooks.json': HOOKS.replace('fixture', 'own') } });
@@ -307,13 +307,47 @@ module.exports = {
     assert.ok(read('mcp.json').includes('extra'));
     assert.equal(read('skills/check/scripts/check.py'), '# skill script v2\n');
 
-    t.step('a preset turns an item on and accepts it');
-    hook.clearCalls();
-    hook.respond((r) => (r.kind === 'showQuickPick' && r.canPickMany ? ['more'] : r.modal ? 'Enable' : undefined));
-    await vscode.commands.executeCommand('teamPlugins.applyPreset', { kind: 'repo', key });
+    t.step('declining a team preset replacement leaves the current plugins and accepted code as they were');
+    const previous = hook.setup().preset;
+    const previousSetup = enabledList();
+    const registrations = hook.registrations();
+    const record = fs.readFileSync(hook.recordFile(key), 'utf8');
+    const epsilonId = 'acme:part/mcp/epsilon';
+    const copyMore = async (confirm) => {
+      hook.clearCalls();
+      hook.respond((r) => {
+        if (r.kind === 'showQuickPick') {
+          return r.items.includes('more') ? 'more' : 'Copy and use in this project…';
+        }
+        if (r.kind === 'showInputBox') {
+          return 'More Tools';
+        }
+        return r.modal ? confirm : undefined;
+      });
+      await vscode.commands.executeCommand('teamPlugins.applyPreset', { kind: 'repo', key });
+      await t.idle();
+    };
+    await copyMore();
+    const modal = t.messages('showWarningMessage').find((m) => m.modal);
+    assert.ok(modal?.buttons.includes('Copy and use'), JSON.stringify(t.messages()));
+    assert.match(modal.detail, /MCP servers.*part\/mcp\/epsilon/);
+    assert.match(modal.detail, /Hooks.*calm\/hooks/);
+    assert.equal(enabledList(), previousSetup);
+    assert.deepEqual(hook.registrations(), registrations);
+    assert.equal(fs.readFileSync(hook.recordFile(key), 'utf8'), record);
+
+    t.step('copying and using the team preset keeps its changed server paused');
+    await copyMore('Copy and use');
+    assert.equal(hook.setup().preset.name, 'More Tools');
+    assert.ok(hook.setup().preset.enabled.includes(epsilonId));
+    assert.deepEqual(pausedIds(key), [epsilonId]);
+    assert.equal(t.find(`item:${epsilonId}`).checked, false);
+    assert.match(t.find(`item:${epsilonId}`).description, /Paused: changed by update/);
+    assert.equal(fs.readFileSync(hook.recordFile(key), 'utf8'), record);
+    assert.equal(hook.registrations()['acme:part'], undefined, 'the paused server is the only selected item');
+    await hook.usePreset(previous.name, previous);
     await t.idle();
-    assert.ok(!pausedIds(key).includes('acme:part/mcp/epsilon'), JSON.stringify(pausedIds(key)));
-    assert.equal(t.find('item:acme:part/mcp/epsilon').checked, true);
+
     t.step('a personal preset switch and reset do not accept a changed server');
     const gammaId = 'acme:part/mcp/gamma';
     await hook.check(`item:${gammaId}`, false);

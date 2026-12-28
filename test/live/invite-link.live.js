@@ -2,9 +2,10 @@
 
 // Copy invite link and URI handler over local HTTP git-http-backend:
 // already configured (reveal + no Open view button), modal cancel, modal confirm (unticked + reveal), invalid & local-path links.
-// With presets: the link carries one (the modal names it, the picker after the clone has it ticked), the same link for a
-// repository already followed opens the picker instead of the "already configured" message, an unknown preset says so.
+// With presets: the link names the first choice, which still needs a copy and confirmation to use. Check cancellation
+// both after adding a repository and when an invite previews a server in a repository already configured.
 
+const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { buildInviteLink } = require('../../lib/invite');
@@ -124,43 +125,85 @@ module.exports = {
       assert.ok(hook.reveals()[0].startsWith('repo:'), JSON.stringify(hook.reveals()));
       const modal = t.messages('showInformationMessage').find((m) => m.message === 'Add team plugin repository?');
       assert.ok(modal && modal.detail.includes('Preset: writer'), JSON.stringify(modal));
-      assert.ok(modal.detail.includes('until you pick a preset or enable them'), JSON.stringify(modal));
       const firstPick = await t.waitFor(
-        () => t.messages('showQuickPick').find((c) => c.canPickMany),
+        () => t.messages('showQuickPick').find((c) => c.placeHolder?.startsWith('Team presets from team-two')),
         'the preset picker after the clone',
       );
-      assert.deepEqual(firstPick.items, ['reviewer', 'writer']);
-      assert.deepEqual(firstPick.picked, ['writer']);
-      assert.ok(firstPick.placeHolder.startsWith('Presets of team-two to enable'), firstPick.placeHolder);
+      assert.equal(firstPick.canPickMany, false);
+      assert.deepEqual(firstPick.items, ['writer', 'reviewer']);
       await t.idle();
       assert.equal(t.find('plugin:team-two:review').checked, false, 'a cancelled picker leaves team-two:review unticked');
       assert.equal(t.find('plugin:team-two:docs').checked, false, 'a cancelled picker leaves team-two:docs unticked');
 
-      t.step('the same link for a repository already followed opens the picker with its preset ticked');
+      t.step('the same link lets me copy and use its preset after review');
       hook.clearCalls();
-      hook.respond((r) => (r.kind === 'showQuickPick' && r.canPickMany ? ['writer'] : undefined));
+      hook.respond((r) => {
+        if (r.kind === 'showQuickPick') {
+          return ['writer', 'Copy and use in this project…', 'Follow whole plugins'].find((label) => r.items.includes(label));
+        }
+        if (r.kind === 'showInputBox') {
+          return 'My Writer';
+        }
+        return r.modal ? 'Copy and use' : undefined;
+      });
       await hook.handleUri(linkTwo);
       await t.idle();
-      const again = t.messages('showQuickPick').filter((c) => c.canPickMany);
-      assert.equal(again.length, 1, JSON.stringify(t.messages()));
-      assert.deepEqual(again[0].picked, ['writer']);
+      const again = t.messages('showQuickPick')[0];
+      assert.equal(again.canPickMany, false);
+      assert.deepEqual(again.items, ['writer', 'reviewer']);
       assert.ok(
         !t.messages('showInformationMessage').some((m) => m.message.includes('already configured')),
         JSON.stringify(t.messages('showInformationMessage')),
       );
-      const enabledNow = hook.setup().project.enabled;
-      assert.ok(enabledNow.includes('team-two:docs'), JSON.stringify(enabledNow));
-      assert.ok(enabledNow.includes('team-two:review/skills/code-review'), JSON.stringify(enabledNow));
+      const setup = hook.setup();
+      assert.equal(setup.preset.name, 'My Writer');
+      assert.deepEqual([...setup.preset.enabled].sort(), ['team-two:docs', 'team-two:review/skills/code-review']);
+      assert.deepEqual(setup.project.enabled, []);
+
+      t.step('cancel the replacement that would turn on servers from an already configured repository');
+      const { key } = hook.states().find((state) =>
+        t.find(`repo:${state.key}`)?.children.some((child) => child.id === 'plugin:team-two:review'),
+      );
+      const record = hook.recordFile(key);
+      const accepted = fs.readFileSync(record, 'utf8');
+      const storageFile = path.join(hook.storage, 'setup.json');
+      const stored = fs.readFileSync(storageFile, 'utf8');
+      const registrations = hook.registrations();
+      const reviewCopy = registrations['team-two:review'];
+      assert.ok(reviewCopy, JSON.stringify(registrations));
+      const copyContents = () => fs.readdirSync(reviewCopy, { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile())
+        .map((entry) => [path.relative(reviewCopy, path.join(entry.parentPath, entry.name)), fs.readFileSync(path.join(entry.parentPath, entry.name), 'utf8')])
+        .sort();
+      const copyFiles = copyContents();
+      hook.clearCalls();
+      hook.respond((r) => {
+        if (r.kind === 'showQuickPick') {
+          return ['reviewer', 'Copy and use in this project…', 'Only current items'].find((label) => r.items.includes(label));
+        }
+        return r.kind === 'showInputBox' ? 'Unconfirmed Review' : undefined;
+      });
+      await hook.handleUri(buildInviteLink({ url: repoTwoUrl, preset: 'reviewer' }));
+      await t.idle();
+      const cancel = t.messages().find((r) => r.modal && r.buttons.includes('Copy and use'));
+      assert.ok(cancel, JSON.stringify(t.messages()));
+      assert.match(cancel.detail, /lint/);
+      assert.match(cancel.detail, /My Writer/);
+      assert.deepEqual(hook.setup(), setup);
+      assert.equal(fs.readFileSync(storageFile, 'utf8'), stored);
+      assert.deepEqual(hook.registrations(), registrations);
+      assert.deepEqual(copyContents(), copyFiles);
+      assert.equal(fs.readFileSync(record, 'utf8'), accepted);
 
       t.step('a link naming an unknown preset says so in the picker');
       hook.clearCalls();
       hook.respond(() => undefined);
       await hook.handleUri(buildInviteLink({ url: repoTwoUrl, preset: 'nope' }));
       await t.idle();
-      const unknown = t.messages('showQuickPick').filter((c) => c.canPickMany);
+      const unknown = t.messages('showQuickPick');
       assert.equal(unknown.length, 1, JSON.stringify(t.messages()));
       assert.ok(unknown[0].placeHolder.startsWith('team-two has no preset named nope.'), unknown[0].placeHolder);
-      assert.deepEqual(unknown[0].picked, []);
+      assert.deepEqual(unknown[0].items, ['reviewer', 'writer']);
 
       t.step('open invalid and local-path invite links');
       hook.respond(null);

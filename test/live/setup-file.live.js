@@ -2,7 +2,7 @@
 
 // setup.json, the presets and choices of every project: a start with a damaged file still shows the view, the commands and
 // why; a repaired file is read; a lock left behind doesn't stop a window; edits are saved while a sync holds the queue and
-// don't refuse each other; a rename in marketplace.json is followed and not saved, and its old name is refused.
+// don't refuse each other, preset edits included, also before a new window's first apply; a rename in marketplace.json is followed and not saved, and its old name is refused.
 
 const fs = require('fs');
 const net = require('net');
@@ -87,6 +87,35 @@ module.exports = {
       await t.waitFor(() => choices().excluded.length === 1, 'the removals in setup.json');
       assert.ok(syncing(), 'the sync ended before the removals were saved');
       assert.deepEqual(choices().excluded, [rule]);
+
+      t.step('presets are created, edited and used while a sync holds the queue');
+      const guide = 'team-test:docs/skills/write-readme';
+      const preset = (name) => stored().presets.find((p) => p.name === name);
+      const manage = (respond) => {
+        hook.respond(respond);
+        edits.push(vscode.commands.executeCommand('teamPlugins.usePersonalPreset'));
+      };
+      const pick = (name, action) => (c) => c.kind !== 'showQuickPick' ? undefined : [action, name].find((l) => c.items.includes(l));
+      manage((c, args) => {
+        if (c.kind === 'showQuickPick') {
+          return c.canPickMany ? args[0].filter((item) => item.id === guide) : 'New preset…';
+        }
+        return c.kind === 'showInputBox' ? 'Writing' : undefined;
+      });
+      await t.waitFor(() => preset('Writing'), 'the new preset in setup.json');
+      assert.deepEqual(preset('Writing').enabled, [guide]);
+      manage((c, args) => {
+        if (c.kind === 'showQuickPick' && c.canPickMany) {
+          return args[0].filter((item) => item.id === guide || item.id === skill('code-review'));
+        }
+        return c.modal ? 'Save' : pick('Writing', 'Edit…')(c);
+      });
+      await t.waitFor(() => preset('Writing').enabled.length === 2, 'the edited preset in setup.json');
+      manage(pick('Writing', 'Use in this project'));
+      await t.waitFor(() => choices().presetId === preset('Writing').id, 'the switch in setup.json');
+      assert.ok(syncing(), 'the sync ended before the presets were saved');
+      manage((c) => c.kind === 'showQuickPick' && c.items.includes('Use default') ? 'Use default' : c.modal ? 'Use' : undefined);
+      await t.waitFor(() => !choices().presetId, 'the default again in setup.json');
       await config.update('repositories', [data.url], vscode.ConfigurationTarget.Global);
     } finally {
       silent.close();
@@ -100,9 +129,88 @@ module.exports = {
     assert.ok(!fs.existsSync(path.join(hook.registrations()[review], 'rules', 'style.mdc')));
     assert.ok(fs.existsSync(path.join(hook.registrations()[review], 'skills', 'code-review', 'SKILL.md')));
 
-    t.step('a rename is followed, not saved: discarded, the plugin is still on');
+    t.step('a window whose first sync has not ended: the presets show the catalog on disk and can be used');
+    const waiting = new Set();
+    const stuck = net.createServer((socket) => waiting.add(socket.on('error', () => {})));
+    await new Promise((resolve) => stuck.listen(0, '127.0.0.1', resolve));
+    const git = async (...args) => {
+      const r = await t.git(args, t.cloneDir());
+      assert.equal(r.code, 0, r.stderr);
+    };
+    const silentUrl = `url.http://127.0.0.1:${stuck.address().port}/.insteadOf`;
+    const startup = [];
     const market = path.join(t.cloneDir(), '.cursor-plugin', 'marketplace.json');
     const marketText = fs.readFileSync(market, 'utf8');
+    try {
+      // the clone is there, and its server doesn't answer
+      await git('config', silentUrl, data.url);
+      startup.push(hook.startupSync());
+      await t.waitFor(() => waiting.size > 0, 'the silent server to be asked');
+      assert.equal(t.find(`plugin:${review}`), undefined, 'an apply has read the catalog already');
+      let rows;
+      hook.respond((c, args) => {
+        if (c.kind === 'showQuickPick' && c.items.includes('My presets')) {
+          rows = args[0];
+          return 'Writing';
+        }
+        return c.kind === 'showQuickPick' ? 'Use in this project' : undefined;
+      });
+      startup.push(vscode.commands.executeCommand('teamPlugins.usePersonalPreset'));
+      const writing = stored().presets.find((p) => p.name === 'Writing');
+      await t.waitFor(() => choices().presetId === writing.id, 'the switch in setup.json');
+      assert.match(rows.find((row) => row.label === 'Writing').detail, /^2 items · /);
+      assert.equal(t.find(`plugin:${review}`), undefined, 'the first sync ended before the switch');
+
+      t.step('before the first apply, a repository rename still prompts for the servers of the old preset');
+      const names = path.join(hook.storage, 'repo-names.json');
+      const remembered = fs.readFileSync(names, 'utf8');
+      const renamed = { ...JSON.parse(marketText), name: 'renamed', teamPresets: { obsolete: { enable: ['docs'] } } };
+      fs.writeFileSync(market, JSON.stringify(renamed));
+      hook.clearCalls();
+      hook.respond((c) => c.kind === 'showQuickPick' ? 'Use default' : undefined);
+      startup.push(vscode.commands.executeCommand('teamPlugins.usePersonalPreset'));
+      const modal = (button) => t.messages('showWarningMessage').find((c) => c.modal && c.buttons.includes(button));
+      await t.waitFor(() => modal('Use') || !choices().presetId, 'review before switching back to Default');
+      assert.match(modal('Use')?.detail || '', /renamed:review\/mcp\/lint/);
+      assert.equal(choices().presetId, writing.id, 'cancelling keeps Writing');
+      assert.equal(fs.readFileSync(names, 'utf8'), remembered, 'a preview does not record a rename');
+
+      t.step('the palette previews team edits before the first apply and writes after the sync');
+      hook.respond((c) => {
+        if (c.kind === 'showQuickPick') {
+          return 'New preset…';
+        }
+        return c.kind === 'showInputBox' ? 'writing' : c.modal ? 'Save team preset' : undefined;
+      });
+      startup.push(vscode.commands.executeCommand('teamPlugins.savePreset'));
+      await t.waitFor(() => modal('Save team preset'), 'save preview');
+      assert.match(modal('Save team preset').message, /in renamed/);
+      assert.match(modal('Save team preset').detail, /docs\/skills\/write-readme/);
+      hook.respond((c) => c.kind === 'showQuickPick' ? 'obsolete' : c.modal ? 'Remove' : undefined);
+      startup.push(vscode.commands.executeCommand('teamPlugins.removePreset'));
+      await t.waitFor(() => modal('Remove'), 'removal confirmation');
+      assert.match(modal('Remove').message, /obsolete from renamed/);
+      assert.ok(syncing());
+      assert.deepEqual(JSON.parse(fs.readFileSync(market, 'utf8')), renamed);
+    } finally {
+      stuck.close();
+      for (const socket of waiting) {
+        socket.destroy();
+      }
+    }
+    await Promise.all(startup);
+    await git('config', '--unset', silentUrl);
+    const authored = JSON.parse(fs.readFileSync(market, 'utf8')).teamPresets;
+    assert.deepEqual(Object.keys(authored), ['writing'], JSON.stringify(t.messages()));
+    assert.deepEqual(authored.writing.enable.sort(), ['docs/skills/write-readme', 'review/skills/code-review']);
+    fs.writeFileSync(market, marketText);
+    await t.waitFor(() => t.find(`plugin:${review}`), 'the original repository name');
+    hook.respond((c) => c.kind === 'showQuickPick' ? 'Use default' : c.modal ? 'Use' : undefined);
+    await vscode.commands.executeCommand('teamPlugins.usePersonalPreset');
+    await t.idle();
+    assert.ok(hook.registrations()[review]);
+
+    t.step('a rename is followed, not saved: discarded, the plugin is still on');
     const latest = stored();
     latest.presets[0].enabled.push('team-test:docs');
     fs.writeFileSync(file, JSON.stringify(latest));

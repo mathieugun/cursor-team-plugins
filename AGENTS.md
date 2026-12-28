@@ -75,7 +75,8 @@ only the current version, with no history). Internals, platform notes, detailed 
   `snapshotOriginal`, `expectedDestinationKey`, `canRemoveSharedOriginal`, `servesOtherProjects`, `removeOriginals`: content keys and original
   removal shared by Share and Create team repository), `projectSettings` (`stringList`, `projectScopes`,
   `projectValues`: branch pin settings scopes),
-  `setup` (`projectKey`, `setupOf`, `allSetups`, `turnOnEverywhere`, `choosePreset`, `savePreset`, `readSetup`, `loadSetup`, `updateSetup`: private presets and project choices), `outside`
+  `setup` (private preset storage and project choices), `personal` (snapshots, editor and summary),
+  `presetActions` (personal preset changes and previews), `outside`
   (`scan`, `match`, `shareItem`, `canRemoveOriginal`: loose project and personal inventory, other plugins from
   `~/.cursor/plugins/{local,cache}` and `~/.claude/plugins/`, team marks and Share),
   `rename`
@@ -83,7 +84,7 @@ only the current version, with no history). Internals, platform notes, detailed 
   `openCode` (`parseAgent`, `parseServer`, `convertAgent`, `convertServer`, `agentKey`, `readVersions`, `STATES`: a plugin's OpenCode
   versions in `<plugin>/opencode/`, read by both hosts), `openCodeConvert` (`planConversion`, `applyConversion`, `markUpToDate`,
   `resultText`: Convert to OpenCode),
-  `presets` (`parsePresets`, `presetChanges`, `rowDetail`, `confirmText`, `presetOfSelection`, `renamePresetIds`,
+  `presets` (`parsePresets`, `presetChanges`, `additions`, `presetOfSelection`, `renamePresetIds`,
   `editableMarketplace`, `savePreset`, `removePreset`: the repository's presets, `teamPresets` in `marketplace.json`),
   `codeVersions` (`keyOfDisk`, `codeOf`, `refusedLink` (no commit with a link is installed or pushed), `keyAt`, `readCode`, `isScript`: the code a commit holds, keys from content only), `pausing` (`ALL_KINDS`, `recordFile`,
   `updateRecord`, `baselineRecord`, `pausedItems`, `applyPauses` (`raw`, `held`), `componentsToAccept`, `keysOn`, `unreviewed`, `trustOwn`, `pausedBeyondOwn`, `commitOf`, `selfOf`, `codeAt`, `acceptedCommit`, `acceptedVersion`, `heldScripts`, `claimQuestion`, `loadPauses`, `acceptKeys`, `acceptPaused`, `acceptTurnedOn`, `pauseStateMatches`, the message texts: what an
@@ -130,8 +131,8 @@ only the current version, with no history). Internals, platform notes, detailed 
   `setup-file.live.js` checks a damaged or locked `setup.json`, edits during a sync and renames.
   `local-copies.live.js` checks partly ticked plugins of a local clone and of a draft.
   `links.live.js` checks a symbolic link in a plugin, pushed (never installed) or made on disk, and its repair.
-  `outside.live.js` checks the lazy view, opening, refresh, team marks and Share. `presets.live.js` checks presets
-  (apply, save, remove, the invite link's preset and the picker after adding a repository); `open-git-server.js` serves
+  `outside.live.js` checks the lazy view, opening, refresh, team marks and Share. `presets.live.js` and
+  `personal-presets.live.js` check team copies, authoring, personal presets and invitations; `open-git-server.js` serves
   a repository over http for it and for `invite-link.live.js`. `sample.live.js` checks the sample catalog and project
   (linked-directory refusal, copies into storage, local repository, `ui.openFolder`). `copy-edits.live.js` holds an
   edit in a plugin copy (watcher debounce stretched) through branch switches, a conflict, a commit on the same branch

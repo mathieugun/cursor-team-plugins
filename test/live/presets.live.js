@@ -1,8 +1,7 @@
 'use strict';
 
-// Presets of marketplace.json: Apply preset… (the picker, the confirmation for MCP servers, ticking fully, "already
-// enabled"), Save my selection as preset… (new and replace, the file's key order, Local changes), Remove preset…, Copy
-// invite link with a preset, and the picker after Add repository and Add local repository.
+// Presets of marketplace.json: preview and copy, Save as team preset… (new and replace, the file's key order,
+// Local changes), Remove preset…, Copy invite link with a preset, and the picker after adding a repository.
 
 const fs = require('fs');
 const path = require('path');
@@ -29,7 +28,6 @@ module.exports = {
     const { hook, assert, vscode, data } = t;
     const config = () => vscode.workspace.getConfiguration('teamPlugins');
     const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
-    const pickMany = (value) => (r) => (r.kind === 'showQuickPick' && r.canPickMany ? value : undefined);
     const modals = () => t.messages('showWarningMessage').filter((c) => c.modal);
     const infos = () => t.messages('showInformationMessage').map((c) => c.message);
     const server = await startOpenGitServer(data.reposRoot);
@@ -41,7 +39,7 @@ module.exports = {
       const key = hook.states()[0].key;
       const repoArg = { kind: 'repo', key };
 
-      t.step('Save my selection as preset…: refused while nothing is ticked');
+      t.step('Save as team preset…: refused while nothing is ticked');
       hook.clearCalls();
       await vscode.commands.executeCommand('teamPlugins.savePreset', repoArg);
       assert.ok(
@@ -50,71 +48,83 @@ module.exports = {
       );
       assert.equal(t.messages('showQuickPick').length + t.messages('showInputBox').length, 0, JSON.stringify(t.messages()));
 
-      t.step('Apply preset…: writer ticks docs and one skill of review');
+      t.step('a team preset changed while the confirmation is open cannot be copied or activated');
+      const market = path.join(t.cloneDir(key), '.cursor-plugin', 'marketplace.json');
+      const original = fs.readFileSync(market, 'utf8');
+      const setupFile = path.join(hook.storage, 'setup.json');
+      const before = fs.readFileSync(setupFile, 'utf8');
       hook.clearCalls();
-      hook.respond(pickMany(['writer']));
+      hook.respond((r) => {
+        if (r.kind === 'showQuickPick') {
+          return ['reviewer', 'Copy and use in this project…', 'Only current items'].find((label) => r.items.includes(label));
+        }
+        if (r.kind === 'showInputBox') {
+          return 'Stale';
+        }
+        if (r.modal && r.buttons.includes('Copy and use')) {
+          const changed = JSON.parse(original);
+          changed.teamPresets.reviewer.enable = ['docs'];
+          fs.writeFileSync(market, JSON.stringify(changed));
+          return 'Copy and use';
+        }
+      });
+      await vscode.commands.executeCommand('teamPlugins.applyPreset', repoArg);
+      assert.ok(t.messages('showErrorMessage').some((r) => /preset changed/.test(r.message)), JSON.stringify(t.messages()));
+      assert.equal(fs.readFileSync(setupFile, 'utf8'), before);
+      assert.deepEqual(hook.registrations(), {});
+      fs.writeFileSync(market, original);
+      await t.idle();
+
+      t.step('preview reviewer and copy it as a personal preset');
+      hook.clearCalls();
+      hook.respond((r) => {
+        if (r.kind === 'showQuickPick') {
+          return ['reviewer', 'Make a personal copy…', 'Follow whole plugins'].find((label) => r.items.includes(label));
+        }
+        return r.kind === 'showInputBox' ? 'My Review' : undefined;
+      });
       await vscode.commands.executeCommand('teamPlugins.applyPreset', repoArg);
       await t.idle();
-      const pick = t.messages('showQuickPick');
-      assert.equal(pick.length, 1, JSON.stringify(pick));
-      assert.equal(pick[0].canPickMany, true);
-      assert.deepEqual(pick[0].items, ['reviewer', 'writer']);
-      assert.equal(pick[0].placeHolder, 'Presets of team-test to enable (Esc: pick plugins in the view yourself)');
-      assert.equal(t.messages('showWarningMessage').length, 0, JSON.stringify(t.messages('showWarningMessage')));
-      let enabled = hook.setup().project.enabled;
-      assert.ok(enabled.includes('team-test:docs'), JSON.stringify(enabled));
-      assert.ok(enabled.includes('team-test:review/skills/code-review'), JSON.stringify(enabled));
-      assert.ok(infos().includes('Team plugins: enabled writer from team-test.'), JSON.stringify(infos()));
-      const registered = await t.waitFor(() => hook.registrations()['team-test:review'], 'review registered from a copy');
-      const skill = path.join(registered, 'skills', 'security-check', 'SKILL.md');
-      assert.ok(!fs.existsSync(skill));
+      const pick = t.messages('showQuickPick')[0];
+      assert.equal(pick.canPickMany, false);
+      assert.deepEqual(pick.items, ['reviewer', 'writer']);
+      assert.match(pick.placeHolder, /^Team presets from team-test/);
+      assert.deepEqual(modals(), []);
+      assert.equal(hook.setup().preset.name, 'Default');
+      assert.deepEqual(hook.registrations(), {});
 
-      t.step('Apply preset…: reviewer and writer together ask first because of the MCP servers');
-      const before = JSON.stringify(hook.setup().project.enabled);
+      t.step('use My Review after confirming its servers, then tick docs');
       hook.clearCalls();
-      hook.respond((r) => (r.kind === 'showQuickPick' && r.canPickMany ? ['reviewer', 'writer'] : undefined));
-      await vscode.commands.executeCommand('teamPlugins.applyPreset', repoArg);
+      hook.respond((r) => {
+        if (r.kind === 'showQuickPick') {
+          return ['My Review', 'Use in this project'].find((label) => r.items.includes(label));
+        }
+        return r.modal ? 'Use' : undefined;
+      });
+      await vscode.commands.executeCommand('teamPlugins.usePersonalPreset');
+      await t.idle();
+      assert.equal(hook.setup().preset.name, 'My Review');
+      assert.match(modals()[0].detail, /review\/mcp\/lint/);
+      assert.match(modals()[0].detail, /review\/mcp\/tickets/);
+      await hook.check('plugin:team-test:docs', true);
+
+      t.step('the team authoring preview lists excluded items and can be cancelled');
+      await hook.check('item:team-test:review/skills/security-check', false);
+      hook.clearCalls();
+      hook.respond((r) => {
+        if (r.kind === 'showQuickPick') {
+          return 'New preset…';
+        }
+        return r.kind === 'showInputBox' ? 'partial' : undefined;
+      });
+      await vscode.commands.executeCommand('teamPlugins.savePreset', repoArg);
       await t.idle();
       assert.equal(modals().length, 1, JSON.stringify(t.messages()));
-      assert.equal(modals()[0].message, 'Enable reviewer, writer from team-test?');
-      assert.ok(modals()[0].detail.includes('review/mcp/lint, review/mcp/tickets'), modals()[0].detail);
-      assert.equal(JSON.stringify(hook.setup().project.enabled), before, 'a declined confirmation changed the settings');
-      hook.clearCalls();
-      hook.respond((r) =>
-        r.kind === 'showQuickPick' && r.canPickMany ? ['reviewer', 'writer'] : r.modal ? 'Enable' : undefined,
-      );
-      await vscode.commands.executeCommand('teamPlugins.applyPreset', repoArg);
-      await t.idle();
-      assert.deepEqual(hook.setup().project.enabled, ['team-test:docs', 'team-test:review', 'team-test:review/skills/code-review']);
-      assert.ok(infos().includes('Team plugins: enabled reviewer, writer from team-test.'), JSON.stringify(infos()));
-      await t.waitFor(() => t.find('plugin:team-test:review')?.checked === true, 'review ticked');
-      assert.equal(hook.registrations()['team-test:review'], registered);
-      assert.ok(fs.existsSync(skill));
-      const market = path.join(t.cloneDir(key), '.cursor-plugin', 'marketplace.json');
-
-      t.step('Apply preset…: an explicit exclusion is kept, then everything is already enabled');
-      await hook.check('item:team-test:review/skills/security-check', false);
-      await t.idle();
-      assert.equal(hook.registrations()['team-test:review'], registered);
-      assert.ok(!fs.existsSync(skill));
-      hook.clearCalls();
-      hook.respond((r) => (r.kind === 'showQuickPick' && r.canPickMany ? ['reviewer'] : r.modal ? 'Enable' : undefined));
-      await vscode.commands.executeCommand('teamPlugins.applyPreset', repoArg);
-      await t.idle();
-      assert.deepEqual(hook.setup().project.disabled, ['team-test:review/skills/security-check']);
-      assert.ok(infos().some((message) => message.includes('project customizations keep some items in reviewer off')));
-      assert.ok(!fs.existsSync(skill));
+      assert.match(modals()[0].detail, /review\/skills\/security-check/);
+      assert.deepEqual(readJson(market).teamPresets, SAMPLE_PRESETS);
       await vscode.commands.executeCommand('teamPlugins.removeCustomization', { key: 'team-test:review/skills/security-check' });
-      await t.waitFor(() => fs.existsSync(skill), 'preset selection restored');
-      hook.clearCalls();
-      await vscode.commands.executeCommand('teamPlugins.applyPreset', repoArg);
-      await t.idle();
-      assert.ok(
-        infos().includes('Team plugins: everything in reviewer is already enabled.'),
-        JSON.stringify(t.messages()),
-      );
 
-      t.step('Save my selection as preset…: a new preset');
+      t.step('Save as team preset…: a new preset');
       hook.clearCalls();
       hook.respond((r) => {
         if (r.kind === 'showQuickPick') {
@@ -123,7 +133,7 @@ module.exports = {
         if (r.kind === 'showInputBox') {
           return r.prompt === 'Name of the new preset in team-test' ? 'mine' : 'Mine';
         }
-        return undefined;
+        return r.modal ? 'Save team preset' : undefined;
       });
       await vscode.commands.executeCommand('teamPlugins.savePreset', repoArg);
       await t.idle();
@@ -138,13 +148,13 @@ module.exports = {
       assert.deepEqual(saved.buttons, ['Commit and push']);
       await t.waitFor(() => t.find(`change:${key}|.cursor-plugin/marketplace.json`), 'marketplace.json under Local changes');
 
-      t.step('Save my selection as preset…: replace it, keeping its place');
+      t.step('Save as team preset…: replace it, keeping its place');
       hook.clearCalls();
       hook.respond((r) => {
         if (r.kind === 'showQuickPick') {
           return 'Replace mine';
         }
-        return r.kind === 'showInputBox' ? 'Mine 2' : undefined;
+        return r.kind === 'showInputBox' ? 'Mine 2' : r.modal ? 'Save team preset' : undefined;
       });
       await vscode.commands.executeCommand('teamPlugins.savePreset', repoArg);
       await t.idle();
@@ -154,7 +164,7 @@ module.exports = {
       assert.deepEqual(Object.keys(presets), ['reviewer', 'writer', 'mine']);
       assert.deepEqual(presets.mine, { description: 'Mine 2', enable: ['review', 'docs'] });
 
-      t.step('Save my selection as preset…: a new preset with a taken name asks to replace it');
+      t.step('Save as team preset…: a new preset with a taken name asks to replace it');
       hook.clearCalls();
       hook.respond((r) => {
         if (r.kind === 'showQuickPick') {
@@ -170,6 +180,24 @@ module.exports = {
       );
       assert.equal(t.messages('showInputBox').length, 1, 'no description is asked after a declined replace');
       assert.deepEqual(readJson(market).teamPresets.writer, SAMPLE_PRESETS.writer);
+
+      t.step('a pending removal leaves a replacement of the same name intact');
+      hook.clearCalls();
+      hook.respond((r) => {
+        if (r.kind === 'showQuickPick') {
+          return 'mine';
+        }
+        if (r.modal) {
+          const changed = readJson(market);
+          changed.teamPresets.mine.enable = ['docs'];
+          fs.writeFileSync(market, JSON.stringify(changed));
+          return 'Remove';
+        }
+      });
+      await vscode.commands.executeCommand('teamPlugins.removePreset', repoArg);
+      await t.idle();
+      assert.ok(t.messages('showErrorMessage').some((r) => /preset mine changed/.test(r.message)), JSON.stringify(t.messages()));
+      assert.deepEqual(readJson(market).teamPresets.mine.enable, ['docs']);
 
       t.step('Remove preset…');
       hook.clearCalls();
@@ -197,34 +225,36 @@ module.exports = {
       t.step('Add repository: the picker opens by itself once the clone is read');
       hook.clearCalls();
       hook.respond((r) => {
+        if (r.kind === 'showQuickPick') {
+          return ['reviewer', 'Copy and use in this project…', 'Follow whole plugins'].find((label) => r.items.includes(label));
+        }
         if (r.kind === 'showInputBox') {
-          return data.two;
+          return r.prompt?.includes('preset') ? 'Second Review' : data.two;
         }
-        if (r.kind === 'showQuickPick' && r.canPickMany) {
-          return ['reviewer'];
-        }
-        return r.modal ? 'Enable' : undefined;
+        return r.modal ? 'Copy and use' : undefined;
       });
       await vscode.commands.executeCommand('teamPlugins.addRepository');
-      await t.waitFor(() => hook.setup().project.enabled.includes('team-two:review'), 'team-two:review enabled', 60000);
+      await t.waitFor(() => hook.setup().preset.name === 'Second Review', 'team-two preset used', 60000);
       await t.idle();
-      const added = t.messages('showQuickPick').filter((c) => c.canPickMany);
+      const added = t.messages('showQuickPick').filter((c) => c.placeHolder?.startsWith('Team presets from team-two'));
       assert.equal(added.length, 1, JSON.stringify(t.messages()));
-      assert.ok(added[0].placeHolder.startsWith('Presets of team-two to enable'), added[0].placeHolder);
+      assert.ok(hook.registrations()['team-two:review']);
+      assert.equal(hook.registrations()['team-test:review'], undefined, 'replacement drops the old preset');
+      assert.ok(hook.registrations()['team-test:docs'], 'project customizations are kept');
 
       t.step('Add local repository: the picker, cancelled');
       hook.clearCalls();
       hook.respond((r) => (r.kind === 'showOpenDialog' ? [vscode.Uri.file(data.threeFolder)] : undefined));
       await vscode.commands.executeCommand('teamPlugins.addLocalRepository');
       const local = await t.waitFor(
-        () => t.messages('showQuickPick').find((c) => c.canPickMany && c.placeHolder.includes('team-three')),
+        () => t.messages('showQuickPick').find((c) => c.placeHolder?.startsWith('Team presets from team-three')),
         'the preset picker of team-three',
         60000,
       );
       assert.deepEqual(local.items, ['reviewer', 'writer']);
       await t.idle();
-      enabled = hook.setup().project.enabled;
-      assert.ok(!enabled.some((id) => id.startsWith('team-three:')), JSON.stringify(enabled));
+      assert.equal(hook.setup().preset.name, 'Second Review');
+      assert.ok(!Object.keys(hook.registrations()).some((id) => id.startsWith('team-three:')));
     } finally {
       await server.close();
     }

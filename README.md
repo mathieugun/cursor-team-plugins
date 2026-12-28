@@ -63,8 +63,8 @@ Cursor opens a guided walkthrough after install (reopen anytime via **Team Plugi
    `.cursor` rules, skills, commands, agents and MCP servers.
 3. **Add the repository.** Open **Team Plugins** in the activity bar and click **Add repository** (`+`), or add URLs to
    `teamPlugins.repositories`.
-4. **Pick your plugins.** Tick plugins or individual items, or pick one of the repository's presets (see "Presets"
-   below); they are available immediately in new chats.
+4. **Pick your plugins.** Tick plugins or individual items, or copy and use a team preset (see "Presets"
+   below). Your choices are available immediately in new chats.
 
 No team repository to follow yet? Run **Team Plugins: Try the sample catalog**: it adds a small catalog bundled with the
 extension (plugins `review` and `writing`, nothing to clone) and offers a sample project. Open the
@@ -80,43 +80,60 @@ it.
 
 Right-click a repository (or run **Team Plugins: Copy invite link**) to share a
 `cursor://mathieugun.cursor-team-plugins/add?...` link. Copied invite links always point to the team's default branch.
-Opening it installs the extension if needed, confirms adding
-the repository with plugins unticked unless you pick a preset, and opens the **Team Plugins** view so your teammate can
-pick what they want. If a repository declares presets, **Copy invite link** asks which one the link pre-selects (or none);
-opening it later for a repository you already follow offers that preset in the same picker. If
+Opening it installs the extension if needed, asks before adding the repository and opens **Team Plugins**.
+**Copy invite link** can suggest a team preset, even for someone who already follows the repository.
+The suggestion appears first in the picker. Previewing it activates nothing. If
 a chat app doesn't link `cursor://` URLs, paste it in a browser address bar or run `cursor --open-url "<link>"`.
 
 ### Presets
 
-Each project starts with your personal **Default** preset. It starts empty for new users. On upgrade, the extension
-imports your previous global ticks and exclusions once and leaves the original settings alone.
+Click the preset name at the top of **Team Plugins** or run **Team Plugins: Choose or manage presets…**.
+The picker shows your presets and the team's, with the source, item count and estimated context per chat.
+You and a team can both have a preset called Backend.
 
-- Run **Team Plugins: Save current setup as personal preset…** to save your ticks across repositories. Replacing a
-  preset updates every project that uses it. You’ll be asked to confirm.
-- Run **Team Plugins: Use personal preset…** to switch this project to a saved preset or choose **Use default**.
-  Switching and saving both keep your project customizations.
+New projects follow your default. The initial **Default** preset starts empty for new users. On upgrade,
+the extension imports your previous global ticks and exclusions once and leaves the original settings alone.
+
+- Choose **Use in this project** to switch presets. Items supplied only by the previous preset go away.
+  Your project's additions and exclusions stay. **Use default** follows your default again. **Make default**
+  changes only projects following the default.
+- **New preset…** and **Edit…** let you pick items across repositories. The editor shows the preset's own
+  choices. Select current items individually and tick **Follow future items** for any plugin whose new
+  items you also want. Selecting the last current item never enables future items. Leave unavailable choices
+  checked to keep them for when you switch back to another branch or reconnect a repository.
+- **Duplicate** makes an independent copy. **Rename** keeps the preset selected in every project using it.
+  Before **Delete**, choose a replacement if the preset is in use.
+- **Save current setup as…** creates a personal preset from your selection, including project customizations,
+  and leaves this project as it was. For whole plugins, choose **Only current items** to keep today's list
+  or **Follow whole plugins** to include future items too. A plugin that only declares commands, agents or MCP servers
+  in `plugin.json` has no items to list, so it stays whole.
+- **Save customizations to preset…** previews changes to the current preset for every project that uses it.
+  Saving clears this project's customizations, including redundant ones. Other projects keep their own.
+  To discard your customizations instead, use **Reset project customizations**.
 
 ### Team presets
 
-A team repository can declare presets: named sets of plugins and items that follow a role (`backend`, `data`, `writer`).
-When you add a repository (**Add repository**, **Add local repository** or an invite link) and it declares presets, a
-list opens once the clone is read: tick the presets you want and press `Enter` (or press `Esc` to pick plugins in the
-view yourself). Each row shows the preset's description, the plugins it names, how many items it would add and their
-context cost. Run **Apply preset...** (right-click a repository) to open the same list any time.
+When you add a repository or follow an invite, choose a team preset to preview its contents, or press
+`Esc` to skip. You can also right-click a repository and choose **Browse team presets…**.
+If a plugin can only be copied whole, the preview lists it by name and shows that future items are
+included. Select the plugin to read its `plugin.json`.
 
-- Applying a team preset adds choices to this project, keeping your explicit exclusions. It leaves your personal
-  preset alone. Run **Apply preset...** again to get what the team added since.
-- When the presets you picked turn on MCP servers or hooks, which run commands on your machine, a dialog names them
-  and asks before anything is enabled.
-- Champions write presets from the view. Tick what the preset should hold, right-click the repository and run **Save my
-  selection as preset...** (a new preset, or **Replace** an existing one, with an optional description), or **Remove
-  preset...**. The edit shows under **Local changes**; **Commit and push** shares it. A plugin enabled with some items
-  unticked is saved as the list of its ticked items.
-- A preset that names a plugin or item the repository doesn't have is flagged in the view and before a push, and the
-  list skips the unknown name. Renaming a plugin or an item from the view updates the presets that name it.
+- **Make a personal copy…** saves the preset privately. **Copy and use in this project…** also offers to
+  replace your current preset and shows what you'll gain and lose. The team's later edits to its list
+  leave your copy alone. You'll still receive updates to the items you selected.
+- Review new MCP servers and hooks before switching. They can run commands on your machine.
+  Code paused after an update still needs its own review.
+- To share a selection, right-click the repository and choose **Save as team preset…**. Review the
+  included and omitted choices for that repository. Whole plugins with exclusions are saved as individual
+  items. **Remove team preset…** removes an entry. During a sync, you can preview either edit right away.
+  The file is updated after the sync finishes. If the sync brings in new commits, a save is refused and you review it
+  again. A removal is refused only if that preset changed.
+  Review **Local changes** and use **Commit and push** to publish your edits.
+- The view and pre-push checks flag unknown names, and the picker skips them. Renaming a plugin or an item
+  from the view updates the team presets that name it.
 
-Presets live in `.cursor-plugin/marketplace.json` under `teamPresets` (ids are relative to the repository, with the same
-names as in the view; Cursor ignores the key):
+The repository stores team presets in `.cursor-plugin/marketplace.json` under `teamPresets`.
+Use IDs relative to that repository. Cursor ignores this key.
 
 ```json
 {
@@ -239,7 +256,7 @@ they sync, use **Conflicts** (in orange, `teamPlugins.conflictForeground`) to **
 Unticking a conflicted item keeps the pending edit outside the active copy. Ticking it again puts
 your edit back in the copy, still in conflict. Commands that act on a
 repository (**Commit and push**, **Push to a new branch…**, **Merge default branch**, **Switch branch…**, **Use global
-branch**, **Rename**, **Move to a repository**, and preset edits) stop for that repository if its copies have unresolved conflicts, a busy sync
+branch**, **Rename**, **Move to a repository**, and team preset edits) stop for that repository if its copies have unresolved conflicts, a busy sync
 lock, or a sync failure (**Discard local changes** still allows conflicts); other repositories stay usable.
 
 ### Following another branch

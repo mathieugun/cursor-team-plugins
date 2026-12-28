@@ -158,7 +158,7 @@ const MENU_BEFORE = {
   'changes.error': '',
   'change': '',
   'conflicts': '',
-  'customizations': 'resetProjectCustomizations',
+  'customizations': 'saveCustomizations resetProjectCustomizations',
   'customization': 'removeCustomization',
   'conflict': 'openConflict keepRepositoryVersion keepCopyVersion',
   'repo.managed': 'whatChanged switchBranch openRepo copyInviteLink applyPreset savePreset removePreset removeRepository newPlugin',

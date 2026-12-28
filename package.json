@@ -169,12 +169,17 @@
     "commands": [
       {
         "command": "teamPlugins.usePersonalPreset",
-        "title": "Use personal preset…",
+        "title": "Choose or manage presets…",
+        "category": "Team Plugins"
+      },
+      {
+        "command": "teamPlugins.saveCustomizations",
+        "title": "Save customizations to preset…",
         "category": "Team Plugins"
       },
       {
         "command": "teamPlugins.savePersonalPreset",
-        "title": "Save current setup as personal preset…",
+        "title": "Save current setup as…",
         "category": "Team Plugins"
       },
       {
@@ -260,17 +265,17 @@
       },
       {
         "command": "teamPlugins.applyPreset",
-        "title": "Apply preset…",
+        "title": "Browse team presets…",
         "category": "Team Plugins"
       },
       {
         "command": "teamPlugins.savePreset",
-        "title": "Save my selection as preset…",
+        "title": "Save as team preset…",
         "category": "Team Plugins"
       },
       {
         "command": "teamPlugins.removePreset",
-        "title": "Remove preset…",
+        "title": "Remove team preset…",
         "category": "Team Plugins"
       },
       {
@@ -480,6 +485,10 @@
           "command": "teamPlugins.removeCustomization",
           "when": "view == teamPlugins.plugins && viewItem == customization",
           "group": "inline"
+        },
+        {
+          "command": "teamPlugins.saveCustomizations",
+          "when": "view == teamPlugins.plugins && viewItem == customizations"
         },
         {
           "command": "teamPlugins.resetProjectCustomizations",
