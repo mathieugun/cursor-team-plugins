@@ -83,7 +83,7 @@ test('Registrar keeps going after a failed add; removeAll clears', async () => {
   const calls = [];
   const reg = new Registrar(fakeApi(calls, ['/p/c']));
   const r = await reg.apply(new Map([['c', '/p/c'], ['d', '/p/d']]));
-  assert.deepEqual(r.errors, [{ path: '/p/c', message: 'cannot add /p/c' }]);
+  assert.deepEqual(r.errors, [{ name: 'c', action: 'add', path: '/p/c', message: 'cannot add /p/c' }]);
   assert.ok(!reg.current.has('c'));
   assert.equal(reg.current.get('d'), '/p/d');
   calls.length = 0;
@@ -124,7 +124,7 @@ test('Registrar retries a rejected removal before adding its replacement', async
   assert.deepEqual(await reg.apply(next), {
     added: ['/p/b'],
     removed: [],
-    errors: [{ path: '/p/a', message: 'unregister refused' }],
+    errors: [{ name: 'a', action: 'remove', path: '/p/a', message: 'unregister refused' }],
   });
   assert.equal(reg.current.get('a'), '/p/a');
   assert.deepEqual(calls, ['remove /p/a', 'add /p/b']);
@@ -169,7 +169,7 @@ test('Registrar retries removal before registering the same path under a new nam
   failRemoval = true;
   const desired = new Map([['new:review', pluginPath]]);
   const failed = await reg.apply(desired);
-  assert.deepEqual(failed, { added: [], removed: [], errors: [{ path: pluginPath, message: 'unregister refused' }] });
+  assert.deepEqual(failed, { added: [], removed: [], errors: [{ name: 'old:review', action: 'remove', path: pluginPath, message: 'unregister refused' }] });
   assert.deepEqual([...reg.current], [['old:review', pluginPath]]);
 
   const retried = await reg.apply(desired);
@@ -205,7 +205,7 @@ test('Registrar retains the resolved path when removal fails and the old alias d
   originalGone = true;
   const desired = new Map([['new:review', alias]]);
   const failed = await reg.apply(desired);
-  assert.deepEqual(failed, { added: [], removed: [], errors: [{ path: original, message: 'unregister refused' }] });
+  assert.deepEqual(failed, { added: [], removed: [], errors: [{ name: 'old:review', action: 'remove', path: original, message: 'unregister refused' }] });
   assert.deepEqual([...reg.current], [['old:review', original]]);
   const retried = await reg.apply(desired);
   assert.deepEqual(retried, { added: [alias], removed: [original], errors: [] });

@@ -1,7 +1,7 @@
 'use strict';
 
 // The view and the status bar show what the selection costs in the context: the plugin rows and tooltips, the item
-// tooltips, the title's total, and all of it follows an edit of a rule and an unticked plugin.
+// tooltips, the total of Active items, and all of it follows an edit of a rule and an unticked plugin.
 
 const fs = require('fs');
 const path = require('path');
@@ -30,8 +30,9 @@ module.exports = {
     await t.waitFor(() => hook.registrations()['team-test:review'], 'review registered', 60000);
     await t.idle();
 
-    t.step('the plugin, its items, the title and the status bar');
-    await t.waitFor(() => hook.viewDescription() === '~39 tokens per chat', 'the title to show ~39 tokens per chat');
+    t.step('the plugin, its items, Active items and the status bar');
+    const summary = () => t.find('active-items').description;
+    await t.waitFor(() => summary() === '7 · ~39 tokens per chat', 'Active items to show ~39 tokens per chat');
     const plugin = t.find(PLUGIN);
     assert.ok(plugin.description.includes('~39 tokens'), plugin.description);
     assert.ok(plugin.tooltip.includes('In every chat: ~39 tokens (3 descriptions ~39)'), plugin.tooltip);
@@ -56,7 +57,7 @@ module.exports = {
       t.find(RULE).tooltip.includes('Applies always: the whole rule is in every chat (~11 tokens)'),
       t.find(RULE).tooltip,
     );
-    await t.waitFor(() => hook.viewDescription() === '~41 tokens per chat', 'the title to show ~41 tokens per chat');
+    await t.waitFor(() => summary() === '7 · ~41 tokens per chat', 'Active items to show ~41 tokens per chat');
     assert.ok(
       t.find(PLUGIN).tooltip.includes('In every chat: ~41 tokens (1 always-applied rule ~11, 2 descriptions ~30)'),
       t.find(PLUGIN).tooltip,
@@ -64,7 +65,7 @@ module.exports = {
 
     t.step('untick the plugin: nothing is in the chat');
     await hook.check(PLUGIN, false);
-    await t.waitFor(() => hook.viewDescription() === '', 'the title to show nothing');
+    await t.waitFor(() => summary() === '0', 'Active items to show no cost');
     assert.ok(!hook.status().tooltip.includes('In every chat'), hook.status().tooltip);
     assert.ok(!t.find(PLUGIN).description.includes('tokens'), t.find(PLUGIN).description);
     assert.ok(t.find(PLUGIN).tooltip.includes('If enabled, in every chat: ~41 tokens'), t.find(PLUGIN).tooltip);

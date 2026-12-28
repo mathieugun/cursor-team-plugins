@@ -71,10 +71,11 @@ module.exports = {
     assert.ok(fs.existsSync(path.join(registered, 'custom-rules', 'style.mdc')));
     assert.ok(!fs.existsSync(path.join(registered, 'custom-skills', 'beta')));
 
-    t.step('the view description shows a positive token total');
-    await t.waitFor(() => /~\d+ tokens per chat/.test(hook.viewDescription()), 'view description shows token total');
-    const match = hook.viewDescription().match(/~(\d+) tokens per chat/);
-    assert.ok(match && Number(match[1]) > 0, hook.viewDescription());
+    t.step('Active items shows a positive token total');
+    const summary = () => t.find('active-items').description;
+    await t.waitFor(() => /~\d+ tokens per chat/.test(summary()), 'Active items shows token total');
+    const match = summary().match(/~(\d+) tokens per chat/);
+    assert.ok(match && Number(match[1]) > 0, summary());
 
     t.step('an edit of the partial copy reaches the clone and appears in Local changes');
     const copyFile = path.join(registered, 'custom-skills', 'alpha', 'SKILL.md');

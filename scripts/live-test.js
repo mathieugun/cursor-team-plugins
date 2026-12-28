@@ -470,7 +470,9 @@ async function runLaunch(first, { launchId, cursor, slot, worker, join, onRecord
   const setupOptions = { slot, worker, dirs, outRoot, timeoutOpt };
 
   let current = await setupRun(first, { ...setupOptions, position: 1, setupStart: launchStart });
-  fs.writeFileSync(path.join(dirs.ud, 'User', 'settings.json'), JSON.stringify({ ...current.s.settings }, null, 2));
+  // on macOS the test copy of Cursor would update the installed app
+  const settings = { 'update.mode': 'none', ...current.s.settings };
+  fs.writeFileSync(path.join(dirs.ud, 'User', 'settings.json'), JSON.stringify(settings, null, 2));
 
   const args = [
     `--user-data-dir=${dirs.ud}`,

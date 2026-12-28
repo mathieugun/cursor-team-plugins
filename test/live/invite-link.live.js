@@ -73,7 +73,7 @@ module.exports = {
         () => {
           const r = hook.states().find((s) => s.key);
           const node = r && t.find(`repo:${r.key}`);
-          return node && node.description.startsWith('stable · ');
+          return node && /^\d+\/\d+ · stable( · |$)/.test(node.description);
         },
         'team-test on stable',
         60000,

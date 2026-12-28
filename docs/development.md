@@ -113,7 +113,7 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   refused by a hook or by a read-only server. git is isolated from the user's configuration through environment
   variables (`GIT_CONFIG_NOSYSTEM`, `GIT_CONFIG_GLOBAL`, `HOME`), so Git Credential Manager and `known_hosts` are never
   used. The server runs in the test process: a synchronous git against it would deadlock, use only `makeGit`.
-- **`scripts/live-test.js`** runs scenarios in isolated Cursor instances (own profile and extensions folder, nothing
+- **`scripts/live-test.js`** runs scenarios in isolated Cursor instances (own profile with Cursor's updates off, own extensions folder, nothing
   installed, the user's profile untouched). A scenario is `test/live/<name>.live.js`, exporting `{ timeoutSec?,
   launch?, setup(ctx), run(t) }`: `setup` runs in the script's process (it builds repositories with `ctx.makeTestRepo`
   and returns the `settings` written to the profile, optional `workspaceSettings`, `folders` (`[{ name, settings }]`: a
@@ -222,7 +222,8 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
     **Show**), `toggles` (`+<id>` / `-<id>` of the rows opened and closed), `viewVisible`,
     `selection` (the ids selected in the view), `refreshDuringReveal` (the next `reveal` of `lib/revealRow.js` is
     followed by a refresh),
-    `clearCalls`, `respond` (the scripted answers of
+    `clearCalls`, `setupTree` (the rows of My setup, as `tree` has those of Catalog), `setupVisible`,
+    `setupSelection`, `invoke` (runs a command on a row of either view), `respond` (the scripted answers of
     the recorder that replaces `ui`, including `writeClipboard`), `handleUri` (delivers a URI string to the registered
     URI handler), `idle` (nothing in flight for 300 ms), `debounce` (`{ applyMs, copyMs }`: the watcher debounces,
     set by the runner after each start), `shutdown` (ends the instance for the next scenario of the
@@ -232,6 +233,11 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
     problems published to the Problems panel, by path), `decoration`, `rowColor` (the colour of a row, by id), `badge` (the
     number on the view's icon), `updates` (a repository's counts, marks and removed items), `states` (per repository),
     `status` (status bar), `logLines`, `gitCheck` (the result of the last **Check git**), `storage` and `logUri`.
+  - Scenario `my-setup`: two repositories with a skill of the same name. Active items and the counts against the
+    registered folders, a window that starts while another one syncs, Untick and Undo in My setup, Reveal in Catalog
+    with everything collapsed, a repository that opens once for its first local change (and never reads its changes
+    as none while git runs), a conflict and a pause followed from Needs attention, and an Undo of a server that an
+    update changed meanwhile.
   - Scenario `walkthrough`: **Get started** opens the walkthrough tab (`Walkthrough: Team plugins`, run again until it
     shows: Cursor registers the walkthrough a few seconds after startup, and before that the command opens the generic
     Welcome tab), then **Check git** with the machine's git and with a `git.path` that doesn't exist. Step completion
@@ -744,6 +750,22 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   set) the file system has no trash, so the button reads **Delete the original(s)** and deletes for good after a modal
   confirmation (`removeSharedOriginals`).
 
+### My setup and Catalog
+
+Request 94. Two tree views over two providers (`RowTree` in `extension.js` draws the rows and keeps the ids): My setup
+(`lib/setupTree.js`) and Catalog (`lib/treeModel.js`), plus Outside team plugins. `refreshViews` refreshes the first two.
+
+- **Active** (`activeItems`): selected, not paused, and in what Cursor received: the plugin is registered and, from a
+  copy, the item is in the entry's `ids`. The list, the counts of the repositories, the cost of Active items and the
+  status bar use it, computed at each draw from the selection as it is now and the registrations and copies of the last
+  apply. Unknown (`loading…`) until the first apply of the window that registers something or meets no repository held by a
+  sync or another window (`knowsActive`).
+- **Needs attention** (`problems`): one row per cause. A repository row stands for its link errors, a failed copy plan
+  for its plugins, no plugin API for all of them. `EBUSY` and `ESTALECOPY` pass by themselves and get none.
+- **Undo** holds the setup as written (`after`): offered only while the setup and the project are still those.
+- `teamPlugins.nothingToShow` hides My setup while Catalog has no repository, so that only the welcome text shows.
+  It is false while unknown.
+
 ### Outside team plugins
 
 - `teamPlugins.outside` is a second tree in the Team Plugins container. `OutsideTree` scans on first expansion and
@@ -1050,7 +1072,8 @@ blobs with `git cat-file --batch` into an in-memory `fs` passed to `readCatalog`
   not accepted (`added` when no clone knew it, else `changed`), and a plugin with declared servers pauses as a whole for
   them; the rest of it is then listed once it is back. A script of an active plugin is an entry of its own (kind `script`,
   id `<plugin id>/script/<path>`), unless its skill is off. `applyPauses` takes the paused items out of the selection, leaves
-  it alone for scripts, and keeps the selection before the pauses in `raw`: the view ticks and counts from it.
+  it alone for scripts, and keeps the selection before the pauses in `raw`: the view ticks a plugin from it, and
+  counts only what isn't paused.
   `heldScripts` lists the unaccepted scripts of every plugin, also one that is off, each with the last accepted version when
   what runs it is on (`acceptedVersion`, shared with OpenCode): a copy must not receive them. OpenCode uses the `held` of
   `pausedItems`.
@@ -1143,9 +1166,9 @@ blobs with `git cat-file --batch` into an in-memory `fs` passed to `readCatalog`
   frontmatter `name`) reused by `lib/outside.js` (`pluginItemRow` and `teamKey`) without retaining raw file text.
 - `costOf` sums a set of children into buckets (always-applied, descriptions, matching files) and rounds each bucket to
   tokens once; `costLines` writes the tooltip lines, `itemLine` an item's line, `selectionCost` the cost of the ticked
-  items of the active plugins. `buildTree` shows a plugin's cost in its row and tooltip and an item's line in its
-  tooltip; `updateStatus` (end of every `doApply`) adds the total to the status bar tooltip and sets the view's
-  `description`.
+  items of the active plugins (the preset pickers). `buildTree` shows a plugin's cost in its row and tooltip and an
+  item's line in its tooltip. The row **Active items** and the status bar tooltip total the active items
+  (`lib/setupTree.js` `activeCost`).
 - Facts measured on Cursor 3.32.4 (2026-11-27), read in the agent host bundle
   (`resources/app/extensions/cursor-agent-host/dist/4846.js`) and the YAML values run through Cursor's own gray-matter
   4.0.3:

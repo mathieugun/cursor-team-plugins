@@ -61,10 +61,10 @@ Cursor opens a guided walkthrough after install (reopen anytime via **Team Plugi
    see "Repository access" below). Run **Team Plugins: Check git** to verify git and your commit name/email.
 2. **No team repository yet?** Run **Team Plugins: Create team repository...** to build one from your existing
    `.cursor` rules, skills, commands, agents and MCP servers.
-3. **Add the repository.** Open **Team Plugins** in the activity bar and click **Add repository** (`+`), or add URLs to
+3. **Add the repository.** Open **Team Plugins** in the activity bar and click **Add repository**, or add URLs to
    `teamPlugins.repositories`.
-4. **Pick your plugins.** Tick plugins or individual items, or copy and use a team preset (see "Presets"
-   below). Your choices are available immediately in new chats.
+4. **Pick your plugins.** Expand a repository under **Catalog** and tick plugins or individual items, or copy and use a
+   team preset (see "Presets" below). Your choices are available immediately in new chats.
 
 No team repository to follow yet? Run **Team Plugins: Try the sample catalog**: it adds a small catalog bundled with the
 extension (plugins `review` and `writing`, nothing to clone) and offers a sample project. Open the
@@ -87,7 +87,7 @@ a chat app doesn't link `cursor://` URLs, paste it in a browser address bar or r
 
 ### Presets
 
-Click the preset name at the top of **Team Plugins** or run **Team Plugins: Choose or manage presets…**.
+Click the preset name at the top of **My setup** or run **Team Plugins: Choose or manage presets…**.
 The picker shows your presets and the team's, with the source, item count and estimated context per chat.
 You and a team can both have a preset called Backend.
 
@@ -168,15 +168,35 @@ cloud agents, or teammates without git access to the repository.
 
 ## Choosing plugins
 
-The **Team Plugins** view lists each repository's plugins and their items (skills, rules, commands, agents, MCP
-servers, hook groups and the files bundled with skills). Click any item to open its file in a preview tab without
-leaving the sidebar.
+The **Team Plugins** sidebar has three sections. **My setup** holds what runs here and what needs you, **Catalog**
+holds everything you can pick, and **Outside team plugins** what Cursor loads without the extension. Click any item to
+open its file in a preview tab without leaving the sidebar.
+
+**Catalog** lists each repository's plugins and their items (skills, rules, commands, agents, MCP servers, hook groups
+and the files bundled with skills). Repositories start collapsed. A repository row shows its active and available items
+(`8/124`), then only what is worth knowing: another branch, a state other than up to date, local changes and updates.
+It opens by itself when an update marks or pauses something in it, and for its first local change or conflict. The last
+row is **Add repository…**.
 
 <img src="https://raw.githubusercontent.com/mathieugun/cursor-team-plugins/main/docs/media/sidebar.png" alt="Team Plugins sidebar showing multiple repositories, per-item selection, context cost and Outside team plugins" width="470">
 
 - **Tick a plugin** to enable all its items (including future additions).
-- **Tick individual items** to enable a plugin partially (shown with a pie-chart icon and `2/3`).
+- **Tick individual items** to enable a plugin partially (shown with a pie-chart icon and `2/3`). Items paused by an update
+  aren't counted.
 - **Untick an item** in a fully enabled plugin to exclude just that item.
+
+### My setup
+
+- The first row is your preset. Click it to switch or manage presets.
+- **Needs attention** appears when something needs you: paused code, conflicts, a repository with an error, a plugin
+  that is not loaded or not up to date, local changes that can't be read. Click a paused row or a conflict to go to its
+  row in Catalog, and any other row to open the log.
+- **Project customizations** shows how many items this project adds and excludes (`+3 −2`).
+- **Active items** lists what Cursor received, by kind, with its repository: selected, not paused, and in a registered
+  plugin. A click opens the file. **Reveal in Catalog** (on the row) finds it in the tree. Untick a row to remove it
+  from this project, and click **Undo** to restore what the project said about it before. There is one undo, gone with
+  the next change of your selection, preset or project. A server or hook that an update changed meanwhile comes back
+  paused.
 
 ### Project customizations
 
@@ -197,14 +217,15 @@ same folder or workspace again brings back your choices. Ticking items never edi
 
 The view estimates the per-chat context cost of your active selection (~4 chars/token):
 
-- The view title (`~41 tokens per chat`) and status bar tooltip show the total for active items in this window.
+- **Active items** (`24 · ~1.2k tokens per chat`, with the breakdown in its tooltip) and the status bar tooltip show
+  the total for active items in this window.
 - Enabled plugins show their token count; tooltips break down always-applied rules, skill/rule descriptions, and
   glob-matched rules (shown separately, not in the always-on total).
 - Command and agent tooltips estimate the instructions loaded when invoked.
 
 ## Outside team plugins
 
-Expand **Outside team plugins** below **Plugins** to see rules, skills, commands, subagents, MCP servers and
+Expand **Outside team plugins** below **Catalog** to see rules, skills, commands, subagents, MCP servers and
 `AGENTS.md` loaded from each open workspace root's `.cursor/` folder and your personal `~/.cursor`—even before adding a
 team repository.
 
@@ -297,8 +318,8 @@ Repositories sync at startup, every `teamPlugins.updateIntervalMinutes` (60 by d
 **Sync now**. Start a new chat to pick up updated items.
 
 After an update, a notification summarizes who changed what ("Alice updated code-review"), and the view marks new or
-updated items (`N` / `M`, theme colours `teamPlugins.newItemForeground` and `teamPlugins.updatedItemForeground`). The
-view opens itself at the rows an update marked or paused; a row you close stays closed until something else changes in it. Use
+updated items (`N` / `M`, theme colours `teamPlugins.newItemForeground` and `teamPlugins.updatedItemForeground`).
+Catalog opens itself at the rows an update marked or paused; a row you close stays closed until something else changes in it. Use
 **What changed** (on the notification or repository) or **Show changes** (on an item) to view diffs against the version
 you last saw; opening a diff or file marks it seen, or use **Mark all as seen**. The files inside a skill are marked
 too and have their own **Show changes**: a file's diff shows only that file, and a skill stays marked until each of its
@@ -507,7 +528,8 @@ If access fails, the error notification offers **Open terminal** to run `git ls-
   warning icon means a paused/failed sync; a plug-off icon means offline.
 - **Blank Team Plugins view after a reload**: a Cursor bug. Click **Team plugins** in the status bar, run
   **Team Plugins: Open view**, or open another view and come back. The view's own icon can't repair it.
-- **Missing item**: check its row in the view for an error icon explaining why Cursor drops it.
+- **Missing item**: look under **Needs attention** in **My setup**, then check its row in Catalog for an error icon
+  explaining why Cursor drops it.
 - **`vscode.cursor.plugins is missing`**: update Cursor. **`git was not found`**: install git 2.38+ (or set `git.path`)
   and run **Team Plugins: Check git**.
 

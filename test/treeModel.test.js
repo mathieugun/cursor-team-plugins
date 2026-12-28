@@ -230,7 +230,7 @@ test('buildRepoNode', () => {
   assert.equal(node.kind, 'repo');
   assert.equal(node.key, 'k');
   assert.equal(node.label, 'team');
-  assert.equal(node.description, 'up to date');
+  assert.equal(node.description, '');
   assert.equal(node.icon, 'repo');
   assert.equal(node.contextValue, 'repo.managed');
   assert.deepEqual(node.children, [{ id: 'x' }]);
@@ -273,10 +273,10 @@ test('buildRepoNode shows the followed branch and the team default branch', () =
   // the description starts with the branch only when it is not the default
   const description = (branch, defaultBranch) =>
     buildRepoNode({ ...MANAGED, branch }, { lastResult: up, defaultBranch }, []).description;
-  assert.equal(description('stable', 'main'), 'stable · up to date');
-  assert.equal(description('main', 'main'), 'up to date');
-  assert.equal(description('stable', undefined), 'stable · up to date');
-  assert.equal(description('', 'main'), 'up to date');
+  assert.equal(description('stable', 'main'), 'stable');
+  assert.equal(description('main', 'main'), '');
+  assert.equal(description('stable', undefined), 'stable');
+  assert.equal(description('', 'main'), '');
   const failed = buildRepoNode(
     { ...MANAGED, branch: 'stable' },
     { lastResult: { kind: 'error', message: 'boom' }, defaultBranch: 'main' },
@@ -569,16 +569,16 @@ test('buildTree with the update summary', () => {
 test('buildRepoNode with the update summary', () => {
   const state = { lastResult: { kind: 'upToDate' } };
   const node = buildRepoNode(MANAGED, state, [], { new: 2, updated: 1, removed: 0 });
-  assert.equal(node.description, 'up to date · 2 new · 1 updated');
+  assert.equal(node.description, '2 new · 1 updated');
   const lines = node.tooltip.split('\n');
   assert.equal(lines[lines.length - 2], 'Since you last looked: 2 new, 1 updated (What changed)');
   assert.equal(lines[lines.length - 1], 'State: up to date');
   const removed = buildRepoNode(MANAGED, state, [], { new: 0, updated: 0, removed: 1 });
-  assert.equal(removed.description, 'up to date · 1 removed');
+  assert.equal(removed.description, '1 removed');
   const none = buildRepoNode(MANAGED, state, [], { new: 0, updated: 0, removed: 0 });
-  assert.equal(none.description, 'up to date');
+  assert.equal(none.description, '');
   assert.ok(!none.tooltip.includes('Since you last looked'), none.tooltip);
-  assert.equal(buildRepoNode(MANAGED, state, []).description, 'up to date');
+  assert.equal(buildRepoNode(MANAGED, state, []).description, '');
 });
 
 test('itemDecoration', () => {
@@ -674,16 +674,16 @@ test('a plugin counts its own problems and its items', () => {
 test('buildRepoNode shows the problems of the repository', () => {
   const state = { lastResult: { kind: 'upToDate', head: 'abcdef1234' } };
   const one = buildRepoNode(MANAGED, state, [], undefined, [problem('error', 0, 'bad list')]);
-  assert.equal(one.description, 'up to date · 1 problem');
+  assert.equal(one.description, '1 problem');
   assert.ok(one.tooltip.includes('Problem: bad list\nState: up to date'), one.tooltip);
   const two = buildRepoNode(MANAGED, state, [], { new: 1, updated: 0, removed: 0 }, [
     problem('error', 2, 'a'),
     problem('warning', 0, 'b'),
   ]);
-  assert.equal(two.description, 'up to date · 1 new · 2 problems');
+  assert.equal(two.description, '1 new · 2 problems');
   assert.ok(two.tooltip.includes('Problem (line 2): a\nProblem: b\nState: up to date'), two.tooltip);
-  assert.equal(buildRepoNode(MANAGED, state, [], undefined, []).description, 'up to date');
-  assert.equal(buildRepoNode(MANAGED, state, []).description, 'up to date');
+  assert.equal(buildRepoNode(MANAGED, state, [], undefined, []).description, '');
+  assert.equal(buildRepoNode(MANAGED, state, []).description, '');
 });
 
 const withContext = (id, kind, apply, chars) => ({ ...child(id, kind), context: { apply, chars } });
@@ -755,7 +755,7 @@ test('the cost lines come before the update lines', () => {
 test('buildRepoNode shows project branch override in description, contextValue and tooltip', () => {
   const state = { lastResult: { kind: 'upToDate' }, defaultBranch: 'main' };
   const pinned = buildRepoNode({ ...MANAGED, branch: 'stable', projectBranch: 'stable' }, state, []);
-  assert.equal(pinned.description, 'stable (project) · up to date');
+  assert.equal(pinned.description, 'stable (project)');
   assert.equal(pinned.contextValue, 'repo.managed.projectBranch.otherBranch');
   assert.ok(
     pinned.tooltip.includes("Branch: stable (set in this project; team's default branch: main)"),
@@ -764,7 +764,7 @@ test('buildRepoNode shows project branch override in description, contextValue a
 
   // pinning the default branch in a project is still shown in description and tooltip
   const pinnedDefault = buildRepoNode({ ...MANAGED, branch: 'main', projectBranch: 'main' }, state, []);
-  assert.equal(pinnedDefault.description, 'main (project) · up to date');
+  assert.equal(pinnedDefault.description, 'main (project)');
   assert.equal(pinnedDefault.contextValue, 'repo.managed.projectBranch');
   assert.ok(
     pinnedDefault.tooltip.includes("Branch: main (set in this project; team's default branch)"),
@@ -806,32 +806,6 @@ test('buildRepoNode context value tells the branch actions apart', () => {
 
 test('buildRepositoryTree leaves the welcome view empty without repositories or customizations', () => {
   assert.deepEqual(buildRepositoryTree(), { roots: [], pluginNodes: [] });
-});
-
-test('project customizations list explicit choices even when redundant or unavailable', () => {
-  const skill = 'P1/skills/s1';
-  const unavailable = 'absent:plugin/skills/skill';
-  const project = { enabled: ['P1', skill, 'P2'], disabled: ['P3', unavailable] };
-  const preset = { name: 'Frontend', enabled: ['P2'], excluded: [] };
-  const { roots: [group] } = buildRepositoryTree({ catalog, project, preset });
-  assert.equal(group.label, 'Project customizations');
-  assert.equal(group.description, '3 additions · 2 exclusions');
-  assert.equal(group.contextValue, 'customizations');
-  assert.deepEqual(group.children.map((row) => row.key), ['P1', skill, 'P2', 'P3', unavailable]);
-  assert.ok(group.children.every((row) => row.contextValue === 'customization' && row.checked === undefined));
-  const [whole, item, plus, minus, missing] = group.children;
-  assert.equal(whole.label, '+ P1');
-  assert.doesNotMatch(whole.tooltip, /Already/);
-  assert.match(item.tooltip, /Already on by the whole-plugin customization/);
-  assert.match(plus.tooltip, /Already on in Frontend/);
-  assert.match(minus.tooltip, /Already off in Frontend/);
-  assert.equal(missing.id, `customization:${unavailable}`);
-  assert.equal(missing.description, 'Unavailable');
-  assert.match(missing.tooltip, /Currently unavailable/);
-  const { roots: [changed] } = buildRepositoryTree({ catalog, project, preset: { ...preset, name: 'Backend', enabled: ['P3'] } });
-  assert.deepEqual(changed.children.map((row) => row.id), group.children.map((row) => row.id));
-  assert.doesNotMatch(changed.children[2].tooltip, /Already/);
-  assert.doesNotMatch(changed.children[3].tooltip, /Already/);
 });
 
 test('buildRepositoryTree root and child ordering, pluginNodes, machine tooltip, counts and problems', () => {
@@ -883,17 +857,17 @@ test('buildRepositoryTree root and child ordering, pluginNodes, machine tooltip,
     catalogs,
     states,
     eff,
-    project,
+    active: new Set([skill.id]),
     conflicts,
     machine: 'devbox',
   });
 
   assert.deepEqual(
     roots.map((r) => r.id),
-    ['project-customizations', 'repo:team-1'],
+    ['repo:team-1', 'add-repository'],
   );
-  assert.equal(roots[0].label, 'Project customizations');
-  const repoNode = roots[1];
+  assert.equal(roots[1].label, 'Add repository…');
+  const repoNode = roots[0];
   assert.deepEqual(
     repoNode.children.map((c) => c.id),
     ['conflicts:team-1', 'changes:team-1', 'plugin:team:review'],
@@ -904,7 +878,7 @@ test('buildRepositoryTree root and child ordering, pluginNodes, machine tooltip,
   assert.equal(pluginNodes[0].children[0].id, 'item:team:review/skills/code-review');
   assert.equal(pluginNodes[0].children[0].children[0].label, 'checklist.md');
   assert.equal(pluginNodes[0].checked, true);
-  assert.ok(repoNode.description.includes('2 new \u00b7 1 updated'), repoNode.description);
+  assert.equal(repoNode.description, '1/1 · 1 local change · 2 new · 1 updated · 1 problem');
   assert.ok(repoNode.tooltip.includes('Bad manifest'), repoNode.tooltip);
 });
 
@@ -927,7 +901,7 @@ test('buildRepositoryTree drafts handling', () => {
   });
   assert.deepEqual(
     mixed.roots.map((r) => r.id),
-    ['repo:r1', 'repo:r2'],
+    ['repo:r1', 'repo:r2', 'add-repository'],
   );
 
   // Drafts with a plugin is shown, has .draft contextValues, and ignores state.updates
@@ -961,7 +935,7 @@ test('buildRepositoryTree drafts handling', () => {
     states,
     eff,
   });
-  assert.equal(withPlugin.roots.length, 1);
+  assert.equal(withPlugin.roots.length, 2);
   assert.equal(withPlugin.roots[0].id, 'repo:drafts');
   assert.ok(!withPlugin.roots[0].description.includes('1 new'), withPlugin.roots[0].description);
   assert.equal(withPlugin.pluginNodes.length, 1);
@@ -975,7 +949,7 @@ test('buildRepositoryTree drafts handling', () => {
     catalog: { plugins: [] },
     conflicts: [{ repo: 'drafts', plugin: 'Drafts:p1', rel: 'SKILL.md', copy: '/c', source: '/s' }],
   });
-  assert.equal(withConflict.roots.length, 1);
+  assert.equal(withConflict.roots.length, 2);
   assert.deepEqual(
     withConflict.roots[0].children.map((c) => c.id),
     ['conflicts:drafts'],
@@ -1040,10 +1014,10 @@ test('buildRepositoryTree duplicate and shadowed repositories', () => {
 
   assert.deepEqual(
     roots.map((r) => r.id),
-    ['repo:dup-1', 'repo:hid-local', 'repo:hid-name'],
+    ['repo:dup-1', 'repo:hid-local', 'repo:hid-name', 'add-repository'],
   );
   assert.equal(roots[0].label, 'dup');
-  for (const r of roots) {
+  for (const r of roots.slice(0, -1)) {
     assert.deepEqual(r.children, []);
     assert.ok(!r.description.includes('3 new'), r.description);
     assert.ok(!r.tooltip.includes('Hidden problem'), r.tooltip);
@@ -1198,7 +1172,7 @@ test('repoStatus and the repository tooltip for an update that waits', () => {
   assert.match(node.tooltip, /Waiting: it will pause MCP server tickets\. Sync now installs it\./);
 });
 
-test('paused rows: unticked, marked, and the plugin stays ticked and counted from the selection before the pauses', () => {
+test('paused rows: unticked, marked and not counted, and the plugin stays ticked as before the pauses', () => {
   const { applyPauses } = require('../lib/pausing');
   const raw = effective(catalog, { enabled: ['P1', 'P2'], excluded: [] }, {});
   const paused = new Map([
@@ -1209,7 +1183,9 @@ test('paused rows: unticked, marked, and the plugin stays ticked and counted fro
   const [p1, p2] = buildTree(catalog, eff, { paused });
   assert.equal(p1.checked, true);
   assert.equal(p1.partial, false);
+  assert.ok(p1.description.split(' · ').includes(`${p1.children.length - 2}/${p1.children.length}`), p1.description);
   assert.match(p1.description, /2 paused/);
+  assert.equal(p1.checkboxTooltip, '');
   assert.equal(p1.contextValue, 'plugin');
   assert.equal(p1.children[0].checked, false);
   assert.equal(p1.children[0].contextValue, 'child.paused');
@@ -1383,6 +1359,23 @@ test('itemDecoration: the colour of a pause wins, the badge stays', () => {
   assert.deepEqual(itemDecoration('new', true), { badge: 'N', color });
 });
 
+test('a partly ticked plugin counts neither its unticked nor its paused items', () => {
+  const { applyPauses } = require('../lib/pausing');
+  const raw = effective(catalog, { enabled: ['P1/skills/s1', 'P1/rules/r1.mdc'], excluded: [] }, {});
+  const pause = (...ids) => new Map(ids.map((id) => [id, { id, plugin: 'P1', kind: 'rule', reason: 'changed', whole: false }]));
+  const row = (paused) => buildTree(catalog, applyPauses(raw, paused), { paused })[0];
+  const total = row(new Map()).children.length;
+  const seen = (...ids) => {
+    const r = row(pause(...ids));
+    assert.deepEqual([r.checked, r.partial], [false, true]);
+    assert.ok(r.checkboxTooltip.startsWith(`Partly enabled: ${2 - ids.length} of ${total} items`), r.checkboxTooltip);
+    return r.description.split(' · ').find((part) => /^\d+\/\d+$/.test(part));
+  };
+  assert.equal(seen(), `2/${total}`);
+  assert.equal(seen('P1/skills/s1'), `1/${total}`);
+  assert.equal(seen('P1/skills/s1', 'P1/rules/r1.mdc'), `0/${total}`);
+});
+
 test('a plugin paused as a whole is marked and its items are unticked', () => {
   const { applyPauses } = require('../lib/pausing');
   const raw = effective(catalog, { enabled: ['P1'], excluded: [] }, {});
@@ -1435,4 +1428,76 @@ test('agents and servers are told apart for Convert to OpenCode, and an outdated
   const contexts = (options) => buildTree({ plugins: [plugin] }, new Map(), options)[0].children.map((c) => c.contextValue);
   assert.deepEqual(contexts(), ['child', 'child.convertible', 'child.convertible', 'child.convertible.outdated', 'child.convertible']);
   assert.deepEqual(contexts({ draft: true }).slice(2, 4), ['child.convertible.draft', 'child.convertible.outdated.draft']);
+});
+
+test('a repository row says only what is worth knowing, counts first', () => {
+  const up = { lastResult: { kind: 'upToDate' }, defaultBranch: 'main' };
+  const changes = (files, ahead) => ({ files: Array.from({ length: files }, (_, i) => ({ path: `f${i}`, status: 'modified' })), ahead });
+  const inventory = { active: 8, total: 124 };
+  const row = (desc, state) => buildRepoNode(desc, state, [], undefined, undefined, inventory);
+  assert.equal(row(MANAGED, up).description, '8/124');
+  assert.equal(row({ ...MANAGED, branch: 'dev' }, up).description, '8/124 · dev');
+  assert.equal(row(MANAGED, { ...up, changes: changes(1, 1) }).description, '8/124 · 2 local changes');
+  assert.equal(row(MANAGED, { ...up, changes: changes(0, 1) }).description, '8/124 · 1 local change');
+  assert.equal(row(MANAGED, { ...up, changes: { files: [], ahead: 0, error: 'boom' } }).description, '8/124');
+  assert.equal(row(MANAGED, { lastResult: { kind: 'offline' }, defaultBranch: 'main' }).description, '8/124 · offline');
+  assert.equal(row(MANAGED, {}).description, '8/124 · not synced yet');
+  assert.equal(row(LOCAL, up).description, '8/124 · local clone');
+  const tooltip = row(MANAGED, { ...up, changes: changes(2, 0) }).tooltip;
+  assert.ok(tooltip.includes('Active: 8 of 124 items\n2 local changes\nState: up to date'), tooltip);
+});
+
+test('a repository has counts only when it is loaded with items and the active items are known', () => {
+  const desc = { ...MANAGED, key: 'r1', name: 'team' };
+  const plugin = {
+    repoKey: 'r1', name: 'team:p', displayName: 'p', version: '', description: '', dir: '/r',
+    children: [child('team:p/skills/a', 'skill'), child('team:p/skills/b', 'skill')],
+  };
+  const first = (active, over = {}, plugins = [plugin]) => buildRepositoryTree({
+    descs: [{ ...desc, ...over }], catalog: { plugins }, states: new Map([['r1', { lastResult: { kind: 'upToDate' } }]]), active,
+  }).roots[0].description;
+  assert.equal(first(new Set(['team:p/skills/b', 'other:p/skills/a'])), '1/2');
+  assert.equal(first(new Set()), '0/2');
+  assert.equal(first(null), '', 'unknown');
+  assert.equal(first(new Set(), {}, []), '', 'not cloned yet');
+  assert.equal(first(new Set(), {}, [{ ...plugin, children: [] }]), '', 'no item');
+  assert.equal(first(new Set(), { hiddenBy: { reason: 'local', source: '/l' } }), 'replaced by your local clone');
+  assert.equal(first(new Set(), { duplicateOf: 'u' }), 'listed twice: not loaded');
+});
+
+test('drafts alone are a Catalog, with the row that adds a repository', () => {
+  const drafts = { key: 'drafts', kind: 'drafts', name: 'drafts', source: '/d', dir: '/d' };
+  const plugin = { repoKey: 'drafts', name: 'drafts:p', displayName: 'p', version: '', description: '', dir: '/d/p', children: [] };
+  const { roots } = buildRepositoryTree({ descs: [drafts], catalog: { plugins: [plugin] } });
+  assert.deepEqual(roots.map((r) => r.id), ['repo:drafts', 'add-repository']);
+});
+
+test('rowsToShow: the first local change or conflict opens its repository once, and again after they were gone', () => {
+  const changes = buildChangesNode({ files: [{ path: 'a', status: 'modified' }], ahead: 0 }, 'k');
+  const conflicts = buildConflictsNode([{ plugin: 'p', rel: 'x', holder: 'H' }], 'k');
+  const tree = (children) => [{ id: 'repo:k', kind: 'repo', children }];
+  const found = rowsToShow(tree([conflicts, changes]));
+  assert.deepEqual([...found], [
+    ['conflicts:k', { state: 'conflicts', parents: ['repo:k'] }],
+    ['changes:k', { state: 'changes', parents: ['repo:k'] }],
+  ]);
+  const shown = new Map();
+  const notShown = (children) => {
+    const rows = rowsToShow(tree(children));
+    for (const id of shown.keys()) {
+      if (!rows.has(id)) {
+        shown.delete(id); // as PluginTree does
+      }
+    }
+    const fresh = rowsNotShown(rows, shown);
+    fresh.forEach((id) => shown.set(id, rows.get(id).state));
+    return fresh;
+  };
+  assert.deepEqual(notShown([changes]), ['changes:k']);
+  assert.deepEqual(notShown([changes]), [], 'once');
+  assert.deepEqual(notShown([conflicts, changes]), ['conflicts:k']);
+  assert.deepEqual(notShown([]), []);
+  assert.deepEqual(notShown([changes]), ['changes:k'], 'gone, then back');
+  const unreadable = buildChangesNode({ files: [], ahead: 0, error: 'boom' }, 'k');
+  assert.equal(rowsToShow(tree([unreadable])).size, 0, 'Needs attention says it');
 });

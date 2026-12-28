@@ -438,6 +438,15 @@ test("launch: 'first' starts a launch and launch: 'own' runs alone", async (t) =
   assert.equal(own.launches, 2);
 });
 
+test('a test Cursor never updates the installed app', async (t) => {
+  const { options } = setup(t);
+  const run = await runAll({ ...options, names: ['settings'], jobs: 1 });
+  assert.equal(run.passed, 1);
+  assert.deepEqual(readJson(path.join(run.slot.dir, 'w1', 'ud', 'User', 'settings.json')), {
+    'update.mode': 'none', 'teamPlugins.enabled': ['a:b'],
+  });
+});
+
 test("the next scenario's answer names the setting keys of the previous one", async (t) => {
   const { options } = setup(t);
   const run = await runAll({ ...options, names: ['settings', 'pass'], jobs: 1 });

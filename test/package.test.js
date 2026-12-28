@@ -160,6 +160,12 @@ const MENU_BEFORE = {
   'conflicts': '',
   'customizations': 'saveCustomizations resetProjectCustomizations',
   'customization': 'removeCustomization',
+  'activeItem': 'revealInCatalog',
+  'activeItems': '',
+  'activeGroup': '',
+  'activeUndo': '',
+  'attention': '',
+  'problem': '',
   'conflict': 'openConflict keepRepositoryVersion keepCopyVersion',
   'repo.managed': 'whatChanged switchBranch openRepo copyInviteLink applyPreset savePreset removePreset removeRepository newPlugin',
   'repo.managed.otherBranch': 'whatChanged switchBranch mergeDefault openRepo copyInviteLink applyPreset savePreset removePreset removeRepository newPlugin',
@@ -174,12 +180,20 @@ const MENU_BEFORE = {
   'outsideFile': '',
 };
 
+// The view that has the rows of a contextValue: a menu entry for another view would never show.
+function viewOf(contextValue) {
+  if (/^(customizations?|active.*|attention|problem)$/.test(contextValue)) {
+    return 'setup';
+  }
+  return contextValue.startsWith('outside') ? 'outside' : 'plugins';
+}
+
 function menuOf(contextValue) {
   const menu = require('../package.json').contributes.menus['view/item/context'];
   const offered = menu.filter(({ when }) => {
-    const m = /^view == teamPlugins\.(?:plugins|outside) && viewItem (?:=~ \/(.*)\/|== (\S+))$/.exec(when);
+    const m = /^view == teamPlugins\.(setup|plugins|outside) && viewItem (?:=~ \/(.*)\/|== (\S+))$/.exec(when);
     assert.ok(m, `a when expression this test can't read: ${when}`);
-    return m[1] !== undefined ? new RegExp(m[1]).test(contextValue) : m[2] === contextValue;
+    return m[1] === viewOf(contextValue) && (m[2] !== undefined ? new RegExp(m[2]).test(contextValue) : m[3] === contextValue);
   });
   return [...new Set(offered.map((e) => e.command.replace('teamPlugins.', '')))].sort();
 }
@@ -196,5 +210,29 @@ test('the right-click menu: Convert to OpenCode on plugins, agents and servers, 
       assert.deepEqual(menuOf(`child.convertible.outdated${suffix}`),
         [...sorted(commands), 'convertToOpenCode', 'markOpenCodeUpToDate'].sort(), contextValue);
     }
+  }
+});
+
+test('the sidebar: My setup, Catalog, Outside, with My setup at its smallest', () => {
+  const { views, menus, commands } = require('../package.json').contributes;
+  assert.deepEqual(views.teamPlugins.map((v) => [v.id, v.name, v.initialSize, v.when, v.visibility]), [
+    ['teamPlugins.setup', 'My setup', 1, '!teamPlugins.nothingToShow', undefined],
+    ['teamPlugins.plugins', 'Catalog', 8, undefined, undefined],
+    ['teamPlugins.outside', 'Outside team plugins', 1, undefined, 'collapsed'],
+  ]);
+  const titles = (icons) => menus['view/title']
+    .filter((m) => m.when.startsWith('view == teamPlugins.plugins') && m.group.startsWith('navigation') === icons)
+    .map((m) => m.command.replace('teamPlugins.', '')).sort();
+  assert.deepEqual(titles(true), ['commitAndPush', 'syncNow']);
+  assert.ok(titles(false).includes('addRepository') && titles(false).includes('openRepo') && titles(false).includes('showLog'));
+  // every command of a menu of an active item exists, and Reveal in Catalog is also an icon on the row
+  const known = new Set(commands.map((c) => c.command));
+  const active = menus['view/item/context'].filter((m) => m.when.includes('viewItem == activeItem'));
+  assert.ok(active.length > 0 && active.every((m) => known.has(m.command)));
+  assert.ok(active.some((m) => m.command === 'teamPlugins.revealInCatalog' && m.group === 'inline'));
+  assert.ok(commands.find((c) => c.command === 'teamPlugins.revealInCatalog').icon);
+  for (const command of ['teamPlugins.revealInCatalog', 'teamPlugins.undoUntick', 'teamPlugins.showProblem']) {
+    assert.ok(known.has(command), command);
+    assert.ok(menus.commandPalette.some((m) => m.command === command && m.when === 'false'), command);
   }
 });

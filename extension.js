@@ -25,6 +25,7 @@ const configured = require('./lib/configured');
 const sample = require('./lib/sample');
 const teamLinks = require('./lib/teamLinks');
 const contextCost = require('./lib/context'); // not `context`: activate and others take a parameter of that name
+const setupTree = require('./lib/setupTree');
 const {
   isActive,
   isEmptyDrafts: isEmptyDraftsRepo,
@@ -136,10 +137,18 @@ let output;
 let statusItem;
 let treeProvider;
 let treeView;
+let setupProvider;
+let setupView;
 let outsideProvider;
 let outsideView;
 let registrar = null;
 let api = null;
+let apiMissing = false; // looked for and not there: until then nothing is said about it
+let activeKnown = false; // an apply of this window told what is active (lib/setupTree.js knowsActive)
+// the last untick in Active items, while nothing else changed: { projectKey, id, label, previous, after } (after: the
+// setup as it was written)
+let undo = null;
+let selecting = 0; // the rows of My setup being selected
 let catalog = { plugins: [], warnings: [] }; // the merged catalog of the repositories that are loaded
 let descs = []; // assignNames(listRepos(...)) of the last apply: every configured repository
 let catalogs = new Map(); // repo key -> readCatalog result (kept for repositories that are syncing)
@@ -155,7 +164,7 @@ let catalogs = new Map(); // repo key -> readCatalog result (kept for repositori
 // one of its plugins (lib/teamLinks.js repoLink), or null.
 const repoStates = new Map();
 let knownSources = new Set(); // `${key}|${branch}` of the managed repositories, as last synced
-let lastApplyErrors = 0;
+let registrationErrors = []; // of the last apply
 const pollController = polling.createPollingController();
 let watchers = [];
 const repoTrees = new Map(); // repository folder -> its watchTree
@@ -386,7 +395,7 @@ async function openSetup() {
       copyRetry.finishApply({ retry: 'personal setup', retryApply: true }); // a repaired file is seen by its watcher
     }
   }
-  treeView.message = setupProblem ? `Your personal setup can't be read: ${setupProblem}` : undefined;
+  setupView.message = setupProblem ? `Your personal setup can't be read: ${setupProblem}` : undefined;
   return !setupProblem;
 }
 
@@ -479,7 +488,7 @@ async function syncRepo(d, run, { userInitiated, check, ask = false }) {
   let checkFailed = false;
   s.syncing = true;
   updateStatus();
-  treeProvider.refresh();
+  refreshViews();
   // a branch the project pins: a branch not found names .vscode/settings.json, not the user settings
   const described = (result) =>
     d.projectBranch ? projectBranchResult(result, { url: d.url, branch: d.projectBranch }) : result;
@@ -1207,8 +1216,10 @@ async function doApply() {
   }
   projectKey = setup.projectKey(vscode.workspace);
   if (!(await openSetup())) {
-    treeProvider.refresh();
+    activeKnown = true;
+    refreshViews();
     updateStatus();
+    await setNothingToShow();
     return;
   }
   const applied = currentSetup; // an edit can replace it before this apply ends: another apply follows
@@ -1312,16 +1323,17 @@ async function doApply() {
       desired.delete(name);
     }
   }
-  lastApplyErrors = 0;
+  registrationErrors = [];
   if (registrar) {
     const result = await registrar.apply(desired);
-    lastApplyErrors = result.errors.length;
+    registrationErrors = result.errors;
     const keep = new Set([...desired.values(), ...registrar.current.values()]);
     const holders = filteredHolders(filteredRoot, [...keep]);
     holders.push(...[...copies.values()].filter((e) => e.conflicts.length > 0).map((e) => e.holder));
     touchFiltered(holders);
     gcFiltered(filteredRoot, holders, FILTERED_MAX_AGE_MS);
   }
+  activeKnown ||= setupTree.knowsActive({ registered: registrar?.current ?? new Map(), plans });
   if (watchers.length > 0) {
     watchRepositories(); // a clone or the drafts folder may have been created, by this window or another one
   }
@@ -1329,6 +1341,13 @@ async function doApply() {
   await refreshUpdates(readAt);
   outsideProvider.updateMatches(eff);
   updateStatus();
+  await setNothingToShow();
+}
+
+// My setup is hidden while Catalog has nothing to show, so that the welcome text is all there is. Said once it is known:
+// the section doesn't appear late.
+function setNothingToShow() {
+  return vscode.commands.executeCommand('setContext', 'teamPlugins.nothingToShow', !setupProblem && descs.every(isEmptyDrafts));
 }
 
 // The former names of the repositories this window follows; repo-names.json is outside state/, which is watched.
@@ -1382,12 +1401,14 @@ async function refreshChanges() {
     if (s.syncing) {
       continue; // git is busy in that clone: the view keeps what it showed
     }
-    s.changes = null;
+    // Assigned once git has answered: a refresh meanwhile would take the changes for gone, and open the repository again
+    // when they are back.
+    let changes = null;
     if (isManaged(d) && fs.existsSync(path.join(d.dir, '.git'))) {
       try {
-        s.changes = await sync.localChanges({ run, repo: d.dir, background: true });
+        changes = await sync.localChanges({ run, repo: d.dir, background: true });
       } catch (err) {
-        s.changes = { files: [], ahead: 0, error: err.message };
+        changes = { files: [], ahead: 0, error: err.message };
         const key = `changes:${d.key}:${err.message}`;
         if (!loggedWarnings.has(key)) {
           loggedWarnings.add(key);
@@ -1395,13 +1416,14 @@ async function refreshChanges() {
         }
       }
     }
+    s.changes = changes;
   }
   await vscode.commands.executeCommand(
     'setContext',
     'teamPlugins.hasChanges',
     descs.some((d) => isManaged(d) && hasChanges(stateOf(d.key))),
   );
-  treeProvider.refresh();
+  refreshViews();
 }
 
 function hasChanges(state) {
@@ -1488,7 +1510,7 @@ async function refreshUpdates(readAt) {
     }
   }
   updateBadge();
-  treeProvider.refresh();
+  refreshViews();
 }
 
 // Reads git at HEAD (once per HEAD), compares it with what the user has seen and stores the result in s.updates.
@@ -2173,7 +2195,7 @@ function syncCopies() {
       .then(() => flushed);
   }
   if (changed) {
-    treeProvider.refresh();
+    refreshViews();
     updateStatus();
   }
   return flushed;
@@ -2312,7 +2334,7 @@ function updateStatus() {
   } else if (
     setupProblem ||
     states.some(([d, s]) => repoStatus(d, s).problem) ||
-    lastApplyErrors > 0 ||
+    registrationErrors.length > 0 ||
     failedCopies.length > 0 ||
     copyConflicts.length > 0 ||
     states.some(([, s]) => s.changes && s.changes.error)
@@ -2359,11 +2381,11 @@ function updateStatus() {
   if (failedCopies.length > 0) {
     lines.push(`Plugin copies not updated: ${failedCopies.join(', ')} (see the log)`);
   }
-  if (lastApplyErrors > 0) {
-    lines.push(`Registration errors: ${lastApplyErrors} (see the log)`);
+  if (registrationErrors.length > 0) {
+    lines.push(`Registration errors: ${registrationErrors.length} (see the log)`);
   }
-  const { eff: runningSelection, paused: pausedNow } = effectiveSelection();
-  const cost = contextCost.selectionCost(catalog, runningSelection);
+  const { paused: pausedNow } = effectiveSelection();
+  const cost = setupTree.activeCost(catalog, currentActive() || new Set());
   lines.push(...contextCost.statusLines(cost));
   if (pausedNow.size > 0) {
     lines.push(`Paused until you review them: ${pausedNow.size}`);
@@ -2378,9 +2400,6 @@ function updateStatus() {
     lines.push(`Active: ${names.join(', ') || 'none'}`);
   }
   statusItem.tooltip = lines.join('\n');
-  if (treeView) {
-    treeView.description = contextCost.viewDescription(cost);
-  }
 }
 
 // ---- tree --------------------------------------------------------------------------------------------------------
@@ -2650,26 +2669,20 @@ class OutsideTree {
   }
 }
 
-class PluginTree {
+// What the two views share: the rows by id, and how a row is drawn.
+class RowTree {
   constructor() {
     this._emitter = new vscode.EventEmitter();
     this.onDidChangeTreeData = this._emitter.event;
     this._parents = new Map(); // by id: a refresh makes new nodes, and `reveal` may hold an old one
     this.refreshes = 0;
     this._nodes = new Map();
-    this._toShow = new Map(); // lib/treeModel.js rowsToShow of the current rows
-    this._above = new Set(); // the ids of the rows above them
-    this._shown = new Map(); // id -> state of those the view opened itself at
-    this._showTimer = null;
+    this._above = new Set(); // the ids of the rows above those the view opens itself at
   }
 
   refresh() {
     this.refreshes++;
     this._emitter.fire();
-  }
-
-  showing() {
-    return this._showTimer !== null;
   }
 
   getParent(node) {
@@ -2683,11 +2696,6 @@ class PluginTree {
     return this._nodes.get(id);
   }
 
-  // The row of a paused plugin, item or script, by its key: a script's row is that of its file.
-  findPaused(key) {
-    return [...this._nodes.values()].find((n) => n.paused && n.key === key);
-  }
-
   _index(nodes, parent) {
     for (const n of nodes) {
       this._nodes.set(n.id, n);
@@ -2698,10 +2706,98 @@ class PluginTree {
     }
   }
 
-  getChildren(node) {
-    if (node) {
-      return node.children;
+  _keep(roots) {
+    this._parents.clear();
+    this._nodes.clear();
+    this._index(roots, undefined);
+  }
+
+  getTreeItem(node) {
+    let state = vscode.TreeItemCollapsibleState.None;
+    if (node.children.length) {
+      state =
+        node.kind === 'customizations' || node.kind === 'attention' || node.kind === 'changes' || node.kind === 'conflicts' || this._above.has(node.id)
+          ? vscode.TreeItemCollapsibleState.Expanded
+          : vscode.TreeItemCollapsibleState.Collapsed;
     }
+    const item = new vscode.TreeItem(node.label, state);
+    item.id = node.id;
+    item.description = node.description;
+    item.tooltip = node.tooltip || undefined;
+    item.contextValue = node.contextValue;
+    if (node.kind === 'repo') {
+      item.iconPath = new vscode.ThemeIcon(node.icon);
+      return item;
+    }
+    if (node.kind === 'change') {
+      item.iconPath = new vscode.ThemeIcon(CHANGE_ICONS[node.status] || 'diff-modified');
+    } else if (node.kind === 'changes' && node.error) {
+      item.iconPath = new vscode.ThemeIcon('warning');
+      item.command = { command: 'teamPlugins.showLog', title: 'Show log' };
+    } else if (node.kind === 'problem') {
+      const color = { 'debug-pause': PAUSED_COLOR, 'git-merge': CONFLICT_COLOR, error: 'list.errorForeground' }[node.icon];
+      item.iconPath = new vscode.ThemeIcon(node.icon, new vscode.ThemeColor(color || 'list.warningForeground'));
+    } else if (node.paused) {
+      item.iconPath = new vscode.ThemeIcon('debug-pause', new vscode.ThemeColor(PAUSED_COLOR));
+    } else if (node.problem) {
+      const isError = node.problem === 'error';
+      item.iconPath = new vscode.ThemeIcon(
+        isError ? 'error' : 'warning',
+        new vscode.ThemeColor(isError ? 'list.errorForeground' : 'list.warningForeground'),
+      );
+    } else if (TREE_ICONS[node.kind]) {
+      item.iconPath = new vscode.ThemeIcon(node.kind === 'plugin' && node.partial ? 'pie-chart' : TREE_ICONS[node.kind]);
+    }
+    if (node.kind === 'conflicts' || node.kind === 'conflict') {
+      item.iconPath = new vscode.ThemeIcon(TREE_ICONS[node.kind], new vscode.ThemeColor(CONFLICT_COLOR));
+      item.resourceUri = conflictUri(node.id);
+    }
+    if (node.kind === 'preset') {
+      item.command = { command: 'teamPlugins.usePersonalPreset', title: 'Choose or manage presets' };
+    } else if (node.kind === 'problem') {
+      item.command = { command: 'teamPlugins.showProblem', title: 'Show', arguments: [node] };
+    } else if (node.kind === 'undo') {
+      item.command = { command: 'teamPlugins.undoUntick', title: 'Undo' };
+    } else if (node.kind === 'add') {
+      item.command = { command: 'teamPlugins.addRepository', title: 'Add repository' };
+    } else if (node.kind === 'error') {
+      item.command = { command: 'teamPlugins.showLog', title: 'Show log' };
+    } else if (node.kind === 'change') {
+      item.command = { command: 'teamPlugins.openChange', title: 'Open changes', arguments: [node] };
+    } else if (node.kind === 'conflict') {
+      item.command = { command: 'teamPlugins.openConflict', title: 'Compare', arguments: [node] };
+    } else if (rowUri(node)) {
+      item.resourceUri = rowUri(node); // the icon stays the explicit one above; the URI carries the badge and the colour
+    }
+    if (node.checked !== undefined) {
+      const checkState = node.checked ? vscode.TreeItemCheckboxState.Checked : vscode.TreeItemCheckboxState.Unchecked;
+      item.checkboxState = node.checkboxTooltip ? { state: checkState, tooltip: node.checkboxTooltip } : checkState;
+    }
+    if (node.file && (node.checked !== undefined || node.kind === 'hookEvent' || node.kind === 'file')) {
+      item.command = { command: 'teamPlugins.openItem', title: 'Open file', arguments: [node] };
+    }
+    return item;
+  }
+}
+
+class PluginTree extends RowTree {
+  constructor() {
+    super();
+    this._toShow = new Map(); // lib/treeModel.js rowsToShow of the current rows
+    this._shown = new Map(); // id -> state of those the view opened itself at
+    this._showTimer = null;
+  }
+
+  showing() {
+    return this._showTimer !== null;
+  }
+
+  // The row of a paused plugin, item or script, by its key: a script's row is that of its file.
+  findPaused(key) {
+    return [...this._nodes.values()].find((n) => n.paused && n.key === key);
+  }
+
+  build() {
     const { preset, project } = normalizedSetup();
     const { eff, paused } = effectiveSelection(selection.effective(catalog, preset, project));
     const states = new Map();
@@ -2711,30 +2807,26 @@ class PluginTree {
         states.set(d.key, stateOf(d.key));
       }
     }
-    const { roots, pluginNodes } = buildRepositoryTree({
+    return buildRepositoryTree({
       descs,
       catalog,
       catalogs,
       states,
       eff,
-      project,
+      active: currentActive(),
       conflicts: copyConflicts,
-      preset,
       machine: remoteMachine(),
       paused,
     });
-    // Leave an empty tree for Cursor's welcome content when there is no repository yet.
-    if (roots.length && currentSetup.preset.id) {
-      roots.unshift({
-        id: 'active-preset', kind: 'preset', label: preset.name,
-        description: currentSetup.project.presetId ? 'Personal preset' : 'Following default',
-        tooltip: 'Choose or manage personal and team presets', children: [],
-      });
+  }
+
+  getChildren(node) {
+    if (node) {
+      return node.children;
     }
+    const { roots, pluginNodes } = this.build();
     updateRowStates(pluginNodes);
-    this._parents.clear();
-    this._nodes.clear();
-    this._index(roots, undefined);
+    this._keep(roots);
     this._toShow = rowsToShow(roots);
     this._above = new Set([...this._toShow.values()].flatMap((r) => r.parents));
     for (const id of this._shown.keys()) {
@@ -2793,69 +2885,114 @@ class PluginTree {
     clearTimeout(this._showTimer);
   }
 
-  getTreeItem(node) {
-    let state = vscode.TreeItemCollapsibleState.None;
-    if (node.children.length) {
-      state =
-        node.kind === 'customizations' || node.kind === 'changes' || node.kind === 'conflicts' || node.kind === 'repo' || this._above.has(node.id)
-          ? vscode.TreeItemCollapsibleState.Expanded
-          : vscode.TreeItemCollapsibleState.Collapsed;
-    }
-    const item = new vscode.TreeItem(node.label, state);
-    item.id = node.id;
-    item.description = node.description;
-    item.tooltip = node.tooltip;
-    item.contextValue = node.contextValue;
-    if (node.kind === 'repo') {
-      item.iconPath = new vscode.ThemeIcon(node.icon);
-      return item;
-    }
-    if (node.kind === 'change') {
-      item.iconPath = new vscode.ThemeIcon(CHANGE_ICONS[node.status] || 'diff-modified');
-    } else if (node.kind === 'changes' && node.error) {
-      item.iconPath = new vscode.ThemeIcon('warning');
-      item.command = { command: 'teamPlugins.showLog', title: 'Show log' };
-    } else if (node.paused) {
-      item.iconPath = new vscode.ThemeIcon('debug-pause', new vscode.ThemeColor(PAUSED_COLOR));
-    } else if (node.problem) {
-      const isError = node.problem === 'error';
-      item.iconPath = new vscode.ThemeIcon(
-        isError ? 'error' : 'warning',
-        new vscode.ThemeColor(isError ? 'list.errorForeground' : 'list.warningForeground'),
-      );
-    } else if (TREE_ICONS[node.kind]) {
-      item.iconPath = new vscode.ThemeIcon(node.kind === 'plugin' && node.partial ? 'pie-chart' : TREE_ICONS[node.kind]);
-    }
-    if (node.kind === 'conflicts' || node.kind === 'conflict') {
-      item.iconPath = new vscode.ThemeIcon(TREE_ICONS[node.kind], new vscode.ThemeColor(CONFLICT_COLOR));
-      item.resourceUri = conflictUri(node.id);
-    }
-    if (node.kind === 'preset') {
-      item.command = { command: 'teamPlugins.usePersonalPreset', title: 'Choose or manage presets' };
-    } else if (node.kind === 'error') {
-      item.command = { command: 'teamPlugins.showLog', title: 'Show log' };
-    } else if (node.kind === 'change') {
-      item.command = { command: 'teamPlugins.openChange', title: 'Open changes', arguments: [node] };
-    } else if (node.kind === 'conflict') {
-      item.command = { command: 'teamPlugins.openConflict', title: 'Compare', arguments: [node] };
-    } else if (rowUri(node)) {
-      item.resourceUri = rowUri(node); // the icon stays the explicit one above; the URI carries the badge and the colour
-    }
-    if (node.checked !== undefined) {
-      const checkState = node.checked ? vscode.TreeItemCheckboxState.Checked : vscode.TreeItemCheckboxState.Unchecked;
-      item.checkboxState = node.checkboxTooltip ? { state: checkState, tooltip: node.checkboxTooltip } : checkState;
-    }
-    if (node.file && (node.checked !== undefined || node.kind === 'hookEvent' || node.kind === 'file')) {
-      item.command = { command: 'teamPlugins.openItem', title: 'Open file', arguments: [node] };
-    }
-    return item;
+  dispose() {
+    clearTimeout(this._showTimer);
   }
+}
 
+class SetupTree extends RowTree {
+  getChildren(node) {
+    if (node) {
+      return node.children;
+    }
+    // Catalog computes the badges and colours of the item rows, and isn't asked for its rows while collapsed
+    if (!treeView.visible) {
+      updateRowStates(treeProvider.build().pluginNodes);
+    }
+    const { preset, project } = normalizedSetup();
+    const { eff, paused } = effectiveSelection();
+    const roots = setupTree.buildSetupTree({
+      preset: { ...preset, id: currentSetup.preset.id },
+      followsDefault: !currentSetup.project.presetId,
+      project,
+      catalog,
+      active: currentActive(),
+      paused,
+      problems: setupTree.problems({
+        api: !apiMissing,
+        catalog,
+        repos: descs.filter((d) => !isEmptyDrafts(d)).map((desc) => ({
+          desc,
+          state: stateOf(desc.key),
+          planProblem: copyPlans.get(desc.key)?.problem,
+          failed: copyPlans.get(desc.key)?.failed,
+        })),
+        registrationErrors,
+        registered: registrar?.current ?? new Map(),
+        eff,
+        paused,
+        conflicts: copyConflicts,
+      }),
+      undo: offeredUndo(),
+    });
+    this._keep(roots);
+    return roots;
+  }
+}
+
+function refreshViews() {
+  treeProvider.refresh();
+  setupProvider.refresh();
+}
+
+// The ids of the active items, null until this window knows them.
+function currentActive() {
+  if (!activeKnown) {
+    return null;
+  }
+  return setupTree.activeItems({
+    catalog, eff: effectiveSelection().eff, registered: registrar?.current ?? new Map(), copies: pluginCopies,
+  });
+}
+
+// The undo of the last untick in Active items: gone with the next change of the selection, the preset or the project.
+function offeredUndo() {
+  if (undo && (undo.projectKey !== projectKey || undo.after !== JSON.stringify(currentSetup))) {
+    undo = null;
+  }
+  return undo;
+}
+
+// Selects a row of My setup, but never in a section that is not on screen: `reveal` would bring it up.
+async function selectInSetup(id) {
+  selecting++;
+  try {
+    await revealSetupRow(() => {
+      if (!setupView.visible) {
+        return undefined;
+      }
+      let node = setupProvider.findById(id);
+      if (!node) {
+        setupProvider.getChildren();
+        node = setupProvider.findById(id);
+      }
+      return node;
+    });
+  } finally {
+    selecting--;
+  }
+}
+
+async function undoUntickCommand() {
+  const last = offeredUndo();
+  if (!last) {
+    return;
+  }
+  // no acceptTurnedOn: code that an update changed since the untick comes back paused
+  await editSetup((data, key) => {
+    const now = setup.setupOf(data, key);
+    if (JSON.stringify(now) === last.after) {
+      const { project } = normalizedSetup(now);
+      setProjectChoices(data, key, selection.customize(project, last.id, last.previous));
+    }
+  });
+  await selectInSetup(`active:${last.id}`);
 }
 
 // change(data, key): changes setup.json as it is now, for the project `key`. It is written at once, in the order asked for and
 // outside the queue: a sync can hold that for minutes, and the window can close meanwhile. The apply that follows is queued.
-function editSetup(change) {
+// onWritten: called once the change is written, before the views refresh; what it returns is called after they did.
+function editSetup(change, onWritten) {
   const key = projectKey;
   const written = setupEdits.then(async () => {
     await setup.updateSetup(setupFile, async (data) => {
@@ -2866,7 +3003,10 @@ function editSetup(change) {
     }, oldSelection);
     if (projectKey === key) {
       currentSetup = readCurrentSetup();
-      treeProvider.refresh();
+      const then = onWritten?.();
+      refreshViews();
+      updateStatus();
+      then?.();
     }
   });
   setupEdits = written.catch(() => {});
@@ -2885,6 +3025,7 @@ function setProjectChoices(data, key, choices) {
 function onCheckboxChange(e) {
   const ticks = [];
   const review = [];
+  let unticked = null; // a row of Active items: it leaves the list, so it gets an undo
   for (const [node, state] of e.items) {
     if (node.checked === undefined) {
       continue;
@@ -2894,12 +3035,32 @@ function onCheckboxChange(e) {
       review.push(node.key);
     } else {
       ticks.push({ id: node.key, checked });
+      if (!checked && node.contextValue === 'activeItem') {
+        unticked = node;
+      }
     }
   }
-  return applyTicks(ticks, review);
+  return unticked ? untickActive(unticked, ticks, review) : applyTicks(ticks, review);
 }
 
-function applyTicks(ticks, review = []) {
+// A tick of Active items: the same as anywhere, and what the project said before is kept for Undo.
+function untickActive(node, ticks, review) {
+  let previous;
+  let next;
+  return applyTicks(ticks, review, {
+    read: (project) => {
+      previous = project.enabled.includes(node.key) ? true : project.disabled.includes(node.key) ? false : undefined;
+      next = setupTree.nextAfterUntick(setupProvider.getChildren(), node.id);
+    },
+    written: () => {
+      undo = { projectKey, id: node.key, label: node.label, previous, after: JSON.stringify(currentSetup) };
+      // at once, not after the apply: a sync can hold that for minutes
+      return () => selectInSetup(next).catch((err) => log(`cannot select ${next}: ${err.message}`));
+    },
+  });
+}
+
+function applyTicks(ticks, review = [], { read, written } = {}) {
   return editSetup(async (data, key) => {
     for (const d of descs.filter((x) => isManaged(x) && isActive(x))) {
       const ids = review.filter((id) => repoOfId(id) === d.name);
@@ -2911,12 +3072,13 @@ function applyTicks(ticks, review = []) {
       return; // reviewing a paused row never changes the selection
     }
     let { project } = normalizedSetup(setup.setupOf(data, key));
+    read?.(project);
     for (const { id, checked } of ticks) {
       project = selection.customize(project, id, checked);
     }
     await acceptTurnedOn(ticks.filter((t) => t.checked).map((t) => t.id), data);
     setProjectChoices(data, key, project);
-  });
+  }, written);
 }
 
 function setWholePlugin(node, checked) {
@@ -3565,36 +3727,43 @@ function localOrigin(d) {
 // Every way of opening the view from here goes through this: Cursor's own command can leave it blank after a reload.
 const openView = createViewOpener({
   run: (command) => vscode.commands.executeCommand(command),
-  isVisible: () => treeView.visible || outsideView.visible,
+  isVisible: () => setupView.visible || treeView.visible || outsideView.visible,
   log: (line) => log(line),
 });
 
-// Selects a row also while the view refreshes. treeView is only there once activated.
-const revealRow = createRowRevealer({
-  view: {
-    get visible() {
-      return treeView.visible;
+// Selects a row also while the view refreshes. The views are only there once activated.
+function rowRevealer(view, provider, revealing = () => {}) {
+  return createRowRevealer({
+    view: {
+      get visible() {
+        return view().visible;
+      },
+      get selection() {
+        return view().selection;
+      },
+      onDidChangeSelection: (listener) => view().onDidChangeSelection(listener),
+      reveal: (node, options) => {
+        const revealed = view().reveal(node, options);
+        revealing();
+        return revealed;
+      },
     },
-    get selection() {
-      return treeView.selection;
-    },
-    onDidChangeSelection: (listener) => treeView.onDidChangeSelection(listener),
-    reveal: (node, options) => {
-      const revealed = treeView.reveal(node, options);
-      if (testRefreshDuringReveal) {
-        testRefreshDuringReveal = false;
-        setTimeout(() => treeProvider.refresh(), 0);
-      }
-      return revealed;
-    },
-  },
-  refreshes: () => treeProvider.refreshes,
-  log: (line) => log(line),
-});
+    refreshes: () => provider().refreshes,
+    log: (line) => log(line),
+  });
+}
 
-async function revealRepo(repoKey) {
+const revealRow = rowRevealer(() => treeView, () => treeProvider, () => {
+  if (testRefreshDuringReveal) {
+    testRefreshDuringReveal = false;
+    setTimeout(() => treeProvider.refresh(), 0);
+  }
+});
+const revealSetupRow = rowRevealer(() => setupView, () => setupProvider);
+
+// Opens Catalog at a row, with the rows above it.
+async function revealInTree(id) {
   await openView();
-  const id = `repo:${repoKey}`;
   const revealed = await revealRow(
     () => {
       let node = treeProvider.findById(id);
@@ -3608,6 +3777,23 @@ async function revealRepo(repoKey) {
   );
   if (revealed && testMode) {
     testReveals.push(revealed);
+  }
+}
+
+const revealRepo = (repoKey) => revealInTree(`repo:${repoKey}`);
+
+// A click on a row of Needs attention.
+async function showProblem(node) {
+  const target = node?.target;
+  if (!target) {
+    return;
+  }
+  if (target === 'log') {
+    output.show();
+  } else if (target.paused) {
+    await showPausedRow({ id: target.paused });
+  } else {
+    await revealInTree(target.row);
   }
 }
 
@@ -7000,6 +7186,9 @@ function registerCommands(context) {
     }
   });
   reg('teamPlugins.openView', openView);
+  reg('teamPlugins.revealInCatalog', (node) => node?.key && revealInTree(`item:${node.key}`));
+  reg('teamPlugins.undoUntick', undoUntickCommand);
+  reg('teamPlugins.showProblem', showProblem);
   reg('teamPlugins.showLog', () => output.show());
   reg('teamPlugins.checkGit', checkGitCommand);
   reg('teamPlugins.getStarted', () =>
@@ -7851,7 +8040,7 @@ function queueCheckboxChange(e) {
   const done = onCheckboxChange(e).catch((err) => {
     log(`checkbox error: ${err.message}`);
     ui.showErrorMessage(`Team plugins: ${err.message}`);
-    treeProvider.refresh();
+    refreshViews();
   });
   checkboxChain = Promise.all([checkboxChain, done]);
   return done;
@@ -7969,6 +8158,7 @@ async function testIdle({ timeoutMs = 30000 } = {}) {
         treeRestarts > 0 ||
         copyRetry.pending() ||
         treeProvider.showing() ||
+        selecting > 0 ||
         [...repoStates.values()].some((s) => s.syncing) ||
         q !== queue ||
         c !== checkboxChain ||
@@ -7987,10 +8177,10 @@ async function testIdle({ timeoutMs = 30000 } = {}) {
   }
 }
 
-function testTree() {
+function testTree(provider) {
   const snapshot = (nodes) =>
     nodes.map((node) => {
-      const item = treeProvider.getTreeItem(node);
+      const item = provider.getTreeItem(node);
       const box = item.checkboxState;
       const state = box !== null && typeof box === 'object' ? box.state : box;
       return {
@@ -8004,7 +8194,7 @@ function testTree() {
         children: snapshot(node.children),
       };
     });
-  return snapshot(treeProvider.getChildren());
+  return snapshot(provider.getChildren());
 }
 
 function testFindNode(id) {
@@ -8020,7 +8210,7 @@ function testFindNode(id) {
     }
     return undefined;
   };
-  return walk(treeProvider.getChildren());
+  return walk([...treeProvider.getChildren(), ...setupProvider.getChildren()]);
 }
 
 // What activate returns in Test mode: the members a scenario (test/live/*.live.js) needs and nothing else.
@@ -8032,8 +8222,12 @@ function testHook(context, uriHandler) {
     reveals: () => [...testReveals],
     toggles: () => [...testToggles],
     viewVisible: () => treeView.visible,
-    viewMessage: () => treeView.message,
+    viewMessage: () => setupView.message,
     selection: () => treeView.selection.map((n) => n.id),
+    setupVisible: () => setupView.visible,
+    setupSelection: () => setupView.selection.map((n) => n.id),
+    // a command of a row's menu, or its click
+    invoke: (command, id) => vscode.commands.executeCommand(command, testFindNode(id)),
     refreshDuringReveal: () => {
       testRefreshDuringReveal = true;
     },
@@ -8071,7 +8265,8 @@ function testHook(context, uriHandler) {
         throw errors[0];
       }
     },
-    tree: () => testTree(),
+    tree: () => testTree(treeProvider),
+    setupTree: () => testTree(setupProvider),
     outside: () => {
       const snapshot = (nodes) => nodes.map((node) => {
         const item = outsideProvider.getTreeItem(node);
@@ -8131,7 +8326,6 @@ function testHook(context, uriHandler) {
       return (d && d.color && d.color.id) || null;
     },
     badge: () => (treeView.badge ? { value: treeView.badge.value, tooltip: treeView.badge.tooltip } : null),
-    viewDescription: () => (treeView && treeView.description) || '',
     updates: (key) => {
       const s = stateOf(key).updates;
       return s
@@ -8177,6 +8371,9 @@ function testHook(context, uriHandler) {
         pluginCopies = new Map();
         copyPlans = new Map();
         currentSetup = NO_SETUP;
+        activeKnown = false;
+        registrationErrors = [];
+        undo = null;
         await registrar.apply(new Map());
         await doApply();
       }),
@@ -8232,6 +8429,17 @@ async function activate(context) {
     treeView.onDidExpandElement((e) => testMode && testToggles.push(`+${e.element.id}`)),
     treeView.onDidCollapseElement((e) => testMode && testToggles.push(`-${e.element.id}`)),
   );
+  setupProvider = new SetupTree();
+  setupView = vscode.window.createTreeView('teamPlugins.setup', {
+    treeDataProvider: setupProvider,
+    manageCheckboxStateManually: true,
+  });
+  context.subscriptions.push(
+    setupView,
+    setupView.onDidChangeCheckboxState((e) => {
+      queueCheckboxChange(e);
+    }),
+  );
   outsideProvider = new OutsideTree(context.globalStorageUri);
   outsideView = vscode.window.createTreeView('teamPlugins.outside', { treeDataProvider: outsideProvider });
   context.subscriptions.push(
@@ -8264,7 +8472,9 @@ async function activate(context) {
 
   // after the log, the view and the commands: a setup that can't be read is shown there, and each apply tries again
   if (await openSetup()) {
-    treeProvider.refresh();
+    refreshViews();
+  } else {
+    await setNothingToShow();
   }
 
   let cursorApi;
@@ -8274,6 +8484,7 @@ async function activate(context) {
     log(`vscode.cursor is not available: ${err.message}`);
   }
   api = pluginApi(cursorApi);
+  apiMissing = !api;
   if (api) {
     registrar = new Registrar(api, log);
     log(`plugin API: ${api.name}`);

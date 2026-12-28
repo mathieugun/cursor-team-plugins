@@ -331,6 +331,24 @@
   (Cursor 3.33, live scenario `pausing`). It also returns `Expanded` for those rows: one drawn later starts open, and then
   Cursor fires no `onDidExpandElement`. `reveal` brings a hidden view up, so the rows wait until the view is visible.
   `_shown` remembers what was opened, so that the many refreshes don't reopen a row the user closed.
+  A repository starts collapsed: its groups of local changes and conflicts are among what opens it (`rowsToShow`), once,
+  until they are gone and back. So `refreshChanges` assigns `s.changes` only after git has answered: a `null` meanwhile
+  would read as gone, and the next draw would open the repository again. Rows drawn for the first time below a
+  repository that `reveal` opens start open and fire no `onDidExpandElement`.
+- The sidebar's sections (request 94; probe extension, Cursor 3.36.16 for behaviour and VS Code 1.151.1 for the look,
+  as the sign-in screen covers a signed-out Cursor's sidebar, 2026-12-28, macOS): both refuse less than 120 px for an
+  open section. `initialSize` weights of 1, 8 and 1 give My setup that height, also over the stored layout of the two
+  sections of 1.2.0; with 2, 6 and 2 it got 37%, as a closed section's share goes to the others; a section without
+  `initialSize` counts as 20. `reveal` selects a row in another section, also below collapsed rows, in a closed section
+  and with the sidebar on another view: it is the only way to expand a row already drawn, it brings the view up, and it
+  scrolls to the row when it is out of sight (read in Cursor's code). So a row of My setup is selected only while that
+  section is visible. A refresh keeps the open rows open; a selected row that leaves the tree leaves nothing selected.
+  At about 285 px a row shows its name and secondary text, at about 160 px the secondary text is cut off: counts come
+  first in it. Seen in a signed-in Cursor 3.36.16 too: the same heights, and after a restart of Cursor the rows that
+  changed open again. A window covered by others stops drawing: a screenshot of it is old unless Cursor runs with
+  `--disable-backgrounding-occluded-windows`. Not measured: keys in the lists.
+- Undo of an untick in Active items writes the previous project choice **without** `acceptTurnedOn`: code that an update
+  changed between the untick and the undo was never reviewed, so it comes back paused, as after Remove customization.
 - `treeView.reveal` of a row and a refresh of the view (Cursor 3.36.4, macOS 27.3, 2026-12-23, probes and Cursor's code;
   request 77). `reveal` first waits for a pending refresh, which makes new node objects: with `getParent` looking the
   parent up by object, the old node had none, Cursor took it for a root and it failed with "Cannot resolve tree item".
@@ -354,7 +372,7 @@
   Reproduced when the side bar was closed on Team Plugins before the reload, and with it open in a window without a
   folder. Showing another view first is the only way out found: `closeSidebar`, `toggleSidebarVisibility` twice,
   `teamPlugins.plugins.focus` and the view command twice leave it blank. From the extension, blank looks the same as
-  both sections collapsed (`visible` is false): `openView` runs `teamPlugins.plugins.focus`, which also opens the
+  every section collapsed (`visible` is false): `openView` runs `teamPlugins.plugins.focus`, which also opens the
   section, so that only a blank view is still not visible 500 ms later (a healthy one takes up to 80 ms) and goes
   through the Explorer. Nothing repairs it at startup: the extension can't tell that the user has moved on to another
   view, and the view must not come up by itself.

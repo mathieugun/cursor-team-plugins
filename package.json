@@ -310,6 +310,22 @@
         "category": "Team Plugins"
       },
       {
+        "command": "teamPlugins.revealInCatalog",
+        "title": "Reveal in Catalog",
+        "category": "Team Plugins",
+        "icon": "$(go-to-file)"
+      },
+      {
+        "command": "teamPlugins.undoUntick",
+        "title": "Undo",
+        "category": "Team Plugins"
+      },
+      {
+        "command": "teamPlugins.showProblem",
+        "title": "Show",
+        "category": "Team Plugins"
+      },
+      {
         "command": "teamPlugins.commitAndPush",
         "title": "Commit and push local changes",
         "category": "Team Plugins",
@@ -447,17 +463,17 @@
         {
           "command": "teamPlugins.addRepository",
           "when": "view == teamPlugins.plugins",
-          "group": "navigation@2"
+          "group": "0_repo@1"
         },
         {
           "command": "teamPlugins.openRepo",
           "when": "view == teamPlugins.plugins",
-          "group": "navigation@3"
+          "group": "0_repo@2"
         },
         {
           "command": "teamPlugins.showLog",
           "when": "view == teamPlugins.plugins",
-          "group": "navigation@4"
+          "group": "9_help@0"
         },
         {
           "command": "teamPlugins.newPlugin",
@@ -482,17 +498,27 @@
       ],
       "view/item/context": [
         {
+          "command": "teamPlugins.revealInCatalog",
+          "when": "view == teamPlugins.setup && viewItem == activeItem",
+          "group": "inline"
+        },
+        {
+          "command": "teamPlugins.revealInCatalog",
+          "when": "view == teamPlugins.setup && viewItem == activeItem",
+          "group": "1_catalog@1"
+        },
+        {
           "command": "teamPlugins.removeCustomization",
-          "when": "view == teamPlugins.plugins && viewItem == customization",
+          "when": "view == teamPlugins.setup && viewItem == customization",
           "group": "inline"
         },
         {
           "command": "teamPlugins.saveCustomizations",
-          "when": "view == teamPlugins.plugins && viewItem == customizations"
+          "when": "view == teamPlugins.setup && viewItem == customizations"
         },
         {
           "command": "teamPlugins.resetProjectCustomizations",
-          "when": "view == teamPlugins.plugins && viewItem == customizations",
+          "when": "view == teamPlugins.setup && viewItem == customizations",
           "group": "inline"
         },
         {
@@ -672,6 +698,18 @@
       ],
       "commandPalette": [
         {
+          "command": "teamPlugins.revealInCatalog",
+          "when": "false"
+        },
+        {
+          "command": "teamPlugins.undoUntick",
+          "when": "false"
+        },
+        {
+          "command": "teamPlugins.showProblem",
+          "when": "false"
+        },
+        {
           "command": "teamPlugins.removeCustomization",
           "when": "false"
         },
@@ -748,12 +786,20 @@
     "views": {
       "teamPlugins": [
         {
+          "id": "teamPlugins.setup",
+          "name": "My setup",
+          "when": "!teamPlugins.nothingToShow",
+          "initialSize": 1
+        },
+        {
           "id": "teamPlugins.plugins",
-          "name": "Plugins"
+          "name": "Catalog",
+          "initialSize": 8
         },
         {
           "id": "teamPlugins.outside",
           "name": "Outside team plugins",
+          "initialSize": 1,
           "visibility": "collapsed"
         }
       ]

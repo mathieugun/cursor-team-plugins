@@ -60,7 +60,7 @@ module.exports = {
     assert.match(t.find(item(AGENT)).tooltip, /When launched \(~3 tokens of instructions\)/);
     assert.match(plugin.tooltip, /In every chat: ~4 tokens \(1 always-applied rule ~4\)/);
     assert.match(hook.status().tooltip, /In every chat: ~4 tokens \(1 always-applied rule ~4\)/);
-    assert.equal(hook.viewDescription(), '~4 tokens per chat');
+    assert.match(t.find('active-items').description, /^\d+ · ~4 tokens per chat$/);
 
     t.step('untick the nested command and check the registered copy');
     await hook.check(item(COMMAND), false);
@@ -71,7 +71,7 @@ module.exports = {
     assert.deepEqual(hook.setup().project.disabled, [COMMAND]);
     assert.ok(!fs.existsSync(path.join(registered, 'commands/build/ci/run.markdown')));
     assert.ok(fs.existsSync(path.join(registered, 'agents/build/ci/helper.md')));
-    assert.equal(hook.viewDescription(), '~4 tokens per chat');
+    assert.match(t.find('active-items').description, /^\d+ · ~4 tokens per chat$/);
 
     t.step('rename the excluded command and check its nested ID in settings and the record');
     const prompt = 'New name for the command build/ci/run';

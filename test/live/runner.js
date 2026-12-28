@@ -281,7 +281,7 @@ async function runScenario(job, state, started) {
           }
           return undefined;
         };
-        return walk(hook.tree());
+        return walk([...hook.tree(), ...hook.setupTree()]);
       },
       sessionDir: () => path.resolve(hook.logUri, '..', '..', '..'),
       // from the second scenario of a launch on: only what was logged after its instance started

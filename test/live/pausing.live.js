@@ -177,7 +177,10 @@ module.exports = {
     const above = [`plugin:${FULL}`, `folder:${FULL}:scripts`, `item:${FULL}/skills/check`, `folder:${FULL}/skills/check:scripts`, 'plugin:acme:run', 'plugin:acme:text'];
     const toggles = (sign) => hook.toggles().filter((x) => x.startsWith(sign)).map((x) => x.slice(1));
     assert.deepEqual(toggles('-'), []);
-    await t.waitFor(() => toggles('+').includes(`plugin:${FULL}`), 'the rows that changed to open');
+    // the repository starts closed: opening it draws the rows below already open
+    const repository = hook.tree().find((n) => n.children.some((c) => c.id === `plugin:${FULL}`)).id;
+    await t.waitFor(() => toggles('+').includes(repository), 'the rows that changed to open');
+    await t.idle();
     // a row first drawn after the update is drawn open, without an event: only an open row can close
     await vscode.commands.executeCommand('workbench.actions.treeView.teamPlugins.plugins.collapseAll');
     await t.waitFor(() => above.every((id) => toggles('-').includes(id)), 'the open rows to close');

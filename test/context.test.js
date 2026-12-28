@@ -10,7 +10,6 @@ const {
   costLines,
   selectionCost,
   statusLines,
-  viewDescription,
   itemLine,
 } = require('../lib/context');
 const { parseItemFrontmatter } = require('../lib/checks');
@@ -158,7 +157,7 @@ test('itemLine', () => {
   assert.equal(itemLine({ id: 'p/commands/c.md', kind: 'command', name: 'c' }), '');
 });
 
-test('selectionCost, statusLines and viewDescription', () => {
+test('selectionCost and statusLines', () => {
   const catalog = {
     plugins: [
       {
@@ -171,15 +170,14 @@ test('selectionCost, statusLines and viewDescription', () => {
   };
   const cost = selectionCost(catalog, effective(catalog, { enabled: ['p'] }, []));
   assert.equal(cost.total, 26);
-  assert.equal(viewDescription(cost), '~26 tokens per chat');
   assert.deepEqual(statusLines(cost), ['In every chat: ~26 tokens (1 always-applied rule ~11, 1 description ~15)']);
 
   const none = selectionCost(catalog, effective(catalog, { enabled: [] }, []));
-  assert.equal(viewDescription(none), '');
+  assert.equal(none.total, 0);
   assert.deepEqual(statusLines(none), []);
 
   const only = selectionCost(catalog, effective(catalog, { enabled: ['q/skills/w'] }, []));
-  assert.equal(viewDescription(only), '~12 tokens per chat');
+  assert.equal(only.total, 12);
 });
 
 test('commands and agents show instruction estimates only in their item tooltips', () => {

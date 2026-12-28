@@ -82,7 +82,8 @@ module.exports = {
     t.step('verify the view starts collapsed without scanning or a team repository');
     const ext = vscode.extensions.getExtension('mathieugun.cursor-team-plugins');
     assert.deepEqual(ext.packageJSON.contributes.views.teamPlugins.map(({ id, name, visibility }) => [id, name, visibility]), [
-      ['teamPlugins.plugins', 'Plugins', undefined],
+      ['teamPlugins.setup', 'My setup', undefined],
+      ['teamPlugins.plugins', 'Catalog', undefined],
       ['teamPlugins.outside', 'Outside team plugins', 'collapsed'],
     ]);
     await hook.idle();
@@ -93,6 +94,9 @@ module.exports = {
     await commands.executeCommand('teamPlugins.outside.focus');
     await t.waitFor(() => find('code-review'), 'the outside tree');
     assert.equal(hook.outside().scans, 1);
+    // the sidebar is on screen now: without a repository My setup is not in it, and only the welcome text shows
+    assert.equal(hook.setupVisible(), false, 'My setup is hidden');
+    assert.deepEqual(hook.tree(), [], 'Catalog has no row, not even the one that adds a repository');
     assert.deepEqual(hook.outside().nodes.map((row) => row.label), ['Project', 'Personal', 'Other plugins']);
     assert.equal(find('code-review').contextValue, 'outsideShareable');
     assert.equal(find('AGENTS.md').contextValue, 'outsideFile');

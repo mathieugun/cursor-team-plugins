@@ -58,7 +58,7 @@ module.exports = {
       () => row() && row().tooltip.includes("Branch: main (team's default branch)"),
       'the default branch in the tooltip',
     );
-    assert.ok(!row().description.startsWith('main'), row().description);
+    assert.ok(!row().description.includes('main'), row().description);
 
     t.step('Switch branch lists the branches and saves the choice in the user settings');
     hook.clearCalls();
@@ -80,7 +80,7 @@ module.exports = {
     await t.idle();
     assert.equal(hook.registrations()['team-test:review'], registered);
     await t.waitFor(
-      () => row().description.startsWith('stable · ') && row().tooltip.includes("Branch: stable (team's default branch: main)"),
+      () => /^\d+\/\d+ · stable( · |$)/.test(row().description) && row().tooltip.includes("Branch: stable (team's default branch: main)"),
       'the row on stable',
     );
 
@@ -206,7 +206,7 @@ module.exports = {
       () =>
         projectRow() &&
         projectRow().contextValue === 'repo.managed.projectBranch.otherBranch' &&
-        projectRow().description.startsWith('stable (project) · ') &&
+        /^\d+\/\d+ · stable \(project\)( · |$)/.test(projectRow().description) &&
         projectRow().tooltip.includes("Branch: stable (set in this project; team's default branch: main)"),
       'project-branch row',
       60000,
