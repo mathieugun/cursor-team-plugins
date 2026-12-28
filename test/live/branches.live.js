@@ -177,23 +177,7 @@ module.exports = {
     await t.idle();
     assert.equal((await t.git(['rev-parse', 'refs/team-plugins/old/live%2Fcarry'], clone)).stdout, pushed);
 
-    t.step('Enable in this project omits branch when global follows a non-default branch');
-    hook.clearCalls();
-    answer('stable');
-    await vscode.commands.executeCommand('teamPlugins.switchBranch', { repo: key });
-    await t.waitFor(async () => (await branchOf(clone)) === 'stable', 'the clone back on stable', 60000);
-    await t.idle();
-    hook.clearCalls();
-    await vscode.commands.executeCommand('teamPlugins.enableInProject', { key: 'team-test:docs' });
-    assert.equal(t.messages('showQuickPick').length, 0, JSON.stringify(t.messages('showQuickPick')));
-    await t.waitFor(
-      () =>
-        JSON.stringify(readProjectSettings()['teamPlugins.projectRepositories']) ===
-        JSON.stringify([{ name: 'team-test', url: bare }]),
-      'projectRepositories without branch',
-    );
-    assert.deepEqual(userRepositories(), [{ url: bare, branch: 'stable' }]);
-
+    t.step('restore the global default branch before pinning this project');
     t.step('Switch branch (This project) pins a separate clone in .vscode/settings.json');
     hook.clearCalls();
     answer('main');
@@ -234,9 +218,9 @@ module.exports = {
     assert.equal(await branchOf(projectClone), 'stable');
     assert.equal(await branchOf(clone), 'main');
 
-    t.step('Use default keeps projectRepositories while it pins a project branch');
-    await vscode.commands.executeCommand('teamPlugins.useProjectDefault', { key: 'team-test:docs' });
-    await t.waitFor(() => readProjectSettings()['teamPlugins.projectEnabled'] === undefined, 'projectEnabled removed');
+    t.step('a private selection change keeps the project branch pin');
+    await hook.check('plugin:team-test:docs', true);
+    await t.waitFor(() => hook.setup().project.enabled.includes('team-test:docs'), 'private addition');
     assert.deepEqual(readProjectSettings()['teamPlugins.projectRepositories'], [
       { name: 'team-test', url: bare, branch: 'stable' },
     ]);

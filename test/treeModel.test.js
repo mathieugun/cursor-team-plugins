@@ -11,7 +11,6 @@ const {
   buildConflictsNode,
   repoStatus,
   buildRepoNode,
-  buildMissingNodes,
   itemDecoration,
   rowsToShow,
   rowsNotShown,
@@ -37,7 +36,7 @@ const catalog = {
 test('tree nodes', () => {
   const project = { enabled: ['P2'], disabled: [] };
   const eff = effective(catalog, { enabled: ['P1'], excluded: ['P1/skills/s1'] }, project);
-  const [p1, p2, p3] = buildTree(catalog, eff, project);
+  const [p1, p2, p3] = buildTree(catalog, eff);
 
   // the node id is for the tree, the key is the selection id (a plugin named like a built-in node can't collide)
   assert.equal(p1.id, 'plugin:P1');
@@ -51,9 +50,7 @@ test('tree nodes', () => {
   assert.equal(p1.contextValue, 'plugin');
   assert.equal(p1.tooltip, 'First');
   assert.equal(p1.partial, true);
-  assert.equal(p1.project, null);
   assert.equal(p1.checkboxTooltip, 'Partly enabled: 2 of 3 items. Tick to enable all.');
-  assert.equal(p1.children[0].project, null);
   assert.equal(p1.children[0].partial, false);
   assert.equal(p1.children[0].checkboxTooltip, '');
   assert.equal(p1.children[0].checked, false);
@@ -66,68 +63,18 @@ test('tree nodes', () => {
 
   assert.equal(p2.checked, true);
   assert.equal(p2.description, '');
-  assert.equal(p2.project, 'all');
   assert.equal(p2.partial, false);
   assert.equal(p2.checkboxTooltip, '');
-  assert.equal(p2.tooltip, 'P2\nEnabled in this project (.vscode/settings.json)');
-  assert.equal(p2.contextValue, 'plugin.projectEnabled');
+  assert.equal(p2.tooltip, 'P2');
+  assert.equal(p2.contextValue, 'plugin');
   assert.equal(p2.children[0].description, 'skill');
-  assert.equal(p2.children[0].project, 'all');
-  assert.equal(p2.children[0].tooltip, 's3\nEnabled in this project (.vscode/settings.json)');
-  assert.equal(p2.children[0].contextValue, 'child.projectEnabled');
+  assert.equal(p2.children[0].tooltip, 's3');
+  assert.equal(p2.children[0].contextValue, 'child');
 
   assert.equal(p3.children.length, 0);
   assert.equal(p3.checked, false);
   assert.equal(p3.description, '');
-  assert.equal(p3.project, null);
   assert.equal(p3.partial, false);
-});
-
-test('project state of a plugin', () => {
-  const tree = (user, enabled) => {
-    const project = { enabled, disabled: [] };
-    return buildTree(catalog, effective(catalog, user, project), project);
-  };
-  const PARTLY = 'Partly enabled: 2 of 3 items. Tick to enable all.';
-
-  let [p1] = tree({ enabled: ['P1/skills/s2'], excluded: [] }, ['P1/skills/s1']);
-  assert.equal(p1.project, 'some');
-  assert.equal(p1.partial, true);
-  assert.equal(p1.description, 'v1.0.0 · 2/3');
-  assert.equal(p1.tooltip, 'First\nPartly enabled in this project (.vscode/settings.json)');
-  assert.equal(p1.checkboxTooltip, PARTLY);
-  assert.equal(p1.contextValue, 'plugin.projectPartial');
-  assert.deepEqual(p1.children.map((c) => c.project), ['all', null, null]);
-  assert.deepEqual(p1.children.map((c) => c.checked), [true, true, false]);
-
-  // everything enabled comes from the project
-  [p1] = tree({ enabled: [], excluded: [] }, ['P1/skills/s1']);
-  assert.equal(p1.project, 'all');
-  assert.equal(p1.partial, true);
-  assert.equal(p1.checkboxTooltip, 'Partly enabled: 1 of 3 items. Tick to enable all.');
-
-  // enabled by both still counts as the project's
-  [p1] = tree({ enabled: ['P1/skills/s1'], excluded: [] }, ['P1/skills/s1']);
-  assert.equal(p1.project, 'all');
-
-  [p1] = tree({ enabled: ['P1'], excluded: [] }, ['P1']);
-  assert.equal(p1.project, 'all');
-  assert.equal(p1.partial, false);
-  assert.equal(p1.checked, true);
-  assert.equal(p1.checkboxTooltip, '');
-  assert.deepEqual(p1.children.map((c) => c.project), ['all', 'all', 'all']);
-
-  // a leaf plugin listed by the project
-  const p3 = tree({ enabled: [], excluded: [] }, ['P3'])[2];
-  assert.equal(p3.project, 'all');
-  assert.equal(p3.checked, true);
-  assert.equal(p3.partial, false);
-  assert.equal(p3.tooltip, 'P3\nEnabled in this project (.vscode/settings.json)');
-
-  [p1] = tree({ enabled: ['P1'], excluded: [] }, []);
-  assert.equal(p1.project, null);
-  assert.equal(p1.partial, false);
-  assert.equal(p1.checkboxTooltip, '');
 });
 
 test('buildChangesNode', () => {
@@ -155,7 +102,7 @@ test('buildChangesNode', () => {
 });
 
 test('plugin ids never collide with the built-in nodes', () => {
-  const names = ['changes', 'conflicts', 'sync-error', 'repo', 'missing'];
+  const names = ['changes', 'conflicts', 'sync-error', 'repo', 'project-customizations'];
   const cat = {
     plugins: names.map((name) => ({
       name,
@@ -167,7 +114,7 @@ test('plugin ids never collide with the built-in nodes', () => {
     })),
     warnings: [],
   };
-  const tree = buildTree(cat, effective(cat, { enabled: [], excluded: [] }, []), []);
+  const tree = buildTree(cat, effective(cat, { enabled: [], excluded: [] }, []));
   const changesNode = buildChangesNode({ files: [{ path: 'a', status: 'modified' }], ahead: 0 }, 'k');
   const conflictsNode = buildConflictsNode([{ plugin: 'changes', rel: 'x', source: '/s', copy: '/c', holder: 'H' }], 'k');
   const top = [changesNode, conflictsNode, ...tree];
@@ -356,28 +303,12 @@ test('drafts repository', () => {
 test('buildTree of the drafts', () => {
   const project = { enabled: ['P2'], disabled: [] };
   const eff = effective(catalog, { enabled: ['P1'], excluded: [] }, project);
-  const draft = buildTree(catalog, eff, project, { draft: true });
+  const draft = buildTree(catalog, eff, { draft: true });
   assert.ok(draft.every((p) => p.contextValue === 'plugin.draft'));
   assert.ok(draft.every((p) => p.children.every((c) => c.contextValue === 'child.draft')));
-  const plain = buildTree(catalog, eff, project);
-  assert.deepEqual(plain.map((p) => p.contextValue), ['plugin', 'plugin.projectEnabled', 'plugin']);
+  const plain = buildTree(catalog, eff);
+  assert.deepEqual(plain.map((p) => p.contextValue), ['plugin', 'plugin', 'plugin']);
   assert.equal(plain[0].children[0].contextValue, 'child');
-});
-
-test('buildMissingNodes', () => {
-  const nodes = buildMissingNodes(
-    [{ name: '', url: 'https://h/org/b.git', branch: '', normalized: 'h/org/b' }],
-    ['c'],
-  );
-  assert.deepEqual(nodes.map((n) => n.id), ['missing:h/org/b', 'unlocated:c']);
-  assert.deepEqual(nodes.map((n) => n.label), ['b', 'c']);
-  assert.deepEqual(nodes.map((n) => n.contextValue), ['missing', 'missing.unknown']);
-  assert.ok(nodes.every((n) => n.kind === 'missing'));
-  assert.equal(nodes[0].url, 'https://h/org/b.git');
-  assert.ok(nodes[0].description.includes('not followed'));
-  assert.ok(nodes[1].description.includes('location unknown'));
-  assert.equal(buildMissingNodes([{ name: 'named', url: 'u', branch: 'dev', normalized: 'x/u' }], [])[0].label, 'named');
-  assert.deepEqual(buildMissingNodes([], []), []);
 });
 
 test('item rows say their kind', () => {
@@ -395,7 +326,7 @@ test('item rows say their kind', () => {
     ],
     warnings: [],
   };
-  const [k] = buildTree(cat, effective(cat, { enabled: ['K'], excluded: [] }, []), []);
+  const [k] = buildTree(cat, effective(cat, { enabled: ['K'], excluded: [] }, []));
   assert.deepEqual(k.children.map((c) => c.description), ['skill', 'rule', 'command', 'agent', 'MCP server']);
 });
 
@@ -426,7 +357,7 @@ test('a skill and a plugin list their files as nested folder and file rows', () 
     ],
     warnings: [],
   };
-  const [f, p1] = buildTree(cat, effective(cat, { enabled: ['F'], excluded: [] }, []), []);
+  const [f, p1] = buildTree(cat, effective(cat, { enabled: ['F'], excluded: [] }, []));
   const [skillRow, scriptsRow] = f.children;
   const rows = skillRow.children;
   assert.deepEqual(
@@ -494,7 +425,7 @@ function skillWithFiles(names, updates) {
     plugins: [{ name: 'F', displayName: 'F', version: '', description: '', dir: pluginDir, children: [skill] }],
     warnings: [],
   };
-  const [f] = buildTree(cat, effective(cat, { enabled: ['F'], excluded: [] }, []), [], { updates });
+  const [f] = buildTree(cat, effective(cat, { enabled: ['F'], excluded: [] }, []), { updates });
   return { skillRow: f.children[0], skillDir };
 }
 
@@ -600,7 +531,7 @@ test('buildTree with the update summary', () => {
   };
   const project = { enabled: ['P1/skills/s1'], disabled: [] };
   const eff = effective(catalog, { enabled: ['P1'], excluded: [] }, project);
-  const [p1, p2] = buildTree(catalog, eff, project, { updates });
+  const [p1, p2] = buildTree(catalog, eff, { updates });
   const [s1, s2, r1] = p1.children;
   assert.equal(s1.description, 'skill · updated');
   assert.equal(s1.mark, 'updated');
@@ -610,26 +541,26 @@ test('buildTree with the update summary', () => {
   assert.equal(s2.mark, null);
   assert.equal(
     s1.tooltip,
-    's1\nEnabled in this project (.vscode/settings.json)\nLast changed by Alice, 2 hours ago (2026-11-26 10:00)\nUpdated since you last looked',
+    's1\nLast changed by Alice, 2 hours ago (2026-11-26 10:00)\nUpdated since you last looked',
   );
   assert.equal(r1.tooltip, 'r1.mdc\nNew since you last looked');
   assert.equal(s2.tooltip, 's2');
   assert.equal(p1.description, 'v1.0.0 · 1 new · 1 updated');
   assert.equal(
     p1.tooltip,
-    'First\nPartly enabled in this project (.vscode/settings.json)\nLast changed by Bob, 3 hours ago (2026-11-26 09:00)',
+    'First\nLast changed by Bob, 3 hours ago (2026-11-26 09:00)',
   );
   assert.equal(p2.description, '');
   assert.equal(p2.tooltip, 'P2');
 
   // a partial selection keeps its count before the marks
   const partial = effective(catalog, { enabled: ['P1'], excluded: ['P1/skills/s2'] }, []);
-  assert.equal(buildTree(catalog, partial, [], { updates })[0].description, 'v1.0.0 · 2/3 · 1 new · 1 updated');
+  assert.equal(buildTree(catalog, partial, { updates })[0].description, 'v1.0.0 · 2/3 · 1 new · 1 updated');
   const onlyUpdated = { ...updates, marks: new Map([['P1/skills/s1', 'updated']]) };
-  assert.equal(buildTree(catalog, partial, [], { updates: onlyUpdated })[0].description, 'v1.0.0 · 2/3 · 1 updated');
+  assert.equal(buildTree(catalog, partial, { updates: onlyUpdated })[0].description, 'v1.0.0 · 2/3 · 1 updated');
 
   // without the summary the nodes are as they were
-  const [plain] = buildTree(catalog, effective(catalog, { enabled: ['P1'], excluded: [] }, []), []);
+  const [plain] = buildTree(catalog, effective(catalog, { enabled: ['P1'], excluded: [] }, []));
   assert.equal(plain.description, 'v1.0.0');
   assert.equal(plain.tooltip, 'First');
   assert.ok(plain.children.every((c) => c.mark === null && c.description === c.kind));
@@ -650,132 +581,16 @@ test('buildRepoNode with the update summary', () => {
   assert.equal(buildRepoNode(MANAGED, state, []).description, 'up to date');
 });
 
-test('project disabled and mixed states in tree', () => {
-  const tree = (user, project) => buildTree(catalog, effective(catalog, user, project), project);
-
-  // Whole plugin disabled by project
-  let [p1] = tree({ enabled: ['P1'], excluded: [] }, { enabled: [], disabled: ['P1'] });
-  assert.equal(p1.checked, false);
-  assert.equal(p1.project, 'disabled');
-  assert.equal(p1.checkboxTooltip, 'Disabled in this project. Tick to enable in every project.');
-  assert.ok(p1.description.includes('disabled in this project'), p1.description);
-  assert.ok(p1.tooltip.includes('Disabled in this project (.vscode/settings.json)'), p1.tooltip);
-  assert.equal(p1.contextValue, 'plugin.projectDisabled');
-  for (const c of p1.children) {
-    assert.equal(c.checked, false);
-    assert.equal(c.project, 'disabled');
-    assert.equal(c.checkboxTooltip, 'Disabled in this project. Tick to enable in every project.');
-    assert.equal(c.contextValue, 'child.projectDisabled');
-    assert.ok(c.description.includes('disabled in this project'), c.description);
-  }
-
-  // Single item disabled in globally enabled plugin
-  [p1] = tree({ enabled: ['P1'], excluded: [] }, { enabled: [], disabled: ['P1/skills/s1'] });
-  assert.equal(p1.project, 'someDisabled');
-  assert.equal(p1.contextValue, 'plugin.projectPartial');
-  assert.equal(p1.partial, true);
-  assert.equal(p1.children[0].checked, false);
-  assert.equal(p1.children[0].project, 'disabled');
-  assert.equal(p1.children[0].checkboxTooltip, 'Disabled in this project. Tick to enable in every project.');
-  assert.equal(p1.children[0].contextValue, 'child.projectDisabled');
-  assert.ok(p1.children[0].description.includes('disabled in this project'), p1.children[0].description);
-  assert.equal(p1.children[1].checked, true);
-  assert.equal(p1.children[1].project, null);
-
-  // Whole plugin disabled + single item enabled
-  [p1] = tree({ enabled: ['P1'], excluded: [] }, { enabled: ['P1/skills/s1'], disabled: ['P1'] });
-  assert.equal(p1.project, 'mixed');
-  assert.equal(p1.contextValue, 'plugin.projectPartial');
-  assert.equal(p1.partial, true);
-  assert.equal(p1.children[0].checked, true);
-  assert.equal(p1.children[0].project, 'all');
-  assert.equal(p1.children[0].contextValue, 'child.projectEnabled');
-  assert.equal(p1.children[1].checked, false);
-  assert.equal(p1.children[1].project, 'disabled');
-  assert.equal(p1.children[1].contextValue, 'child.projectDisabled');
-
-  // Leaf plugin disabled by project
-  const p3 = tree({ enabled: ['P3'], excluded: [] }, { enabled: [], disabled: ['P3'] })[2];
-  assert.equal(p3.checked, false);
-  assert.equal(p3.project, 'disabled');
-  assert.equal(p3.contextValue, 'plugin.projectDisabled');
-  assert.equal(p3.description, 'disabled in this project');
-});
-
 test('itemDecoration', () => {
-  assert.equal(itemDecoration(null, null), null);
-  assert.deepEqual(itemDecoration('all', null), {
-    badge: 'P',
-    color: 'teamPlugins.projectItemForeground',
-  });
-  assert.deepEqual(itemDecoration('some', null), { badge: 'P', color: null });
-  assert.deepEqual(itemDecoration('disabled', null), {
-    badge: 'P-',
-    color: 'teamPlugins.projectDisabledItemForeground',
-  });
-  assert.deepEqual(itemDecoration('someDisabled', null), {
-    badge: 'P-',
-    color: null,
-  });
-  assert.deepEqual(itemDecoration('mixed', null), {
-    badge: 'P',
-    color: null,
-  });
-  assert.deepEqual(itemDecoration(null, 'new'), {
+  assert.equal(itemDecoration(null), null);
+  assert.deepEqual(itemDecoration('new'), {
     badge: 'N',
     color: 'teamPlugins.newItemForeground',
   });
-  assert.deepEqual(itemDecoration(null, 'updated'), {
+  assert.deepEqual(itemDecoration('updated'), {
     badge: 'M',
     color: 'teamPlugins.updatedItemForeground',
   });
-  assert.deepEqual(itemDecoration('all', 'new'), {
-    badge: 'PN',
-    color: 'teamPlugins.newItemForeground',
-  });
-  assert.deepEqual(itemDecoration('all', 'updated'), {
-    badge: 'PM',
-    color: 'teamPlugins.updatedItemForeground',
-  });
-  assert.deepEqual(itemDecoration('some', 'new'), {
-    badge: 'PN',
-    color: 'teamPlugins.newItemForeground',
-  });
-  assert.deepEqual(itemDecoration('some', 'updated'), {
-    badge: 'PM',
-    color: 'teamPlugins.updatedItemForeground',
-  });
-  assert.deepEqual(itemDecoration('disabled', 'new'), {
-    badge: '-N',
-    color: 'teamPlugins.newItemForeground',
-  });
-  assert.deepEqual(itemDecoration('disabled', 'updated'), {
-    badge: '-M',
-    color: 'teamPlugins.updatedItemForeground',
-  });
-  assert.deepEqual(itemDecoration('someDisabled', 'new'), {
-    badge: '-N',
-    color: 'teamPlugins.newItemForeground',
-  });
-  assert.deepEqual(itemDecoration('someDisabled', 'updated'), {
-    badge: '-M',
-    color: 'teamPlugins.updatedItemForeground',
-  });
-  assert.deepEqual(itemDecoration('mixed', 'new'), {
-    badge: 'PN',
-    color: 'teamPlugins.newItemForeground',
-  });
-  assert.deepEqual(itemDecoration('mixed', 'updated'), {
-    badge: 'PM',
-    color: 'teamPlugins.updatedItemForeground',
-  });
-  // FileDecoration accepts a badge of at most two characters
-  for (const project of [null, 'all', 'some', 'disabled', 'someDisabled', 'mixed']) {
-    for (const mark of [null, 'new', 'updated']) {
-      const d = itemDecoration(project, mark);
-      assert.ok(d === null || [...d.badge].length <= 2);
-    }
-  }
 });
 
 // ---- problems (lib/checks.js) ------------------------------------------------------------------------------------
@@ -799,7 +614,7 @@ test('an item with problems says so and has a worst severity', () => {
       },
     ],
   };
-  const [p] = buildTree(cat, effective(cat, { enabled: ['P'], excluded: [] }, []), []);
+  const [p] = buildTree(cat, effective(cat, { enabled: ['P'], excluded: [] }, []));
   const [a, b, c] = p.children;
   assert.equal(a.problem, 'error');
   assert.equal(a.description, 'skill · problem');
@@ -841,7 +656,7 @@ test('a plugin counts its own problems and its items', () => {
       },
     ],
   };
-  const [p, q, r] = buildTree(cat, effective(cat, { enabled: [], excluded: [] }, []), []);
+  const [p, q, r] = buildTree(cat, effective(cat, { enabled: [], excluded: [] }, []));
   assert.equal(p.description, 'v1.0.0 · 2 problems');
   assert.equal(p.problem, 'error');
   assert.equal(p.itemProblems, 1);
@@ -900,7 +715,7 @@ const costCatalog = {
 
 test('the tree shows what a selection costs in the context', () => {
   const ALL = '~41 tokens (1 always-applied rule ~11, 2 descriptions ~30)';
-  const [c] = buildTree(costCatalog, effective(costCatalog, { enabled: ['C'], excluded: [] }, []), []);
+  const [c] = buildTree(costCatalog, effective(costCatalog, { enabled: ['C'], excluded: [] }, []));
   assert.equal(c.description, 'v1.0 · ~41 tokens');
   assert.equal(c.tooltip, `Cost\nIn every chat: ${ALL}`);
   const [a, , r] = c.children;
@@ -910,17 +725,17 @@ test('the tree shows what a selection costs in the context', () => {
   assert.equal(a.tooltip, 'a\nIn every chat: its description (~15 tokens)');
 
   // not enabled: no tokens in the row, the tooltip says what enabling it would cost
-  const [off] = buildTree(costCatalog, effective(costCatalog, { enabled: [], excluded: [] }, []), []);
+  const [off] = buildTree(costCatalog, effective(costCatalog, { enabled: [], excluded: [] }, []));
   assert.equal(off.description, 'v1.0');
   assert.equal(off.tooltip, `Cost\nIf enabled, in every chat: ${ALL}`);
 
   // partial: only the ticked items count
-  const [part] = buildTree(costCatalog, effective(costCatalog, { enabled: ['C/skills/a'], excluded: [] }, []), []);
+  const [part] = buildTree(costCatalog, effective(costCatalog, { enabled: ['C/skills/a'], excluded: [] }, []));
   assert.equal(part.description, 'v1.0 · 1/3 · ~15 tokens');
   assert.equal(part.tooltip, 'Cost\nIn every chat: ~15 tokens (1 description ~15)');
 
   // partial with only an item that has no context ticked
-  const [, d] = buildTree(costCatalog, effective(costCatalog, { enabled: ['D/commands/c.md'], excluded: [] }, []), []);
+  const [, d] = buildTree(costCatalog, effective(costCatalog, { enabled: ['D/commands/c.md'], excluded: [] }, []));
   assert.equal(d.description, 'v1.0 · 1/2');
   assert.equal(d.tooltip, 'Mixed\nIn every chat: nothing');
 });
@@ -928,7 +743,7 @@ test('the tree shows what a selection costs in the context', () => {
 test('the cost lines come before the update lines', () => {
   const now = new Date(2026, 10, 26, 12, 0, 0);
   const updates = { marks: new Map([['C/rules/r.mdc', 'new']]), last: new Map(), now };
-  const [c] = buildTree(costCatalog, effective(costCatalog, { enabled: ['C'], excluded: [] }, []), [], { updates });
+  const [c] = buildTree(costCatalog, effective(costCatalog, { enabled: ['C'], excluded: [] }, []), { updates });
   assert.equal(c.description, 'v1.0 · ~41 tokens · 1 new');
   assert.equal(c.children[2].description, 'rule · always · new');
   assert.equal(
@@ -989,13 +804,34 @@ test('buildRepoNode context value tells the branch actions apart', () => {
   );
 });
 
-test('buildRepositoryTree empty view returns empty even with missing and unlocated', () => {
-  const res = buildRepositoryTree({
-    descs: [],
-    missing: [{ name: '', url: 'https://h/org/a.git', branch: '', normalized: 'h/org/a' }],
-    unlocated: ['local-repo'],
-  });
-  assert.deepEqual(res, { roots: [], pluginNodes: [] });
+test('buildRepositoryTree leaves the welcome view empty without repositories or customizations', () => {
+  assert.deepEqual(buildRepositoryTree(), { roots: [], pluginNodes: [] });
+});
+
+test('project customizations list explicit choices even when redundant or unavailable', () => {
+  const skill = 'P1/skills/s1';
+  const unavailable = 'absent:plugin/skills/skill';
+  const project = { enabled: ['P1', skill, 'P2'], disabled: ['P3', unavailable] };
+  const preset = { name: 'Frontend', enabled: ['P2'], excluded: [] };
+  const { roots: [group] } = buildRepositoryTree({ catalog, project, preset });
+  assert.equal(group.label, 'Project customizations');
+  assert.equal(group.description, '3 additions · 2 exclusions');
+  assert.equal(group.contextValue, 'customizations');
+  assert.deepEqual(group.children.map((row) => row.key), ['P1', skill, 'P2', 'P3', unavailable]);
+  assert.ok(group.children.every((row) => row.contextValue === 'customization' && row.checked === undefined));
+  const [whole, item, plus, minus, missing] = group.children;
+  assert.equal(whole.label, '+ P1');
+  assert.doesNotMatch(whole.tooltip, /Already/);
+  assert.match(item.tooltip, /Already on by the whole-plugin customization/);
+  assert.match(plus.tooltip, /Already on in Frontend/);
+  assert.match(minus.tooltip, /Already off in Frontend/);
+  assert.equal(missing.id, `customization:${unavailable}`);
+  assert.equal(missing.description, 'Unavailable');
+  assert.match(missing.tooltip, /Currently unavailable/);
+  const { roots: [changed] } = buildRepositoryTree({ catalog, project, preset: { ...preset, name: 'Backend', enabled: ['P3'] } });
+  assert.deepEqual(changed.children.map((row) => row.id), group.children.map((row) => row.id));
+  assert.doesNotMatch(changed.children[2].tooltip, /Already/);
+  assert.doesNotMatch(changed.children[3].tooltip, /Already/);
 });
 
 test('buildRepositoryTree root and child ordering, pluginNodes, machine tooltip, counts and problems', () => {
@@ -1049,17 +885,15 @@ test('buildRepositoryTree root and child ordering, pluginNodes, machine tooltip,
     eff,
     project,
     conflicts,
-    missing: [{ name: '', url: 'https://h/org/miss.git', branch: '', normalized: 'h/org/miss' }],
-    unlocated: ['unloc'],
     machine: 'devbox',
   });
 
   assert.deepEqual(
     roots.map((r) => r.id),
-    ['missing:h/org/miss', 'unlocated:unloc', 'repo:team-1'],
+    ['project-customizations', 'repo:team-1'],
   );
-  assert.equal(roots[0].label, 'miss');
-  const repoNode = roots[2];
+  assert.equal(roots[0].label, 'Project customizations');
+  const repoNode = roots[1];
   assert.deepEqual(
     repoNode.children.map((c) => c.id),
     ['conflicts:team-1', 'changes:team-1', 'plugin:team:review'],
@@ -1069,7 +903,7 @@ test('buildRepositoryTree root and child ordering, pluginNodes, machine tooltip,
   assert.equal(pluginNodes[0].id, 'plugin:team:review');
   assert.equal(pluginNodes[0].children[0].id, 'item:team:review/skills/code-review');
   assert.equal(pluginNodes[0].children[0].children[0].label, 'checklist.md');
-  assert.equal(pluginNodes[0].project, 'all');
+  assert.equal(pluginNodes[0].checked, true);
   assert.ok(repoNode.description.includes('2 new \u00b7 1 updated'), repoNode.description);
   assert.ok(repoNode.tooltip.includes('Bad manifest'), repoNode.tooltip);
 });
@@ -1372,7 +1206,7 @@ test('paused rows: unticked, marked, and the plugin stays ticked and counted fro
     ['P1/rules/r1.mdc', { id: 'P1/rules/r1.mdc', plugin: 'P1', kind: 'rule', reason: 'added', whole: false }],
   ]);
   const eff = applyPauses(raw, paused);
-  const [p1, p2] = buildTree(catalog, eff, {}, { paused });
+  const [p1, p2] = buildTree(catalog, eff, { paused });
   assert.equal(p1.checked, true);
   assert.equal(p1.partial, false);
   assert.match(p1.description, /2 paused/);
@@ -1417,7 +1251,7 @@ function scriptTree(rels, { updates = null, moreScripts = false } = {}) {
     ]),
   );
   const eff = applyPauses(effective(cat, { enabled: ['P'], excluded: [] }, {}), paused);
-  const [root] = buildTree(cat, eff, {}, { paused, updates, scripts: new Map([['P', all.map((rel) => ({ rel, skill: inSkill(rel) }))]]) });
+  const [root] = buildTree(cat, eff, { paused, updates, scripts: new Map([['P', all.map((rel) => ({ rel, skill: inSkill(rel) }))]]) });
   const rows = new Map();
   const walk = (nodes) => nodes.forEach((n) => { rows.set(n.id, n); walk(n.children); });
   walk([root]);
@@ -1486,7 +1320,7 @@ test('a paused script shows on the row that lists its file, whatever skill the c
   const cat = { plugins: [plugin], warnings: [] };
   const entry = (rel, of) => [`P/script/${rel}`, { id: `P/script/${rel}`, plugin: 'P', kind: 'script', name: 'x', rel, skill: of, reason: 'changed', whole: false }];
   const paused = new Map([entry('skills/outer/inner/run.sh', 'P/skills/outer/inner'), entry('scripts/tool/t.sh', 'P/scripts/tool')]);
-  const [root] = buildTree(cat, applyPauses(effective(cat, { enabled: ['P'], excluded: [] }, {}), paused), {}, { paused });
+  const [root] = buildTree(cat, applyPauses(effective(cat, { enabled: ['P'], excluded: [] }, {}), paused), { paused });
   const files = [];
   const walk = (nodes) => nodes.forEach((n) => { if (n.kind === 'file') { files.push([n.id, !!n.paused]); } walk(n.children); });
   walk([root]);
@@ -1544,16 +1378,16 @@ test('rowsToShow, rowsNotShown: a warned row opens, and again when it is marked,
 
 test('itemDecoration: the colour of a pause wins, the badge stays', () => {
   const color = 'teamPlugins.pausedItemForeground';
-  assert.deepEqual(itemDecoration(null, null, true), { badge: '', color });
-  assert.deepEqual(itemDecoration(null, 'updated', true), { badge: 'M', color });
-  assert.deepEqual(itemDecoration('all', 'new', true), { badge: 'PN', color });
+  assert.deepEqual(itemDecoration(null, true), { badge: '', color });
+  assert.deepEqual(itemDecoration('updated', true), { badge: 'M', color });
+  assert.deepEqual(itemDecoration('new', true), { badge: 'N', color });
 });
 
 test('a plugin paused as a whole is marked and its items are unticked', () => {
   const { applyPauses } = require('../lib/pausing');
   const raw = effective(catalog, { enabled: ['P1'], excluded: [] }, {});
   const paused = new Map([['P1', { id: 'P1', plugin: 'P1', kind: 'plugin', reason: 'changed', whole: true }]]);
-  const [p1] = buildTree(catalog, applyPauses(raw, paused), {}, { paused });
+  const [p1] = buildTree(catalog, applyPauses(raw, paused), { paused });
   assert.equal(p1.checked, false);
   assert.equal(p1.contextValue, 'plugin.paused');
   assert.match(p1.description, /Paused: changed by update/);
@@ -1561,7 +1395,7 @@ test('a plugin paused as a whole is marked and its items are unticked', () => {
   assert.ok(p1.children.every((c) => c.checked === false));
   assert.equal(p1.checkboxTooltip, 'Paused: tick to accept this version and turn it on');
   // without pauses nothing is marked
-  const [plain] = buildTree(catalog, raw, {});
+  const [plain] = buildTree(catalog, raw);
   assert.equal(plain.paused, null);
   assert.equal(plain.checked, true);
 });
@@ -1598,7 +1432,7 @@ test('agents and servers are told apart for Convert to OpenCode, and an outdated
       child('new', 'mcp', { openCode: { state: 'Converted' } }),
     ],
   };
-  const contexts = (project, options) => buildTree({ plugins: [plugin] }, new Map(), project, options)[0].children.map((c) => c.contextValue);
+  const contexts = (options) => buildTree({ plugins: [plugin] }, new Map(), options)[0].children.map((c) => c.contextValue);
   assert.deepEqual(contexts(), ['child', 'child.convertible', 'child.convertible', 'child.convertible.outdated', 'child.convertible']);
-  assert.deepEqual(contexts(undefined, { draft: true }).slice(2, 4), ['child.convertible.draft', 'child.convertible.outdated.draft']);
+  assert.deepEqual(contexts({ draft: true }).slice(2, 4), ['child.convertible.draft', 'child.convertible.outdated.draft']);
 });

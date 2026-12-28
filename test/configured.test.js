@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { readCatalog } = require('../lib/catalog');
-const { readExistingClones, rememberRepoNames, nameAndMerge, selectionOf, selectionWith } = require('../lib/configured');
+const { readExistingClones, rememberRepoNames, nameAndMerge, selectionOf, selectionOfAll, selectionWith } = require('../lib/configured');
 const { acquireLock, releaseLock } = require('../lib/lock');
 const { listRepos } = require('../lib/repos');
 const { tmpDir, rmDir, writeFile, makePlugin } = require('./helpers');
@@ -103,6 +103,17 @@ test('selectionOf applies the overrides of a project when it is given some', asy
   assert.deepEqual(included(own), ['team:p/skills/a']);
 });
 
+test('two old names of one item, one added and one excluded, show it once, as excluded', () => {
+  const plugin = { name: 'team:new', children: [{ id: 'team:new/skills/a' }] };
+  const catalog = {
+    plugins: [plugin], renamed: new Map([['team:old', 'team:new'], ['team:older', 'team:new']]), aliases: new Map(),
+  };
+  const project = { enabled: ['team:old/skills/a'], excluded: ['team:older/skills/a'] };
+  const r = selectionOf({ catalog, user: { enabled: ['team:new'], excluded: [] }, project });
+  assert.deepEqual(r.project, { enabled: [], disabled: ['team:new/skills/a'] });
+  assert.equal(r.eff.get('team:new').active, false);
+});
+
 test('selectionWith gives what would be ticked with another catalog for one repository, the others as they are', (t) => {
   const { root } = setup(t);
   const folder = (dir, plugins) => {
@@ -120,4 +131,21 @@ test('selectionWith gives what would be ticked with another catalog for one repo
   assert.deepEqual([...eff].map(([name, one]) => [name, one.active]), [['team:moved', true], ['other:q', true]]);
   const project = { enabled: [], excluded: ['team:p'] };
   assert.equal(selectionWith({ entries, key: 'r1', catalog, user, project }).eff.get('team:moved').active, false);
+});
+
+test('selectionOfAll gives what at least one project has on', (t) => {
+  const { root } = setup(t);
+  makePlugin(root, 'p', { name: 'p', skills: ['a', 'b', 'c'], extra: { 'hooks/hooks.json': '{"version":1,"hooks":{"stop":[{"command":"x"}]}}' } });
+  makePlugin(root, 'q', { name: 'q', skills: ['a'] });
+  const catalog = readCatalog(root);
+  const none = { enabled: [], excluded: [] };
+  const all = (...setups) => selectionOfAll({ catalog, setups });
+  const eff = all(
+    { preset: { enabled: ['p'], excluded: ['p/hooks', 'p/skills/b'] }, project: none },
+    { preset: none, project: { enabled: ['p/skills/b'], excluded: ['p/skills/a'] } },
+  );
+  assert.deepEqual([...eff.get('p').included].sort(), ['p/skills/a', 'p/skills/b', 'p/skills/c']);
+  assert.equal(eff.get('q').active, false);
+  const withHooks = all({ preset: { enabled: ['p'], excluded: ['p/hooks'] }, project: none }, { preset: { enabled: ['p'], excluded: [] }, project: none });
+  assert.deepEqual([withHooks.get('p').included.has('p/hooks'), withHooks.get('p').hooksDisabled], [true, false]);
 });

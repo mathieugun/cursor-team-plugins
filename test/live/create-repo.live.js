@@ -129,8 +129,8 @@ module.exports = {
           }
           if (/^Originals to replace/.test(r.placeHolder)) {
             seen.replaceItems = items.filter((i) => i.original).map((i) => ({ label: i.label, picked: i.picked }));
-            // only the workspace's originals: the other project contributes to the plugin but keeps its files
-            return items.filter((i) => i.original && i.picked && i.label.startsWith(`${path.basename(ws)}/`));
+            // the workspace's originals and one of the other project, which keeps its other files
+            return items.filter((i) => i.original && i.picked && (i.label.startsWith(`${path.basename(ws)}/`) || i.label.endsWith('api.mdc')));
           }
         }
         if (r.kind === 'showOpenDialog') {
@@ -187,6 +187,10 @@ module.exports = {
           seen.layoutAsked = true;
           return 'Use other version';
         }
+        if (r.kind === 'showWarningMessage' && /^Turn on new-team:shared in your other projects too/.test(r.message)) {
+          seen.elsewhere = { buttons: r.buttons, kept: fs.existsSync(path.join(other, '.cursor/rules/api.mdc')) };
+          return 'Turn on everywhere';
+        }
         if (r.kind === 'showWarningMessage' && /^Create the team repository at /.test(r.message)) {
           return 'Create and push';
         }
@@ -238,7 +242,7 @@ module.exports = {
 
       t.step('the plugin is registered and ticked');
       await t.waitFor(() => hook.registrations()['new-team:shared'], 'new-team:shared registered', 60000);
-      assert.ok(vscode.workspace.getConfiguration('teamPlugins').get('enabled').includes('new-team:shared'));
+      assert.ok(hook.setup().project.enabled.includes('new-team:shared'));
 
       t.step('the scratch tabs are closed');
       assert.ok(!labels().some((l) => l.includes('new-team-repository-preview.md') || l.includes('your merge')), JSON.stringify(labels()));
@@ -256,8 +260,13 @@ module.exports = {
       assert.ok(has(ws, '.cursor/rules/db.mdc'), 'db.mdc was merged by hand: it stays');
       const servers = JSON.parse(fs.readFileSync(path.join(ws, '.cursor', 'mcp.json'), 'utf8')).mcpServers;
       assert.deepEqual(Object.keys(servers), ['github']);
-      // the other project's originals were not ticked: its files are byte for byte what they were
-      assert.deepEqual(snapshot(other), otherBefore, 'the other project changed');
+      // one original of the other project was ticked: asked first, and the plugin is in the preset that project follows
+      assert.deepEqual(seen.elsewhere, { buttons: ['Turn on everywhere', 'This project only'], kept: true });
+      assert.ok(hook.setup().preset.enabled.includes('new-team:shared'), JSON.stringify(hook.setup()));
+      // its other files are byte for byte what they were
+      const { [path.join('.cursor', 'rules', 'api.mdc')]: api2, ...otherKept } = otherBefore;
+      assert.ok(api2, 'the other project had no api.mdc');
+      assert.deepEqual(snapshot(other), otherKept, 'the other project changed');
       assert.deepEqual(fs.readdirSync(path.join(hook.storage, 'new-repository')), []);
       const backups = fs.readdirSync(path.join(hook.storage, 'replaced-originals'), { recursive: true });
       assert.equal(backups.filter((f) => /(^|[\\/])\d+-mcp\.json$/.test(f)).length, 1, JSON.stringify(backups));

@@ -8,7 +8,7 @@ const { readCatalog } = require('../lib/catalog');
 const { manifestOptions, readHooks } = require('../lib/hooks');
 const { holderName, syncCopy } = require('../lib/materialize');
 const { renameIds } = require('../lib/authoring');
-const { effective, toggle, enableInProject, removeFromProject, desiredRegistrations } = require('../lib/selection');
+const { effective, toggle, customize, desiredRegistrations } = require('../lib/selection');
 const { buildTree } = require('../lib/treeModel');
 const { updateItems } = require('../lib/updates');
 const { tmpDir, rmDir, writeFile, makePlugin } = require('./helpers');
@@ -146,9 +146,9 @@ test('hook group and script rows respect their respective selection and file own
   assert.deepEqual([helper.label, helper.kind, helper.file, helper.checked], ['helper', 'file', pluginScript, undefined]);
   assert.ok(!updateItems(catalog.plugins, f.root).some((item) => item.kind === 'hooks'));
 
-  const effectiveForProject = (enabled) => effective(catalog, user, { enabled, disabled: [] }).get('example');
-  assert.ok(effectiveForProject(enableInProject(catalog, { enabled: [] }, HOOKS).enabled).included.has(HOOKS));
-  assert.ok(!effectiveForProject(removeFromProject(catalog, ['example'], HOOKS)).included.has(HOOKS));
+  const forProject = (enabled, checked) => effective(catalog, user, customize({ enabled, disabled: [] }, HOOKS, checked)).get('example');
+  assert.ok(forProject([], true).included.has(HOOKS));
+  assert.ok(!forProject(['example'], false).included.has(HOOKS));
   assert.deepEqual(renameIds(user.excluded, 'example', 'new-name'), ['new-name/hooks']);
   const hooksOnly = toggle(catalog, { enabled: [], excluded: [] }, HOOKS, true);
   assert.deepEqual([...effective(catalog, hooksOnly, {}).get('example').included], [HOOKS]);

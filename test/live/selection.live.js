@@ -77,7 +77,7 @@ module.exports = {
     const review = t.find('plugin:team-test:review');
     assert.equal(review.checked, false);
     assert.equal(review.icon, 'pie-chart');
-    const excluded = vscode.workspace.getConfiguration('teamPlugins').get('excluded');
+    const excluded = hook.setup().project.disabled;
     assert.ok(excluded.includes('team-test:review/skills/security-check'), JSON.stringify(excluded));
 
     t.step('check what Cursor registered');

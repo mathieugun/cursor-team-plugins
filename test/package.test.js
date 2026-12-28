@@ -34,6 +34,7 @@ test('buildVsix', (t) => {
     'extension/README.md',
     'extension/LICENSE.txt',
     'extension/lib/catalog.js',
+    'extension/lib/setup.js',
     'extension/resources/activity.svg',
     'extension/resources/icon.png',
     'extension/resources/walkthrough-git.md',
@@ -97,6 +98,21 @@ test("the walkthrough's files and commands exist", () => {
   }
 });
 
+test('legacy selection settings are available for import and project customizations have inline actions', () => {
+  const { configuration, menus } = require('../package.json').contributes;
+  const settings = configuration.properties;
+  for (const key of ['enabled', 'excluded']) {
+    assert.equal(settings[`teamPlugins.${key}`].scope, 'application');
+    assert.match(settings[`teamPlugins.${key}`].deprecationMessage, /1\.x/);
+  }
+  assert.equal(settings['teamPlugins.projectEnabled'], undefined);
+  assert.equal(settings['teamPlugins.projectDisabled'], undefined);
+  for (const command of ['teamPlugins.removeCustomization', 'teamPlugins.resetProjectCustomizations']) {
+    assert.ok(menus['view/item/context'].some((entry) => entry.command === command && entry.group === 'inline'), command);
+  }
+  assert.equal(menus.commandPalette.some((entry) => entry.command === 'teamPlugins.resetProjectCustomizations' && entry.when === 'false'), false);
+});
+
 // The context values of a paused row end with `.paused` (request 60): the menus that match a plugin, an item or a hook group
 // by an end anchor still match it.
 test('the item menus match the paused context values', () => {
@@ -109,24 +125,10 @@ test('the item menus match the paused context values', () => {
       return !!found && new RegExp(found[1]).test(value);
     });
   };
-  const states = ['', '.projectEnabled', '.projectDisabled', '.projectPartial'];
   for (const kind of ['plugin', 'child', 'hooks']) {
-    for (const state of states) {
-      const plain = kind + state;
-      const paused = `${plain}.paused`;
-      assert.equal(matches('teamPlugins.enableInProject', paused), matches('teamPlugins.enableInProject', plain), paused);
-      assert.equal(matches('teamPlugins.disableInProject', paused), matches('teamPlugins.disableInProject', plain), paused);
-      assert.equal(matches('teamPlugins.useProjectDefault', paused), matches('teamPlugins.useProjectDefault', plain), paused);
-      assert.equal(matches('teamPlugins.showChanges', paused), true, paused);
-    }
+    assert.equal(matches('teamPlugins.showChanges', `${kind}.paused`), true, kind);
   }
-  assert.equal(matches('teamPlugins.enableInProject', 'child.paused'), true);
-  assert.equal(matches('teamPlugins.useProjectDefault', 'child.projectEnabled.paused'), true);
-  // the row of a paused script only has Show changes
   assert.equal(matches('teamPlugins.showChanges', 'script.paused'), true);
-  for (const command of ['teamPlugins.enableInProject', 'teamPlugins.disableInProject', 'teamPlugins.useProjectDefault']) {
-    assert.equal(matches(command, 'script.paused'), false, command);
-  }
   // Show changes stays off the rows that have nothing to show
   assert.equal(matches('teamPlugins.showChanges', 'plugin'), false);
   assert.equal(matches('teamPlugins.showChanges', 'hooks'), false);
@@ -134,35 +136,20 @@ test('the item menus match the paused context values', () => {
   assert.equal(matches('teamPlugins.showChanges', 'skillFile.updated'), true);
 });
 
-// What each row's right-click menu offered before Convert to OpenCode (command ids without `teamPlugins.`). A marker added to
-// a contextValue must leave every other command where it was.
+// Each row's menu before accounting for its OpenCode actions (command ids without `teamPlugins.`).
 const MENU_BEFORE = {
-  'plugin': 'enableInProject disableInProject rename newSkill newRule newCommand newAgent newMcpServer',
-  'plugin.paused': 'enableInProject disableInProject showChanges rename newSkill newRule newCommand newAgent newMcpServer',
-  'plugin.draft': 'moveDraft rename newSkill newRule newCommand newAgent newMcpServer',
-  'plugin.draft.paused': 'rename newSkill newRule newCommand newAgent newMcpServer',
-  'plugin.projectEnabled': 'disableInProject useProjectDefault rename newSkill newRule newCommand newAgent newMcpServer',
-  'plugin.projectEnabled.paused': 'disableInProject useProjectDefault showChanges rename newSkill newRule newCommand newAgent newMcpServer',
-  'plugin.projectDisabled': 'enableInProject useProjectDefault rename newSkill newRule newCommand newAgent newMcpServer',
-  'plugin.projectDisabled.paused': 'enableInProject useProjectDefault showChanges rename newSkill newRule newCommand newAgent newMcpServer',
-  'plugin.projectPartial': 'enableInProject disableInProject useProjectDefault rename newSkill newRule newCommand newAgent newMcpServer',
-  'plugin.projectPartial.paused': 'enableInProject disableInProject useProjectDefault showChanges rename newSkill newRule newCommand newAgent newMcpServer',
-  'child': 'enableInProject disableInProject showChanges rename',
-  'child.paused': 'enableInProject disableInProject showChanges rename',
+  'plugin': 'setWholePluginOn setWholePluginOff rename newSkill newRule newCommand newAgent newMcpServer',
+  'plugin.paused': 'setWholePluginOn setWholePluginOff showChanges rename newSkill newRule newCommand newAgent newMcpServer',
+  'plugin.draft': 'setWholePluginOn setWholePluginOff moveDraft rename newSkill newRule newCommand newAgent newMcpServer',
+  'plugin.draft.paused': 'setWholePluginOn setWholePluginOff rename newSkill newRule newCommand newAgent newMcpServer',
+  'child': 'showChanges rename',
+  'child.paused': 'showChanges rename',
   'child.draft': 'rename',
   'child.draft.paused': 'rename',
-  'child.projectEnabled': 'disableInProject useProjectDefault showChanges rename',
-  'child.projectEnabled.paused': 'disableInProject useProjectDefault showChanges rename',
-  'child.projectDisabled': 'enableInProject useProjectDefault showChanges rename',
-  'child.projectDisabled.paused': 'enableInProject useProjectDefault showChanges rename',
-  'hooks': 'enableInProject disableInProject',
-  'hooks.paused': 'enableInProject disableInProject showChanges',
+  'hooks': '',
+  'hooks.paused': 'showChanges',
   'hooks.draft': '',
   'hooks.draft.paused': '',
-  'hooks.projectEnabled': 'disableInProject useProjectDefault',
-  'hooks.projectEnabled.paused': 'disableInProject useProjectDefault showChanges',
-  'hooks.projectDisabled': 'enableInProject useProjectDefault',
-  'hooks.projectDisabled.paused': 'enableInProject useProjectDefault showChanges',
   'script.paused': 'showChanges',
   'skillFile': 'showChanges',
   'skillFile.new': 'showChanges',
@@ -171,6 +158,8 @@ const MENU_BEFORE = {
   'changes.error': '',
   'change': '',
   'conflicts': '',
+  'customizations': 'resetProjectCustomizations',
+  'customization': 'removeCustomization',
   'conflict': 'openConflict keepRepositoryVersion keepCopyVersion',
   'repo.managed': 'whatChanged switchBranch openRepo copyInviteLink applyPreset savePreset removePreset removeRepository newPlugin',
   'repo.managed.otherBranch': 'whatChanged switchBranch mergeDefault openRepo copyInviteLink applyPreset savePreset removePreset removeRepository newPlugin',
@@ -180,8 +169,6 @@ const MENU_BEFORE = {
   'repo.managed.projectBranch.otherBranch.pullRequest': 'whatChanged switchBranch useGlobalBranch mergeDefault openPullRequest openRepo copyInviteLink applyPreset savePreset removePreset removeRepository newPlugin',
   'repo.local': 'whatChanged openRepo copyInviteLink applyPreset savePreset removePreset removeRepository newPlugin',
   'repo.drafts': 'openRepo newPlugin',
-  'missing': 'addProjectRepository',
-  'missing.unknown': '',
   'error': '',
   'outsideShareable': 'shareWithTeam',
   'outsideFile': '',

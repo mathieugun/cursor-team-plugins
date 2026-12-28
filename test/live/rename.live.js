@@ -22,7 +22,6 @@ module.exports = {
 
   async run(t) {
     const { hook, assert, vscode } = t;
-    const config = () => vscode.workspace.getConfiguration('teamPlugins');
     const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
     const answer = (prompt, value) =>
       hook.respond((c) => (c.kind === 'showInputBox' && c.prompt === prompt ? value : undefined));
@@ -60,7 +59,7 @@ module.exports = {
     await vscode.commands.executeCommand('teamPlugins.rename', { kind: 'plugin', key: 'team-test:docs' });
     await t.idle();
     await t.waitFor(
-      () => config().get('enabled').includes('team-test:guides/skills/write-readme'),
+      () => hook.setup().preset.enabled.includes('team-test:guides/skills/write-readme'),
       'enabled to hold the renamed id',
     );
     const guides = await t.waitFor(() => hook.registrations()['team-test:guides'], 'guides registered');
@@ -73,9 +72,9 @@ module.exports = {
     assert.equal(readJson(path.join(clone, 'guides', '.cursor-plugin', 'plugin.json')).name, 'guides');
 
     t.step("a teammate's old id is rewritten");
-    await config().update('excluded', ['team-test:review/skills/code-review'], vscode.ConfigurationTarget.Global);
+    await hook.usePreset('Default', { enabled: hook.setup().preset.enabled, excluded: ['team-test:review/skills/code-review'] });
     await t.waitFor(
-      () => JSON.stringify(config().get('excluded')) === JSON.stringify(['team-test:review/skills/review-code']),
+      () => JSON.stringify(hook.setup().preset.excluded) === JSON.stringify(['team-test:review/skills/review-code']),
       'excluded to read the new id',
     );
 
@@ -91,7 +90,7 @@ module.exports = {
       const p = hook.registrations()['team-test:audit'];
       return filtered(p) && path.basename(p) === 'audit' ? p : null;
     }, 'audit registered from a copy');
-    assert.deepEqual(config().get('excluded'), ['team-test:audit/skills/review-code']);
+    assert.deepEqual(hook.setup().preset.excluded, ['team-test:audit/skills/review-code']);
     assert.ok(!fs.existsSync(path.join(audit, 'skills', 'review-code')), 'the excluded skill is in the copy');
     await t.idle();
     assert.ok(!fs.readdirSync(clone).includes('review'), 'the old plugin folder came back in the clone');
@@ -127,7 +126,7 @@ module.exports = {
     assert.ok(filtered(moved));
     assert.equal(hook.registrations()[draftId], undefined);
     assert.equal(hook.registrations()['team-test:audit'], audit);
-    assert.ok(config().get('enabled').includes(movedId));
+    assert.ok(hook.setup().project.enabled.includes(movedId));
     const movedSource = path.join(clone, 'moving');
     assert.equal(readJson(path.join(movedSource, manifest)).name, 'moving');
     assert.deepEqual(readJson(path.join(moved, manifest)), readJson(path.join(movedSource, manifest)));
@@ -140,7 +139,7 @@ module.exports = {
     renamedRepo.name = 'team-renamed';
     fs.writeFileSync(market, JSON.stringify(renamedRepo, null, 2) + '\n');
     await t.waitFor(() => {
-      const enabled = config().get('enabled');
+      const enabled = hook.setup().preset.enabled;
       return enabled.includes('team-renamed:audit') && enabled.includes('team-renamed:guides/skills/write-readme');
     }, 'enabled to hold the new repository name');
     const names = await t.waitFor(() => {

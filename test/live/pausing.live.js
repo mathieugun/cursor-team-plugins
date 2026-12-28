@@ -3,7 +3,7 @@
 // Pausing (request 60): a teammate's push changes code that runs (MCP servers, hooks, scripts). Sync now installs it, but no
 // changed code reaches the registered copy until the user ticks its row: a changed server or hook group is off, a changed
 // script keeps its old version while the hooks, servers and skills beside it stay on. Rows, copy, notification, Show
-// changes (the files of each diff), ticking a plugin (still paused), one tick per row, a preset, a project-enabled item.
+// changes (the files of each diff), ticking a plugin (still paused), one tick per row, a team preset, a switch of personal preset.
 
 const fs = require('fs');
 const path = require('path');
@@ -64,7 +64,6 @@ module.exports = {
 
   async run(t) {
     const { hook, assert, vscode, data } = t;
-    const config = () => vscode.workspace.getConfiguration('teamPlugins');
     const tabs = () => vscode.window.tabGroups.all.flatMap((g) => g.tabs).map((tab) => tab.label);
     const must = async (promise, what) => {
       const r = await promise;
@@ -91,8 +90,8 @@ module.exports = {
     assert.equal(read('scripts/tool.py'), '# shared script v1\n');
     const started = () => (fs.existsSync(data.marker) ? fs.readFileSync(data.marker, 'utf8') : '');
     await t.waitFor(() => started().includes('v1'), 'Cursor to start the probe server', 60000);
-    const enabledList = () => JSON.stringify([...config().get('enabled')].sort());
-    const enabledBefore = enabledList();
+    const enabledList = () => JSON.stringify(hook.setup());
+
 
     t.step('Alice changes servers, a hook script, a skill script, a declared server and adds the first hook of a text plugin');
     const { work } = data;
@@ -229,7 +228,7 @@ module.exports = {
     await vscode.commands.executeCommand('teamPlugins.rename', { kind: 'skill', key: `${FULL}/skills/check` });
     const refused = t.messages('showErrorMessage').map((c) => c.message);
     assert.deepEqual(refused, [
-      'Team plugins: script check.py is paused. Tick it to accept the new version, or untick its plugin, before renaming check.',
+      "Team plugins: script check.py has a version you haven't accepted. Tick it (its plugin or skill first, if that is off) before renaming check.",
     ]);
 
     t.step('ticking the plugin does not accept what is on and paused');
@@ -238,6 +237,33 @@ module.exports = {
     assert.equal(hook.paused(key).length, 8);
     assert.equal(read('scripts/tool.py'), '# shared script v1\n');
 
+    t.step('a preset without the plugin, then the first one again: the paused scripts still have their accepted version');
+    await vscode.commands.executeCommand('teamPlugins.resetProjectCustomizations'); // the tick above
+    await t.idle();
+    const original = hook.setup().preset;
+    await hook.usePreset('Without', { enabled: [], excluded: [] });
+    await t.idle();
+    assert.equal(hook.registrations()[FULL], undefined);
+    await hook.usePreset(original.name, { enabled: original.enabled, excluded: original.excluded });
+    await t.waitFor(() => hook.registrations()[FULL], 'full registered again');
+    await t.idle();
+    assert.equal(hook.paused(key).length, 8);
+    assert.equal(read('scripts/tool.py'), '# shared script v1\n');
+    assert.equal(read('skills/check/scripts/check.py'), '# skill script v1\n');
+
+    t.step('a project without a copy gets the accepted version too');
+    const holder = path.dirname(hook.registrations()[FULL]);
+    await hook.usePreset('Without', { enabled: [], excluded: [] });
+    await t.idle();
+    fs.rmSync(holder, { recursive: true });
+    await hook.usePreset(original.name, { enabled: original.enabled, excluded: original.excluded });
+    await t.waitFor(() => hook.registrations()[FULL], 'full registered from a new copy');
+    await t.idle();
+    assert.equal(path.dirname(hook.registrations()[FULL]), holder);
+    assert.equal(read('scripts/tool.py'), '# shared script v1\n');
+    assert.equal(read('skills/check/scripts/check.py'), '# skill script v1\n');
+
+    const enabledBefore = enabledList();
     t.step('ticking a server accepts that server only');
     await hook.check(`item:${FULL}/mcp/alpha`, true);
     await t.idle();
@@ -281,24 +307,24 @@ module.exports = {
     assert.ok(read('mcp.json').includes('extra'));
     assert.equal(read('skills/check/scripts/check.py'), '# skill script v2\n');
 
-    t.step('a preset turns an item on and accepts it; a project-enabled item is paused until ticked, with no setting written');
+    t.step('a preset turns an item on and accepts it');
     hook.clearCalls();
     hook.respond((r) => (r.kind === 'showQuickPick' && r.canPickMany ? ['more'] : r.modal ? 'Enable' : undefined));
     await vscode.commands.executeCommand('teamPlugins.applyPreset', { kind: 'repo', key });
     await t.idle();
     assert.ok(!pausedIds(key).includes('acme:part/mcp/epsilon'), JSON.stringify(pausedIds(key)));
     assert.equal(t.find('item:acme:part/mcp/epsilon').checked, true);
-    const projectEnabled = ['acme:part/mcp/gamma'];
-    await config().update('projectEnabled', projectEnabled, vscode.ConfigurationTarget.Workspace);
-    await t.waitFor(() => pausedIds(key).includes('acme:part/mcp/gamma'), 'the project-enabled item to be paused');
+    t.step('a personal preset switch and reset do not accept a changed server');
+    const gammaId = 'acme:part/mcp/gamma';
+    await hook.check(`item:${gammaId}`, false);
+    await hook.usePreset('Backend', { enabled: [...hook.setup().preset.enabled, gammaId] });
+    assert.ok(!pausedIds(key).includes(gammaId));
+    await vscode.commands.executeCommand('teamPlugins.removeCustomization', { key: gammaId });
+    assert.ok(pausedIds(key).includes(gammaId));
     const enabledNow = enabledList();
-    await hook.check('item:acme:part/mcp/gamma', true);
-    await t.idle();
-    assert.ok(!pausedIds(key).includes('acme:part/mcp/gamma'));
+    await hook.check(`item:${gammaId}`, true);
+    assert.ok(!pausedIds(key).includes(gammaId));
     assert.equal(enabledList(), enabledNow);
-    assert.deepEqual(config().get('projectEnabled'), projectEnabled);
-    await config().update('projectEnabled', undefined, vscode.ConfigurationTarget.Workspace);
-    await t.idle();
 
     t.step('a script added in another folder: Show goes to its row, the closed rows above it open, and the row stays after the tick');
     const ADDED = `file:${FULL}:hooks%2Fnotify.py`;

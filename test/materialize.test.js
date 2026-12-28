@@ -2232,19 +2232,17 @@ function managedCopy(t, prepare) {
   return f;
 }
 
-test('holder names stay stable across selection changes and distinguish sources, folders and project overrides', (t) => {
+test('holder names stay stable across selection changes and distinguish sources, folders and projects', (t) => {
   const { plugin } = setup(t);
   const managed = { ...plugin, managed: true, name: '../team:p' };
   const name = holderName(managed, []);
   assert.match(name, /^\.\._team_p-[0-9a-f]{12}$/);
   assert.equal(holderName(managed, ['p/skills/a'], true), name);
-  assert.equal(holderName({ ...managed, copyOverrides: { enabled: [], disabled: [] } }, []), name);
   assert.notEqual(holderName({ ...managed, dir: path.join(plugin.repoDir, 'another') }, []), name);
   assert.notEqual(holderName({ ...managed, folder: 'p-team' }, []), name);
-  const overrides = (enabled, disabled) => holderName({ ...managed, copyOverrides: { enabled, disabled } }, []);
-  assert.notEqual(overrides(['p/skills/a'], []), name);
-  assert.notEqual(overrides(['p/skills/a'], []), overrides([], ['p/skills/a']));
-  assert.equal(overrides(['p/skills/a', 'p', 'p'], []), overrides(['p', 'p/skills/a'], []));
+  const project = (copyProject) => holderName({ ...managed, copyProject });
+  assert.notEqual(project('A'), name);
+  assert.notEqual(project('A'), project('B'));
 });
 
 test('GC keeps an unregistered holder with an offline edit or deletion', (t) => {

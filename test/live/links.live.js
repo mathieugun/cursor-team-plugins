@@ -206,9 +206,6 @@ module.exports = {
     if (process.platform !== 'win32') {
       t.step('an unreadable folder and a Python environment stop nothing in a local clone, also for a new plugin');
       const locked = path.join(local, 'local-docs', 'locked');
-      const config = () => vscode.workspace.getConfiguration('teamPlugins');
-      const enabled = config().get('enabled');
-      const setEnabled = (list) => config().update('enabled', list, vscode.ConfigurationTarget.Global);
       const environment = path.join(local, 'local-docs', 'venv');
       fs.mkdirSync(path.join(environment, 'bin'), { recursive: true });
       fs.writeFileSync(path.join(environment, 'pyvenv.cfg'), 'home = /usr/bin');
@@ -218,9 +215,9 @@ module.exports = {
       try {
         await sync();
         assert.equal(registered('local-team:local-docs'), localDocs);
-        await setEnabled(enabled.filter((id) => id !== 'local-team:local-docs'));
+        await hook.check('plugin:local-team:local-docs', false);
         await t.waitFor(() => !registered('local-team:local-docs'), 'local docs off', 30000);
-        await setEnabled(enabled);
+        await hook.check('plugin:local-team:local-docs', true);
         await t.waitFor(() => registered('local-team:local-docs') === localDocs, 'local docs loaded again', 30000);
         await t.idle();
         await hook.newWindow();

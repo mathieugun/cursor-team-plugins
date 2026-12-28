@@ -53,10 +53,11 @@ scenarios can't show.
   files the plan names, or git.
 - Setup: install, `settings backup`, every fixture repository the tests need configured together
   (`teamPlugins.repositories` is application scope: one list for every window, a project folder can't change it; each
-  fixture its own `--name`), one project folder per project setup under the scratchpad (`projectEnabled` /
-  `projectRepositories` in its `.vscode/settings.json`, the resource-scope settings; a test names the folder to open
-  with `Ctrl+R`), git identities in the test clones. The managed clone and plugin copies are shared by every window:
-  tests that change them come last.
+  fixture its own `--name`), one project folder per project setup under the scratchpad (open it with `Ctrl+R`),
+  and git identities in the test clones. Set up personal presets and project customizations in Cursor and verify
+  them in the extension host's `setup.json`. A branch pin still uses `projectRepositories` in workspace settings.
+  Windows on the same host share managed clones. Windows of the same project share its plugin copies. Run tests
+  that change them last.
 - **Ping me** cases here: a teammate's push arriving, an edit of a registered copy or of the clone.
 - The user is almost always out of Cursor usage: never ask. A test that needs Cursor's own agent goes in the optional
   group, named as "Cursor's chat panel (`Ctrl+L` in Cursor), not this Claude session".

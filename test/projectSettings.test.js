@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { stringList, projectScopes, projectValues, readProjectScope } = require('../lib/projectSettings');
+const { stringList, projectScopes, projectValues } = require('../lib/projectSettings');
 
 const folder = (name) => ({ uri: { toString: () => `file:///${name}` } });
 const config = (values = {}) => ({
@@ -90,32 +90,6 @@ test('projectValues gives each raw value to parse', () => {
   });
   assert.deepEqual(seen, [['w'], ['a', 3], undefined]);
   assert.deepEqual(values, ['parsed:["w"]', 'parsed:["a",3]', 'parsed:undefined']);
-});
-
-test('readProjectScope reads the lists and says which are set', () => {
-  const c = config({
-    projectEnabled: { workspaceFolderValue: ['a', 1, 'b'] },
-    projectDisabled: { workspaceValue: ['x'] },
-  });
-  assert.deepEqual(readProjectScope(c, 'workspaceFolderValue'), {
-    enabled: ['a', 'b'],
-    disabled: [],
-    hasEnabled: true,
-    hasDisabled: false,
-  });
-  assert.deepEqual(readProjectScope(c, 'workspaceValue'), {
-    enabled: [],
-    disabled: ['x'],
-    hasEnabled: false,
-    hasDisabled: true,
-  });
-});
-
-test('readProjectScope applies normalize to each list', () => {
-  const c = config({ projectEnabled: { workspaceValue: ['a'] }, projectDisabled: { workspaceValue: ['b'] } });
-  const scope = readProjectScope(c, 'workspaceValue', (ids) => ids.map((id) => `n:${id}`));
-  assert.deepEqual(scope.enabled, ['n:a']);
-  assert.deepEqual(scope.disabled, ['n:b']);
 });
 
 test('stringList keeps the strings of an array and nothing else', () => {

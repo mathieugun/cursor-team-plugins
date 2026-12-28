@@ -17,6 +17,7 @@ const rename = require('./lib/rename');
 const invite = require('./lib/invite');
 const presetLib = require('./lib/presets'); // not `presets`: the commands name their list of presets that
 const selection = require('./lib/selection');
+const setup = require('./lib/setup');
 const copyState = require('./lib/copyState');
 const configured = require('./lib/configured');
 const sample = require('./lib/sample');
@@ -36,6 +37,7 @@ const {
 } = require('./lib/treeModel');
 const {
   holderName,
+  adoptSharedCopy,
   copyRootOf,
   readCopyConflicts,
   unsentEdits,
@@ -78,12 +80,8 @@ const {
   parseProjectRepositories,
   listRepos,
   assignNames,
-  normalizeIds,
   repoOfId,
   isManaged,
-  missingRepos,
-  unlocatedRepos,
-  projectRepoEntry,
   withBranch,
   withProjectBranch,
   projectBranchOf,
@@ -154,9 +152,6 @@ let catalogs = new Map(); // repo key -> readCatalog result (kept for repositori
 // paused after the last apply. link: the error of a symbolic link on disk in
 // one of its plugins (lib/teamLinks.js repoLink), or null.
 const repoStates = new Map();
-let missing = []; // repositories this project uses and the user doesn't follow (with where they are)
-let unlocated = []; // names of repositories this project uses and its settings don't locate
-const missingNotified = new Set(); // normalized urls already announced in this window
 let knownSources = new Set(); // `${key}|${branch}` of the managed repositories, as last synced
 let lastApplyErrors = 0;
 const pollController = polling.createPollingController();
@@ -173,7 +168,13 @@ let storage = '';
 let extensionRoot = ''; // the extension's folder: where resources/sample is
 let lastGitCheck = null; // the result of the last Check git (Test mode reads it)
 let pluginCopies = new Map(); // plugin name -> { plugin, ids, hooksDisabled, holder, copyRoot, conflicts }
-let copySelections;
+let setupFile;
+let projectKey;
+// { preset, project } read together at the last apply or edit; nothing is ticked until the file was read
+const NO_SETUP = { preset: { name: 'Default', enabled: [], excluded: [] }, project: { enabled: [], excluded: [] } };
+let currentSetup = NO_SETUP;
+let setupProblem = ''; // why setup.json can't be read
+let setupEdits = Promise.resolve(); // the edits of setup.json, in the order they were asked for
 let copyPlans = new Map(); // repo key -> settings, catalog and revision used for its copies
 let copyConflicts = []; // the conflicts of all copies, as given to buildConflictsNode
 let diagnostics = null; // the DiagnosticCollection of the problems of lib/checks.js
@@ -248,8 +249,6 @@ function paths() {
 function cfg() {
   return vscode.workspace.getConfiguration(SECTION);
 }
-
-const { stringList } = projectSettings;
 
 // The scopes of the project's settings (each workspace folder, then the workspace), see lib/projectSettings.js: `except`
 // is a folder to leave out, `withWorkspace` false leaves the workspace scope out.
@@ -355,34 +354,45 @@ function lockOf(repoKey) {
   return d ? d.lockFile : null;
 }
 
-// `cat`: the catalog the ids are read against (the incoming one, when asking what an update would pause).
-function userSelection(cat = catalog) {
-  const c = cfg();
-  return {
-    enabled: normalizeIds(cat, stringList(c.get('enabled'))),
-    excluded: normalizeIds(cat, stringList(c.get('excluded'))),
-  };
+function readCurrentSetup() {
+  return setup.setupOf(setup.readSetup(setupFile), projectKey);
 }
 
-// The raw string values of a resource-scope project setting from workspace and folder settings.
-function projectSettingValues(key) {
-  return projectSettings.projectValues(settingScopes(), key);
+// The ticks of 1.x, imported once.
+function oldSelection() {
+  const config = cfg();
+  return { enabled: config.get('enabled'), excluded: config.get('excluded') };
 }
 
-// The ids the workspace and folder settings enable or disable (never written back by themselves).
-function projectOverrides(cat = catalog) {
-  const { enabled, excluded } = rawProjectSelection();
-  return { enabled: normalizeIds(cat, enabled), disabled: normalizeIds(cat, excluded) };
+// Reads setup.json for this window. false when it can't: what runs stays as it is, and the view and a message say why.
+async function openSetup() {
+  try {
+    const data = await setup.loadSetup(setupFile, oldSelection);
+    currentSetup = setup.setupOf(data, projectKey);
+    setupProblem = '';
+  } catch (err) {
+    const message = err.message || String(err);
+    if (setupProblem !== message) {
+      setupProblem = message;
+      log(`cannot read the personal setup: ${err.stack || message}`);
+      ui
+        .showErrorMessage(`Team plugins: cannot read your personal setup, so your plugins stay as they are: ${message}`, 'Show log')
+        .then((choice) => (choice === 'Show log' ? output.show() : undefined))
+        .then(undefined, (e) => log(`cannot open log: ${e.message}`));
+    }
+    if (err.code !== 'EINVALIDSETUP') {
+      copyRetry.finishApply({ retry: 'personal setup', retryApply: true }); // a repaired file is seen by its watcher
+    }
+  }
+  treeView.message = setupProblem ? `Your personal setup can't be read: ${setupProblem}` : undefined;
+  return !setupProblem;
 }
 
-function rawProjectSelection() {
-  return {
-    enabled: projectSettingValues('projectEnabled'),
-    excluded: projectSettingValues('projectDisabled'),
-  };
+function normalizedSetup({ preset, project } = currentSetup) {
+  const { user, project: overrides } = configured.selectionOf({ catalog, user: preset, project });
+  return { preset: { name: preset.name, ...user }, project: overrides };
 }
 
-// The repositories the project says it uses (workspace value and every folder's value of projectRepositories).
 function projectRepositories() {
   return projectSettings.projectValues(settingScopes(), 'projectRepositories', parseProjectRepositories);
 }
@@ -768,18 +778,18 @@ const codeAt = (d, commit, run, dir = d.dir) => pausing.codeAt({
   run, repoDir: dir, commit, cacheFile: codeCacheOf(d), workRoot: path.join(storage, 'incoming'),
 });
 
+// The folders of the clones of d's repository on this machine: one for each branch that a project pins, and the usual one.
+function clonesOf(d) {
+  const root = path.join(paths().pluginsRoot, 'repos');
+  const others = configured.readExistingClones(root).filter((c) => normalizeUrl(c.origin) === d.normalized);
+  return [d.dir, d.globalDir, ...others.map((c) => path.join(root, c.key))];
+}
+
 // The record of a repository that has none on this machine: everything of every clone of it is accepted. A record that
 // appeared meanwhile wins. checkout: what headOf read in d.dir, when the caller has it. Returns the record the file holds.
 async function writeBaseline(d, run, checkout) {
-  const { pluginsRoot } = paths();
-  const dirs = [d.dir, d.globalDir];
-  for (const c of configured.readExistingClones(path.join(pluginsRoot, 'repos'))) {
-    if (normalizeUrl(c.origin) === d.normalized) {
-      dirs.push(path.join(pluginsRoot, 'repos', c.key));
-    }
-  }
   const { record, count } = await pausing.writeBaseline({
-    dirs,
+    dirs: clonesOf(d),
     primaryDir: d.dir,
     checkout,
     run,
@@ -818,12 +828,12 @@ async function loadPauses(d, checkout, rawEff) {
   s.record = result.record;
 }
 
-// The selection with the pauses of every managed repository applied (what is registered and shown): { eff, raw, paused,
-// held }. paused: id -> entry of lib/pausing.js pausedItems; held: plugin id -> the scripts a copy must not get.
-function effectiveSelection(user = userSelection(), project = projectOverrides()) {
-  const raw = selection.effective(catalog, user, project);
+// The selection with the pauses of every managed repository applied (what is registered and shown): { eff, raw, paused }.
+// paused: id -> entry of lib/pausing.js pausedItems.
+function effectiveSelection(raw = configured.selectionOf({
+  catalog, user: currentSetup.preset, project: currentSetup.project,
+}).eff) {
   const paused = new Map();
-  const held = new Map();
   for (const d of descs) {
     const s = stateOf(d.key);
     if (!isManaged(d) || !isActive(d) || !s.code || !s.record) {
@@ -833,11 +843,20 @@ function effectiveSelection(user = userSelection(), project = projectOverrides()
     for (const [id, p] of r.paused) {
       paused.set(id, p);
     }
-    for (const [id, files] of r.held) {
-      held.set(id, files);
-    }
   }
-  return { eff: pausing.applyPauses(raw, paused), raw, paused, held };
+  return { eff: pausing.applyPauses(raw, paused), raw, paused };
+}
+
+// The scripts that the copies of a managed repository must not get yet (lib/pausing.js heldScripts).
+async function heldScripts(d, eff) {
+  const s = stateOf(d.key);
+  if (!s.code || !s.record) {
+    return new Map();
+  }
+  const { commit: _commit, code } = s.code;
+  return pausing.heldScripts({
+    run: makeGit(gitPath()), repoDir: d.dir, cloneKey: d.key, code, record: s.record, eff, prefix: `${d.name}:`,
+  });
 }
 
 const slimPaused = (p) => ({ id: p.id, kind: p.kind, name: p.name, pluginName: p.pluginName, whole: p.whole, reason: p.reason });
@@ -865,13 +884,41 @@ async function acceptPaused(d, ids) {
   }
 }
 
+// The keys of the code that some project has on in the other clones of d's repository, as they are now: a project on another
+// branch can have the same code under another name. setups: setup.allSetups.
+async function onInOtherClones(d, setups) {
+  const run = makeGit(gitPath());
+  const entries = descs.filter(isActive).map((desc) => ({ desc, catalog: catalogs.get(desc.key) })).filter((e) => e.catalog);
+  const keys = new Set();
+  for (const dir of new Set(clonesOf(d).filter((c) => c && !samePath(c, d.dir) && fs.existsSync(path.join(c, '.git'))))) {
+    const commit = pausing.commitOf(headOf(dir));
+    if (!commit) {
+      continue; // an empty repository
+    }
+    const merged = configured.mergedWith({ entries, key: d.key, catalog: readCatalog(dir) });
+    const eff = configured.selectionOfAll({ catalog: merged, setups });
+    pausing.keysOn({ code: await codeAt(d, commit, run, dir), eff, prefix: `${d.name}:` }).forEach((key) => keys.add(key));
+  }
+  return keys;
+}
+
 // The user turns on what is not on now (the rows below `ids`): its current version is accepted, with the scripts that come
-// with it (lib/pausing.js componentsToAccept). What is on already stays as it is.
-async function acceptTurnedOn(ids) {
-  const { raw } = effectiveSelection();
+// with it (lib/pausing.js componentsToAccept). What is on already, here or in another project, stays as it is: all projects
+// share the record, and a change that waits for a review there must not start because of a tick here. data: setup.json.
+async function acceptTurnedOn(ids, data) {
+  const setups = setup.allSetups(data);
+  const raw = configured.selectionOfAll({ catalog, setups });
   for (const d of descs) {
     const s = stateOf(d.key);
-    if (!isManaged(d) || !isActive(d) || !s.code || !s.record) {
+    if (!isManaged(d) || !isActive(d) || !s.code || !s.record || !ids.some((id) => repoOfId(id) === d.name)) {
+      continue;
+    }
+    let onElsewhere;
+    try {
+      onElsewhere = await onInOtherClones(d, setups);
+    } catch (err) {
+      // the tick is still saved; what is not accepted yet shows as paused, with a row to tick
+      log(`cannot read the other clones of ${labelOf(d)}, so nothing new is accepted: ${err.message}`);
       continue;
     }
     const record = await pausing.acceptTurnedOn({
@@ -882,6 +929,7 @@ async function acceptTurnedOn(ids) {
       rawEff: raw,
       prefix: `${d.name}:`,
       ids,
+      onElsewhere,
     });
     if (record) {
       s.record = record;
@@ -889,22 +937,10 @@ async function acceptTurnedOn(ids) {
   }
 }
 
-// Runs an accepting step before a settings write: false (the user told, nothing written) when the record can't be written.
-async function acceptedBeforeWrite(step) {
-  try {
-    await step();
-    return true;
-  } catch (err) {
-    log(`cannot accept the new version: ${err.message}`);
-    ui.showErrorMessage(`Team plugins: cannot accept the new version: ${err.message}`);
-    return false;
-  }
-}
-
 // The callback of syncManaged (lib/sync.js): what the update would pause. The baseline is written first, always: without
 // it the first update after installing this version would be accepted as what was installed. A sync that doesn't ask
 // (and a branch switch) gets []; otherwise the answer is the paused ids that aren't paused now, for the tree the update
-// would give (sync.rebasedTree).
+// would give (sync.rebasedTree). Every project uses the clone, so what any of them has on counts (`elsewhere`: not this one).
 function pauseCheck(d, run, ask) {
   return async ({ head, tip, tree, switching }) => {
     const record = pausing.readRecord(recordFileOf(d)) || (await writeBaseline(d, run));
@@ -917,20 +953,27 @@ function pauseCheck(d, run, ask) {
       return []; // removed from the settings during the fetch: nothing of it runs
     }
     const prefix = `${self.desc.name}:`;
-    const selectionWith = (own) => configured.selectionWith({
-      entries: repos.filter((r) => isActive(r.desc)), key: d.key, catalog: own, user: rawUserSelection(), project: rawProjectSelection(),
-    }).eff;
+    const data = await setup.loadSetup(setupFile, oldSelection);
+    const { preset, project } = setup.setupOf(data, projectKey);
+    const selectionWith = (own) => {
+      const { merged, eff } = configured.selectionWith({
+        entries: repos.filter((r) => isActive(r.desc)), key: d.key, catalog: own, user: preset, project,
+      });
+      return { eff, all: configured.selectionOfAll({ catalog: merged, setups: setup.allSetups(data) }) };
+    };
     // what is paused already, from the commit the clone is on: at startup no apply has told it yet
     const now = await pausedBeyondOwn(d, run, {
-      code: await codeAt(d, head, run), record, eff: selectionWith(readCatalog(d.dir)), prefix, revs: [head],
+      code: await codeAt(d, head, run), record, eff: selectionWith(readCatalog(d.dir)).all, prefix, revs: [head],
     });
     const known = now.paused;
     stateOf(d.key).knownPaused = new Set(known.keys());
     const incoming = await codeVersions.codeOf({ run, repoDir: d.dir, rev: tree, workRoot: path.join(storage, 'incoming') });
-    const { paused } = await pausedBeyondOwn(d, run, {
-      code: incoming.code, record: now.record, eff: selectionWith(incoming.catalog), prefix, revs: [tip, head],
+    const { eff, all } = selectionWith(incoming.catalog);
+    const { paused, record: accepted } = await pausedBeyondOwn(d, run, {
+      code: incoming.code, record: now.record, eff: all, prefix, revs: [tip, head],
     });
-    return [...paused.values()].filter((p) => !known.has(p.id)).map(slimPaused);
+    const here = pausing.pausedItems({ code: incoming.code, record: accepted, eff, prefix }).paused;
+    return [...paused.values()].filter((p) => !known.has(p.id)).map((p) => ({ ...slimPaused(p), elsewhere: !here.has(p.id) }));
   };
 }
 
@@ -985,15 +1028,6 @@ function staleCopyError() {
   });
 }
 
-// Other ticks than this window's were applied to the copies. Nothing retries it: a window of this computer catches up
-// when its settings do, one of another computer sharing this machine over SSH waits for its user.
-function otherTicksError() {
-  return Object.assign(
-    new Error("another window or computer applied other ticks to these plugin copies. To apply this window's ticks, change one or reload the window."),
-    { code: 'ECOPYSELECTION' },
-  );
-}
-
 function matchesCopyRepo(d, repos) {
   return repos.some((current) => current.key === d.key && current.branch === d.branch && samePath(current.dir, d.dir));
 }
@@ -1008,14 +1042,11 @@ function planMatches(plan, repos) {
     }));
 }
 
-function checkCopyPlan(plan, settings) {
+function checkCopyPlan(plan, repos) {
   if (plan?.problem) {
     throw plan.problem;
   }
-  if (
-    !plan || plan.user !== settings.user || plan.project !== settings.project ||
-    !copySelections.matches(plan.d.key, plan.revision, plan.user) || !planMatches(plan, settings.repos)
-  ) {
+  if (!plan || plan.projectKey !== projectKey || plan.selection !== JSON.stringify(readCurrentSetup()) || !planMatches(plan, repos)) {
     throw staleCopyError();
   }
 }
@@ -1023,23 +1054,6 @@ function checkCopyPlan(plan, settings) {
 // Why this one copy can't be synced now although its repository can (checkCopyPlan), or null.
 function entryProblem(plan, entry) {
   return entry.revision === plan.revision ? null : plan.failed.get(entry.plugin.name) || staleCopyError();
-}
-
-function copySettings(repos = rawRepos()) {
-  return {
-    user: copyState.selectionKey(rawUserSelection()),
-    project: copyState.selectionKey(rawProjectSelection()),
-    repos,
-  };
-}
-
-// The user's ticks have just changed, here or in another window of this computer: they may replace the recorded ones.
-// Every repository this window observed adopts them, not only the ones with a plan now.
-function adoptCopySelection() {
-  for (const { key, err } of copySelections.adoptAll()) {
-    const plan = copyPlans.get(key);
-    log(`cannot read plugin copy selection for ${plan ? labelOf(plan.d) : key}: ${err.message}`);
-  }
 }
 
 function prepareCopies({ plan, entries, settings, desired, copies, previous, oldPlan, readAt }) {
@@ -1056,14 +1070,12 @@ function prepareCopies({ plan, entries, settings, desired, copies, previous, old
   const keep = (entry, code) => {
     const { name } = entry.plugin;
     const last = lastOf(entry);
-    // `unknown`: this window registered the copy without a sync, so what it holds was never checked
-    const old = last?.unknown ? undefined : last;
     const running = registrar?.current.get(name) === entry.copyRoot;
     if (
-      entry.active && copyState.keepsCopy({ entry, old, running, fresh: !oldPlan, code, lockedCodes: LOCKED_CODES }) &&
+      entry.active && copyState.keepsCopy({ entry, old: last, running, code }) &&
       fs.existsSync(entry.copyRoot)
     ) {
-      copies.set(name, { ...entry, ...old, active: true, unknown: !old, conflicts: old?.conflicts ?? [], revision: undefined });
+      copies.set(name, { ...last, active: true, revision: undefined });
       desired.set(name, entry.copyRoot);
       return;
     }
@@ -1083,18 +1095,19 @@ function prepareCopies({ plan, entries, settings, desired, copies, previous, old
       throw plan.problem;
     }
     const locked = lock.withLockSync(d.lockFile, () => {
-      // rememberRepoNames and migrateIds can both yield to a sync after the initial catalog read.
-      if (stateOf(d.key).syncs !== readAt.get(d.key) || !planMatches(plan, settings.repos)) {
+      // A sync or another window may have changed the inputs during the asynchronous reads.
+      if (stateOf(d.key).syncs !== readAt.get(d.key)) {
         throw staleCopyError();
       }
-      plan.revision = copySelections.apply(d.key, plan.user);
-      if (!plan.revision) {
-        throw otherTicksError();
-      }
+      checkCopyPlan(plan, settings);
       for (const entry of entries) {
         const { plugin, ids, hooksDisabled, held } = entry;
         try {
-          if (!entry.frozen && (entry.active || (justUnticked(lastOf(entry)) && fs.existsSync(entry.copyRoot)))) {
+          adoptSharedCopy(plugin, entry.holder);
+          // On reopening, an edit can still be waiting in a copy that the new setup leaves out.
+          const pending = (justUnticked(lastOf(entry)) || !oldPlan || oldPlan.problem || oldPlan.failed.has(plugin.name)) &&
+            fs.existsSync(entry.copyRoot);
+          if (!entry.frozen && (entry.active || pending)) {
             const { actions, conflicts, skipped, notes } = syncCopy(plugin, ids, entry.holder, hooksDisabled, held, {
               skipUnreadable: !plugin.managed,
             });
@@ -1105,7 +1118,7 @@ function prepareCopies({ plan, entries, settings, desired, copies, previous, old
           } else {
             entry.conflicts = readCopyConflicts(plugin, entry.holder);
             // a plugin paused as a whole is not touched: an edit waiting in its copy is sent once it is back
-            entry.unsent = entry.frozen && justUnticked(lastOf(entry));
+            entry.unsent = entry.frozen && !!pending;
           }
           if (entry.active) {
             desired.set(plugin.name, entry.copyRoot);
@@ -1126,7 +1139,7 @@ function prepareCopies({ plan, entries, settings, desired, copies, previous, old
     }
   } catch (err) {
     plan.problem = err;
-    if (err.code !== 'ECOPYSELECTION' && err.code !== 'ESTALECOPY') {
+    if (err.code !== 'ESTALECOPY') {
       for (const entry of entries.filter((e) => e.active)) {
         plan.failed.set(entry.plugin.name, err); // shown in the status bar
       }
@@ -1143,13 +1156,6 @@ async function doApply() {
   // last catalog read stays in use until its sync ends
   const list = rawRepos();
   const observeErrors = new Map();
-  for (const d of list.filter((x) => !x.duplicateOf)) {
-    try {
-      copySelections.observe(d.key);
-    } catch (err) {
-      observeErrors.set(d.key, err);
-    }
-  }
   const keys = new Set(list.map((d) => d.key));
   const readAt = new Map(); // repo key -> its `syncs` when its catalog was read outside a sync (refreshUpdates)
   const checkouts = new Map();
@@ -1158,7 +1164,7 @@ async function doApply() {
     if (d.duplicateOf || (s.syncing && catalogs.has(d.key))) {
       continue;
     }
-    if (isManaged(d) && !observeErrors.has(d.key)) {
+    if (isManaged(d)) {
       try {
         checkouts.set(d.key, headOf(d.dir));
       } catch (err) {
@@ -1194,34 +1200,33 @@ async function doApply() {
       log(`catalog warning: ${w}`);
     }
   }
-  const rawSelection = copyState.selectionKey(rawUserSelection());
-  if (active.every((d) => {
-    try {
-      return !observeErrors.has(d.key) && copySelections.mayApply(d.key, rawSelection);
-    } catch (err) {
-      observeErrors.set(d.key, err);
-      return false;
-    }
-  })) {
-    await migrateIds();
+  projectKey = setup.projectKey(vscode.workspace);
+  if (!(await openSetup())) {
+    treeProvider.refresh();
+    updateStatus();
+    return;
   }
-  const { user, project, eff: rawEff } = configured.selectionOf({
-    catalog, user: rawUserSelection(), project: rawProjectSelection(),
-  });
-  const settings = copySettings(); // with them: the reads below take a while, and the plans say which ticks they are for
+  const applied = currentSetup; // an edit can replace it before this apply ends: another apply follows
+  const { eff: rawEff } = configured.selectionOf({ catalog, user: applied.preset, project: applied.project });
+  const settings = rawRepos();
   const pauseProblems = new Map();
+  const held = new Map(); // plugin id -> the scripts its copy must not get yet
   for (const d of active.filter(isManaged)) {
     if (!checkouts.has(d.key) || observeErrors.has(d.key)) {
       continue;
     }
     try {
       await loadPauses(d, checkouts.get(d.key), rawEff);
+      for (const [id, files] of await heldScripts(d, rawEff)) {
+        held.set(id, files);
+      }
     } catch (err) {
       pauseProblems.set(d.key, err);
       log(`cannot read what ${labelOf(d)} would pause: ${err.message}`);
     }
   }
-  const { eff, held, paused } = effectiveSelection(user, project);
+  const { eff, paused } = effectiveSelection(rawEff);
+  await vscode.commands.executeCommand('setContext', 'teamPlugins.hasSelection', [...rawEff.values()].some((e) => e.active));
   for (const d of active.filter(isManaged)) {
     stateOf(d.key).paused = new Map([...paused].filter(([id]) => repoOfId(id) === d.name));
   }
@@ -1231,21 +1236,22 @@ async function doApply() {
   const plans = new Map();
   for (const d of active) {
     plans.set(d.key, {
-      d, user: settings.user, project: settings.project,
+      d, projectKey, selection: JSON.stringify(applied), revision: Symbol(),
       catalog: copyState.catalogKey(catalogs.get(d.key)), checkout: checkouts.get(d.key),
       accepted: stateOf(d.key).record ? stateOf(d.key).record.revision : null, // the record the pauses were decided by
       failed: new Map(), // the plugins whose copy could not be updated -> the error
     });
   }
   const entries = new Map([...plans.keys()].map((key) => [key, []]));
-  // held: the scripts a copy must not receive yet; frozen: the plugin is paused as a whole and its copy isn't touched
-  const addCopy = (plugin, ids, hooksDisabled, active, frozen = false) => {
+  // frozen: the plugin is paused as a whole and its copy isn't touched
+  const addCopy = (source, ids, hooksDisabled, active, frozen = false) => {
+    const plugin = { ...source, copyProject: projectKey };
     const holder = path.join(filteredRoot, holderName(plugin));
     const raw = eff.get(plugin.name).raw;
     entries.get(plugin.repoKey).push({
       plugin, ids, hooksDisabled, active, holder, copyRoot: copyRootOf(plugin, holder),
       partial: !raw.full || raw.hooksDisabled,
-      held: held.get(plugin.name) || new Set(),
+      held: held.get(plugin.name) || new Map(),
       frozen,
     });
   };
@@ -1254,7 +1260,7 @@ async function doApply() {
   const desired = selection.desiredRegistrations(catalog, eff, (plugin, ids, hooksDisabled) => {
     addCopy(plugin, ids, hooksDisabled, true);
     return null;
-  }, project);
+  });
   // A plugin that doesn't run from a copy, off or read in place, has an inactive entry: an edit waiting in its copy is
   // still sent, and its conflicts stay listed.
   for (const plugin of catalog.plugins) {
@@ -1262,7 +1268,7 @@ async function doApply() {
     const inPlace = desired.get(plugin.name) === plugin.dir;
     if (inPlace || !e.active) {
       addCopy(
-        selection.withCopyOverrides(plugin, project), inPlace ? [...e.included].sort() : [], e.hooksDisabled, false,
+        plugin, inPlace ? [...e.included].sort() : [], e.hooksDisabled, false,
         paused.get(plugin.name)?.whole === true,
       );
     }
@@ -1277,9 +1283,9 @@ async function doApply() {
     const key = plan.d.key;
     plan.problem = observeErrors.get(key) || pauseProblems.get(key);
     prepareCopies({ plan, entries: entries.get(key), settings, desired, copies, previous, oldPlan: copyPlans.get(key), readAt });
-    // nothing to retry for other ticks or a link: a change of the settings or a file, or the next refresh, looks again
+    // nothing to retry for a link: a change of the settings or a file, or the next refresh, looks again
     const problem = plan.problem || [...plan.failed.values()].find((err) => err.code !== 'ETEAMLINK');
-    if (problem && problem.code !== 'ECOPYSELECTION') {
+    if (problem) {
       retryApply = true;
       retry ||= problem.code || 'plugin copy build failed';
     }
@@ -1301,7 +1307,6 @@ async function doApply() {
       desired.delete(name);
     }
   }
-  checkProjectRepositories(project.enabled);
   lastApplyErrors = 0;
   if (registrar) {
     const result = await registrar.apply(desired);
@@ -1326,59 +1331,6 @@ function rememberRepoNames(named) {
   return configured.rememberRepoNames({
     file: path.join(storage, 'repo-names.json'), named, readable: (d) => catalogs.has(d.key) && fs.existsSync(d.dir), log,
   });
-}
-
-function rawUserSelection() {
-  const c = cfg();
-  return {
-    enabled: stringList(c.get('enabled')),
-    excluded: stringList(c.get('excluded')),
-  };
-}
-
-// The ids of renamed repositories, plugins and items in the user's lists follow the renames.
-async function migrateIds() {
-  const c = cfg();
-  for (const key of ['enabled', 'excluded']) {
-    const raw = stringList(c.get(key));
-    const next = normalizeIds(catalog, raw, { skipRepos: catalog.projectBranchRepos });
-    if (next.join('\n') !== [...new Set(raw)].sort().join('\n')) {
-      try {
-        await c.update(key, next, vscode.ConfigurationTarget.Global);
-        log(`teamPlugins.${key}: ids updated (renamed repositories, plugins or items)`);
-      } catch (err) {
-        log(`cannot move the ids of teamPlugins.${key}: ${err.message}`);
-      }
-    }
-  }
-}
-
-// The repositories the project uses and the user doesn't follow: offered once per window, shown in the view.
-function checkProjectRepositories(project) {
-  const projRepos = projectRepositories();
-  missing = missingRepos(projRepos, descs, project);
-  unlocated = unlocatedRepos(project, projRepos, descs);
-  for (const e of missing) {
-    if (missingNotified.has(e.normalized)) {
-      continue;
-    }
-    missingNotified.add(e.normalized);
-    ui
-      .showInformationMessage(
-        `Team plugins: this project uses plugins from ${e.name || baseName(e.url)} (${e.url}), which you don't follow.`,
-        'Add repository',
-        'Not now',
-      )
-      .then((choice) => (choice === 'Add repository' ? addRepositoryEntry({ url: e.url }) : undefined))
-      .then(undefined, (err) => log(`cannot add ${e.url}: ${err.message}`));
-  }
-  for (const name of unlocated) {
-    const key = `unlocated:${name}`;
-    if (!loggedWarnings.has(key)) {
-      loggedWarnings.add(key);
-      log(`this project uses repository ${name}, which you don't follow and its settings don't locate`);
-    }
-  }
 }
 
 function logCopyActions(plugin, actions) {
@@ -2150,7 +2102,7 @@ function syncCopies() {
       }
     }
   }
-  const settings = copySettings();
+  const settings = rawRepos();
   const checked = new Map(); // repo key -> why its copies can't be flushed now, or null
   let needsApply = false;
   const flushed = flushCopyEntries({
@@ -2227,17 +2179,7 @@ async function flushCopies() {
     copyDebounce = null;
   }
   return enqueue(async () => {
-    // Another computer on this host applied other ticks. The user is acting here, so this window's ticks win, or its
-    // copies could never be flushed. Checked before and after the apply that may be due: that apply is what finds out.
-    const otherTicks = () => [...copyPlans.values()].some((plan) => plan.problem?.code === 'ECOPYSELECTION');
-    if (otherTicks()) {
-      adoptCopySelection();
-    }
     await applyIfStale();
-    if (otherTicks()) {
-      adoptCopySelection();
-      await doApply();
-    }
     return syncCopies();
   });
 }
@@ -2245,7 +2187,7 @@ async function flushCopies() {
 // Runs now the apply that is waiting for its debounce, or that a plan needs because the settings, the catalog or the
 // clone's commit moved since: a command must not fail on what the next apply settles. Only from the queue (`enqueue`).
 async function applyIfStale() {
-  const settings = copySettings();
+  const settings = rawRepos();
   const stale = [...copyPlans.values()].some((plan) => {
     try {
       checkCopyPlan(plan, settings);
@@ -2361,6 +2303,7 @@ function updateStatus() {
   } else if (!api) {
     text = '$(error) Team plugins';
   } else if (
+    setupProblem ||
     states.some(([d, s]) => repoStatus(d, s).problem) ||
     lastApplyErrors > 0 ||
     failedCopies.length > 0 ||
@@ -2399,6 +2342,9 @@ function updateStatus() {
   }
   if (!api) {
     lines.push('vscode.cursor.plugins is missing in this Cursor');
+  }
+  if (setupProblem) {
+    lines.push(`Your personal setup can't be read: ${setupProblem}`);
   }
   if (copyConflicts.length > 0) {
     lines.push(`Plugin copy conflicts: ${copyConflicts.length} (see the Conflicts groups)`);
@@ -2453,12 +2399,12 @@ const TREE_ICONS = {
 // The kinds of the selectable items below a plugin.
 const ITEM_KINDS = ['skill', 'rule', 'command', 'agent', 'mcp'];
 
-// Project items are marked by a file decoration (label colour + badge): plugin and item rows carry a
+// Updates and pauses are marked by a file decoration (label colour + badge): plugin and item rows carry a
 // team-plugins:/<key> resourceUri, which no other decoration provider touches.
 const ITEM_SCHEME = 'team-plugins';
 const CONFLICT_COLOR = 'teamPlugins.conflictForeground';
 const decorationEmitter = new vscode.EventEmitter();
-let projectStates = new Map(); // row uri -> { project: 'all' | 'some' | 'disabled' | 'someDisabled' | 'mixed' | null, mark: 'new' | 'updated' | null, paused: whether it or something in it is }
+let rowStates = new Map(); // row uri -> { mark, paused }
 
 function itemUri(key) {
   return vscode.Uri.from({ scheme: ITEM_SCHEME, path: `/${key}` });
@@ -2485,15 +2431,15 @@ function rowUri(node) {
   return shown ? fileUri(node.item, node.rel) : undefined;
 }
 
-// Records the project state, the mark and the pause of the plugin, item, file and folder rows; tells the decoration
+// Records the mark and the pause of the plugin, item, file and folder rows; tells the decoration
 // service only when it changed.
-function updateProjectStates(nodes) {
+function updateRowStates(nodes) {
   const next = new Map();
   const record = (row) => {
     const uri = rowUri(row);
     const paused = !!(row.paused || row.pausedBelow);
-    if (uri && (row.project || row.mark || paused)) {
-      next.set(uri.toString(), { project: row.project || null, mark: row.mark || null, paused });
+    if (uri && (row.mark || paused)) {
+      next.set(uri.toString(), { mark: row.mark || null, paused });
     }
     for (const c of row.children || []) {
       record(c);
@@ -2501,13 +2447,13 @@ function updateProjectStates(nodes) {
   };
   nodes.filter((x) => x.kind === 'plugin').forEach(record);
   const flat = (map) => JSON.stringify([...map]);
-  if (flat(next) !== flat(projectStates)) {
-    projectStates = next;
+  if (flat(next) !== flat(rowStates)) {
+    rowStates = next;
     decorationEmitter.fire(undefined);
   }
 }
 
-const projectDecorations = {
+const rowDecorations = {
   onDidChangeFileDecorations: decorationEmitter.event,
   provideFileDecoration(uri) {
     if (uri.scheme !== ITEM_SCHEME) {
@@ -2516,12 +2462,12 @@ const projectDecorations = {
     if (uri.authority === 'conflict') {
       return new vscode.FileDecoration(undefined, undefined, new vscode.ThemeColor(CONFLICT_COLOR));
     }
-    const state = projectStates.get(uri.toString());
-    const decoration = state ? itemDecoration(state.project, state.mark, state.paused) : null;
+    const state = rowStates.get(uri.toString());
+    const decoration = state ? itemDecoration(state.mark, state.paused) : null;
     if (!decoration) {
       return undefined;
     }
-    // no tooltip: Cursor appends it to the row's own tooltip, which already has the project and mark lines
+    // no tooltip: Cursor appends it to the row's own tooltip, which already has the mark and pause lines
     return new vscode.FileDecoration(
       decoration.badge || undefined,
       undefined,
@@ -2748,12 +2694,8 @@ class PluginTree {
     if (node) {
       return node.children;
     }
-    if (descs.length === 0) {
-      updateProjectStates([]);
-      return [];
-    }
-    const project = projectOverrides();
-    const { eff, paused } = effectiveSelection(userSelection(), project);
+    const { preset, project } = normalizedSetup();
+    const { eff, paused } = effectiveSelection(selection.effective(catalog, preset, project));
     const states = new Map();
     for (const d of descs) {
       if (!isEmptyDrafts(d)) {
@@ -2769,12 +2711,11 @@ class PluginTree {
       eff,
       project,
       conflicts: copyConflicts,
-      missing,
-      unlocated,
+      preset,
       machine: remoteMachine(),
       paused,
     });
-    updateProjectStates(pluginNodes);
+    updateRowStates(pluginNodes);
     this._parents.clear();
     this._nodes.clear();
     this._index(roots, undefined);
@@ -2840,7 +2781,7 @@ class PluginTree {
     let state = vscode.TreeItemCollapsibleState.None;
     if (node.children.length) {
       state =
-        node.kind === 'changes' || node.kind === 'conflicts' || node.kind === 'repo' || this._above.has(node.id)
+        node.kind === 'customizations' || node.kind === 'changes' || node.kind === 'conflicts' || node.kind === 'repo' || this._above.has(node.id)
           ? vscode.TreeItemCollapsibleState.Expanded
           : vscode.TreeItemCollapsibleState.Collapsed;
     }
@@ -2851,10 +2792,6 @@ class PluginTree {
     item.contextValue = node.contextValue;
     if (node.kind === 'repo') {
       item.iconPath = new vscode.ThemeIcon(node.icon);
-      return item;
-    }
-    if (node.kind === 'missing') {
-      item.iconPath = new vscode.ThemeIcon('warning');
       return item;
     }
     if (node.kind === 'change') {
@@ -2898,204 +2835,147 @@ class PluginTree {
 
 }
 
-async function onCheckboxChange(e) {
-  const before = userSelection();
-  let user = before;
-  const unchecked = [];
-  const checkedNodes = [];
-  const pausedTicks = [];
+// change(data, key): changes setup.json as it is now, for the project `key`. It is written at once, in the order asked for and
+// outside the queue: a sync can hold that for minutes, and the window can close meanwhile. The apply that follows is queued.
+// expected: the setup that a dialog showed, which must still be the stored one. Another project can change freely meanwhile.
+function editSetup(change, { expected = null } = {}) {
+  const key = projectKey;
+  const written = setupEdits.then(async () => {
+    await setup.updateSetup(setupFile, async (data) => {
+      if (projectKey !== key) {
+        throw new Error('The project changed. Try again.');
+      }
+      if (expected && JSON.stringify(setup.setupOf(data, key)) !== JSON.stringify(expected)) {
+        throw new Error('Your setup changed in another window. Try again.');
+      }
+      await change(data, key);
+    }, oldSelection);
+    if (projectKey === key) {
+      currentSetup = readCurrentSetup();
+      treeProvider.refresh();
+    }
+  });
+  setupEdits = written.catch(() => {});
+  return written.then(apply, async (err) => {
+    await apply().catch(() => {}); // logged by the queue
+    throw err;
+  });
+}
+
+function setProjectChoices(data, key, choices) {
+  const { preset, project } = setup.setupOf(data, key);
+  const next = selection.preserveAliases(catalog, [project, preset], { enabled: choices.enabled, excluded: choices.disabled });
+  data.projects[key] = { ...project, ...next };
+}
+
+function onCheckboxChange(e) {
+  const ticks = [];
+  const review = [];
   for (const [node, state] of e.items) {
     if (node.checked === undefined) {
       continue;
     }
     const checked = state === vscode.TreeItemCheckboxState.Checked;
     if (checked && node.paused) {
-      pausedTicks.push(node); // accepting is all a tick does on a paused row: the selection already includes it
-      continue;
-    }
-    user = selection.toggle(catalog, user, node.key, checked);
-    if (checked) {
-      checkedNodes.push(node);
+      review.push(node.key);
     } else {
-      unchecked.push(node);
+      ticks.push({ id: node.key, checked });
     }
   }
-  // what the ticks turn on is accepted first: an apply between this and the settings write would see it on and paused
-  const accepted = await acceptedBeforeWrite(async () => {
+  return applyTicks(ticks, review);
+}
+
+function applyTicks(ticks, review = []) {
+  return editSetup(async (data, key) => {
     for (const d of descs.filter((x) => isManaged(x) && isActive(x))) {
-      const ids = pausedTicks.map((n) => n.key).filter((id) => repoOfId(id) === d.name);
+      const ids = review.filter((id) => repoOfId(id) === d.name);
       if (ids.length > 0) {
         await acceptPaused(d, ids);
       }
     }
-    await acceptTurnedOn(checkedNodes.map((n) => n.key));
+    if (!ticks.length) {
+      return; // reviewing a paused row never changes the selection
+    }
+    let { project } = normalizedSetup(setup.setupOf(data, key));
+    for (const { id, checked } of ticks) {
+      project = selection.customize(project, id, checked);
+    }
+    await acceptTurnedOn(ticks.filter((t) => t.checked).map((t) => t.id), data);
+    setProjectChoices(data, key, project);
   });
-  if (!accepted) {
-    treeProvider.refresh(); // the boxes go back
-    return;
-  }
-  if (pausedTicks.length > 0 && checkedNodes.length === 0 && unchecked.length === 0) {
-    await apply();
-    treeProvider.refresh();
-    return;
-  }
-  const config = cfg();
-  const raw = rawUserSelection();
-  const persisted = selection.preserveBranchAliases(catalog, raw, user);
-  for (const key of ['enabled', 'excluded']) {
-    if (JSON.stringify(persisted[key]) !== JSON.stringify(raw[key])) {
-      await config.update(key, persisted[key], vscode.ConfigurationTarget.Global);
-    }
-  }
-  // unticking switches an item off, the project's enable override included (the user commits .vscode/settings.json)
-  for (const node of unchecked) {
-    await updateAllProjectScopes(node, (state) => selection.removeProjectEnabled(catalog, state, node.key));
-  }
-  // ticking switches an item on, clearing any project disable override for it
-  for (const node of checkedNodes) {
-    await updateAllProjectScopes(node, (state) => ({
-      ...state,
-      disabled: selection.removeFromProject(catalog, state.disabled, node.key),
-    }));
-  }
-  treeProvider.refresh();
 }
 
-// ---- project commands --------------------------------------------------------------------------------------------
-
-function readProjectScope(config, valueKey) {
-  return projectSettings.readProjectScope(config, valueKey, (ids) => normalizeIds(catalog, ids));
+function setWholePlugin(node, checked) {
+  if (node?.kind === 'plugin' && catalog.plugins.some((p) => p.name === node.key)) {
+    // Separate from ticking a paused plugin to accept a change.
+    return applyTicks([{ id: node.key, checked }]);
+  }
 }
 
-async function writeProjectScope(config, target, valueKey, before, after, repoName, { addRepo }) {
-  let repoEntry = null;
-  if (addRepo) {
-    // say where the repository is, so a teammate who doesn't follow it can be offered to add it
-    const d = descs.find((x) => isActive(x) && x.name === repoName);
-    if (d) {
-      const origin = d.kind === 'local' ? localOrigin(d) : '';
-      repoEntry = projectRepoEntry(d, origin);
-      if (!repoEntry) {
-        log(`cannot record where ${d.name} is: its clone has no origin URL`);
-      }
-    }
-  }
-  const repoInspected = config.inspect('projectRepositories');
-  const prevRepos = repoInspected && repoInspected[valueKey];
-  const updates = selection.projectScopeUpdates(before, after, {
-    repoName,
-    addRepo,
-    repoEntry,
-    prevRepos,
-    hasRepos: Array.isArray(prevRepos),
+function changeCustomization(id) {
+  return editSetup((data, key) => {
+    const { project } = normalizedSetup(setup.setupOf(data, key));
+    setProjectChoices(data, key, id ? selection.customize(project, id) : { enabled: [], disabled: [] });
   });
-  for (const u of updates) {
-    await config.update(u.key, u.value, target);
-  }
 }
 
-async function pickProjectFolder() {
-  const folders = vscode.workspace.workspaceFolders || [];
-  if (folders.length === 0) {
-    ui.showErrorMessage('Open a folder first: project overrides are saved in its .vscode/settings.json.');
-    return null;
-  }
-  if (folders.length > 1) {
-    return (await ui.showWorkspaceFolderPick()) || null;
-  }
-  return folders[0];
-}
-
-async function clearOtherProjectScopes(chosenFolder, node, hasConflict, transform) {
-  const repoName = repoOfId(node.key);
-  const clearScope = async (otherConfig, valueKey, target) => {
-    const prev = readProjectScope(otherConfig, valueKey);
-    if (!hasConflict(prev)) {
-      return;
+async function usePersonalPresetCommand() {
+  const data = setup.readSetup(setupFile);
+  const expected = currentSetup;
+  const items = [
+    { label: 'Use default', description: data.presets.find((p) => p.id === data.defaultId).name },
+    ...data.presets.map((p) => ({ label: p.name, id: p.id })),
+  ];
+  for (const item of items) {
+    if (item.id === expected.project.presetId) {
+      item.description = [item.description, 'current'].filter(Boolean).join(' · ');
     }
-    const next = transform(prev);
-    await writeProjectScope(otherConfig, target, valueKey, prev, next, repoName, { addRepo: false });
+  }
+  const picked = await ui.showQuickPick(items, { placeHolder: 'Use in this project and keep its customizations' });
+  if (!picked) {
+    return;
+  }
+  const id = picked.id || data.defaultId;
+  const preset = data.presets.find((p) => p.id === id);
+  const review = () => {
+    const before = effectiveSelection().raw;
+    const after = configured.selectionOf({ catalog, user: preset, project: expected.project }).eff;
+    return presetLib.confirmText([preset.name], 'your personal presets', presetLib.additions(catalog, before, after));
   };
-  for (const s of settingScopes({ except: chosenFolder })) {
-    await clearScope(s.config, s.valueKey, s.target);
-  }
-}
-
-async function enableInProjectCommand(node, chosenFolder) {
-  const folder = chosenFolder || (await pickProjectFolder());
-  if (!folder) {
+  const confirm = review();
+  if (confirm && await ui.showWarningMessage(confirm.message, { modal: true, detail: confirm.detail }, 'Enable') !== 'Enable') {
     return;
   }
-  if (!(await acceptedBeforeWrite(() => acceptTurnedOn([node.key])))) {
-    return;
-  }
-  const config = vscode.workspace.getConfiguration(SECTION, folder.uri);
-  const before = readProjectScope(config, 'workspaceFolderValue');
-  const after = selection.enableInProject(catalog, before, node.key);
-  await writeProjectScope(
-    config,
-    vscode.ConfigurationTarget.WorkspaceFolder,
-    'workspaceFolderValue',
-    before,
-    after,
-    repoOfId(node.key),
-    { addRepo: true },
-  );
-  // Clear conflicting disables in other workspace folders and workspace-level settings.
-  await clearOtherProjectScopes(
-    folder,
-    node,
-    (prev) => prev.hasDisabled,
-    (prev) => ({
-      ...prev,
-      disabled: selection.clearDisabledOverride(catalog, prev.disabled, node.key),
-    }),
-  );
-}
-
-async function disableInProjectCommand(node) {
-  const folder = await pickProjectFolder();
-  if (!folder) {
-    return;
-  }
-  const config = vscode.workspace.getConfiguration(SECTION, folder.uri);
-  const before = readProjectScope(config, 'workspaceFolderValue');
-  const after = selection.disableInProject(catalog, before, node.key);
-  await writeProjectScope(
-    config,
-    vscode.ConfigurationTarget.WorkspaceFolder,
-    'workspaceFolderValue',
-    before,
-    after,
-    repoOfId(node.key),
-    { addRepo: false },
-  );
-  // Clear conflicting enables in other workspace folders and workspace-level settings.
-  await clearOtherProjectScopes(
-    folder,
-    node,
-    (prev) => prev.hasEnabled,
-    (prev) => selection.clearEnabledOverride(catalog, prev, node.key),
-  );
-}
-
-async function updateAllProjectScopes(node, transform) {
-  const repoName = repoOfId(node.key);
-  const forLevel = async (config, valueKey, target) => {
-    const before = readProjectScope(config, valueKey);
-    if (!before.hasEnabled && !before.hasDisabled) {
-      return;
+  await editSetup((latest, key) => {
+    const target = latest.presets.find((p) => p.id === (picked.id || latest.defaultId));
+    if (JSON.stringify(target) !== JSON.stringify(preset) || JSON.stringify(review()) !== JSON.stringify(confirm)) {
+      throw new Error('The preset changed. Choose it again to review the changes.');
     }
-    const after = transform(before);
-    await writeProjectScope(config, target, valueKey, before, after, repoName, { addRepo: false });
-  };
-  for (const s of settingScopes()) {
-    await forLevel(s.config, s.valueKey, s.target);
-  }
+    setup.choosePreset(latest, key, picked.id);
+  }, { expected });
 }
 
-async function useProjectDefaultCommand(node) {
-  await updateAllProjectScopes(node, (state) => selection.resetProjectOverride(catalog, state, node.key));
+async function savePersonalPresetCommand() {
+  const name = (await ui.showInputBox({ prompt: 'Save current setup as personal preset' }))?.trim();
+  if (!name) {
+    return;
+  }
+  const expected = currentSetup;
+  const { preset, project } = normalizedSetup();
+  const value = selection.combinedSelection(preset, project);
+  const existing = setup.readSetup(setupFile).presets.find((p) => p.name === name);
+  if (existing && await ui.showWarningMessage(
+    `Replace ${name} in every project using it?`, { modal: true, detail: 'Each project keeps its customizations.' }, 'Replace',
+  ) !== 'Replace') {
+    return;
+  }
+  await editSetup((latest) => {
+    if (JSON.stringify(latest.presets.find((p) => p.name === name)) !== JSON.stringify(existing)) {
+      throw new Error('The preset changed. Save it again to review the changes.');
+    }
+    setup.savePreset(latest, name, selection.preserveAliases(catalog, [expected.preset, expected.project], value));
+  }, { expected });
+  ui.showInformationMessage(`Team plugins: saved personal preset ${name}. Use personal preset… to choose it in a project.`);
 }
 
 // ---- timer and watchers ------------------------------------------------------------------------------------------
@@ -3223,13 +3103,16 @@ function startWatchers() {
   acceptedWatcher.onDidChange(onAccepted);
   watchers.push(acceptedWatcher);
 
-  const selections = path.join(storage, 'copy-selection');
-  fs.mkdirSync(selections, { recursive: true });
-  const selectionWatcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(selections), '*.json'));
-  const onSelection = (uri) => {
-    if (copyPlans.has(path.basename(uri.fsPath, '.json'))) {
-      debouncedApply();
+  const selectionWatcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(storage), 'setup.json'));
+  const onSelection = () => {
+    try {
+      if (!setupProblem && JSON.stringify(readCurrentSetup()) === JSON.stringify(currentSetup)) {
+        return;
+      }
+    } catch {
+      // Retry the read in the queue, where errors are logged.
     }
+    debouncedApply();
   };
   selectionWatcher.onDidCreate(onSelection);
   selectionWatcher.onDidChange(onSelection);
@@ -3636,7 +3519,7 @@ async function trySampleCommand() {
     }
   }
   const choice = await ui.showInformationMessage(
-    `Team plugins: ${listed ? 'the sample catalog is already added.' : 'sample catalog added.'} Tick review in the Team Plugins view, then open the sample project and ask a new chat to review cart.js.`,
+    `Team plugins: ${listed ? 'the sample catalog is already added.' : 'sample catalog added.'} Open the sample project, tick review there, then ask a new chat to review cart.js.`,
     'Open sample project',
   );
   if (choice === 'Open sample project') {
@@ -3782,8 +3665,7 @@ async function updateScopeProjectBranch(config, valueKey, target, d, branch) {
   if (branch === '' && !projectBranchOf(prevRepos, repo)) {
     return false;
   }
-  const scope = readProjectScope(config, valueKey);
-  const next = withProjectBranch(prevRepos, repo, branch, scope.enabled);
+  const next = withProjectBranch(prevRepos, repo, branch);
   if (JSON.stringify(next) === JSON.stringify(prevRepos || [])) {
     return false;
   }
@@ -4107,7 +3989,8 @@ async function newBranchFlow(
   }
   let projectFolder = null;
   if (d.projectBranch) {
-    projectFolder = await pickProjectFolder();
+    const folders = vscode.workspace.workspaceFolders || [];
+    projectFolder = folders.length > 1 ? await ui.showWorkspaceFolderPick() : folders[0];
     if (!projectFolder) {
       return '';
     }
@@ -4359,61 +4242,38 @@ async function withPluginUnregistered(name, fn) {
   }
 }
 
-function warnProjectDisabled(ids) {
-  const message =
-    ids.length === 1
-      ? `Team plugins: ${ids[0]} is disabled in this project (.vscode/settings.json), so it is not active in this window.`
-      : `Team plugins: ${ids.length} items are disabled in this project (.vscode/settings.json), so they are not active in this window: ${ids.join(', ')}.`;
-  ui
-    .showWarningMessage(message, 'Enable in this project')
-    .then(async (choice) => {
-      if (choice !== 'Enable in this project') {
-        return;
-      }
-      const folder = await pickProjectFolder();
-      if (!folder) {
-        return;
-      }
-      for (const id of ids) {
-        await enableInProjectCommand({ key: id }, folder);
-      }
-    })
-    .then(undefined, (err) => log(`cannot enable ${ids.join(', ')} in this project: ${err.message}`));
-}
-
-// Adds a plugin or item that was just written (and is in the catalog after an apply) to the user's selection, unless
-// the selection already includes it. Returns false when the item remains disabled by a project override.
+// Creating and sharing add to this project only. Never remove originals if the project
+// explicitly keeps the new item off, or if enabling it failed. Decided from the setup as it is under its lock.
 async function enableNew(id, { warn = true } = {}) {
-  const owner = catalog.plugins.find((p) => p.name === id || p.children.some((c) => c.id === id));
-  if (!owner) {
+  if (!selection.findOwner(catalog, id)) {
     log(`new item not in the catalog yet: ${id}`);
-    return true;
-  }
-  const user = userSelection();
-  const project = projectOverrides();
-  const e = selection.effective(catalog, user, project).get(owner.name);
-  let next = user;
-  if (!(e && (owner.name === id ? e.full : e.included.has(id)))) {
-    if (!(await acceptedBeforeWrite(() => acceptTurnedOn([id])))) {
-      return true; // nothing is turned on: the user was told why
-    }
-    next = selection.toggle(catalog, user, id, true);
-    const config = cfg();
-    const raw = rawUserSelection();
-    const persisted = selection.preserveBranchAliases(catalog, raw, next);
-    for (const key of ['enabled', 'excluded']) {
-      if (JSON.stringify(persisted[key]) !== JSON.stringify(raw[key])) {
-        await config.update(key, persisted[key], vscode.ConfigurationTarget.Global);
-      }
-    }
-  }
-  if (selection.isDisabledByProject(catalog, selection.effective(catalog, next, project), id)) {
-    if (warn) {
-      warnProjectDisabled([id]);
-    }
     return false;
   }
-  return true;
+  let blocked = false;
+  await editSetup(async (data, key) => {
+    const { preset, project } = normalizedSetup(setup.setupOf(data, key));
+    const changes = presetLib.presetChanges(catalog, preset, [id], project);
+    blocked = Boolean(changes.blocked);
+    if (!blocked && (changes.items.length || changes.plugins.length)) {
+      await acceptTurnedOn([id], data);
+      setProjectChoices(data, key, changes.project);
+    }
+  });
+  if (blocked && warn) {
+    warnProjectDisabled([id]);
+  }
+  return !blocked;
+}
+
+// Whether a plugin (all of it) or an item runs in this project now.
+function isOnNow(id) {
+  const owner = selection.findOwner(catalog, id);
+  const e = owner && effectiveSelection().eff.get(owner.plugin.name);
+  return Boolean(e && (owner.child ? e.included.has(id) : e.full));
+}
+
+function warnProjectDisabled(ids) {
+  ui.showWarningMessage(`Team plugins: ${ids.join(', ')} could not be fully enabled. Check Project customizations.`);
 }
 
 // ---- presets: apply, save and remove --------------------------------------------------------------------------------
@@ -4451,8 +4311,8 @@ function openPendingPresets() {
   }
 }
 
-// Offers the presets of a repository in one multi-select pick and enables what the picked ones name (only adds: a
-// preset ticks its ids like the view does). preselect: the preset an invite link names; quiet: no message when the
+// Offers the presets of a repository in one multi-select pick and adds their choices to this project, preserving
+// exclusions. preselect: the preset an invite link names; quiet: no message when the
 // repository declares none. Never call it inside enqueue: it waits for the user.
 async function offerPresets(d, { preselect = '', quiet = false } = {}) {
   const label = labelOf(d);
@@ -4473,7 +4333,7 @@ async function offerPresets(d, { preselect = '', quiet = false } = {}) {
     return;
   }
   const prefixed = (preset) => preset.enable.map((id) => `${d.name}:${id}`);
-  const user = userSelection();
+  const { preset: user, project } = normalizedSetup();
   const items = list.map((preset) => {
     const ids = prefixed(preset);
     const owners = catalog.plugins.filter((p) => ids.some((id) => p.name === id || p.children.some((c) => c.id === id)));
@@ -4482,7 +4342,7 @@ async function offerPresets(d, { preselect = '', quiet = false } = {}) {
       description: preset.description,
       detail: presetLib.rowDetail(
         owners.map((p) => p.pluginName),
-        presetLib.presetChanges(catalog, user, ids),
+        presetLib.presetChanges(catalog, user, ids, project),
       ),
       picked: preset.name === preselect,
       preset,
@@ -4501,10 +4361,13 @@ async function offerPresets(d, { preselect = '', quiet = false } = {}) {
   const ids = [...new Set(picked.flatMap((i) => prefixed(i.preset)))];
   // the catalog the user confirms: an apply while the dialog is open must not enable what the dialog didn't name
   const confirmed = catalog;
-  let before = userSelection();
-  let changes = presetLib.presetChanges(confirmed, before, ids);
+  const expected = currentSetup;
+  const before = normalizedSetup();
+  const changes = presetLib.presetChanges(confirmed, before.preset, ids, before.project);
   if (changes.items.length === 0 && changes.plugins.length === 0) {
-    ui.showInformationMessage(`Team plugins: everything in ${names.join(', ')} is already enabled.`);
+    ui.showInformationMessage(changes.blocked
+      ? `Team plugins: project customizations keep some items in ${names.join(', ')} off.`
+      : `Team plugins: everything in ${names.join(', ')} is already enabled.`);
     return;
   }
   const confirm = presetLib.confirmText(names, label, changes);
@@ -4513,29 +4376,20 @@ async function offerPresets(d, { preselect = '', quiet = false } = {}) {
     if (choice !== 'Enable') {
       return;
     }
-    // the selection may have changed while the dialog was open (another window): build on the current one
-    before = userSelection();
-    changes = presetLib.presetChanges(confirmed, before, ids);
   }
-  if (!(await acceptedBeforeWrite(() => acceptTurnedOn([...changes.items.map((c) => c.id), ...changes.plugins.map((p) => p.name)])))) {
-    return;
-  }
-  const config = cfg();
-  const raw = rawUserSelection();
-  const persisted = selection.preserveBranchAliases(confirmed, raw, changes.user);
-  for (const key of ['enabled', 'excluded']) {
-    if (JSON.stringify(persisted[key]) !== JSON.stringify(raw[key])) {
-      await config.update(key, persisted[key], vscode.ConfigurationTarget.Global);
+  await editSetup(async (data, key) => {
+    const latest = presetLib.presetChanges(catalog, before.preset, ids, before.project);
+    if (JSON.stringify(presetLib.confirmText(names, label, latest)) !== JSON.stringify(confirm)) {
+      throw new Error('The preset changed. Choose it again to review the changes.');
     }
-  }
+    await acceptTurnedOn(
+      [...latest.items.map((c) => c.id), ...latest.plugins.filter((p) => !p.children.length).map((p) => p.name)], data,
+    );
+    setProjectChoices(data, key, latest.project);
+  }, { expected });
   log(`applied preset(s) ${names.join(', ')} of ${label}`);
-  const eff = selection.effective(confirmed, changes.user, projectOverrides());
-  const blocked = ids.filter((id) => selection.isDisabledByProject(confirmed, eff, id));
-  if (blocked.length > 0) {
-    warnProjectDisabled(blocked);
-  } else {
-    ui.showInformationMessage(`Team plugins: enabled ${names.join(', ')} from ${label}.`);
-  }
+  const note = changes.blocked ? ' Project exclusions still apply.' : '';
+  ui.showInformationMessage(`Team plugins: enabled ${names.join(', ')} from ${label}.${note}`);
 }
 
 async function applyPresetCommand(arg) {
@@ -4627,7 +4481,8 @@ async function savePresetCommand(arg) {
   }
   const { d, file, obj } = found;
   const label = labelOf(d);
-  const ids = presetLib.presetOfSelection(catalog, userSelection(), d.key);
+  const { preset, project } = normalizedSetup();
+  const ids = presetLib.presetOfSelection(catalog, selection.combinedSelection(preset, project), d.key);
   if (ids.length === 0) {
     ui.showInformationMessage(`Team plugins: nothing of ${label} is ticked. Tick its plugins or items, then save them as a preset.`);
     return;
@@ -4773,7 +4628,7 @@ async function createPluginFlow(arg) {
     prompt: 'Plugin name',
     placeHolder: 'my-plugin',
     ignoreFocusOut: true,
-    validateInput: (v) => authoring.itemNameError('plugin', v.trim()) || null,
+    validateInput: (v) => authoring.itemNameError('plugin', v.trim()) || (target && authoring.oldNameError(target.dir, [v.trim()])) || null,
   });
   if (name === undefined) {
     return null;
@@ -4855,12 +4710,13 @@ async function newItemCommand(kind, node) {
   if (!repo) {
     return;
   }
+  const oldName = (n) => authoring.oldNameError(repo.dir, authoring.itemIds(plugin.pluginName, kind, n));
   const name = await ui.showInputBox({
     prompt: `${K.label.charAt(0).toUpperCase()}${K.label.slice(1)} name`,
     ignoreFocusOut: true,
     validateInput: (v) => {
       const t = v.trim();
-      const bad = authoring.itemNameError(kind, t);
+      const bad = authoring.itemNameError(kind, t) || oldName(t);
       if (bad) {
         return bad;
       }
@@ -4922,11 +4778,15 @@ async function newItemCommand(kind, node) {
   }
   const itemName = name.trim();
   const result = await enqueue(() =>
-    withRepoLock(repo, () =>
-      kind === 'mcp'
+    withRepoLock(repo, () => {
+      const error = oldName(itemName);
+      if (error) {
+        return { error };
+      }
+      return kind === 'mcp'
         ? authoring.addMcpServer(plugin.dir, itemName, entry, repo.dir)
-        : authoring.createItem(plugin.dir, kind, itemName, description, repo.dir),
-    ),
+        : authoring.createItem(plugin.dir, kind, itemName, description, repo.dir);
+    }),
   );
   if (!result) {
     return;
@@ -4951,15 +4811,18 @@ async function newItemCommand(kind, node) {
   await vscode.window.showTextDocument(vscode.Uri.file(result.file));
 }
 
-// After the plugin or item `from` became `to` (ids with the repository name), the user's own lists follow it.
-async function renameUserIds(from, to) {
-  const config = cfg();
-  for (const key of ['enabled', 'excluded']) {
-    const current = stringList(config.get(key));
-    const next = authoring.renameIds(current, from, to);
-    if (JSON.stringify(next) !== JSON.stringify(current)) {
-      await config.update(key, next, vscode.ConfigurationTarget.Global);
-    }
+// Only drafts lack a marketplace rename record. Carry this project's selection at the
+// old path to the new one without editing any preset or another project. The files have moved already, so a failure
+// only says what to tick.
+async function moveDraftChoices(from, to) {
+  try {
+    await editSetup((data, key) => {
+      const { preset, project } = normalizedSetup(setup.setupOf(data, key));
+      setProjectChoices(data, key, selection.moveChoices(preset, project, from, to));
+    });
+  } catch (err) {
+    log(`cannot carry the ticks of ${from} to ${to}: ${err.message}`);
+    ui.showWarningMessage(`Team plugins: ${from} is now ${to}, but its ticks could not be saved (${err.message}). Tick ${to} in the view if you use it.`);
   }
 }
 
@@ -5040,8 +4903,7 @@ async function moveDraftCommand(node) {
     return;
   }
   const to = `${labelOf(target)}:${plugin.pluginName}`;
-  await renameUserIds(plugin.name, to);
-  await apply();
+  await moveDraftChoices(plugin.name, to);
   log(`moved draft ${plugin.pluginName} to ${labelOf(target)} (${result.dir})`);
   if (result.leftover) {
     ui.showWarningMessage(
@@ -5086,13 +4948,17 @@ async function renameCommand(node) {
     return;
   }
   // a renamed paused item would escape the pause: its new id, or the new path of its script, is not what the pause names
-  const { paused: pausedNow } = effectiveSelection();
-  const blocking = pausedNow.get(target.key)
-    || [...pausedNow.values()].find((p) => (target.kind === 'plugin' ? p.plugin === plugin.name : p.skill === target.key));
+  const notReviewed = () => {
+    const s = stateOf(repo.key);
+    const found = isManaged(repo) && s.code && s.record
+      && pausing.unreviewed({ code: s.code.code, record: s.record, prefix: `${repo.name}:`, id: target.key });
+    return found
+      ? `${pausing.pauseName(found)} has a version you haven't accepted. Tick it (its plugin or skill first, if that is off) before renaming ${child ? child.name : plugin.pluginName}.`
+      : '';
+  };
+  const blocking = notReviewed();
   if (blocking) {
-    ui.showErrorMessage(
-      `Team plugins: ${pausing.pauseName(blocking)} is paused. Tick it to accept the new version, or untick its plugin, before renaming ${child ? child.name : plugin.pluginName}.`,
-    );
+    ui.showErrorMessage(`Team plugins: ${blocking}`);
     return;
   }
   if (child) {
@@ -5144,6 +5010,13 @@ async function renameCommand(node) {
   const result = await enqueue(() => {
     const renameLocked = () =>
       withRepoLock(repo, () => {
+        // another window, or a sync during the questions, can have brought a new version
+        const s = stateOf(repo.key);
+        const moved = isManaged(repo) && s.code && pausing.commitOf(headOf(repo.dir)) !== s.code.commit;
+        const error = moved ? `${labelOf(repo)} was updated meanwhile. Try again.` : notReviewed();
+        if (error) {
+          return { error };
+        }
         const done = child
           ? rename.renameItem(
               { pluginDir: plugin.dir, pluginName: plugin.pluginName, kind: child.kind, name: child.name, file: child.file },
@@ -5167,10 +5040,11 @@ async function renameCommand(node) {
   }
   const from = child ? child.id : plugin.name;
   const to = `${plugin.repo}:${result.id}`;
-  if (!repo.projectBranch) {
-    await renameUserIds(from, to);
+  if (record) {
+    await apply(); // every project follows the recorded rename against its own branch
+  } else {
+    await moveDraftChoices(from, to);
   }
-  await apply();
   log(`renamed ${label} ${from} to ${to}`);
   offerPublish(repo, `Renamed ${fullName} to ${newFullName}`);
 }
@@ -5464,12 +5338,14 @@ async function shareCommand(uri, uris) {
   }
   const chosen = new Set(); // `${kind}:${name}` of the names taken by this share
   const names = [];
+  const nameError = (item, n) => share.shareNameError(plugin.dir, item.kind, n)
+    || authoring.oldNameError(repo.dir, authoring.itemIds(plugin.pluginName, item.kind, n));
   for (const item of items) {
     const label = authoring.KINDS[item.kind].label;
     const taken = (n) => chosen.has(`${item.kind}:${n}`);
     const takenText = (n) => `another item you are sharing is named ${n}`;
     let name = item.name;
-    const bad = share.shareNameError(plugin.dir, item.kind, name);
+    const bad = nameError(item, name);
     if (bad || taken(name)) {
       const typed = await ui.showInputBox({
         prompt: `Name for the ${label} ${item.name} in ${plugin.pluginName}: ${bad || takenText(name)}`,
@@ -5477,7 +5353,7 @@ async function shareCommand(uri, uris) {
         ignoreFocusOut: true,
         validateInput: (v) => {
           const t = v.trim();
-          return share.shareNameError(plugin.dir, item.kind, t) || (taken(t) ? takenText(t) : null);
+          return nameError(item, t) || (taken(t) ? takenText(t) : null);
         },
       });
       if (typed === undefined) {
@@ -5495,7 +5371,8 @@ async function shareCommand(uri, uris) {
         if (snapshot) {
           snapshot.expectedDestKey = originals.expectedDestinationKey(item, names[i]);
         }
-        return { snapshot, result: share.shareItem(item, plugin.dir, names[i], repo.dir) };
+        const error = nameError(item, names[i]);
+        return { snapshot, result: error ? { error } : share.shareItem(item, plugin.dir, names[i], repo.dir) };
       }),
     ),
   );
@@ -5520,6 +5397,7 @@ async function shareCommand(uri, uris) {
     const { item, name, result } = entry;
     const child = fresh && fresh.children.find((c) => samePath(c.file, result.file));
     entry.inCatalog = Boolean(child);
+    entry.id = child && child.id;
     log(`shared ${item.src} as ${child ? child.id : name} in ${result.file}`);
     if (child) {
       ids.push(child.id);
@@ -5577,6 +5455,7 @@ async function shareCommand(uri, uris) {
       destName: entry.name,
       skipped: entry.result.skipped,
       inCatalog: entry.inCatalog,
+      isOn: () => isOnNow(entry.id),
       canRemoveLocation: fromOutside ? () => outside.canRemoveOriginal(entry.item) : null,
     }).ok;
   const offerRemove = !disabledInProject && shared.some(checkRemovable);
@@ -5589,7 +5468,7 @@ async function shareCommand(uri, uris) {
       if (choice === 'Commit and push') {
         await vscode.commands.executeCommand('teamPlugins.commitAndPush', { repo: repo.key });
       } else if (offerRemove && choice === removeLabel) {
-        await removeSharedOriginals(shared, plugin.name, remote, checkRemovable);
+        await removeSharedOriginals(shared, plugin.name, isNewPlugin ? [plugin.name] : ids, remote, checkRemovable);
         if (fromOutside) {
           outsideProvider.refresh();
         }
@@ -5605,16 +5484,19 @@ function hasUnsavedDocument(targetPath, isDir) {
 }
 
 function leftOriginalsMessage(left) {
-  return `Team plugins: left ${left.length === 1 ? left[0] : `${left.length} originals`} in place because the original changed, has unsaved edits, moved, or its copy is no longer intact.`;
+  return `Team plugins: left ${left.length === 1 ? left[0] : `${left.length} originals`} in place because the original changed, has unsaved edits, moved, or its copy is off or no longer intact.`;
 }
 
 // Removes the originals of shared items: to the trash, or in a remote window (no trash there) deleted for good once the
 // user confirmed it in a modal dialog.
-async function removeSharedOriginals(shared, pluginName, remote, checkRemovable) {
+async function removeSharedOriginals(shared, pluginName, ids, remote, checkRemovable) {
   const candidates = shared.filter(checkRemovable);
   const left = shared.filter((entry) => !candidates.includes(entry)).map((entry) => entry.item.src);
   if (candidates.length === 0) {
     ui.showInformationMessage(leftOriginalsMessage(left));
+    return;
+  }
+  if (!(await keepForOtherProjects(candidates.map(({ item }) => item.src), pluginName, ids))) {
     return;
   }
   if (remote) {
@@ -5642,6 +5524,39 @@ async function removeSharedOriginals(shared, pluginName, remote, checkRemovable)
   if (left.length > 0) {
     ui.showInformationMessage(leftOriginalsMessage(left));
   }
+}
+
+// Before originals go: those that other projects use too (personal ones, other folders) leave them without the item, since the
+// plugin was turned on in this project only. The user may turn it on everywhere (ids: what to turn on). false: remove nothing.
+async function keepForOtherProjects(files, pluginName, ids) {
+  const scope = {
+    workspaceFile: vscode.workspace.workspaceFile,
+    folders: (vscode.workspace.workspaceFolders || []).map((f) => f.uri.fsPath),
+    home: os.homedir(),
+    inside: insideFolded,
+  };
+  const used = files.filter((file) => originals.servesOtherProjects(file, scope));
+  if (used.length === 0) {
+    return true;
+  }
+  const everywhere = 'Turn on everywhere';
+  const hereOnly = 'This project only';
+  const choice = await ui.showWarningMessage(
+    `Turn on ${pluginName} in your other projects too?`,
+    {
+      modal: true,
+      detail: `They use originals that are about to be removed. ${everywhere} adds the plugin to all your personal presets. ` +
+        `With ${hereOnly}, your other projects lose them until you tick the plugin there.` +
+        `${scope.workspaceFile ? ' A folder of this workspace opened alone is another project.' : ''}\n\n${[...new Set(used)].join('\n')}`,
+    },
+    everywhere,
+    hereOnly,
+  );
+  if (choice === everywhere) {
+    await editSetup((data) => setup.turnOnEverywhere(data, catalog, ids));
+    log(`added ${ids.join(', ')} to every personal preset`);
+  }
+  return choice === everywhere || choice === hereOnly;
 }
 
 // Moves an original to the trash, or deletes it in a remote window (no trash there).
@@ -6697,9 +6612,16 @@ async function replaceOriginals({ groups, choices, dropped, plan, url, pluginNam
     );
     return;
   }
-  await enableNew(plugin.name);
-  if (!(await waitForRegistration(plugin.name))) {
+  if (!(await enableNew(plugin.name)) || !(await waitForRegistration(plugin.name))) {
     notify('showErrorMessage', `Team plugins: ${plugin.name} was not registered, so nothing was replaced: see the log.`);
+    return;
+  }
+  if (!(await keepForOtherProjects(chosen.filter(movable).map((o) => o.src || o.file), plugin.name, [plugin.name]))) {
+    notify('showInformationMessage', `Team plugins: nothing was replaced. ${plugin.name} is on in this project.`);
+    return;
+  }
+  if (!isOnNow(plugin.name)) {
+    notify('showErrorMessage', `Team plugins: ${plugin.name} was turned off meanwhile, so nothing was replaced.`);
     return;
   }
   const left = [];
@@ -6849,12 +6771,12 @@ function registerCommands(context) {
   reg('teamPlugins.removeRepository', removeRepositoryCommand);
   reg('teamPlugins.switchBranch', switchBranchCommand);
   reg('teamPlugins.useGlobalBranch', useGlobalBranchCommand);
-  reg('teamPlugins.addProjectRepository', (node) =>
-    node && node.url ? addRepositoryEntry({ url: node.url }) : undefined,
-  );
-  reg('teamPlugins.enableInProject', (node) => enableInProjectCommand(node));
-  reg('teamPlugins.disableInProject', (node) => disableInProjectCommand(node));
-  reg('teamPlugins.useProjectDefault', (node) => useProjectDefaultCommand(node));
+  reg('teamPlugins.usePersonalPreset', usePersonalPresetCommand);
+  reg('teamPlugins.savePersonalPreset', savePersonalPresetCommand);
+  reg('teamPlugins.removeCustomization', (node) => node?.key && changeCustomization(node.key));
+  reg('teamPlugins.resetProjectCustomizations', () => changeCustomization());
+  reg('teamPlugins.setWholePluginOn', (node) => setWholePlugin(node, true));
+  reg('teamPlugins.setWholePluginOff', (node) => setWholePlugin(node, false));
   reg('teamPlugins.openItem', async (node) => {
     if (node && node.file) {
       const found = updateItemOf(node);
@@ -7122,7 +7044,7 @@ async function resolveConflictCommand(node, keep) {
       }
       const locked = lock.withLockSync(lockFile, () => {
         const plan = copyPlans.get(entry.plugin.repoKey);
-        checkCopyPlan(plan, copySettings());
+        checkCopyPlan(plan, rawRepos());
         const problem = entryProblem(plan, entry);
         if (problem) {
           throw problem;
@@ -7651,12 +7573,16 @@ function reportMerge(result, d, def) {
   }
 }
 
-// One checkbox click at a time: each reads the selection after the previous click's settings write.
+// One checkbox click at a time, each based on the previous result.
 function queueCheckboxChange(e) {
-  checkboxChain = checkboxChain
-    .then(() => onCheckboxChange(e))
-    .catch((err) => log(`checkbox error: ${err.message}`));
-  return checkboxChain;
+  // not one after the other: each waits for its apply, and editSetup keeps the order
+  const done = onCheckboxChange(e).catch((err) => {
+    log(`checkbox error: ${err.message}`);
+    ui.showErrorMessage(`Team plugins: ${err.message}`);
+    treeProvider.refresh();
+  });
+  checkboxChain = Promise.all([checkboxChain, done]);
+  return done;
 }
 
 // ---- Test mode (scripts/live-test.js) ---------------------------------------------------------------------------
@@ -7763,7 +7689,8 @@ async function testIdle({ timeoutMs = 30000 } = {}) {
     for (;;) {
       const q = queue;
       const c = checkboxChain;
-      await Promise.race([Promise.all([q, c]), expired]);
+      const w = setupEdits;
+      await Promise.race([Promise.all([q, c, w]), expired]);
       const busy =
         debounceTimer ||
         copyDebounce ||
@@ -7772,7 +7699,8 @@ async function testIdle({ timeoutMs = 30000 } = {}) {
         treeProvider.showing() ||
         [...repoStates.values()].some((s) => s.syncing) ||
         q !== queue ||
-        c !== checkboxChain;
+        c !== checkboxChain ||
+        w !== setupEdits;
       if (busy) {
         quietSince = null;
       } else if (quietSince === null) {
@@ -7826,10 +7754,13 @@ function testFindNode(id) {
 // What activate returns in Test mode: the members a scenario (test/live/*.live.js) needs and nothing else.
 function testHook(context, uriHandler) {
   return {
+    setup: () => normalizedSetup(),
+    usePreset: (name, value) => editSetup((data, key) => setup.choosePreset(data, key, setup.savePreset(data, name, value))),
     calls: () => [...testCalls],
     reveals: () => [...testReveals],
     toggles: () => [...testToggles],
     viewVisible: () => treeView.visible,
+    viewMessage: () => treeView.message,
     selection: () => treeView.selection.map((n) => n.id),
     refreshDuringReveal: () => {
       testRefreshDuringReveal = true;
@@ -7919,12 +7850,12 @@ function testHook(context, uriHandler) {
       return out;
     },
     decoration: (key, rel) => {
-      const d = projectDecorations.provideFileDecoration(rel === undefined ? itemUri(key) : fileUri(key, rel));
+      const d = rowDecorations.provideFileDecoration(rel === undefined ? itemUri(key) : fileUri(key, rel));
       return d ? { badge: d.badge, tooltip: d.tooltip, color: d.color && d.color.id } : null;
     },
     rowColor: (id) => {
       const uri = treeProvider.getTreeItem(testFindNode(id)).resourceUri;
-      const d = uri && projectDecorations.provideFileDecoration(uri);
+      const d = uri && rowDecorations.provideFileDecoration(uri);
       return (d && d.color && d.color.id) || null;
     },
     badge: () => (treeView.badge ? { value: treeView.badge.value, tooltip: treeView.badge.tooltip } : null),
@@ -7973,7 +7904,7 @@ function testHook(context, uriHandler) {
         repoStates.clear();
         pluginCopies = new Map();
         copyPlans = new Map();
-        copySelections = copyState.createCopyState(path.join(storage, 'copy-selection'));
+        currentSetup = NO_SETUP;
         await registrar.apply(new Map());
         await doApply();
       }),
@@ -7990,13 +7921,16 @@ function testHook(context, uriHandler) {
   };
 }
 
-function activate(context) {
+async function activate(context) {
   testMode = context.extensionMode === vscode.ExtensionMode.Test;
   if (testMode) {
     ui = redactingUi(makeTestUi());
   }
   storage = context.globalStorageUri.fsPath;
-  copySelections = copyState.createCopyState(path.join(storage, 'copy-selection'));
+  setupFile = path.join(storage, 'setup.json');
+  projectKey = setup.projectKey(vscode.workspace);
+  currentSetup = NO_SETUP;
+  setupProblem = '';
   extensionRoot = context.extension.extensionPath; // the live runner's substitute context has only `extension`
   fs.mkdirSync(storage, { recursive: true });
 
@@ -8037,7 +7971,7 @@ function activate(context) {
       }
     }),
   );
-  context.subscriptions.push(vscode.window.registerFileDecorationProvider(projectDecorations), decorationEmitter);
+  context.subscriptions.push(vscode.window.registerFileDecorationProvider(rowDecorations), decorationEmitter);
   context.subscriptions.push(
     treeView.onDidChangeCheckboxState((e) => {
       queueCheckboxChange(e);
@@ -8055,6 +7989,11 @@ function activate(context) {
     },
   };
   context.subscriptions.push(vscode.window.registerUriHandler(uriHandler));
+
+  // after the log, the view and the commands: a setup that can't be read is shown there, and each apply tries again
+  if (await openSetup()) {
+    treeProvider.refresh();
+  }
 
   let cursorApi;
   try {
@@ -8099,9 +8038,6 @@ function activate(context) {
 
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration((e) => {
-      if (e.affectsConfiguration('teamPlugins.enabled') || e.affectsConfiguration('teamPlugins.excluded')) {
-        adoptCopySelection();
-      }
       if (
         e.affectsConfiguration('teamPlugins.repositories') ||
         e.affectsConfiguration('teamPlugins.localRepositories') ||
@@ -8112,13 +8048,6 @@ function activate(context) {
         if (!syncChangedSources(false)) {
           apply();
         }
-      } else if (
-        e.affectsConfiguration('teamPlugins.enabled') ||
-        e.affectsConfiguration('teamPlugins.excluded') ||
-        e.affectsConfiguration('teamPlugins.projectEnabled') ||
-        e.affectsConfiguration('teamPlugins.projectDisabled')
-      ) {
-        apply();
       } else if (e.affectsConfiguration('teamPlugins.updateIntervalMinutes')) {
         startTimer();
       }

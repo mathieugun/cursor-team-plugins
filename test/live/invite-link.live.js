@@ -148,7 +148,7 @@ module.exports = {
         !t.messages('showInformationMessage').some((m) => m.message.includes('already configured')),
         JSON.stringify(t.messages('showInformationMessage')),
       );
-      const enabledNow = vscode.workspace.getConfiguration('teamPlugins').get('enabled');
+      const enabledNow = hook.setup().project.enabled;
       assert.ok(enabledNow.includes('team-two:docs'), JSON.stringify(enabledNow));
       assert.ok(enabledNow.includes('team-two:review/skills/code-review'), JSON.stringify(enabledNow));
 

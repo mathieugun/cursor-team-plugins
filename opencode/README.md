@@ -79,9 +79,9 @@ The two extensions read the same repositories, and keep their own settings: what
 
 | | Cursor | OpenCode |
 | --- | --- | --- |
-| **Choosing** | Plugins or single items, for all projects | The same |
-| **Per project** | A project can enable, disable or require items in `.vscode/settings.json` | No: the same choice in every project. An item of the project with the same name wins |
-| **Presets** | Applied and saved from the view | Not used: tick the items yourself |
+| **Choosing** | Plugins or single items | The same |
+| **Per project** | Private additions and exclusions over a personal preset | No: the same choice in every project. An item of the project with the same name wins |
+| **Presets** | Personal presets and shared team presets | Not used: tick the items yourself |
 | **Writing plugins** | Drafts, new items, rename, share, commit and push | Read only. Edit in a [local clone](#local-clones) and push with Git |
 | **Skills and commands** | Yes | Yes |
 | **Rules** | All | Those with `alwaysApply: true` |

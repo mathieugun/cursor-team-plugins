@@ -7,17 +7,14 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const { execFile } = require('child_process');
 const { keyOfDisk } = require('../lib/codeVersions');
 const { removeTree } = require('../lib/fsUtil');
-const { cleanGitEnv } = require('../lib/git');
-const { agentKey } = require('../lib/openCode');
+const { makeGit } = require('../lib/git');
 const pausing = require('../lib/pausing');
 const repos = require('../lib/repos');
 const { noteReadError, readStrictly } = require('../lib/strictRead');
 const { SKIPPED, gitBlobOid, linkError, linkOnPath } = require('../lib/teamLinks');
 
-const MAX_BLOB_BUFFER = 16 * 1024 * 1024;
 const NOT_COPIED = new Set(['.git', 'node_modules', '__pycache__']);
 const KEEP_MS = 7 * 24 * 60 * 60 * 1000; // how long a replaced snapshot stays, for the sessions that know its paths
 
@@ -34,23 +31,6 @@ function pluginFolder(pluginName) {
 // Never used twice: a session may still read the folder an earlier publication named.
 function newId() {
   return `${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
-}
-
-function isAcceptedScriptBytes(buf, record) {
-  if (!record || !record.accepted || typeof record.accepted !== 'object') {
-    return false;
-  }
-  const sha1Key = `script:${gitBlobOid(buf, 'sha1')}`;
-  if (Object.prototype.hasOwnProperty.call(record.accepted, sha1Key)) {
-    return true;
-  }
-  const sha256Key = `script:${gitBlobOid(buf, 'sha256')}`;
-  return Object.prototype.hasOwnProperty.call(record.accepted, sha256Key);
-}
-
-// Whether the text of an agent file is accepted for it. file: its path in the repository.
-function isAcceptedAgentBytes(buf, file, record) {
-  return Boolean(record?.accepted && Object.prototype.hasOwnProperty.call(record.accepted, agentKey(file, buf.toString('utf8'))));
 }
 
 // The files below a plugin's folder: Map path -> { full, mode }. Throws when a folder or a file can't be read, and on a
@@ -87,89 +67,6 @@ function listSourceFiles(pluginDir, repoDir) {
   };
   walk(pluginDir, '', false);
   return files;
-}
-
-function readGitBuffer(gitPath, repoDir, args) {
-  return new Promise((resolve) => {
-    execFile(
-      gitPath || 'git',
-      args,
-      {
-        cwd: repoDir,
-        env: cleanGitEnv(process.env),
-        encoding: 'buffer',
-        maxBuffer: MAX_BLOB_BUFFER,
-        windowsHide: true,
-      },
-      (err, stdout) => {
-        if (err) {
-          resolve({ code: err.code || 1, stdout: Buffer.alloc(0) });
-        } else {
-          resolve({ code: 0, stdout: Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout) });
-        }
-      },
-    );
-  });
-}
-
-function findRecordedItemEntry(record, cloneKey, repoRel) {
-  const items = record && record.items && typeof record.items === 'object' ? record.items : null;
-  if (!items) {
-    return null;
-  }
-  const own = cloneKey && items[cloneKey] && typeof items[cloneKey] === 'object' ? items[cloneKey] : null;
-  if (own && Object.prototype.hasOwnProperty.call(own, repoRel) && own[repoRel]?.commit) {
-    return own[repoRel];
-  }
-  for (const clone of Object.values(items)) {
-    if (clone && typeof clone === 'object' && Object.prototype.hasOwnProperty.call(clone, repoRel) && clone[repoRel]?.commit) {
-      return clone[repoRel];
-    }
-  }
-  return null;
-}
-
-// A file as the commit that the record notes for it has it: { bytes, mode, oid }, or null.
-async function readRecordedBlob({ gitPath, repoDir, record, cloneKey, repoRel }) {
-  const entry = findRecordedItemEntry(record, cloneKey, repoRel);
-  if (!entry || !entry.commit || !/^[0-9a-f]{40,64}$/.test(entry.commit)) {
-    return null;
-  }
-  const listed = await readGitBuffer(gitPath, repoDir, ['ls-tree', '-z', entry.commit, '--', repoRel]);
-  if (listed.code !== 0) {
-    return null;
-  }
-  const line = listed.stdout.toString('utf8').split('\0')[0] || '';
-  const match = /^(\d+) \w+ ([0-9a-f]{40,64})\t/.exec(line);
-  if (!match) {
-    return null;
-  }
-  const [, mode, oid] = match;
-  if (mode === '160000') {
-    return null;
-  }
-  const blob = await readGitBuffer(gitPath, repoDir, ['cat-file', 'blob', oid]);
-  return blob.code === 0 ? { bytes: blob.stdout, mode, oid } : null;
-}
-
-// The last accepted version of a held file of a plugin, whole, as { bytes, exec }: that of `current` (the file in the
-// current snapshot), else the last accepted one in git, else null. repoRel: its path in the repository. agent: it is held
-// as an agent's file, else as a script.
-async function acceptedVersion({ gitPath = 'git', repoDir, record, cloneKey, repoRel, agent = false, current = '' }) {
-  const accepted = (bytes) => (agent ? isAcceptedAgentBytes(bytes, repoRel, record) : isAcceptedScriptBytes(bytes, record));
-  try {
-    const stat = current ? fs.lstatSync(current) : null;
-    const bytes = stat?.isFile() ? fs.readFileSync(current) : null;
-    const exec = (stat?.mode & 0o111) !== 0;
-    if (bytes && accepted(bytes)) {
-      return { bytes, exec };
-    }
-  } catch {
-    // not in the current snapshot, or damaged there
-  }
-  const found = await readRecordedBlob({ gitPath, repoDir, record, cloneKey, repoRel });
-  const exec = found?.mode === '100755';
-  return found && accepted(found.bytes) ? { bytes: found.bytes, exec } : null;
 }
 
 function writeSnapshotFile(file, bytes, exec) {
@@ -239,11 +136,12 @@ function buildHeldLookup(held, keyOf) {
 // gets the accepted version of `currentDir` (the plugin in the current snapshot), else the last accepted one in git, else it
 // is left out.
 async function* wantedFiles({ gitPath, repoDir, plugin, currentDir, record, cloneKey }) {
+  const run = makeGit(gitPath);
   const heldLookup = buildHeldLookup(plugin.held, keyOfDisk(plugin.dir));
   const heldVersion = (rel, heldKey) => {
     const agentFile = plugin.heldAgents?.get(heldKey); // as git spells it, which its key counts
-    return acceptedVersion({
-      gitPath,
+    return pausing.acceptedVersion({
+      run,
       repoDir,
       record,
       cloneKey,
@@ -401,11 +299,8 @@ module.exports = {
   KEEP_MS,
   pluginFolder,
   gitBlobOid,
-  isAcceptedScriptBytes,
-  acceptedVersion,
   listSourceFiles,
   buildHeldLookup,
-  readGitBuffer,
   prepareSnapshot,
   retiredSnapshots,
   allAsRetired,

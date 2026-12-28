@@ -123,7 +123,7 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   and `run` runs in Cursor's extension host, where `test/live/runner.js` gives it `t` (`vscode`, `assert`, `hook`,
   `data`, `step`, `waitFor`, `idle`, `find`, `git`, `messages`, `noSpinner`, and the readers of Cursor's own logs:
   `pluginsLog`, `mcpLogs`). `waitFor` polls its predicate every 50 ms, and waits 200 ms after a poll that ran `t.git`
-  (a git process per poll). `launch: 'own'` keeps the scenario alone in its Cursor launch (`project-overrides-multiroot`:
+  (a git process per poll). `launch: 'own'` keeps the scenario alone in its Cursor launch (a multi-root scenario:
   a launch can't switch its workspace), `launch: 'first'` lets it run only as the first scenario of a launch
   (`startup`: it checks a real start, and `t.mcpLogs()` of a later scenario would hide logs that already exist); any
   other value is a usage error. The window closes when the runner finishes, and Cursor exits with code 0 even when it
@@ -132,7 +132,7 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
     scenario the runner shuts the extension instance down (`hook.shutdown()`), asks the launcher through `w<M>/ch`
     (`ask-<n>.json`, answered by `answer-<n>.json`, both polled every 100 ms) for the next scenario that can join, and
     restarts the extension in place: the environment restored and set (on Windows a variable is the same in any case),
-    the user settings set (the 12 `teamPlugins.*` keys, `git.path` and the keys of both scenarios' `settings`: any
+    the user settings set (the tracked `teamPlugins.*` keys, `git.path` and the keys of both scenarios' `settings`: any
     other is cleared), the workspace settings waited for (the `resource` keys and both scenarios' `workspaceSettings`), the editors closed, the modules reloaded and `activate` called with a substitute
     context. A storage folder per scenario (`ud/User/globalStorage/<publisher>.<name>-<NN>`), because a registered
     plugin folder stays locked until Cursor exits. A failed or timed-out scenario ends its launch (the kill timer covers
@@ -331,9 +331,10 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   dependencies inside the plugin since paths to siblings of the plugin resolve against the holder.
   Fully selected local plugins and drafts run from source unless they need a different folder
   name or a saved hook exclusion.
-- The name of a holder depends on the qualified plugin name, canonical source directory, registration folder
-  and normalized project overrides for that plugin. A project branch has its own source directory.
-  Global ticks, new items and hook state changes update the existing folder.
+- A holder's name depends on the qualified plugin name, canonical source directory, registration folder
+  and private project key. A project branch has its own source directory. Selection changes, new items
+  and hook changes update the existing folder. The first project to need the old shared holder from
+  1.1.0 or 1.2.0 takes it over under the repository lock, with pending edits and conflicts.
 - Each holder has a `README.md` beside the registered plugin folder. The note names the repository and the absolute
   source folder, explains two-way edits and lists the generated MCP and hook files to edit at the source. It is created
   with the copy and refreshed when its text changes. The `.team-plugins-sync.json` record keeps the optional
@@ -351,11 +352,9 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   2 seconds for a minute. A copy update that is not attempted (the lock is busy, a sync is running, the settings or
   the catalog moved) is retried via apply, continuing with capped exponential backoff past 60 seconds until the lock
   clears or the selection changes. A copy that can't be updated keeps its plugin running (`keepsCopy` in
-  `lib/copyState.js`): a plugin this window has registered stays registered from its copy, and a window's first apply
-  starts from the existing copy. A failed update does the same unless an item or the hooks had to go off, then the
-  plugin is unregistered until a retry succeeds; a window's first apply accepts only a locked file (EBUSY, EPERM,
-  EACCES), and a copy accepted that way that fails again is unregistered, since nobody checked what it holds. A plugin
-  that was off and has just been ticked waits for the update. Nothing is flushed from a kept copy before an apply
+  `lib/copyState.js`) while the repository is busy. A failed copy update unregisters the plugin when an item
+  or hooks had to go off. A first registration always waits for a successful sync because the selected preset
+  may have changed since the project was last open. Nothing is flushed from a kept copy before an apply
   succeeds. A copy that fails holds back only its own plugin: the others of the repository still sync and resolve
   conflicts, but the commands that flush first (a commit) stop. The status bar warns of a copy not updated, and its
   tooltip says `Plugin copies not updated: <names> (see the log)`. When a whole plugin is unticked, its copy is synced
@@ -457,31 +456,20 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   and a `SKILL.md`, in any case, directly in it is refused like a link); a local clone and the drafts also skip a folder that can be
   neither listed nor entered (`local`). In a copy such links are left out (see the log). A file created in a copy at the
   path of an excluded skill or rule never syncs automatically to the repository.
-- Windows with the same project overrides share a copy. Every open window marks the copies it uses
+- Windows of the same project share a copy. Every open window marks the copies it uses
   hourly. Unused holders are eligible for cleanup after a week, except those that hold a
   conflict, a saved edit or an edit that never reached the repository. A copy whose plugin leaves the catalog,
   or runs from another copy, is never synced again: when the window drops it, a warning counts its conflicts and its
   edits that never reached the repository (`unsentEdits`) and offers to open the files.
   The holder's name uses the plugin name with characters other than letters,
   digits, `.`, `_` and `-` replaced by `_` (the plugin's own folder name, which Cursor uses, is unchanged).
-- `copy-selection/<key>.json` records a revision and a digest of the user selection for each repository.
-  An apply under the lock can advance the revision when the window still has the last revision it observed.
-  The last tick wins: a change of `teamPlugins.enabled` or `excluded` makes the window adopt the recorded revision
-  (`adopt` in `lib/copyState.js`; `adoptAll` does it for every repository the window observed, not only the active
-  ones), so its next apply may replace it, and a window whose settings agree with the
-  record adopts it too. A missing or damaged record blocks nobody: the next apply writes a new one. A stale watcher
-  or queued flush must wait for a fresh apply. A flush made for a command (`flushCopies`) and a conflict choice
-  first run the apply that is pending or outdated (`applyIfStale`: the debounce is waiting, or the settings, the catalog
-  or the clone's commit moved since the last one), since the user is acting here. The commit is part of the check: `headOf` in
-  `lib/checkout.js` reads it from the ref files. A copy edit that finds the plan outdated schedules an apply, unless one
-  is already waiting. Project overrides stay per window and influence the holder name
-  independently. Limit: an SSH host has one copy for every computer that connects to it:
-  two computers with different ticks share it, and both run the ticks applied last. A new window has observed no
-  revision yet, so it samples the recorded one and may replace it: opening or reloading a window applies its computer's
-  ticks too (the maintainer's choice, 2026-12-13). A window whose ticks were replaced keeps its plugins and logs why;
-  it sends no copy edit until a tick, a reload or a command that flushes first (a commit) applies its own ticks.
+- Each apply reads the selected preset and choices for its project from the private setup. Under the repository
+  lock, copy updates and queued flushes compare that serialized setup with the latest read and also check the
+  catalog and checkout. Changes in another project's setup matter only if they edit the preset this window
+  follows. An outdated plan waits for a new apply. Commands that flush copies or resolve conflicts run a pending
+  or outdated apply first (`applyIfStale`). `headOf` in `lib/checkout.js` reads the checkout commit from ref files.
 - Several windows share one clone: a lock file serialises every operation that changes it (sync, commit and push, push
-  to a new branch, discard, copy syncs, of local clones and drafts too, since windows share a copy), and the other
+  to a new branch, discard and copy syncs, including copy syncs of local clones and drafts), and the other
   windows notice the new state through the files of `state/`. Discard resets this
   window's copies (`markCopySynced`) under that lock, in the `onReset` of `discardLocalChanges`, so no other window
   can send the copies' edits back in between. An edit in a managed clone
@@ -571,17 +559,10 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   commits that were pushed don't count, see `refs/team-plugins/upstream`). A URL change is
   another repository: a new clone, and the old one stays in the storage. An entry without a branch follows the
   repository's default branch, resolved at each sync, also when the team changes it.
-- Projects: **Enable in this project** writes to `teamPlugins.projectEnabled` and also records the repository's
-  `{ name, url }` (without `branch`) in `teamPlugins.projectRepositories` (a local clone: the URL of its `origin`; none:
-  only logged). An optional `branch` on a `projectRepositories` entry overrides the global branch for this window using
-  an isolated clone `<canonical>+<sha8(projectBranch)>` and a `holderName` branch, folder, and source marker; **Use global branch** removes
-  the override while leaving the unused clone on disk. **Disable in this project** writes to `teamPlugins.projectDisabled`
-  without adding to `projectRepositories`, and **Use default** clears overrides from `projectEnabled` and
-  `projectDisabled` (keeping `projectRepositories` if it pins a branch). A
-  window whose project enables a repository the user doesn't follow (`missingRepos`, by normalised URL or by name) shows
-  a notification once per window and a `missing` node in the view; **Add repository** adds `{ url }` without `branch` to
-  global `repositories`. Ids whose repository the project doesn't locate are
-  only logged (`unlocatedRepos`). Nothing is ever added without a click.
+- Project branch pins still use `teamPlugins.projectRepositories`. A `branch` entry overrides the global branch
+  with an isolated clone `<canonical>+<sha8(projectBranch)>`. **Use global branch** removes the pin and leaves
+  the unused clone on disk. Setup actions write private storage. Legacy shared selection settings and
+  branchless recommendation entries are ignored.
 - git runs without prompts (`GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`); a network command is stopped (with the
   processes it started) only after 2 minutes without output, so a long first clone works while data arrives. A
   `.git/index.lock` older than a minute (left by a killed git) is removed before the next operation, and leftover
@@ -623,10 +604,9 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   deleted while Cursor watches it as a registered plugin is only "delete pending" (still listed, `lstat` fails with
   EPERM) until that window unregisters it or reloads (seen live with 0.7.0 before this order). `movePlugin` then copies
   the folder (`fs.cpSync`), adds the marketplace entry and deletes the draft (a draft folder still listed afterwards,
-  pending or not, is reported as `leftover`; another window that registered the draft lets go of it at its next apply,
-  when the renamed ids reach it); the plugin copy of the draft is dropped from `pluginCopies` so that it
-  can't carry files back into the deleted folder, and the ids of the user's `enabled` and `excluded` lists are
-  renamed (`renameIds`) before the next apply. Names follow Cursor's own rule for plugin names
+  pending or not, is reported as `leftover`). The window drops the draft's entry from `pluginCopies` so it can't
+  carry files back into the deleted folder. The current project's customization IDs follow the move before
+  the next apply. Names follow Cursor's own rule for plugin names
   (`/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/`, at most 64 characters), used for skills, rules, commands and agents too.
   A plugin folder built from repository data (`metadata.pluginRoot`, a new name) is checked by
   `authoring.pluginDirError` before any write: it must be inside the repository, with no link on the way, and never the
@@ -678,24 +658,44 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   (its zod schemas never call `.strict()`), so the key is safe in a repository also imported as a Cursor marketplace.
   `readCatalog` returns `renamed`; `mergeCatalogs` prefixes it with the repository name (a `Map`) and builds
   `formerNames`; `normalizeIds` runs every id through `followRenames`: an id that exists in the catalog is never
-  redirected (a new skill may reuse an old name); else the repository's former name is replaced, then the records are
-  followed (the exact id, else its plugin part, up to 10 steps, never twice through one id). The user's lists are
-  rewritten by `migrateIds` at the next apply; a project's lists are only read through the records. A repository renamed
+  redirected (a hand-made reuse of an old name, which the view reports); else the repository's former name is replaced, then the records are
+  followed (the exact id, else its plugin part, up to 10 steps, never twice through one id). Personal presets and
+  project choices follow recorded renames when they are read, and an edit keeps the names as they were written
+  (`selection.preserveAliases`). An old name is therefore not given to something else: `authoring.oldNameError` refuses a new,
+  shared, moved or renamed plugin or item whose id is a key of `renamed`, except to undo that rename, and `readCatalog` warns
+  about one made by hand (also before a push). Moving or renaming a draft carries the current project's
+  choices to the new IDs. A repository renamed
   through its `marketplace.json`'s `name` is detected by `rememberNames` against `<storage>/repo-names.json`
   (`{ "<key>": { name, former } }`, written by `doApply` under `repo-names.json.lock` and replaced atomically;
   deliberately not under `state/`, whose watcher would apply again on every write): its old names are
   `desc.formerNames`.
-- Presets (`lib/presets.js`, `offerPresets` and the three commands in `extension.js`): a top-level `"teamPresets": {
+- Private setup (`lib/setup.js` and `lib/selection.js`): one `setup.json` per extension host's global storage.
+  The project key hashes the workspace file URI, the folder URI for a single-folder window, or an identity shared
+  by no-folder windows; the URI is lower-cased on Windows and macOS. A project follows **Default** until it chooses another preset. The first write imports the
+  global enabled and excluded lists from 1.1.0 or 1.2.0. Changes and that import happen under `setup.json.lock`;
+  an existing file is read without it (`loadSetup`). Writes replace the file atomically, and open windows watch it for
+  replacements. An empty saved preset remains empty. A file that can't be read is never replaced: `openSetup` shows one
+  error, a message above the view and the status bar's warning, leaves what is registered alone, and reads it again when
+  it changes (a damaged file) or on the copy retry timer (any other error).
+- `editSetup` writes `setup.json` at once, outside the queue, one edit after the other (`setupEdits`), and queues only the
+  apply. An edit is computed from the stored setup; only the flows that showed a dialog pass `expected` and are refused when
+  the setup changed meanwhile.
+- A project stores additions and exclusions independently of its preset, even when a choice duplicates what the
+  preset already does. An item customization takes precedence over its plugin, and deliberately ticking or
+  unticking a whole plugin replaces its item customizations. Removing a customization falls back to the preset
+  and resetting clears the project's customizations together. **Use personal preset…** chooses for the current
+  project. **Save current setup as personal preset…** saves the combined selection with a personal name.
+- Team presets (`lib/presets.js`, `offerPresets` and the three commands in `extension.js`): a top-level `"teamPresets": {
   "<name>": { "description", "enable": ["<id>", ...] } }` in the repository's `marketplace.json` (ids without the
   repository name, plugins and items; Cursor's reader ignores the key like `renamed`). `readCatalog` returns `presets`
   (`parsePresets`: valid presets in the file's order, unknown ids dropped) and adds a warning, and a `problems` entry of
   severity `warning` at line 0 of `marketplace.json`, for each thing it skipped (so the view, the diagnostics and
   `pushProblems` show them); `discoverCandidates` hands it the raw value. `lib/catalog.js` requires `presets` inside
   `readCatalog`, not at the top: presets requires `authoring`, which destructures `catalog` at load time. Applying
-  (`presetChanges`) ticks each id not ticked yet with `selection.toggle(id, true)`, like `enableNew`: a plugin becomes
-  fully ticked, an excluded item is ticked again, nothing is unticked and no other exclusion changes; it also returns
-  the items and plugins that become active, for the row text (`rowDetail`) and the confirmation (`confirmText`, only
-  when an MCP server or hooks come in). Nothing remembers which preset was applied. The picker is a multi-select
+  a team preset adds choices to the current project and respects explicit project exclusions; a plugin that would
+  gain nothing, as only those exclusions keep items off, isn't added. The picker previews the
+  items and plugins that become active in each row (`rowDetail`) and confirms when an MCP server or hooks come in
+  (`confirmText`). These additions leave the project's personal preset choice intact. The picker is a multi-select
   `showQuickPick`; Esc or OK with nothing ticked means none. After **Add repository**, **Add local repository** and an
   invite link, `pendingPresets` (normalized URL or folder -> `{ preset, synced }`, preset `''` for none) holds the
   repository until a `doApply` reads its catalog outside a sync; a managed clone also waits until `doRefresh` has
@@ -707,10 +707,10 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   catalog is read yet, leaves it pending (`link`), so that the first apply opens the picker or says what the running
   extension would have said (already configured, or not loaded). `offerPresets` refuses a repository that is not loaded (`isActive`: listed
   twice, or hidden by another of the same name, whose plugins its prefixed ids would tick). After the MCP and hooks
-  confirmation it reads the selection again and builds on it, with the catalog the dialog was built from. The invite link's `preset` parameter is encoded twice like `url`
+  confirmation it checks that the selection and the list of commands to enable still match. The invite link's `preset` parameter is encoded twice like `url`
   and validated with the plugin name rule; **Copy invite link** asks for one when the repository declares presets.
-  **Save my selection as preset...** saves `presetOfSelection` (the global selection of that repository, a plugin
-  that is fully ticked as its name, else its ticked items) with `savePreset` and **Remove preset...** with
+  **Save my selection as preset...** saves `presetOfSelection` for that repository in this project (a fully selected
+  plugin as its name, a partial selection as its selected items) with `savePreset` and **Remove preset...** with
   `removePreset`, which edit the file with `lib/jsonc.js` (`setMember` replaces a preset where it stands and keeps the
   comments, `addMember` adds one, removing the last one removes `teamPresets`; with two members of one name `setMember`
   replaces the last, the one `JSON.parse` keeps) under the repository lock after `flushCopies`; a missing file is
@@ -750,8 +750,8 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   not probed. Relative paths and root identities distinguish aliases and same-named items. Ancestor physical paths
   stop cycles. A direct file link can supply a row. Team physical matches use catalog paths and the same relative
   paths under registered copies.
-- Name matches compare within a kind and use the effective selection, including project requirements and excluding
-  items left out. Rules and skills compare the loose basename or folder label with the team's normalized frontmatter
+- Name matches compare within a kind and use the active items after project customizations and pauses.
+  Rules and skills compare the loose basename or folder label with the team's normalized frontmatter
   name or stem. Subagents compare their normalized frontmatter names or stems. The loose command key retains
   its path and multi-root folder prefix, while the team command key uses the filename. MCP compares exact keys.
   A match describes names or file identities. The inventory has no access to chat precedence or MCP enablement.
@@ -800,7 +800,7 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   `completionEvents`: `checkGit` (`onContext:teamPlugins.gitReady`), `createRepository`
   (`onSettingChanged:teamPlugins.repositories`, as the creation ends by adding the repository), `addRepository`
   (`onSettingChanged:teamPlugins.repositories` and `...localRepositories`), `pickPlugins`
-  (`onSettingChanged:teamPlugins.enabled`) and `tryChat` (`onCommand:teamPlugins.openSampleProject`). No `onCommand:`
+  (`onContext:teamPlugins.hasSelection`) and `tryChat` (`onCommand:teamPlugins.openSampleProject`). No `onCommand:`
   event for the first four: it would tick Check git even when git is missing, and Add repository when the input is
   cancelled; and it fires only for a command that goes through the workbench (palette, menu, command link), not for
   `executeCommand` from the extension host. `tryChat` uses it because its only action is the command link, which goes
@@ -864,6 +864,11 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
 compare and a scratch copy edited in a diff editor to merge by hand, and no webview (a webview would be a second
 interface to maintain for a one-off command).
 
+- **Other projects.** The new plugin is turned on in this project only. When an original to remove is personal, outside the
+  open folders or in a workspace file's folder (`originals.servesOtherProjects`), `keepForOtherProjects` asks before anything is removed, as Share does:
+  **Turn on everywhere** adds the plugin to every personal preset (`setup.turnOnEverywhere`), Esc removes nothing.
+  What replaces an original must still be on right before the removal (`isOnNow`). Limit: a folder opened alone can't tell that
+  a workspace file has it too, as `setup.json` holds only hashes, so nothing is asked there.
 - **Staging.** Everything is built in `<storage>/new-repository/<time>-<pid>` (`repo/`, `merge/`, `compare/`, the
   preview, `.alive`), never in a project or in `.cursor/plugins`. `.alive` is touched every minute; a run removes the
   other folders whose `.alive` (else folder) is older than 24 hours. The folder is removed at every exit (after the scratch
@@ -921,8 +926,7 @@ interface to maintain for a one-off command).
   no user info in an http(s) URL, no password in any URL (an SSH user name is fine), no `?` or `#`, an absolute path for
   a local repository; the emptiness is checked again after the confirmation. The last rule and the refusal of a
   leading `-` are `repoUrlError` (`lib/repos.js`), which every way of adding a repository applies too: the **Add
-  repository** input box and `addRepositoryEntry`, so the missing-repository offer refuses a `~` or relative path a
-  project's file names (git expands neither, and clones from the plugins folder).
+  repository** input box and `addRepositoryEntry` refuse a `~` or relative path.
 - **Push retry.** After a failed push, **Try again** first asks the server what the branch holds (`remoteBranchState`): at
   our commit it counts as pushed (the failure was after the push), absent it pushes again, anything else stops. A
   repository pushed but not added to the settings is reported with its own **Try again**.
@@ -1031,8 +1035,10 @@ blobs with `git cat-file --batch` into an in-memory `fs` passed to `readCatalog`
   not accepted (`added` when no clone knew it, else `changed`), and a plugin with declared servers pauses as a whole for
   them; the rest of it is then listed once it is back. A script of an active plugin is an entry of its own (kind `script`,
   id `<plugin id>/script/<path>`), unless its skill is off. `applyPauses` takes the paused items out of the selection, leaves
-  it alone for scripts, and keeps the selection before the pauses in `raw`: the view ticks and counts from it. `held`
-  lists the unaccepted scripts of each active plugin, the ones of skills that are off too: its copy must not receive them.
+  it alone for scripts, and keeps the selection before the pauses in `raw`: the view ticks and counts from it.
+  `heldScripts` lists the unaccepted scripts of every plugin, also one that is off, each with the last accepted version when
+  what runs it is on (`acceptedVersion`, shared with OpenCode): a copy must not receive them. OpenCode uses the `held` of
+  `pausedItems`.
 - **The view** (`lib/treeModel.js`): a paused script is paused on its file row (`pauseFileRow`: box, icon, text, context
   value `script.paused`, the entry's id as `key`), and the folders and the skill above it count it (`pausedBelow`). Those
   and every paused row have the colour `teamPlugins.pausedItemForeground`, which wins over the marks and the project
@@ -1041,8 +1047,9 @@ blobs with `git cat-file --batch` into an in-memory `fs` passed to `readCatalog`
 - **Own commits** (`trustOwn`): a component is accepted when every commit since an accepted version is the user's (author
   email of `git var GIT_AUTHOR_IDENT`). Up to 500 commits; a moved unaccepted file, more commits or no email: paused.
   `pausedBeyondOwn` repeats it until it finds no more: a plugin paused as a whole hides its hooks and scripts.
-- **The copies**: `syncCopy(..., held)` neither creates nor copies a held file (the copy keeps the version it has, or none
-  when it was built meanwhile) and carries no executable bit for it; a plugin
+- **The copies**: `syncCopy(..., held)` never copies the repository's version of a held file: the copy keeps the version it
+  has, and one that has none (a new project's copy, a skill turned on again) gets the last accepted version, or none when no
+  version was accepted. It carries no executable bit from the repository for it; a plugin
   paused as a whole is `frozen`: only its conflicts are read. `plan.accepted` is the record's revision, re-read under the lock
   and in `checkManagedPlan` (a different one is `staleCopyError`). A watcher on `accepted/` applies when another window's
   revision differs.
@@ -1051,17 +1058,21 @@ blobs with `git cat-file --batch` into an in-memory `fs` passed to `readCatalog`
   (activation, timer, offline retry, a changed source except a new URL or branch) it computes what the update would pause
   (`tree`: the tip, or what the rebase of the clone's own commits gives, `rebasedTree`) and a non-empty
   answer gives `{ kind: 'waiting', items }`: nothing changes, the row says `Update available`, one message a day per
-  repository (`asked`) offers **Update now**. **Sync now**, Discard, Merge default and **Update now** never ask.
-- **Accepting** (`acceptPaused`, `acceptTurnedOn`) finishes before any settings write and is never called from a settings
-  change. A paused row accepts itself only. What is turned on brings its scripts (`componentsToAccept`): a skill, those of its
-  folder; a plugin that was off, those outside skills and its declared servers, whichever of its rows is ticked. Callers: the
-  checkbox, presets, `enableNew`, Enable in project. A plugin or skill with a paused script can't be renamed: the script's
-  new path would escape `held`.
-- **Known limits**: see the README; a hand-made uncommitted rename of a
+  repository (`asked`) offers **Update now**. The clone serves every project, so it counts what any project of `setup.json`
+  has on (`configured.selectionOfAll`); the message marks what only others have on (`elsewhere`). **Sync now**, Discard, Merge default and **Update now** never ask.
+- **Accepting** (`acceptPaused`, `acceptTurnedOn`) handles explicit actions. A paused row reviews only its own
+  component. `componentsToAccept` identifies the scripts of a skill or the scripts outside skills and declared
+  servers of a plugin. The record serves every project, so what one of them already has on is not newly on: it stays paused
+  until its row is ticked. The other clones of the repository are read too (`onInOtherClones`, `keysOn`): a project on another
+  branch can have the same code under another name. When one can't be read, the tick accepts nothing. A plugin or item with code that was never accepted can't be
+  renamed, on or off (`unreviewed`, checked again under the repository lock): the pause names the old id and path, so the code
+  would run under the new ones.
+- **Known limits**: see the README; the question before an update reads the choices of other projects with this window's
+  branches; a hand-made uncommitted rename of a
   paused item's folder is the user's own work; an edit of a held script in the copy is a conflict like any other.
 - Live scenarios: `pausing.live.js` (rows, copy, a real server that only starts once ticked, notification, Show changes,
-  ticking, preset, project item), `pausing-ask.live.js` (the question, Later, once a day, Update now, silent text updates
-  and own commits, Sync now, the sync of a start, a clone moved by another window) and `pausing-commands.live.js` (Commit and
+  ticking, team preset, personal preset switch and reset), `pausing-ask.live.js` (the question, Later, once a day, Update now, silent text updates
+  and own commits, Sync now, the sync of a start, a clone moved by another window, another project's items) and `pausing-commands.live.js` (Commit and
   push, Merge default, Discard, a branch switch, two accepted branches). Storage folders: `accepted/`, `code/`, `incoming/`.
 
 ### Checks
@@ -1156,16 +1167,14 @@ blobs with `git cat-file --batch` into an in-memory `fs` passed to `readCatalog`
 - The managed clone and the plugin copies are in the remote extension storage
   (`~/.cursor-server/data/User/globalStorage/mathieugun.cursor-team-plugins`). git runs on that machine (2.38 or later,
   on its PATH or `git.path` in the remote settings), with that machine's credentials and SSH keys.
-- Settings: the repositories (`repositories`, URLs and branches), the update interval and the selection (`enabled`,
-  `excluded`) are `application` settings, the same in local and remote windows. `teamPlugins.localRepositories` is a
-  `machine` setting: in a remote window it holds paths on the remote machine (stored in its remote settings). A
-  project's `projectEnabled`, `projectDisabled` and `projectRepositories` are read from
-  the remote project's `.vscode/settings.json`.
+- Repositories and the update interval are application settings shared by local and remote windows.
+  `teamPlugins.localRepositories` is a machine setting and contains paths on the remote machine in a remote
+  window. `teamPlugins.projectRepositories` pins branches in the remote workspace settings. Personal presets and
+  project customizations live in the remote extension storage.
 - Each machine has its own clones: an agent's edit in a remote window lands in that machine's clone and shows in its
   Local changes; it is committed and pushed from a window on that machine. Several windows on the same remote machine
   share its clone, as local windows do.
-- Two computers on one SSH host with different ticks share one copy (`copy-selection/<key>.json` is on the host): both
-  run the ticks applied last. A tick, opening or reloading a window, and a commit all apply that computer's ticks.
+- Windows on the same SSH host and project share its setup and plugin copies.
 - The status bar tooltip shows `Machine: <host> (remote window)`, and the error messages name the machine. In a remote
   window, **Output > Team Plugins** and Cursor's own plugin log are on the remote machine.
 
@@ -1185,20 +1194,10 @@ blobs with `git cat-file --batch` into an in-memory `fs` passed to `readCatalog`
   container rebuild loses the clone, which is cloned again at the next start.
 - The view's checkboxes have two states (`TreeItemCheckboxState` is `Unchecked`/`Checked` in Cursor 3.31, VS Code
   1.128): a partly enabled plugin stays unticked, with a `pie-chart` icon and a checkbox tooltip giving the count.
-- Project items are marked with a file decoration: plugin, skill and rule rows carry a `team-plugins:/<key>`
-  `resourceUri`, and the extension's `FileDecorationProvider` returns the colour (`teamPlugins.projectItemForeground`
-  for project-enabled, `teamPlugins.projectDisabledItemForeground` for project-disabled) and the `P` / `P-` badge (and
-  the `N`/`M` marks of the update summary, combining as `PN`/`PM`/`-N`/`-M`). The **Conflicts** group and its files carry `team-plugins://conflict/<id>`, always
-  coloured (`teamPlugins.conflictForeground`). Custom tree views apply
-  `explorer.decorations.colors`/`badges` to them.
-- A selected row loses the project colour while the view has the keyboard focus. Cursor's stylesheet has
-  `.monaco-list:focus .selected .monaco-icon-label, ...:after { color: inherit !important }` (label and badge take the
-  selection foreground) and `.customview-tree .monaco-list-row.selected ... .custom-view-tree-node-item-icon.codicon
-  { color: currentColor !important }` (icons lose their colour on any selected row, so a coloured icon would not help).
-  An extension can't override either. Checked by hand (Cursor 3.31): a row selected before **Enable in this project**
-  stays uncoloured; it turns purple when the focus moves to the editor or another row is selected, and loses the
-  colour when clicked again. A right-click focuses a row without selecting it, so a row not selected beforehand turns
-  purple at once (local and Remote-SSH windows alike). The decoration itself is updated at once.
+- The view uses file decorations for update marks and conflicts. The **Conflicts** group and its files carry
+  `team-plugins://conflict/<id>` with `teamPlugins.conflictForeground`. Custom tree views apply
+  `explorer.decorations.colors` and `explorer.decorations.badges`. Cursor uses the selection foreground for the
+  selected row while the view has keyboard focus.
 
 ## Known limits (details)
 
@@ -1255,9 +1254,8 @@ blobs with `git cat-file --batch` into an in-memory `fs` passed to `readCatalog`
 - Switching a managed clone to an empty repository (no branch yet) is an error.
 - The getting started walkthrough was not probed in a Remote-SSH window. A sync that fails because git can't be
   started doesn't point to **Check git**.
-- Adding, changing or removing a project override of a plugin moves the window to another copy. An edit of the former
-  copy not sent yet (made in the last half second, or while the lock was busy) stays there without a word. Cleanup
-  keeps it, and it syncs when that copy is used again.
+- Automatic adoption covers the neutral 1.1.0 and 1.2.0 holders. Cleanup keeps older holders with pending edits
+  and conflicts.
 - A symlink or junction created inside a copy is left out of the sync (see the log), never followed. One that stands
   where an unticked item, a generated file or turned off hooks would be fails the sync.
 - A git filter is seen when a `.gitattributes` of the commit or the clone's `.git/info/attributes` names it, not when only the
@@ -1349,13 +1347,11 @@ blobs with `git cat-file --batch` into an in-memory `fs` passed to `readCatalog`
 - Upgrades from before 1.0.19 are not handled (dropped 2026-12-24): the settings, clone and ids of 0.4, the clone
   folders that 0.9.3 named otherwise (a URL with `@` in its password, a `<transport>::` prefix, an IPv6 or one-letter
   host), and the copies of 1.0.18. Such a repository is cloned again and such a copy made again; the old folders stay on
-  disk, with any edit in them (`gcFiltered` never removes a copy that holds one). `teamPlugins.projectPlugins`, read up
-  to 1.1.0, is ignored: use `projectEnabled`.
+  disk, with any edit in them (`gcFiltered` never removes a copy that holds one).
 - Writing a plugin rewrites the `marketplace.json` or `mcp.json` it edits with `JSON.stringify(obj, null, 2)`: their
   formatting (indentation, key layout) changes.
-- Drafts are not backed up and not synced (on a Remote-SSH host they are on the remote machine). A draft has no
-  **Enable in this project** / **Disable in this project** (a project can't override a plugin other people don't have). A drafts folder created by another
-  window is shown by this one at its next apply (any sync or settings change), not at once.
+- Drafts live on the extension host, with no backup or cross-machine sync. A drafts folder created by another
+  window appears on the next apply.
 - Share with team: a Remote-SSH window's file system has no trash (`vscode.workspace.fs.delete` with `useTrash` fails
   with "Unable to delete file ... via trash because provider does not support it", live test 0.8.0 on a Linux host),
   hence the confirmed permanent delete there. A personal `~/.cursor` item is addressed with `Uri.file` in a remote

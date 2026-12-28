@@ -5,11 +5,12 @@
   after its **folder** (not `plugin.json`'s `name`): filtered copies keep the plugin's folder name
   (`filtered/<name>-<hash>/<folder>`). Every plugin of a managed repository needs a copy, even a text-only plugin, since
   Git can add its first script or hook during a pull. Registering the clone would expose files as Git writes them.
-  The copy's hash uses the plugin name, canonical source, registered folder and project overrides for the
-  plugin. A project pin already has its own clone. Every Cursor window has the same user ticks, so changing those ticks or the
-  catalog can update files in place while an agent keeps editing the same path. `syncCopy` rejects a different source or a holder with another child
-  instead of the expected plugin. `gcFiltered` matches temporary builds with `\.tmp-\d+-[0-9a-f]{8}$`. It renames a
-  holder to such a name before deleting it, and keeps one that holds any saved edit: a deletion that stops half-way
+  The copy's hash uses the plugin name, canonical source, registered folder and project key. A project pin
+  already has its own clone. Two projects with different presets and no customizations must have different copies,
+  while a change of preset or customizations keeps the same editing path. `syncCopy` rejects a different source or
+  a holder with another child instead of the expected plugin. `gcFiltered` matches temporary builds with
+  `\.tmp-\d+-[0-9a-f]{8}$`. It renames a holder to such a name before deleting it, and keeps one that holds any
+  saved edit: a deletion that stops half-way
   (a locked file) would leave a holder whose missing files the next sync reads as deleted by the user and carries to
   the clone, while a renamed leftover is only an unfinished build, removed later.
 - There is one set of rules for copies (request 80). A partly ticked plugin of a local clone or of the drafts used a
@@ -147,9 +148,9 @@
   and escalates the retry timer
   to run `doApply` once the lock clears (continuing on capped backoff past 60 s so long remote operations never leave a
   deferred copy waiting, while re-evaluating the current selection on each retry). Meanwhile a plugin the window has
-  registered stays registered from its copy, and a window's first apply starts from the existing copy (`keepsCopy`):
-  unregistering it would take its skills, rules and servers away from the agent for as long as another window
-  holds the lock, and the copy still holds the last selection that was applied. It goes only when an item or the
+  registered stays registered from its copy. A new window waits for a successful sync before registering
+  an existing copy. A shared preset could have changed while this project was closed. After a failed
+  sync, an existing registration goes when an item or the
   hooks had to go off, since that item could still be running from the old copy. The copies of a repository are
   flushed and synced under one hold of the lock, with the catalog checked once (`flushCopyEntries`,
   `syncCopies`): the check re-read the whole catalog for each plugin (175 ms each, about 3.5 s for 20 plugins of 10
@@ -284,22 +285,47 @@
   writes separately, so a concurrent directory replacement can still intervene.
 - Ids are `<repository>:<id>` through the merged catalog (the repository name is the `name` of `marketplace.json`, else
   the last part of the URL; of two repositories with one name the first, locals first, loads). `normalizeIds`
-  follows renames: the user's lists are rewritten in `doApply`, a project's lists never by themselves.
+  follows renames when reading each preset and project against the catalog of that window. Rewriting the preset on
+  every read could impose one project's branch-specific rename on another branch.
 - `doRefresh` syncs repositories in parallel. Each `doApply` reads catalogs across repositories, so
   `syncAndApply` shares a queued pass among all syncs that finish before it starts. A sync that finishes
   during a pass needs another pass because its catalog may already have been read. While a repository is syncing
   (`repoStates` `syncing`), `doApply` keeps the catalog read before that sync (its folder is changing under git) and
   skips its local changes.
 - Tree ids are `repo:<key>`, `plugin:<repo>:<plugin>` and `item:<repo>:<id>`, `changes:<key>`, `conflicts:<key>`,
-  `missing:<normalized url>` (a plugin named `changes` would collide with a built-in node); the selection id is the
+  `customization:<key>` (a plugin named `changes` would collide with a built-in node); the selection id is the
   node's `key`.
 - Tree checkboxes have only two states (no mixed state in Cursor 3.31): a partial plugin is unticked and shows a
-  `pie-chart` icon. Project items (`projectEnabled`/`projectDisabled`) are coloured through a `FileDecorationProvider`
-  on a `team-plugins:/<key>` `resourceUri` (the label's colour can't be set any other way); checkboxes clear
-  conflicting project overrides in both directions (unticking clears `projectEnabled`; ticking clears
-  `projectDisabled`). A selected row in the focused view shows no colour (Cursor's
-  `.monaco-list:focus .selected .monaco-icon-label { color: inherit !important }`; details in `docs/development.md`):
-  not a refresh bug.
+  `pie-chart` icon. A plugin action replaces all item choices, including temporarily unavailable ones. A reset
+  removes just the selected customization. Ticking an item always stores an explicit choice, even when it agrees
+  with the preset. The distinction matters after a switch. OpenCode still writes its single user selection.
+- Cursor stores the personal presets and project choices together in `setup.json` in global storage, which belongs
+  to the extension host (on the server for Remote-SSH). Workspace files get one identity even if the roots are
+  reordered. A folder opened alone is a different project. Windows with neither share the no-folder setup.
+  Atomic replacement under one lock makes the file's existence sufficient to distinguish a deliberately empty
+  Default from a first upgrade. Retain the old application-scoped settings for that one read. No project setting
+  is trusted to supply a selection. The tree and the installed copies use the same snapshot. A file watcher
+  signals changes from other windows. Applying and flushing compare the current project's choices and preset
+  with that snapshot under the repository lock. A different project's edit does not invalidate this one's plan.
+- Clones and the record of accepted code serve every project, while ticks belong to one. So whatever moves a clone or
+  accepts code looks at the choices of all projects (`selectionOfAll`): judged by this window alone, a tick here accepted
+  a hook waiting for review in another project, and the timer switched off another project's hook without a question.
+- `setup.json` is written outside the queue: a first clone or a slow fetch holds the queue for minutes, and a tick that
+  only waited there was lost with the window. For the same reason a start reads it without the lock, which a killed window
+  leaves behind for 10 minutes, and registers the view and the commands before reading it.
+- Renamed ids are followed at each read and never saved. Saving them (1.x did, and so did a first version of request 92's
+  fixes) turned the plugin off for a project on a branch without the rename and after a rename was discarded before its commit.
+  The cost is that an old name can't be used again: `followRenames` never redirects an id that exists, so an old stored id would
+  turn on the new, unrelated plugin. The extension refuses that name (rule 1 of 04-simple-rules.md).
+- A rename waits until all the code it moves was accepted, whatever is on. The first check looked at what this project has
+  paused, and a rename from a project with the plugin off let another project's unreviewed script through.
+- The project key ignores letter case on Windows and macOS. Two folders that differ only in case, possible on a
+  case-sensitive macOS volume, share their choices: rarer than one folder opened under two spellings.
+- Both recent managed copy formats used the same hash with two empty override lists for an ordinary copy. The
+  first project to take the repository lock adopts it by rename, so it inherits saved conflicts and unsent edits.
+  Other projects build their own copies from the source. Never switch holders as a way to change ticks. Request
+  95-temporary-additions.md needs distinct copies for simultaneous windows of the same project with different
+  temporary additions. It must keep each editing path stable for the whole window session.
 - `collapsibleState` counts only the first time Cursor draws a row: a refresh keeps the rows as the user left them, so
   `PluginTree` opens what an update marked or paused with `treeView.reveal(node, { expand: true, select: false, focus: false })`
   (Cursor 3.33, live scenario `pausing`). It also returns `Expanded` for those rows: one drawn later starts open, and then
@@ -570,10 +596,9 @@
   For bracketed IPv6 hosts and single-letter hosts on POSIX, `listRepos` also matches the normalized origin and
   branch suffix to reuse the old folder when the canonical project clone is absent. `holderName` in
   `lib/materialize.js` hashes the source folder, so two checkouts keep separate copies and two-way `syncCopy`.
-- Project-branch renames (`renamed` in `marketplace.json`) are resolved dynamically in `userSelection` (`normalizeIds`
-  without `skipRepos`), but never written back to global user settings: `migrateIds` skips `catalog.projectBranchRepos`,
-  `renameCommand` skips `renameUserIds` on project-pinned branches, and `selection.preserveBranchAliases` restores raw
-  global aliases before persisting selection updates.
+- Stored ids stay in the original spelling when a tick or a preset is saved (`preserveAliases`).
+  It looks at the ids of the preset and of the project together: saving a preset or a tick can move an id between them.
+  Drafts have no recorded renames. A move or rename carries their choices in the current project only.
 - Copy flushes (`flushCopyEntries` / `flushBlockMessage` in `lib/materialize.js`) track status per repository
   (`ok`, `conflict`, `busy`, `error`) so a busy lock or read error on one repository blocks only commands targeting that
   repository without stalling unrelated repositories.
@@ -599,7 +624,10 @@
   line, and the first version, which paused every hook and server of the plugin for it, paused a server that is only a URL
   and freed the hooks with that server's tick (hand check, 2026-12-14). A script of a skill that is off is held but not
   paused in the view, since the skill's tick accepts it. The pause shows on the script's file row, which stays after the tick: a
-  row only for the pause went away when ticked, which made no sense to the user. A plugin
+  row only for the pause went away when ticked, which made no sense to the user. The copy of a plugin that is off is synced
+  too (its edits must reach the repository), so its scripts are held as well: otherwise turning it off and on again
+  installed the unreviewed script. Copies are per project, so a new one takes the accepted version from Git: without the
+  script, the hook that calls it would fail. A plugin
   paused as a whole is frozen because writing its new `plugin.json` would start the new servers, also in another window that
   still has it registered (a registration takes 1 to 1.4 s to change). `trustOwn` goes past an accepted commit
   (`behind`) instead of stopping at it: a merge can hide a teammate's commit on the other side of it. It reads the history of

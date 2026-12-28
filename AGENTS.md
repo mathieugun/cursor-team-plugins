@@ -45,13 +45,12 @@ only the current version, with no history). Internals, platform notes, detailed 
   `parseJsonc`, `checkJsonText`, `skillKey`, `pushProblems`, `problemsKey`: problems Cursor would drop or misread, shown in the view, as
   diagnostics and before a push), `repos` (the list of repositories: `isLocalPath`, `repoUrlError`, `normalizeUrl`, `listRepos`
   (takes the `drafts` folder), `assignNames`, `mergeCatalogs`, `normalizeIds`, `followRenames`, `rememberNames`,
-  `originUrl`, `missingRepos`, `unlocatedRepos`, `projectRepoEntry`,
-  `withProjectRepo`, `withoutProjectRepo`, `withProjectBranch`, `projectBranchOf`, `followsDefault`, `withBranch`, `isAbsolutePath`), `hooks` (plugin hook configuration discovery, `normalizeDeclaredPath`,
-  `matchesDeclaredComponent`, `manifestFromEntries`, `manifestOptions`, event validation and manifest filtering), `selection` (selection model, on the merged catalog, including `preserveBranchAliases`), `treeModel` (`isActive`, `isEmptyDrafts`, `buildTree`,
-  `buildRepositoryTree`, `buildChangesNode`, `buildConflictsNode`, `repoStatus`, `buildRepoNode`, `buildMissingNodes`, `itemDecoration`, `rowsToShow`, `rowsNotShown`), `configured` (`readExistingClones`, `rememberRepoNames`, `nameAndMerge`, `selectionOf`, `selectionWith`: the
+  `originUrl`, `withProjectBranch`, `projectBranchOf`, `followsDefault`, `withBranch`, `isAbsolutePath`), `hooks` (plugin hook configuration discovery, `normalizeDeclaredPath`,
+  `matchesDeclaredComponent`, `manifestFromEntries`, `manifestOptions`, event validation and manifest filtering), `selection` (selection model, on the merged catalog, including `customize`, `combinedSelection`, `anyOf` and `preserveAliases`), `treeModel` (`isActive`, `isEmptyDrafts`, `buildTree`,
+  `buildRepositoryTree`, `buildChangesNode`, `buildConflictsNode`, `repoStatus`, `buildRepoNode`, `buildCustomizationsNode`, `itemDecoration`, `rowsToShow`, `rowsNotShown`), `configured` (`readExistingClones`, `rememberRepoNames`, `nameAndMerge`, `selectionOf`, `selectionOfAll`, `mergedWith`, `selectionWith`: the
   steps from the settings to the merged catalog and selection, used by both extensions), `materialize`
-  (`holderName`, `copyRootOf`, `syncCopy`, `markCopySynced`, `resolveConflict`, `conflictVersions`, `readCopyConflicts`, `unsentEdits`, `gcFiltered`, `isTempBuildName`, `hashCache`, `createCopyRetry`, `flushCopyEntries`, `flushBlockMessage`: the plugin copies, kept
-  in sync both ways), `copyState` (`createCopyState` (`adoptAll`), `selectionKey`, `keepsCopy`, `catalogKey`: copy selection revisions and checks across windows),
+  (`holderName`, `adoptSharedCopy`, `copyRootOf`, `syncCopy`, `markCopySynced`, `resolveConflict`, `conflictVersions`, `readCopyConflicts`, `unsentEdits`, `gcFiltered`, `isTempBuildName`, `hashCache`, `createCopyRetry`, `flushCopyEntries`, `flushBlockMessage`: the plugin copies, kept
+  in sync both ways), `copyState` (`keepsCopy`, `catalogKey`: copy registration and catalog checks),
   `reconcile` (`UNRESOLVED`, `decideFile`, `pendingProjectionEdit`: copy decisions over
   hashes), `fsUtil` (`removeTree`, `caseInsensitive`, `foldName`, `renameOver`, `writeFileAtomic`, `isTempCloneName`), `lock` (`acquireLock`, `releaseLock`,
   `withLock`, `withLockSync`, `withLockRetry`: generic interprocess locks), `git` (`makeGit`, `cleanProgress`, `cleanGitEnv`, `catFiles`), `refresh` (`syncAndApply` batches completed
@@ -68,14 +67,15 @@ only the current version, with no history). Internals, platform notes, detailed 
   from settings, the log, messages and notifications), `strictRead` (`noteReadError`,
   `readStrictly`: a failed read is an error for a publication, not a missing file), `gitUrl` (`TRANSPORT`, `parseScp`,
   `parseGitUrl`: the parts of a Git URL, no dependency; which URLs are accepted stays each caller's rule), `names` (`nameError`, `serverNameError`, `NAME_RULE`,
-  `SERVER_RULE`: the name rules, no dependency), `authoring` (scaffolds and drafts: `nameError`, `serverNameError` (from `names`), `itemNameError`, `yamlScalar`,
+  `SERVER_RULE`: the name rules, no dependency), `authoring` (scaffolds and drafts: `nameError`, `serverNameError` (from `names`), `itemNameError`, `itemIds`, `oldNameError`, `yamlScalar`,
   `itemFile`, `createItem`, `splitCommandLine`, `mcpEntry`, `addMcpServer`, `topLevelNameError`, `pluginLocation`,
   `destinationError`, `pluginDirError`, `createPlugin`, `movePlugin`, `renameIds`, `declaredPathsError`, `clashError`, `publishFile`, `publishError`, `repoRelative`), `jsonc` (`tokens`, `addMember`,
   `setMember`, `renameKey`, `removeMember`: edits of JSONC files that keep comments and layout), `share` (`shareKind`, `shareableItem`, `projectItems`,
   `suggestName`, `shareNameError`, `shareItem`, `renameSkillName`: copying a project item into a plugin), `originals` (`contentKey`, `skillFiles`, `skillLinks`,
-  `snapshotOriginal`, `expectedDestinationKey`, `canRemoveSharedOriginal`, `removeOriginals`: content keys and original
+  `snapshotOriginal`, `expectedDestinationKey`, `canRemoveSharedOriginal`, `servesOtherProjects`, `removeOriginals`: content keys and original
   removal shared by Share and Create team repository), `projectSettings` (`stringList`, `projectScopes`,
-  `projectValues`, `readProjectScope`: the scopes of the project's settings), `outside`
+  `projectValues`: branch pin settings scopes),
+  `setup` (`projectKey`, `setupOf`, `allSetups`, `turnOnEverywhere`, `choosePreset`, `savePreset`, `readSetup`, `loadSetup`, `updateSetup`: private presets and project choices), `outside`
   (`scan`, `match`, `shareItem`, `canRemoveOriginal`: loose project and personal inventory, other plugins from
   `~/.cursor/plugins/{local,cache}` and `~/.claude/plugins/`, team marks and Share),
   `rename`
@@ -86,7 +86,7 @@ only the current version, with no history). Internals, platform notes, detailed 
   `presets` (`parsePresets`, `presetChanges`, `rowDetail`, `confirmText`, `presetOfSelection`, `renamePresetIds`,
   `editableMarketplace`, `savePreset`, `removePreset`: the repository's presets, `teamPresets` in `marketplace.json`),
   `codeVersions` (`keyOfDisk`, `codeOf`, `refusedLink` (no commit with a link is installed or pushed), `keyAt`, `readCode`, `isScript`: the code a commit holds, keys from content only), `pausing` (`ALL_KINDS`, `recordFile`,
-  `updateRecord`, `baselineRecord`, `pausedItems`, `applyPauses` (`raw`, `held`), `componentsToAccept`, `trustOwn`, `pausedBeyondOwn`, `commitOf`, `selfOf`, `codeAt`, `acceptedCommit`, `claimQuestion`, `loadPauses`, `acceptKeys`, `acceptPaused`, `acceptTurnedOn`, `pauseStateMatches`, the message texts: what an
+  `updateRecord`, `baselineRecord`, `pausedItems`, `applyPauses` (`raw`, `held`), `componentsToAccept`, `keysOn`, `unreviewed`, `trustOwn`, `pausedBeyondOwn`, `commitOf`, `selfOf`, `codeAt`, `acceptedCommit`, `acceptedVersion`, `heldScripts`, `claimQuestion`, `loadPauses`, `acceptKeys`, `acceptPaused`, `acceptTurnedOn`, `pauseStateMatches`, the message texts: what an
   update changed that runs code stays paused until accepted; optional `kinds` filter defaults to `ALL_KINDS`), `teamLinks` (`SKIPPED`, `gitBlobOid`, `linkError`, `linkOnPath`, `linkOnDisk`, `linksInTree`, `inFolders`, `repoLink`:
   symbolic links in team plugins, an error in both hosts), `gitCheck` (`checkGit`, `gitCheckMessage`: the Check git command's check and message), `context` (`itemContext`,
   `splitGlobs`, `formatTokens`, `costOf`, `costLines`, `selectionCost`, `statusLines`, `viewDescription`, `itemLine`: the
@@ -107,11 +107,10 @@ only the current version, with no history). Internals, platform notes, detailed 
   `live_check.py`
   (hand live tests in the user's Cursor: logs since an install or reload, installed files against the working tree,
   install, settings backup and restore; local or over SSH; `test`: the suite here and on a Linux host at once, before
-  a merge; stdlib Python, not packaged), `live_check_test.py` (stdlib `unittest` of `live_check.py`'s archive check,
-  `working_tree_archive` and a stalled test run (fake local and ssh commands), run by CI: `python scripts/live_check_test.py`), `check_vsix.py` (stdlib Python, independent check of a
-  VSIX: CRCs, XML, manifest assets, content types; not packaged) and `check_vsix_test.py` (its `unittest`, run by CI), `release.py` (checks the tag is on `main` and prepares its GitHub release; not packaged),
-  `release_test.py` (Git fixtures and GitHub stubs, run by CI; not packaged), and `make_icon.py`
-  (regenerates `resources/icon.png`: three stacked package boxes on a blue rounded square, drawn from no source image:
+  a merge; stdlib Python, not packaged), `live_check_test.py` (its `unittest`, run by CI), `check_vsix.py` (stdlib Python, independent check of a
+  VSIX; not packaged) and `check_vsix_test.py` (its `unittest`, run by CI), `release.py` (checks the tag is on `main` and prepares its GitHub release; not packaged),
+  `release_test.py` (run by CI; not packaged), and `make_icon.py`
+  (regenerates `resources/icon.png`:
   `uv run --with pillow python scripts/make_icon.py`; not packaged). Nothing under `lib/` or `scripts/` may require `vscode`.
 - `test/`: one test file per module (`*.test.js`, `node:test`; `contribute` is split in five, `sync` in three,
   `opencode-manager` in four and `opencode-local` in two, with `contribute-helpers.js`, `contribute-links-helpers.js`,
@@ -128,6 +127,7 @@ only the current version, with no history). Internals, platform notes, detailed 
   `scripts/test.js`. `live-test.test.js` runs the launcher against a fake Cursor (`fixtures/live-fake/`).
   `pausing.live.js`, `pausing-ask.live.js` and `pausing-commands.live.js` check pausing, the question before an automatic
   update that would pause, and the commands that don't ask.
+  `setup-file.live.js` checks a damaged or locked `setup.json`, edits during a sync and renames.
   `local-copies.live.js` checks partly ticked plugins of a local clone and of a draft.
   `links.live.js` checks a symbolic link in a plugin, pushed (never installed) or made on disk, and its repair.
   `outside.live.js` checks the lazy view, opening, refresh, team marks and Share. `presets.live.js` checks presets

@@ -100,7 +100,7 @@ module.exports = {
     for (const file of ['rules/style.mdc', 'skills/check/scripts/check.py', 'skills/check/references/guide.md', 'scripts/tool.py']) {
       sameFile(file);
     }
-    assert.ok(vscode.workspace.getConfiguration('teamPlugins').get('excluded').includes(`${PLUGIN}/hooks`));
+    assert.ok(hook.setup().project.disabled.includes(`${PLUGIN}/hooks`));
     await waitForReload(beforeHooksDisabled, 'unticking Hooks');
 
     t.step('sync hooks in the fallback manifest after Cursor rejects the higher-priority manifest');

@@ -156,6 +156,44 @@ test('presetChanges: everything already ticked changes nothing', () => {
   assert.deepEqual(r.plugins, []);
 });
 
+test('a project exclusion can block some or all of a team preset, even when it names a whole plugin', () => {
+  const catalog = merged();
+  const name = 'team-test:review';
+  const skill = name + '/skills/code-review';
+  const project = { enabled: [], disabled: [skill] };
+  const partial = presetChanges(catalog, {}, [name], project);
+  assert.deepEqual(partial.project, { enabled: [name], disabled: [skill] });
+  assert.ok(partial.items.length && !partial.items.some((item) => item.id === skill));
+  assert.match(rowDetail(['review'], partial), /project exclusions apply/);
+  const none = presetChanges(catalog, {}, [name], partial.project);
+  assert.deepEqual(none.items, []);
+  assert.equal(rowDetail(['review'], none), 'review · project exclusions apply');
+  const off = presetChanges(catalog, {}, [skill], { enabled: [], disabled: [name] });
+  assert.equal(off.blocked, true);
+  assert.deepEqual(off.items, []);
+});
+
+test('a plugin already on but for project exclusions is not added to the project', () => {
+  const catalog = merged();
+  const [name, docs] = ['team-test:review', 'team-test:docs'];
+  const skill = name + '/skills/code-review';
+  const project = { enabled: [], disabled: [skill] };
+  const apply = (user) => presetChanges(catalog, user, [name, docs], project);
+  const r = apply({ enabled: [name], excluded: [] });
+  assert.deepEqual(r.project, { enabled: [docs], disabled: [skill] });
+  assert.equal(r.blocked, true);
+  // an item off for another reason comes on, so the plugin is added
+  const more = apply({ enabled: [name], excluded: [name + '/skills/security-check'] });
+  assert.deepEqual(more.project.enabled, [docs, name]);
+  assert.ok(more.items.some((item) => item.id === name + '/skills/security-check'));
+});
+
+test('a plugin with no items is added while it is off', () => {
+  const catalog = { plugins: [{ name: 'p', children: [] }] };
+  assert.deepEqual(presetChanges(catalog, {}, ['p']).project.enabled, ['p']);
+  assert.deepEqual(presetChanges(catalog, { enabled: ['p'] }, ['p']).project.enabled, []);
+});
+
 test('presetChanges skips an unknown id', () => {
   const user = { enabled: [], excluded: [] };
   const r = presetChanges(merged(), user, ['team-test:api']);

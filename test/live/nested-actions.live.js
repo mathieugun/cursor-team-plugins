@@ -41,7 +41,6 @@ module.exports = {
 
   async run(t) {
     const { hook, assert, vscode } = t;
-    const config = () => vscode.workspace.getConfiguration('teamPlugins');
     const registration = () => hook.registrations()[PLUGIN];
     const lower = (s) => (process.platform === 'win32' ? s.toLowerCase() : s);
     const registeredByCursor = (dir) => lower(t.pluginsLog()).includes(lower(`Registered extension plugin: tools from ${dir}`));
@@ -69,7 +68,7 @@ module.exports = {
     assert.equal(registration(), registered);
     await t.waitFor(() => registeredByCursor(registered), 'Cursor registered the copy');
     assert.equal(t.find(item(COMMAND)).checked, false);
-    assert.deepEqual(config().get('excluded'), [COMMAND]);
+    assert.deepEqual(hook.setup().project.disabled, [COMMAND]);
     assert.ok(!fs.existsSync(path.join(registered, 'commands/build/ci/run.markdown')));
     assert.ok(fs.existsSync(path.join(registered, 'agents/build/ci/helper.md')));
     assert.equal(hook.viewDescription(), '~4 tokens per chat');
@@ -81,7 +80,7 @@ module.exports = {
     await t.idle();
     const input = t.messages('showInputBox').find((c) => c.prompt === prompt);
     assert.equal(input.value, 'run');
-    assert.deepEqual(config().get('excluded'), [RENAMED]);
+    assert.deepEqual(hook.setup().project.disabled, [RENAMED]);
     assert.equal(t.find(item(RENAMED)).label, 'build/ci/verify');
     assert.equal(t.find(item(RENAMED)).checked, false);
     assert.ok(!t.find(item(COMMAND)));
@@ -99,7 +98,7 @@ module.exports = {
     assert.equal(registration(), registered);
     assert.match(fs.readFileSync(path.join(registered, 'commands/build/ci/verify.markdown'), 'utf8'), /^name: verify$/m);
     assert.equal(t.find(item(RENAMED)).checked, true);
-    assert.deepEqual(config().get('excluded'), []);
+    assert.deepEqual(hook.setup().project.disabled, []);
     t.noSpinner();
   },
 };

@@ -23,7 +23,7 @@ module.exports = {
     const localRepositories = () => vscode.workspace.getConfiguration('teamPlugins').inspect('localRepositories').globalValue;
     const samples = () => t.messages('showInformationMessage').filter((c) => c.message.includes('sample catalog'));
     const rest =
-      ' Tick review in the Team Plugins view, then open the sample project and ask a new chat to review cart.js.';
+      ' Open the sample project, tick review there, then ask a new chat to review cart.js.';
 
     t.step('refuse linked sample destinations');
     const outside = path.join(hook.storage, 'sample-link-target');

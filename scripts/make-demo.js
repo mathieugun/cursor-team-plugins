@@ -259,18 +259,6 @@ function createDemo(root) {
   const ws = path.join(dir, 'acme-web');
   writeFile(
     ws,
-    '.vscode/settings.json',
-    `${JSON.stringify(
-      {
-        'teamPlugins.projectEnabled': ['acme:review'],
-        'teamPlugins.projectRepositories': [{ name: 'acme', url: repoUrl }],
-      },
-      null,
-      2,
-    )}\n`,
-  );
-  writeFile(
-    ws,
     '.cursor/rules/api-routes.mdc',
     [
       '---',
@@ -294,8 +282,8 @@ function createDemo(root) {
   console.log(`  Workspace:  ${ws}`);
   console.log('');
   console.log('Suggested recording steps:');
-  console.log(`  1. Open ${ws} in Cursor (the project already requires acme:review).`);
-  console.log('  2. Click "Add repository" on the missing-repository banner in Team Plugins.');
+  console.log(`  1. Open ${ws} in Cursor.`);
+  console.log(`  2. In Team Plugins, add ${repoUrl} and tick "review" in this project.`);
   console.log('  3. Expand "docs" and tick "write-readme" (shows partial plugin 1/2 + pie chart).');
   console.log(`  4. Run: node scripts/make-demo.js push-update "${dir}"`);
   console.log('  5. Click "Sync now" in Cursor -> capture sidebar.png and what-changed.png.');

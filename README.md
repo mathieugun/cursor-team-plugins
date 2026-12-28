@@ -7,14 +7,14 @@ Without a shared home, a team's best Cursor rules and skills get copied from pro
 improvements never reach everyone else. Team plugins keeps them in normal git repositories and brings them into Cursor:
 
 - **One source of truth.** Follow one git repository per team (or several); the extension clones them and registers
-  your selected plugins in Cursor for every project.
+  your selected plugins in each Cursor project.
 - **Always current.** Repositories pull in the background (hourly by default), with notifications and diffs showing
   what changed.
 - **Review before it runs.** Hooks, MCP servers and scripts that a teammate changed stay paused until you tick them.
 - **Only what you need.** Tick whole plugins or individual skills, rules, commands, agents, MCP servers and hook
   groups, with an estimate of their per-chat context cost.
-- **Per-project requirements.** Commit `.vscode/settings.json` to require specific plugins for everyone who opens a
-  project.
+- **Private project choices.** Start from a personal preset and tick or untick items just for this project.
+  Your teammates keep their own setup.
 - **Improve skills in place.** Edit a team skill (or ask the agent to) while working; review it under **Local
   changes**, then **Commit and push** or **Push to a new branch…** and open a pull request.
 - **Author and share.** Create local drafts, scaffold new items, inspect items loaded **Outside team plugins**, and
@@ -50,8 +50,8 @@ reload. (VSIX installs do not auto-update.)
 
 In a Remote-SSH window, Cursor's agent runs on the remote machine. Click **Install in SSH: \<host\>** in the remote
 window's Extensions view and reload. Repositories are cloned on the remote machine using its git credentials.
-If you connect to one remote account from several computers, they share its plugin copies. The computer that last
-ticked an item, opened or reloaded a window, or committed decides which items these copies hold.
+Your personal presets and project choices stay on the remote host. Computers connecting to the same remote
+account share them. Your local windows have their own presets.
 
 ## Getting started
 
@@ -67,8 +67,8 @@ Cursor opens a guided walkthrough after install (reopen anytime via **Team Plugi
    below); they are available immediately in new chats.
 
 No team repository to follow yet? Run **Team Plugins: Try the sample catalog**: it adds a small catalog bundled with the
-extension (plugins `review` and `writing`, nothing to clone) and offers a sample project. Tick `review`, open the
-sample project (**Team Plugins: Open the sample project**), open a new chat there and ask `Review cart.js`: the answer
+extension (plugins `review` and `writing`, nothing to clone) and offers a sample project. Open the
+sample project (**Team Plugins: Open the sample project**), tick `review` there and ask a new chat to `Review cart.js`. The answer
 starts with a line that shows the shared skill was used. Remove the sample with **Remove repository**. An edited sample
 keeps your edits. If a sample destination uses a linked directory, including a Windows junction, the command reports
 the path and stops before adding the catalog or opening the project.
@@ -88,15 +88,24 @@ a chat app doesn't link `cursor://` URLs, paste it in a browser address bar or r
 
 ### Presets
 
+Each project starts with your personal **Default** preset. It starts empty for new users. On upgrade, the extension
+imports your previous global ticks and exclusions once and leaves the original settings alone.
+
+- Run **Team Plugins: Save current setup as personal preset…** to save your ticks across repositories. Replacing a
+  preset updates every project that uses it. You’ll be asked to confirm.
+- Run **Team Plugins: Use personal preset…** to switch this project to a saved preset or choose **Use default**.
+  Switching and saving both keep your project customizations.
+
+### Team presets
+
 A team repository can declare presets: named sets of plugins and items that follow a role (`backend`, `data`, `writer`).
 When you add a repository (**Add repository**, **Add local repository** or an invite link) and it declares presets, a
 list opens once the clone is read: tick the presets you want and press `Enter` (or press `Esc` to pick plugins in the
 view yourself). Each row shows the preset's description, the plugins it names, how many items it would add and their
 context cost. Run **Apply preset...** (right-click a repository) to open the same list any time.
 
-- A preset only adds: it ticks its plugins and items fully (an excluded item of the preset comes back) and never
-  unticks anything else. It enables once: nothing follows the preset afterwards, so run **Apply preset...** again to
-  get what the team added to it since.
+- Applying a team preset adds choices to this project, keeping your explicit exclusions. It leaves your personal
+  preset alone. Run **Apply preset...** again to get what the team added since.
 - When the presets you picked turn on MCP servers or hooks, which run commands on your machine, a dialog names them
   and asks before anything is enabled.
 - Champions write presets from the view. Tick what the preset should hold, right-click the repository and run **Save my
@@ -133,7 +142,7 @@ work as-is (enable each plugin from one place only).
 | **Updates** | On startup/focus; auto-sync via GitHub App, otherwise manual **Refresh** | Pinned copy: pull, remove, re-import, reload and re-tick | Background pull every hour (or **Sync now**) with your git credentials |
 | **What changed** | Not shown | Not shown | Notifications ("Alice updated code-review"), `N`/`M` badges and diffs |
 | **Granularity** | Whole plugins (MCP toggleable) | Whole plugins (MCP toggleable) | Whole plugins or individual skills, rules, commands, agents, MCP servers and hook groups, with context cost |
-| **Per project** | Chosen per user | Chosen per user | Committed in `.vscode/settings.json` for everyone who opens the project |
+| **Per project** | Chosen per user | Chosen per user | Private customizations over a personal preset |
 | **Improving a skill** | Publish a personal skill to the Default marketplace and sync edits | Edit copy, carry files back to clone by hand, push and re-import | Edit in place (or ask the agent); **Local changes** diff; **Commit and push** or **Push to a new branch…** + PR |
 | **Authoring** | Template repo; test in `~/.cursor/plugins/local` after reload | Template repo; test in `~/.cursor/plugins/local` after reload | Drafts, scaffolds, rename, share project items, create repo from existing files, pre-push checks |
 
@@ -146,62 +155,35 @@ The **Team Plugins** view lists each repository's plugins and their items (skill
 servers, hook groups and the files bundled with skills). Click any item to open its file in a preview tab without
 leaving the sidebar.
 
-<img src="https://raw.githubusercontent.com/mathieugun/cursor-team-plugins/main/docs/media/sidebar.png" alt="Team Plugins sidebar showing multiple repositories, per-item selection, context cost, project badges and Outside team plugins" width="470">
+<img src="https://raw.githubusercontent.com/mathieugun/cursor-team-plugins/main/docs/media/sidebar.png" alt="Team Plugins sidebar showing multiple repositories, per-item selection, context cost and Outside team plugins" width="470">
 
 - **Tick a plugin** to enable all its items (including future additions).
 - **Tick individual items** to enable a plugin partially (shown with a pie-chart icon and `2/3`).
 - **Untick an item** in a fully enabled plugin to exclude just that item.
 
-Your selection is saved in user settings and applies to every project:
+### Project customizations
 
-```json
-{
-  "teamPlugins.enabled": ["acme:review", "acme:docs/skills/write-readme"],
-  "teamPlugins.excluded": ["acme:review/skills/security-check"]
-}
-```
+Every tick or untick saves a private addition or exclusion for the open project. A multi-root workspace has one
+setup, separate from opening any of its folders alone. Windows with no folder share a separate setup. Opening the
+same folder or workspace again brings back your choices. Ticking items never edits your workspace settings or a preset.
 
-IDs follow `<repo>:<plugin>` and `<repo>:<plugin>/{skills,rules,commands,agents,mcp}/<name>` (or `/hooks`). Commands and
-agents include subfolders and extensions, e.g. `acme:review/commands/build/review-pr.md`.
+- Expand **Project customizations** to see your additions and exclusions. Hover over one to see whether it already
+  agrees with the current preset. It still counts and takes effect again if you change presets.
+- Use **Remove customization** on a row to inherit the choice again. **Reset project customizations** clears all
+  additions and exclusions. An opposite tick sets a new choice.
+- An item choice wins over its plugin. Ticking the last item individually keeps your list of individual choices.
+  Use **Turn on whole plugin** or **Turn off whole plugin** on the plugin menu to replace all its individual choices,
+  even when only some items are ticked. The plugin checkbox also replaces those choices.
+- A tick on a paused row reviews and accepts that change. It leaves your project choices alone.
 
 ### Context cost
 
 The view estimates the per-chat context cost of your active selection (~4 chars/token):
 
-- The view title (`~41 tokens per chat`) and status bar tooltip show the total for this window (your choice plus the
-  project's).
+- The view title (`~41 tokens per chat`) and status bar tooltip show the total for active items in this window.
 - Enabled plugins show their token count; tooltips break down always-applied rules, skill/rule descriptions, and
   glob-matched rules (shown separately, not in the always-on total).
 - Command and agent tooltips estimate the instructions loaded when invoked.
-
-### Per-project enable and disable
-
-Right-click any plugin or item and choose **Enable in this project**, **Disable in this project**, or **Use default**,
-then commit `.vscode/settings.json`:
-
-```json
-{
-  "teamPlugins.projectEnabled": ["acme:docs/skills/write-readme"],
-  "teamPlugins.projectDisabled": ["acme:review/skills/security-check"],
-  "teamPlugins.projectRepositories": [{ "name": "acme", "url": "https://example.com/org/team-plugins.git" }]
-}
-```
-
-- **Enable in this project** turns a plugin or item on for everyone who opens the project, marked with a purple **P**
-  badge (`teamPlugins.projectItemForeground`). It records `{ "name", "url" }` in `teamPlugins.projectRepositories`
-  without a branch. If a teammate does not follow a listed repository yet, the view and a
-  notification offer an **Add repository** button.
-- Setting `"branch"` on an entry in `teamPlugins.projectRepositories` (or choosing **This project** in **Switch
-  branch…**) pins that branch for this project only, overriding your global branch (**Use global branch** removes the
-  override).
-- **Disable in this project** turns a plugin or item off in this project even if enabled globally, marked as
-  `disabled in this project` in muted grey (`teamPlugins.projectDisabledItemForeground`) with a **P-** badge. In a
-  multi-root workspace, **Enable** and **Disable in this project** also clear conflicting overrides in the other
-  folders' `.vscode/settings.json` and workspace settings.
-- **Use default** clears the project override so the item falls back to your global selection.
-- **Checkboxes** edit your global selection and also clear a conflicting project override in `.vscode/settings.json`
-  (unticking clears `projectEnabled`; ticking clears `projectDisabled`).
-- More specific overrides win (an item override beats a whole-plugin override); at the same level, disable beats enable.
 
 ## Outside team plugins
 
@@ -321,9 +303,11 @@ installs the update but keeps that code **paused**: its row is unticked, with a 
 - **Show changes** on a paused row opens what changed since the version you accepted.
 - **Tick the row** to accept it. Each tick accepts only its own row. Ticking a plugin that is already on does not accept
   what is paused in it.
+- Accepting a change accepts it for all your projects. Turning a plugin on in one project does not accept a change that
+  is waiting for your review in another: it is paused here too.
 - A notification names what an update paused, with **Show**.
 - An automatic update (at startup or on the timer) that would pause something is not installed at once: a message asks
-  first (**Update now** or **Later**, once a day), and the repository's row shows `Update available`. **Update now** and
+  first (**Update now** or **Later**, once a day), also when only another of your projects uses the item, and the repository's row shows `Update available`. **Update now** and
   **Sync now** install it; each paused row still waits for its tick.
 
 What never pauses: text (skills, rules, commands, agents), items you have turned off, versions you accepted before
@@ -345,10 +329,13 @@ yours and never pause.
 - **Share with team...** (right-click in Explorer or **Outside team plugins**, or command palette): copies a project or
   personal rule, skill, command or agent into a plugin (or creates one) and offers to remove the original so the agent
   doesn't read it twice (unless the target is disabled in this project, in which case it warns instead of offering to
-  remove the original).
+  remove the original). The plugin is turned on in this project only, so before it removes a personal original, or one
+  of a multi-root workspace, it asks
+  whether to **Turn on everywhere** (adds it to all your personal presets) or in **This project only**.
 - **Rename** (`F2` or right-click a plugin or item): renames the folder, file, frontmatter `name`, or `mcp.json` key,
-  updates `marketplace.json` and records the rename in `marketplace.json`'s `renamed` list so teammates' selections and
-  project settings follow automatically on their next sync. If a write fails partway, Rename puts back what it
+  updates `marketplace.json` and records the rename in `marketplace.json`'s `renamed` list so teammates' selections
+  follow automatically on their next sync. The old name can't be used again for something else, only to undo the rename.
+  A plugin or item with a version you haven't accepted can't be renamed until you tick it. If a write fails partway, Rename puts back what it
   changed, and the error names anything it could not put back.
 
 ### Agents and MCP servers for OpenCode
@@ -416,6 +403,8 @@ Plugins: Create team repository...**:
 4. **Configure & push.** Enter the empty repository URL and plugin name, review the confirmation summary, and push.
 5. **Replace originals (optional).** Remove the imported originals (backing up modified `mcp.json` files first) and
    enable the new team plugin so the agent doesn't load items twice.
+   When an original is personal, or belongs to another project or a multi-root workspace, it first asks whether to turn the plugin on in your
+   other projects too.
 
 **Secrets.** Secret-looking values in MCP `env` or headers (`KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `AUTHORIZATION`) are
 never pushed: they are replaced with `${env:NAME}` (set the variable on each machine and restart Cursor; test servers
@@ -491,11 +480,7 @@ If access fails, the error notification offers **Open terminal** to run `git ls-
 | `teamPlugins.repositories` | `[]` | Repositories to follow: Git URLs or `{ "url", "branch" }` objects (omitted branch = default branch); **Switch branch…** writes the branch for you. |
 | `teamPlugins.localRepositories` | `[]` | Your own local clones; each replaces the followed repository of the same name. |
 | `teamPlugins.updateIntervalMinutes` | `60` | Minutes between background syncs (5–10080 when enabled; `0` = startup and **Sync now** only, disables polling and offline retries). |
-| `teamPlugins.enabled` | `[]` | Plugins and single items enabled in every project (managed by the view). |
-| `teamPlugins.excluded` | `[]` | Items excluded from plugins listed in `teamPlugins.enabled` (managed by the view). |
-| `teamPlugins.projectEnabled` | `[]` | Plugins or items enabled in a project (workspace/folder `.vscode/settings.json`). |
-| `teamPlugins.projectDisabled` | `[]` | Plugins or items disabled in a project even if enabled globally (workspace/folder `.vscode/settings.json`). |
-| `teamPlugins.projectRepositories` | `[]` | Repository URLs for `projectEnabled` so teammates can add them (written by **Enable in this project**), plus an optional `"branch"` that overrides your global branch in this project (written by **Switch branch…** > **This project**; cleared by **Use global branch**). |
+| `teamPlugins.projectRepositories` | `[]` | Project branch pins written by **Switch branch…** > **This project** and cleared by **Use global branch**. |
 
 ## Troubleshooting
 
@@ -538,8 +523,8 @@ If access fails, the error notification offers **Open terminal** to run `git ls-
   hook, server or skill can be newer than the script it runs, or name a script that isn't there yet. An MCP server that is
   already running uses an accepted script the next time it starts. Not followed: a file outside every plugin folder,
   a script with neither a known extension nor Git's executable bit, and what a command downloads when it runs.
-  Without an author email in git, your own commits pause too. An item you turn on by editing `settings.json` is paused
-  when its current code isn't accepted.
+  Without an author email in git, your own commits pause too. **Sync now** does not
+  name what it pauses in your other projects; their views show it.
 - **Hooks & custom manifest paths**: hooks toggle as one group; custom `commands`, `agents` or `mcpServers` paths in
   `plugin.json` are not individually selectable; non-folder marketplace sources are skipped.
 - **Symbolic links**: a commit with a link in a plugin is never installed or pushed. A plugin that runs directly from your

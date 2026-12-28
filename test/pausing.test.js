@@ -9,7 +9,10 @@ const { makeGit } = require('../lib/git');
 const { codeOf } = require('../lib/codeVersions');
 const { agentKey } = require('../lib/openCode');
 const pausing = require('../lib/pausing');
-const { tmpDir, rmDir, writeFile, git } = require('./helpers');
+const { readCatalog } = require('../lib/catalog');
+const { syncCopy } = require('../lib/materialize');
+const { anyOf } = require('../lib/selection');
+const { makePlugin, tmpDir, rmDir, writeFile, git } = require('./helpers');
 
 const run = makeGit('git');
 const PREFIX = 'acme:';
@@ -567,6 +570,12 @@ test('trustOwn: 500 commits are not trusted', async (t) => {
 });
 
 // ---- texts ------------------------------------------------------------------------------------------------------------
+
+test('the question of an update names what only another project has on', () => {
+  const entry = (name, elsewhere) => ({ kind: 'mcp', name, elsewhere });
+  assert.equal(pausing.waitingMessage('acme', [entry('a', false), entry('b', true)]),
+    'Team plugins: updating acme will pause 2 items until you review them: MCP server a, MCP server b (in another project).');
+});
 
 test('message texts', () => {
   const item = (kind, name, pluginName = 'review', whole = false) => ({ kind, name, pluginName, whole });
@@ -1259,6 +1268,162 @@ test('accepting: of an agent only the last version stays accepted, of a script e
   }
   assert.deepEqual(Object.keys(record.accepted).sort(), [key('a.md', 'deny'), key('b.md', 'allow'), 'script:1', 'script:2'].sort());
   assert.equal(pausing.accepting(record, [key('a.md', 'deny')], NOW).changed, false);
+});
+
+test('a tick does not accept what waits for a review in another project', async (t) => {
+  const storage = tmpDir();
+  t.after(() => rmDir(storage));
+  const file = path.join(storage, 'accepted', 'repo.json');
+  const code = codeFor({ ...BASE, hooks: 2, servers: { lint: 2 } });
+  const here = rawAll(code, { active: false, off: code.plugins[0].items.map((i) => PREFIX + i.id) });
+  const accept = async (rawEff) => {
+    pausing.writeRecord(file, pausing.baselineRecord([{ cloneKey: 'c', commit: 'c0', code: codeFor(BASE) }], NOW));
+    const record = await pausing.acceptTurnedOn({ recordFile: file, cloneKey: 'c', commit: 'c1', code, rawEff, prefix: PREFIX, ids: [`${PREFIX}tools`] });
+    return ids(decide(code, record || pausing.readRecord(file)));
+  };
+  assert.deepEqual(await accept(here), []);
+  const there = rawAll(code, { off: [`${PREFIX}tools/mcp/lint`] });
+  assert.deepEqual(await accept(anyOf([here, there])), ['tools/hooks']);
+});
+
+test('a tick does not accept what waits for a review in another clone, where the plugin has another name', async (t) => {
+  const storage = tmpDir();
+  t.after(() => rmDir(storage));
+  const file = path.join(storage, 'accepted', 'repo.json');
+  pausing.writeRecord(file, pausing.baselineRecord([{ cloneKey: 'c', commit: 'c0', code: codeFor(BASE) }], NOW));
+  const code = codeFor({ ...BASE, hooks: 2, servers: { lint: 2 } });
+  const off = rawAll(code, { active: false, off: code.plugins[0].items.map((i) => PREFIX + i.id) });
+  // the pinned branch: the same code in a plugin with another name, its server off there
+  const pinned = JSON.parse(JSON.stringify(code).replaceAll('"tools/', '"audit/').replace('"id":"tools"', '"id":"audit"'));
+  const there = rawAll(pinned, { off: [`${PREFIX}audit/mcp/lint`] });
+  const onElsewhere = pausing.keysOn({ code: pinned, eff: there, prefix: PREFIX });
+  assert.deepEqual([onElsewhere.has('hooks:2'), onElsewhere.has('server:lint-2')], [true, false]);
+  const record = await pausing.acceptTurnedOn({
+    recordFile: file, cloneKey: 'c', commit: 'c1', code, rawEff: off, prefix: PREFIX, ids: [`${PREFIX}tools`], onElsewhere,
+  });
+  assert.deepEqual(ids(decide(code, record)), ['tools/hooks'], 'only the hooks wait for a review there');
+});
+
+test('unreviewed names code that was never accepted, on or off, for a rename', () => {
+  const record = pausing.baselineRecord([{ cloneKey: 'c', commit: 'c0', code: codeFor(BASE) }], NOW);
+  const of = (change, id) => {
+    const found = pausing.unreviewed({ code: codeFor({ ...BASE, ...change }), record, prefix: PREFIX, id: `${PREFIX}${id}` });
+    return found && pausing.pauseName(found);
+  };
+  assert.equal(of({}, 'tools'), null);
+  assert.equal(of({ servers: { lint: 2, tickets: 1 } }, 'tools'), 'MCP server lint');
+  assert.equal(of({ servers: { lint: 2, tickets: 1 } }, 'tools/mcp/lint'), 'MCP server lint');
+  assert.equal(of({ servers: { lint: 2, tickets: 1 } }, 'tools/mcp/tickets'), null);
+  assert.equal(of({ skills: { alpha: [2] } }, 'tools/skills/alpha'), 'script s0.sh');
+  assert.equal(of({ shared: { 'scripts/x.sh': 2 } }, 'tools/skills/alpha'), null);
+  assert.equal(of({ shared: { 'scripts/x.sh': 2 } }, 'tools'), 'script x.sh');
+  assert.equal(of({ declared: 2 }, 'tools'), 'plugin tools');
+});
+
+test('a held script: a copy keeps, or gets back, the accepted version when its plugin or skill was off, and a new copy gets it', async (t) => {
+  const root = repoWith(t, {
+    'tools/scripts/x.sh': 'v1\n',
+    'tools/skills/a/SKILL.md': '---\nname: a\ndescription: A.\n---\n',
+    'tools/skills/a/s.sh': 'skill v1\n',
+  });
+  const first = commit(root, 'Tools', ALICE_ENV);
+  const work = tmpDir();
+  t.after(() => rmDir(work));
+  const at = async (rev) => (await codeOf({ run, repoDir: root, rev, workRoot: work })).code;
+  const record = pausing.baselineRecord([{ cloneKey: 'c', commit: first, code: await at(first) }], NOW);
+  const plugin = () => readCatalog(root).plugins[0];
+  const all = ['tools/skills/a'];
+  const on = path.join(work, 'on');
+  const { copyRoot } = syncCopy(plugin(), all, on);
+  const read = (dir, rel) => (fs.existsSync(path.join(dir, rel)) ? fs.readFileSync(path.join(dir, rel), 'utf8') : null);
+  const scripts = (dir) => ['scripts/x.sh', 'skills/a/s.sh', 'new.sh'].map((rel) => read(dir, rel));
+
+  writeFile(root, 'tools/scripts/x.sh', 'v2\n');
+  writeFile(root, 'tools/skills/a/s.sh', 'skill v2\n');
+  writeFile(root, 'tools/new.sh', 'added\n');
+  const code = await at(commit(root, 'Change the scripts', ALICE_ENV));
+  const held = async (active, rec = record) => (await pausing.heldScripts({
+    run, repoDir: root, cloneKey: 'c', code, record: rec, eff: rawAll(code, { active }), prefix: PREFIX,
+  })).get(`${PREFIX}tools`);
+  const off = await held(false);
+  assert.deepEqual([...off], [['new.sh', null], ['scripts/x.sh', null], ['skills/a/s.sh', null]]);
+  const waiting = await held(true);
+  assert.equal(waiting.get('new.sh'), null, 'no version of it was ever accepted');
+
+  syncCopy(plugin(), all, on, false, waiting);
+  assert.deepEqual(scripts(copyRoot), ['v1\n', 'skill v1\n', null]);
+  syncCopy(plugin(), [], on, false, off);
+  assert.deepEqual(scripts(copyRoot), ['v1\n', null, null], 'off: nothing new gets in');
+  for (let i = 0; i < 2; i++) {
+    const { conflicts } = syncCopy(plugin(), all, on, false, waiting);
+    assert.deepEqual(conflicts, []);
+    assert.deepEqual(scripts(copyRoot), ['v1\n', 'skill v1\n', null]);
+  }
+  // another project's first copy, and one built when its scripts could only be left out
+  assert.deepEqual(scripts(syncCopy(plugin(), all, path.join(work, 'new'), false, waiting).copyRoot), ['v1\n', 'skill v1\n', null]);
+  const bare = path.join(work, 'bare');
+  assert.deepEqual(scripts(syncCopy(plugin(), all, bare, false, new Set(waiting.keys())).copyRoot), [null, null, null]);
+  assert.deepEqual(scripts(syncCopy(plugin(), all, bare, false, waiting).copyRoot), ['v1\n', 'skill v1\n', null]);
+
+  // the repository never gets the old versions back, and an accepted script arrives everywhere
+  assert.equal(read(root, 'tools/scripts/x.sh'), 'v2\n');
+  assert.equal(read(root, 'tools/skills/a/s.sh'), 'skill v2\n');
+  const accepted = pausing.accepting(record, code.plugins[0].scripts.map((s) => s.key)).record;
+  assert.equal(await held(true, accepted), undefined);
+  for (const holder of [on, bare]) {
+    const { conflicts } = syncCopy(plugin(), all, holder);
+    assert.deepEqual(conflicts, []);
+    assert.deepEqual(scripts(path.join(holder, 'tools')), ['v2\n', 'skill v2\n', 'added\n']);
+  }
+});
+
+test('a held script edited in the copy while its skill was off stays a conflict', async (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  writeFile(root, 'repo/tools/.cursor-plugin/plugin.json', JSON.stringify({ name: 'tools' }));
+  writeFile(root, 'repo/tools/skills/a/SKILL.md', '---\nname: a\ndescription: A.\n---\n');
+  const script = writeFile(root, 'repo/tools/skills/a/s.sh', 'v1\n') || path.join(root, 'repo/tools/skills/a/s.sh');
+  const plugin = readCatalog(path.join(root, 'repo')).plugins[0];
+  const holder = path.join(root, 'copy');
+  const { copyRoot } = syncCopy(plugin, ['tools/skills/a'], holder);
+  const copy = path.join(copyRoot, 'skills/a/s.sh');
+  fs.writeFileSync(copy, 'mine\n');
+  fs.writeFileSync(script, 'v2\n');
+  const held = new Map([['skills/a/s.sh', { bytes: Buffer.from('v1\n'), exec: false }]]);
+  syncCopy(plugin, [], holder, false, held);
+  assert.equal(fs.existsSync(copy), false);
+  const { conflicts } = syncCopy(plugin, ['tools/skills/a'], holder, false, held);
+  assert.deepEqual(conflicts.map((c) => c.rel), ['skills/a/s.sh']);
+  assert.equal(fs.readFileSync(copy, 'utf8'), 'mine\n');
+});
+
+test('a held script is not left in the copy when the sync record is locked', (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  makePlugin(path.join(root, 'repo'), 'tools', { skills: ['a', 'b'] });
+  const rel = 'skills/b/A.sh'; // before SKILL.md: the first file written
+  writeFile(root, `repo/tools/${rel}`, 'v1\n');
+  const plugin = readCatalog(path.join(root, 'repo')).plugins[0];
+  const holder = path.join(root, 'copy');
+  const { copyRoot } = syncCopy(plugin, ['tools/skills/a'], holder);
+  writeFile(root, `repo/tools/${rel}`, 'v2\n');
+  const held = new Map([[rel, { bytes: Buffer.from('v1\n'), exec: false }]]);
+  const tick = () => syncCopy(plugin, ['tools/skills/a', 'tools/skills/b'], holder, false, held);
+  const { renameSync } = fs;
+  t.after(() => {
+    fs.renameSync = renameSync;
+  });
+  fs.renameSync = (from, to) => {
+    if (path.basename(String(to)) === '.team-plugins-sync.json') {
+      throw Object.assign(new Error('locked'), { code: 'EBUSY' });
+    }
+    return renameSync(from, to);
+  };
+  assert.throws(tick, { code: 'EBUSY' });
+  assert.equal(fs.existsSync(path.join(copyRoot, rel)), false);
+  fs.renameSync = renameSync;
+  assert.deepEqual(tick().conflicts, []);
+  assert.equal(fs.readFileSync(path.join(copyRoot, rel), 'utf8'), 'v1\n');
 });
 
 test('the accepted commit is the first that git still has: this clone\'s, else another clone\'s', async () => {

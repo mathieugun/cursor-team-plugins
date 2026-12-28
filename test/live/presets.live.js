@@ -61,7 +61,7 @@ module.exports = {
       assert.deepEqual(pick[0].items, ['reviewer', 'writer']);
       assert.equal(pick[0].placeHolder, 'Presets of team-test to enable (Esc: pick plugins in the view yourself)');
       assert.equal(t.messages('showWarningMessage').length, 0, JSON.stringify(t.messages('showWarningMessage')));
-      let enabled = config().get('enabled');
+      let enabled = hook.setup().project.enabled;
       assert.ok(enabled.includes('team-test:docs'), JSON.stringify(enabled));
       assert.ok(enabled.includes('team-test:review/skills/code-review'), JSON.stringify(enabled));
       assert.ok(infos().includes('Team plugins: enabled writer from team-test.'), JSON.stringify(infos()));
@@ -70,7 +70,7 @@ module.exports = {
       assert.ok(!fs.existsSync(skill));
 
       t.step('Apply preset…: reviewer and writer together ask first because of the MCP servers');
-      const before = JSON.stringify(config().get('enabled'));
+      const before = JSON.stringify(hook.setup().project.enabled);
       hook.clearCalls();
       hook.respond((r) => (r.kind === 'showQuickPick' && r.canPickMany ? ['reviewer', 'writer'] : undefined));
       await vscode.commands.executeCommand('teamPlugins.applyPreset', repoArg);
@@ -78,22 +78,22 @@ module.exports = {
       assert.equal(modals().length, 1, JSON.stringify(t.messages()));
       assert.equal(modals()[0].message, 'Enable reviewer, writer from team-test?');
       assert.ok(modals()[0].detail.includes('review/mcp/lint, review/mcp/tickets'), modals()[0].detail);
-      assert.equal(JSON.stringify(config().get('enabled')), before, 'a declined confirmation changed the settings');
+      assert.equal(JSON.stringify(hook.setup().project.enabled), before, 'a declined confirmation changed the settings');
       hook.clearCalls();
       hook.respond((r) =>
         r.kind === 'showQuickPick' && r.canPickMany ? ['reviewer', 'writer'] : r.modal ? 'Enable' : undefined,
       );
       await vscode.commands.executeCommand('teamPlugins.applyPreset', repoArg);
       await t.idle();
-      assert.deepEqual(config().get('enabled'), ['team-test:docs', 'team-test:review']);
+      assert.deepEqual(hook.setup().project.enabled, ['team-test:docs', 'team-test:review', 'team-test:review/skills/code-review']);
       assert.ok(infos().includes('Team plugins: enabled reviewer, writer from team-test.'), JSON.stringify(infos()));
       await t.waitFor(() => t.find('plugin:team-test:review')?.checked === true, 'review ticked');
       assert.equal(hook.registrations()['team-test:review'], registered);
       assert.ok(fs.existsSync(skill));
       const market = path.join(t.cloneDir(key), '.cursor-plugin', 'marketplace.json');
 
-      t.step('Apply preset…: an exclusion of the preset is cleared, then everything is already enabled');
-      await config().update('excluded', ['team-test:review/skills/security-check'], vscode.ConfigurationTarget.Global);
+      t.step('Apply preset…: an explicit exclusion is kept, then everything is already enabled');
+      await hook.check('item:team-test:review/skills/security-check', false);
       await t.idle();
       assert.equal(hook.registrations()['team-test:review'], registered);
       assert.ok(!fs.existsSync(skill));
@@ -101,9 +101,11 @@ module.exports = {
       hook.respond((r) => (r.kind === 'showQuickPick' && r.canPickMany ? ['reviewer'] : r.modal ? 'Enable' : undefined));
       await vscode.commands.executeCommand('teamPlugins.applyPreset', repoArg);
       await t.idle();
-      assert.deepEqual(config().get('excluded'), []);
-      assert.equal(hook.registrations()['team-test:review'], registered);
-      assert.ok(fs.existsSync(skill));
+      assert.deepEqual(hook.setup().project.disabled, ['team-test:review/skills/security-check']);
+      assert.ok(infos().some((message) => message.includes('project customizations keep some items in reviewer off')));
+      assert.ok(!fs.existsSync(skill));
+      await vscode.commands.executeCommand('teamPlugins.removeCustomization', { key: 'team-test:review/skills/security-check' });
+      await t.waitFor(() => fs.existsSync(skill), 'preset selection restored');
       hook.clearCalls();
       await vscode.commands.executeCommand('teamPlugins.applyPreset', repoArg);
       await t.idle();
@@ -204,7 +206,7 @@ module.exports = {
         return r.modal ? 'Enable' : undefined;
       });
       await vscode.commands.executeCommand('teamPlugins.addRepository');
-      await t.waitFor(() => config().get('enabled').includes('team-two:review'), 'team-two:review enabled', 60000);
+      await t.waitFor(() => hook.setup().project.enabled.includes('team-two:review'), 'team-two:review enabled', 60000);
       await t.idle();
       const added = t.messages('showQuickPick').filter((c) => c.canPickMany);
       assert.equal(added.length, 1, JSON.stringify(t.messages()));
@@ -221,7 +223,7 @@ module.exports = {
       );
       assert.deepEqual(local.items, ['reviewer', 'writer']);
       await t.idle();
-      enabled = config().get('enabled');
+      enabled = hook.setup().project.enabled;
       assert.ok(!enabled.some((id) => id.startsWith('team-three:')), JSON.stringify(enabled));
     } finally {
       await server.close();

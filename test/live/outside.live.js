@@ -163,7 +163,7 @@ module.exports = {
     const copied = 'team-test:review/agents/nested-agent.md';
     const item = await t.waitFor(() => t.find(`item:${copied}`), 'the copied subagent');
     assert.equal(item.checked, true);
-    assert.ok(vscode.workspace.getConfiguration('teamPlugins').get('enabled').includes(copied));
+    assert.ok(hook.setup().project.enabled.includes(copied));
     const registeredFile = await t.waitFor(() => {
       const registered = hook.registrations()['team-test:review'];
       const file = registered && path.join(registered, 'agents', 'nested-agent.md');

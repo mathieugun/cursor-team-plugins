@@ -88,7 +88,7 @@
           },
           "default": [],
           "scope": "application",
-          "description": "Plugins (`<repository>:<plugin>`) and single items (`<repository>:<plugin>/skills/<folder>`, `/rules/<file>`, `/commands/<file>`, `/agents/<file>`, `/mcp/<server>`, `/hooks`) enabled in every project. Edited by the Team Plugins view."
+          "deprecationMessage": "Imported from 1.x when Team Plugins first creates your Default preset."
         },
         "teamPlugins.excluded": {
           "type": "array",
@@ -97,25 +97,7 @@
           },
           "default": [],
           "scope": "application",
-          "description": "Items (skills, rules, commands, agents, MCP servers, hook groups) left out of plugins enabled in `teamPlugins.enabled`. Edited by the view."
-        },
-        "teamPlugins.projectEnabled": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "default": [],
-          "scope": "resource",
-          "description": "Plugins or single items (`<repository>:<plugin>`, ...) enabled in this project (commit `.vscode/settings.json`). Read from workspace and folder settings only."
-        },
-        "teamPlugins.projectDisabled": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "default": [],
-          "scope": "resource",
-          "description": "Plugins or single items (`<repository>:<plugin>`, ...) disabled in this project even if enabled globally (commit `.vscode/settings.json`). Read from workspace and folder settings only."
+          "deprecationMessage": "Imported from 1.x when Team Plugins first creates your Default preset."
         },
         "teamPlugins.projectRepositories": {
           "type": "array",
@@ -138,31 +120,11 @@
           },
           "default": [],
           "scope": "resource",
-          "description": "Where the repositories used by teamPlugins.projectEnabled are: someone who opens the project without following one is offered to add it. Written by \"Enable in this project\" (commit .vscode/settings.json). An entry's optional \"branch\" overrides your global branch for that repository in this project. Read from workspace and folder settings only."
+          "description": "Project branch pins. An entry's branch overrides your global branch for the repository with that URL. Edited by Switch branch and Use global branch."
         }
       }
     },
     "colors": [
-      {
-        "id": "teamPlugins.projectItemForeground",
-        "description": "Colour of the plugins and items that the project enables (teamPlugins.projectEnabled) in the Team Plugins view.",
-        "defaults": {
-          "dark": "charts.purple",
-          "light": "charts.purple",
-          "highContrast": "charts.purple",
-          "highContrastLight": "charts.purple"
-        }
-      },
-      {
-        "id": "teamPlugins.projectDisabledItemForeground",
-        "description": "Colour of the plugins and items that the project disables (teamPlugins.projectDisabled) in the Team Plugins view.",
-        "defaults": {
-          "dark": "disabledForeground",
-          "light": "disabledForeground",
-          "highContrast": "disabledForeground",
-          "highContrastLight": "disabledForeground"
-        }
-      },
       {
         "id": "teamPlugins.newItemForeground",
         "description": "Colour of the items added since you last looked, in the Team Plugins view.",
@@ -205,6 +167,38 @@
       }
     ],
     "commands": [
+      {
+        "command": "teamPlugins.usePersonalPreset",
+        "title": "Use personal preset…",
+        "category": "Team Plugins"
+      },
+      {
+        "command": "teamPlugins.savePersonalPreset",
+        "title": "Save current setup as personal preset…",
+        "category": "Team Plugins"
+      },
+      {
+        "command": "teamPlugins.removeCustomization",
+        "title": "Remove customization",
+        "category": "Team Plugins",
+        "icon": "$(close)"
+      },
+      {
+        "command": "teamPlugins.resetProjectCustomizations",
+        "title": "Reset project customizations",
+        "category": "Team Plugins",
+        "icon": "$(discard)"
+      },
+      {
+        "command": "teamPlugins.setWholePluginOn",
+        "title": "Turn on whole plugin",
+        "category": "Team Plugins"
+      },
+      {
+        "command": "teamPlugins.setWholePluginOff",
+        "title": "Turn off whole plugin",
+        "category": "Team Plugins"
+      },
       {
         "command": "teamPlugins.syncNow",
         "title": "Sync now",
@@ -303,27 +297,6 @@
       {
         "command": "teamPlugins.openPullRequest",
         "title": "Open pull request",
-        "category": "Team Plugins"
-      },
-      {
-        "command": "teamPlugins.addProjectRepository",
-        "title": "Add repository",
-        "category": "Team Plugins",
-        "icon": "$(add)"
-      },
-      {
-        "command": "teamPlugins.enableInProject",
-        "title": "Enable in this project",
-        "category": "Team Plugins"
-      },
-      {
-        "command": "teamPlugins.disableInProject",
-        "title": "Disable in this project",
-        "category": "Team Plugins"
-      },
-      {
-        "command": "teamPlugins.useProjectDefault",
-        "title": "Use default",
         "category": "Team Plugins"
       },
       {
@@ -504,16 +477,22 @@
       ],
       "view/item/context": [
         {
-          "command": "teamPlugins.enableInProject",
-          "when": "view == teamPlugins.plugins && viewItem =~ /^(plugin|child(\\.convertible(\\.outdated)?)?|hooks)(\\.projectDisabled|\\.projectPartial)?(\\.paused)?$/"
+          "command": "teamPlugins.removeCustomization",
+          "when": "view == teamPlugins.plugins && viewItem == customization",
+          "group": "inline"
         },
         {
-          "command": "teamPlugins.disableInProject",
-          "when": "view == teamPlugins.plugins && viewItem =~ /^(plugin|child(\\.convertible(\\.outdated)?)?|hooks)(\\.projectEnabled|\\.projectPartial)?(\\.paused)?$/"
+          "command": "teamPlugins.resetProjectCustomizations",
+          "when": "view == teamPlugins.plugins && viewItem == customizations",
+          "group": "inline"
         },
         {
-          "command": "teamPlugins.useProjectDefault",
-          "when": "view == teamPlugins.plugins && viewItem =~ /\\.project(Enabled|Disabled|Partial)(\\.paused)?$/"
+          "command": "teamPlugins.setWholePluginOn",
+          "when": "view == teamPlugins.plugins && viewItem =~ /^plugin(\\.draft)?(\\.paused)?$/"
+        },
+        {
+          "command": "teamPlugins.setWholePluginOff",
+          "when": "view == teamPlugins.plugins && viewItem =~ /^plugin(\\.draft)?(\\.paused)?$/"
         },
         {
           "command": "teamPlugins.commitAndPush",
@@ -567,7 +546,7 @@
         },
         {
           "command": "teamPlugins.showChanges",
-          "when": "view == teamPlugins.plugins && viewItem =~ /^(child(\\.convertible(\\.outdated)?)?(\\.project(Enabled|Disabled))?(\\.paused)?|skillFile(\\.(new|updated))?|(plugin|child|hooks)(\\.project(Enabled|Disabled|Partial))?\\.paused|script\\.paused)$/",
+          "when": "view == teamPlugins.plugins && viewItem =~ /^(child(\\.convertible(\\.outdated)?)?(\\.paused)?|skillFile(\\.(new|updated))?|(plugin|child|hooks)\\.paused|script\\.paused)$/",
           "group": "0_updates@1"
         },
         {
@@ -671,16 +650,6 @@
           "group": "2_new@5"
         },
         {
-          "command": "teamPlugins.addProjectRepository",
-          "when": "view == teamPlugins.plugins && viewItem == missing",
-          "group": "inline"
-        },
-        {
-          "command": "teamPlugins.addProjectRepository",
-          "when": "view == teamPlugins.plugins && viewItem == missing",
-          "group": "1_missing@1"
-        },
-        {
           "command": "teamPlugins.shareWithTeam",
           "when": "view == teamPlugins.outside && viewItem == outsideShareable"
         }
@@ -694,15 +663,15 @@
       ],
       "commandPalette": [
         {
-          "command": "teamPlugins.enableInProject",
+          "command": "teamPlugins.removeCustomization",
           "when": "false"
         },
         {
-          "command": "teamPlugins.disableInProject",
+          "command": "teamPlugins.setWholePluginOn",
           "when": "false"
         },
         {
-          "command": "teamPlugins.useProjectDefault",
+          "command": "teamPlugins.setWholePluginOff",
           "when": "false"
         },
         {
@@ -731,10 +700,6 @@
         },
         {
           "command": "teamPlugins.keepCopyVersion",
-          "when": "false"
-        },
-        {
-          "command": "teamPlugins.addProjectRepository",
           "when": "false"
         },
         {
@@ -821,9 +786,9 @@
           {
             "id": "pickPlugins",
             "title": "Pick your plugins",
-            "description": "Tick the plugins you want in the Team Plugins view: the agent uses them in every project, in new chats. Expand a plugin to pick single skills, rules, commands, agents or MCP servers.\n[Open the Team Plugins view](command:teamPlugins.openView)",
+            "description": "Tick the plugins you want in the Team Plugins view: the agent uses them in this project, in new chats. Expand a plugin to pick single skills, rules, commands, agents or MCP servers.\n[Open the Team Plugins view](command:teamPlugins.openView)",
             "media": { "markdown": "resources/walkthrough-plugins.md" },
-            "completionEvents": ["onSettingChanged:teamPlugins.enabled"]
+            "completionEvents": ["onContext:teamPlugins.hasSelection"]
           },
           {
             "id": "tryChat",

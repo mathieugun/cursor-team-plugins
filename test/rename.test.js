@@ -5,7 +5,8 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { readCatalog } = require('../lib/catalog');
-const { NAME_RULE, SERVER_RULE, createItem } = require('../lib/authoring');
+const authoring = require('../lib/authoring');
+const { NAME_RULE, SERVER_RULE, createItem } = authoring;
 const { parseJsonc } = require('../lib/checks');
 const { caseInsensitive } = require('../lib/fsUtil');
 const { applyConversion, planConversion } = require('../lib/openCodeConvert');
@@ -1166,4 +1167,40 @@ test('renaming an agent stops when its OpenCode folder can\'t be listed or has a
   fs.renameSync(path.join(other, 'review/opencode/tmp'), path.join(other, 'review/opencode/Agents'));
   assert.match(rename(other, 'agent', 'old', 'new').error, /must be exactly/);
   assert.ok(has(other, 'review/agents/old.md'));
+});
+
+test('an old name is not used again, but a rename can be undone', (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  for (const name of ['review', 'docs']) {
+    makePlugin(root, name, { name, skills: ['a', 'b'] });
+  }
+  const plugin = (name) => ({ dir: path.join(root, name), pluginName: name });
+  const skill = (name) => ({ pluginDir: path.join(root, 'docs'), pluginName: 'docs', kind: 'skill', name, file: path.join(root, 'docs/skills', name, 'SKILL.md') });
+  const options = { repoDir: root, record: true };
+  assert.equal(renamePlugin(plugin('review'), 'audit', options).error, undefined);
+  assert.equal(renameItem(skill('a'), 'c', options).error, undefined);
+  const refused = (id, now) => `${id} is the old name of ${now}, and saved ticks still use it: choose another name`;
+  assert.equal(renamePlugin(plugin('docs'), 'review', options).error, refused('review', 'audit'));
+  assert.equal(renameItem(skill('b'), 'a', options).error, refused('docs/skills/a', 'docs/skills/c'));
+  assert.equal(authoring.createPlugin(root, { name: 'review' }).error, refused('review', 'audit'));
+  assert.equal(authoring.oldNameError(root, authoring.itemIds('docs', 'skill', 'a')), refused('docs/skills/a', 'docs/skills/c'));
+  assert.equal(authoring.oldNameError(root, authoring.itemIds('docs', 'rule', 'constructor')), '');
+  assert.equal(authoring.oldNameError(root, authoring.itemIds('docs', 'mcp', 'a')), '');
+  assert.ok(!fs.existsSync(path.join(root, 'review')));
+  // a draft moved into the repository
+  const drafts = path.join(root, 'drafts');
+  makePlugin(drafts, 'review', { name: 'review' });
+  assert.equal(authoring.movePlugin(path.join(drafts, 'review'), 'review', '', root).error, refused('review', 'audit'));
+  assert.ok(fs.existsSync(path.join(drafts, 'review')), 'the draft stays');
+  // back
+  assert.equal(renamePlugin(plugin('audit'), 'review', options).error, undefined);
+  assert.equal(renameItem(skill('c'), 'a', options).error, undefined);
+  assert.deepEqual(readCatalog(root).plugins.map((p) => p.name), ['docs', 'review']);
+  // by hand it can be: the view says so
+  assert.deepEqual(readCatalog(root).problems, []);
+  writeFile(root, MARKET, JSON.stringify({ renamed: { review: 'docs' } }));
+  const [problem] = readCatalog(root).problems;
+  assert.equal(problem.severity, 'warning');
+  assert.match(problem.message, /review is in the repository again, but "renamed" says it became docs/);
 });

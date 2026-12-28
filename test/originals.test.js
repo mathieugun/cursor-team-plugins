@@ -77,6 +77,7 @@ test('P1.3: snapshotOriginal, expectedDestinationKey, and canRemoveSharedOrigina
       destName: 'style',
       skipped: ruleRes.skipped,
       inCatalog: true,
+      isOn: () => true,
     }),
     { ok: true },
   );
@@ -90,6 +91,7 @@ test('P1.3: snapshotOriginal, expectedDestinationKey, and canRemoveSharedOrigina
       destName: 'style',
       skipped: ruleRes.skipped,
       inCatalog: false,
+      isOn: () => true,
     }),
     { ok: false, reason: 'missingFromCatalog' },
   );
@@ -103,6 +105,7 @@ test('P1.3: snapshotOriginal, expectedDestinationKey, and canRemoveSharedOrigina
       destName: 'style',
       skipped: ['link'],
       inCatalog: true,
+      isOn: () => true,
     }),
     { ok: false, reason: 'skippedLinks' },
   );
@@ -116,6 +119,7 @@ test('P1.3: snapshotOriginal, expectedDestinationKey, and canRemoveSharedOrigina
       destName: 'style',
       skipped: [],
       inCatalog: true,
+      isOn: () => true,
       canRemoveLocation: () => false,
     }),
     { ok: false, reason: 'moved' },
@@ -131,6 +135,7 @@ test('P1.3: snapshotOriginal, expectedDestinationKey, and canRemoveSharedOrigina
       destName: 'style',
       skipped: [],
       inCatalog: true,
+      isOn: () => true,
     }),
     { ok: false, reason: 'destinationChanged' },
   );
@@ -145,6 +150,7 @@ test('P1.3: snapshotOriginal, expectedDestinationKey, and canRemoveSharedOrigina
       destName: 'style',
       skipped: [],
       inCatalog: true,
+      isOn: () => true,
     }),
     { ok: false, reason: 'originalChanged' },
   );
@@ -164,6 +170,7 @@ test('P1.3: snapshotOriginal, expectedDestinationKey, and canRemoveSharedOrigina
       destName: 'new-skill',
       skipped: skillRes.skipped,
       inCatalog: true,
+      isOn: () => true,
     }),
     { ok: true },
   );
@@ -178,6 +185,7 @@ test('P1.3: snapshotOriginal, expectedDestinationKey, and canRemoveSharedOrigina
       destName: 'new-skill',
       skipped: skillRes.skipped,
       inCatalog: true,
+      isOn: () => true,
     }),
     { ok: false, reason: 'originalChanged' },
   );
@@ -207,6 +215,7 @@ test('P1.3: snapshotOriginal, expectedDestinationKey, and canRemoveSharedOrigina
       destName: 'linked-skill',
       skipped: linkedRes.skipped,
       inCatalog: true,
+      isOn: () => true,
     }),
     { ok: true },
   );
@@ -219,6 +228,7 @@ test('P1.3: snapshotOriginal, expectedDestinationKey, and canRemoveSharedOrigina
       destName: 'linked-skill',
       skipped: linkedRes.skipped,
       inCatalog: true,
+      isOn: () => true,
     }),
     { ok: false, reason: 'originalChanged' },
   );
@@ -250,4 +260,34 @@ test('removeOriginals with no entry removes nothing', async () => {
     remove: () => assert.fail('nothing to remove'),
   });
   assert.deepEqual(result, { removed: [], left: [], failed: [] });
+});
+
+test('servesOtherProjects: personal originals and those of other folders, not the project\'s own', () => {
+  const { inside } = require('../lib/catalog');
+  const home = path.resolve('/home/me');
+  const scope = { folders: [path.join(home, 'web')], home, inside };
+  const of = (...parts) => originals.servesOtherProjects(path.join(home, ...parts), scope);
+  assert.equal(of('.cursor', 'skills', 'sql'), true);
+  assert.equal(of('.cursor', 'mcp.json'), true);
+  assert.equal(of('api', '.cursor', 'rules', 'a.mdc'), true);
+  assert.equal(of('web', '.cursor', 'rules', 'a.mdc'), false);
+  // the same folder in a workspace file: opened alone it is another project
+  const file = path.join(home, 'web', '.cursor', 'rules', 'a.mdc');
+  assert.equal(originals.servesOtherProjects(file, { ...scope, workspaceFile: 'file:///w.code-workspace' }), true);
+  // the home folder opened as a project
+  assert.equal(originals.servesOtherProjects(path.join(home, '.cursor', 'mcp.json'), { ...scope, folders: [home] }), true);
+});
+
+test('canRemoveSharedOriginal keeps the original while its replacement is off', (t) => {
+  const root = fixture(t);
+  const src = writeFile(root, 'project/.cursor/rules/a.mdc', '---\ndescription: A\n---\nText.\n');
+  const item = shareKind(src) && { kind: 'rule', name: 'a', ext: '.mdc', src };
+  const pluginDir = makePlugin(root, 'p', { name: 'p' }) || path.join(root, 'p');
+  const snapshot = snapshotOriginal(item);
+  const { file, skipped } = shareItem(item, pluginDir, 'a', root);
+  let on = true;
+  const check = () => canRemoveSharedOriginal({ item, snapshot, destFile: file, destName: 'a', skipped, inCatalog: true, isOn: () => on });
+  assert.deepEqual(check(), { ok: true });
+  on = false; // unticked while the closing message was open
+  assert.deepEqual(check(), { ok: false, reason: 'off' });
 });

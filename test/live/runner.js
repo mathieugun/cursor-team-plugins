@@ -167,7 +167,7 @@ async function restart(answer, state) {
     }
   }
   const mod = require(path.join(ext.extensionPath, ext.packageJSON.main));
-  const hook = mod.activate({
+  const hook = await mod.activate({
     extension: ext,
     extensionMode: vscode.ExtensionMode.Test,
     globalStorageUri: vscode.Uri.file(answer.storage),

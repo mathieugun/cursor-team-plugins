@@ -232,5 +232,65 @@ module.exports = {
       /edit in the copy/,
       'the edit in the copy reached the clone',
     );
+
+    t.step('another project has the plugin on: the question counts it, and a tick here accepts nothing for it');
+    await hook.check(ALPHA, true);
+    await t.idle();
+    assert.deepEqual(hook.paused(key), []);
+    const setupFile = path.join(hook.storage, 'setup.json');
+    const stored = JSON.parse(fs.readFileSync(setupFile, 'utf8'));
+    stored.presets.find((p) => p.id === stored.defaultId).enabled = ['beta:docs'];
+    stored.projects['another-project'] = { enabled: [FULL], excluded: [] };
+    fs.writeFileSync(setupFile, JSON.stringify(stored));
+    await t.waitFor(() => !hook.registrations()[FULL], 'full to be off here');
+    await t.idle();
+    await must(t.git(['pull', '-q'], work), 'pull');
+    await push({ 'full/mcp.json': servers(9, 2) }, ALICE, 'Change alpha for the other project');
+    askedAgo(25);
+    hook.clearCalls();
+    hook.respond((c) => (c.message && c.message.startsWith('Team plugins: updating') ? 'Later' : undefined));
+    await timed();
+    assert.equal(questions().length, 1, JSON.stringify(t.messages()));
+    assert.ok(questions()[0].message.endsWith('MCP server alpha (in another project).'), questions()[0].message);
+    await syncNow();
+    assert.deepEqual(hook.paused(key), []);
+    hook.clearCalls();
+    await vscode.commands.executeCommand('teamPlugins.rename', { kind: 'plugin', key: FULL });
+    assert.deepEqual(t.messages('showErrorMessage').map((c) => c.message), [
+      "Team plugins: MCP server alpha has a version you haven't accepted. Tick it (its plugin or skill first, if that is off) before renaming full.",
+    ]);
+    await hook.check(`plugin:${FULL}`, true);
+    await t.idle();
+    assert.deepEqual(hook.paused(key).map((p) => p.id), ['acme:full/mcp/alpha']);
+    assert.ok(!mcp().includes('alpha-9'));
+    await hook.check(ALPHA, true);
+    await t.idle();
+    assert.deepEqual(hook.paused(key), []);
+    assert.ok(mcp().includes('alpha-9'));
+
+    t.step('the same on a branch where the plugin has another name');
+    await vscode.commands.executeCommand('teamPlugins.resetProjectCustomizations');
+    await t.waitFor(() => !hook.registrations()[FULL], 'full to be off again');
+    await t.idle();
+    await must(t.git(['pull', '-q'], work), 'pull');
+    await push({ 'full/mcp.json': servers(10, 2) }, ALICE, 'Change alpha once more');
+    await syncNow();
+    const pinned = `${clone}+0badcafe`;
+    await must(t.git(['clone', '-q', '-b', 'main', data.bare, pinned]), 'clone');
+    fs.renameSync(path.join(pinned, 'full'), path.join(pinned, 'pinned'));
+    const market = path.join(pinned, '.cursor-plugin', 'marketplace.json');
+    fs.writeFileSync(market, fs.readFileSync(market, 'utf8').replaceAll('full', 'pinned'));
+    const manifest = path.join(pinned, 'pinned', '.cursor-plugin', 'plugin.json');
+    fs.writeFileSync(manifest, fs.readFileSync(manifest, 'utf8').replaceAll('full', 'pinned'));
+    await must(t.git(['add', '-A'], pinned), 'add');
+    await must(t.git([...ALICE, 'commit', '-q', '-m', 'Another name on this branch'], pinned), 'commit');
+    const choices = JSON.parse(fs.readFileSync(setupFile, 'utf8'));
+    choices.projects['another-project'] = { enabled: ['acme:pinned'], excluded: [] };
+    fs.writeFileSync(setupFile, JSON.stringify(choices));
+    await t.idle();
+    await hook.check(`plugin:${FULL}`, true);
+    await t.idle();
+    assert.deepEqual(hook.paused(key).map((p) => p.id), ['acme:full/mcp/alpha']);
+    assert.ok(!mcp().includes('alpha-10'));
   },
 };
