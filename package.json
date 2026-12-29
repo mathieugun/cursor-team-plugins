@@ -251,6 +251,11 @@
         "category": "Team Plugins"
       },
       {
+        "command": "teamPlugins.currentSetup",
+        "title": "Current setup…",
+        "category": "Team Plugins"
+      },
+      {
         "command": "teamPlugins.checkGit",
         "title": "Check git",
         "category": "Team Plugins"

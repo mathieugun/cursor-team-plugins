@@ -45,13 +45,13 @@ and installation only. Internals, platform limits and releases are in `docs/deve
   (takes the `drafts` folder), `assignNames`, `mergeCatalogs`, `normalizeIds`, `followRenames`, `rememberNames`,
   `originUrl`, `withProjectBranch`, `projectBranchOf`, `followsDefault`, `withBranch`, `isAbsolutePath`), `hooks` (plugin hook configuration discovery, `normalizeDeclaredPath`,
   `matchesDeclaredComponent`, `manifestFromEntries`, `manifestOptions`, event validation and manifest filtering), `selection` (selection model, on the merged catalog, including `customize`, `combinedSelection`, `anyOf` and `preserveAliases`), `treeModel` (`isActive`, `isEmptyDrafts`, `buildTree`,
-  `buildRepositoryTree`, `buildChangesNode`, `buildConflictsNode`, `repoStatus`, `buildRepoNode`, `itemDecoration`, `rowsToShow`, `rowsNotShown`), `setupTree` (My setup: `activeItems`, `problems`, `buildSetupTree`, `nextAfterUntick`), `configured` (`readExistingClones`, `rememberRepoNames`, `nameAndMerge`, `selectionOf`, `selectionOfAll`, `mergedWith`, `selectionWith`: the
+  `buildRepositoryTree`, `buildChangesNode`, `buildConflictsNode`, `repoStatus`, `buildRepoNode`, `itemDecoration`, `rowsToShow`, `rowsNotShown`), `setupTree` (My setup: `activeItems`, `problems`, `buildSetupTree`, `nextAfterUntick`), `statusBar` (`entryState`, `entry`, `headLines`, `picker`: the status bar), `configured` (`readExistingClones`, `rememberRepoNames`, `nameAndMerge`, `selectionOf`, `selectionOfAll`, `mergedWith`, `selectionWith`: the
   steps from the settings to the merged catalog and selection, used by both extensions), `materialize`
   (`holderName`, `adoptSharedCopy`, `copyRootOf`, `syncCopy`, `markCopySynced`, `resolveConflict`, `conflictVersions`, `readCopyConflicts`, `unsentEdits`, `gcFiltered`, `isTempBuildName`, `hashCache`, `createCopyRetry`, `flushCopyEntries`, `flushBlockMessage`: the plugin copies, kept
   in sync both ways), `copyState` (`keepsCopy`, `catalogKey`: copy registration and catalog checks),
   `reconcile` (`UNRESOLVED`, `decideFile`, `pendingProjectionEdit`: copy decisions over
   hashes), `fsUtil` (`removeTree`, `caseInsensitive`, `foldName`, `renameOver`, `writeFileAtomic`, `isTempCloneName`), `lock` (`acquireLock`, `releaseLock`,
-  `withLock`, `withLockSync`, `withLockRetry`: generic interprocess locks), `git` (`makeGit`, `cleanProgress`, `cleanGitEnv`, `catFiles`), `refresh` (`syncAndApply` batches completed
+  `withLock`, `withLockSync`, `withLockRetry`: interprocess locks), `git` (`makeGit`, `cleanProgress`, `cleanGitEnv`, `catFiles`), `refresh` (`syncAndApply` batches completed
   syncs), `checkout` (`verifyCheckout`, `readCommit`, `captureCheckout`, `validateCheckout` for managed checkouts, `headOf`, `branchOf`),
   `sync` (managed clone: `syncManaged`, `prepareDiscard`, `localChanges`, `checkConflicts`, `rebasedTree`, `cleanTip`, `gitVersionOf`, `ensureGitVersion`, `parseStatusZ`,
   `discardLocalChanges`, `changedPaths`, `withCheckoutLock`, `removeStaleIndexLock`, `removeLeftovers`, `recentlySynced`,
@@ -65,7 +65,7 @@ and installation only. Internals, platform limits and releases are in `docs/deve
   from settings, the log, messages and notifications), `strictRead` (`noteReadError`,
   `readStrictly`: a failed read is an error for a publication, not a missing file), `gitUrl` (`TRANSPORT`, `parseScp`,
   `parseGitUrl`: the parts of a Git URL, no dependency; which URLs are accepted stays each caller's rule), `names` (`nameError`, `serverNameError`, `NAME_RULE`,
-  `SERVER_RULE`: the name rules, no dependency), `authoring` (scaffolds and drafts: `nameError`, `serverNameError` (from `names`), `itemNameError`, `itemIds`, `oldNameError`, `yamlScalar`,
+  `SERVER_RULE`: the name rules), `authoring` (scaffolds and drafts: `nameError`, `serverNameError` (from `names`), `itemNameError`, `itemIds`, `oldNameError`, `yamlScalar`,
   `itemFile`, `createItem`, `splitCommandLine`, `mcpEntry`, `addMcpServer`, `topLevelNameError`, `pluginLocation`,
   `destinationError`, `pluginDirError`, `createPlugin`, `movePlugin`, `renameIds`, `declaredPathsError`, `clashError`, `publishFile`, `publishError`, `repoRelative`), `jsonc` (`tokens`, `addMember`,
   `setMember`, `renameKey`, `removeMember`: edits of JSONC files that keep comments and layout), `share` (`shareKind`, `shareableItem`, `projectItems`,
@@ -89,14 +89,14 @@ and installation only. Internals, platform limits and releases are in `docs/deve
   `updateRecord`, `baselineRecord`, `pausedItems`, `applyPauses` (`raw`, `held`), `componentsToAccept`, `keysOn`, `unreviewed`, `trustOwn`, `pausedBeyondOwn`, `commitOf`, `selfOf`, `codeAt`, `acceptedCommit`, `acceptedVersion`, `heldScripts`, `claimQuestion`, `loadPauses`, `acceptKeys`, `acceptPaused`, `acceptTurnedOn`, `pauseStateMatches`, the message texts: what an
   update changed that runs code stays paused until accepted; optional `kinds` filter defaults to `ALL_KINDS`), `teamLinks` (`SKIPPED`, `gitBlobOid`, `linkError`, `linkOnPath`, `linkOnDisk`, `linksInTree`, `inFolders`, `repoLink`:
   symbolic links in team plugins, an error in both hosts), `gitCheck` (`checkGit`, `gitCheckMessage`: the Check git command's check and message), `context` (`itemContext`,
-  `splitGlobs`, `formatTokens`, `costOf`, `costLines`, `selectionCost`, `statusLines`, `viewDescription`, `itemLine`: the
+  `splitGlobs`, `formatTokens`, `costOf`, `costLines`, `selectionCost`, `statusLines`, `perChat`, `itemLine`: the
   context cost estimate), `newRepo` (`scan`, `previewMarkdown`, `redactServer`, `stillSame`, `buildRepository`,
   `checkEmptyRemote`, `initAndCommit`, `pushNew`, `remoteBranchState`, `repositoryEntry`, `originalsOf`, `removeServers`,
   `urlError`: creating a team repository from existing items), `invite` (`isNetworkGitUrl`, `buildInviteLink`,
   `parseInviteUri`, `inviteTarget`, `findConfiguredRepo`, `alreadyConfiguredMessage`: `cursor://` invite links), `polling` (`normalizeIntervalMinutes`, `pollDelayMs`, `createPollingController`: bounded polling and offline retry timers), `treeWatcher` (`createTreeWatcher`: restarts a
   tree's watcher on Linux when a folder appears), `openView` (`createViewOpener`: opens the view, also when Cursor left
   it blank), `revealRow` (`createRowRevealer`: selects a row also while the view refreshes), `sample` (`samplePaths`, `copyMissing`,
-  `readmeToShow`: copies the bundled sample catalog and project, checking destination directories).
+  `readmeToShow`: copies the bundled sample catalog and project).
 - `resources/`: the icon, the walkthrough pages and `resources/sample/` (`catalog/`, `project/`: the bundled sample,
   packaged recursively).
 - `scripts/`: `test.js` (test runner: requires git, test-owned global git config and `XDG_CONFIG_HOME`, no inherited

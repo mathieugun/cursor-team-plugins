@@ -220,6 +220,19 @@ choose **Add temporarily…** when viewing a preset.
   Each estimate shows how many tokens per chat removing that entry would save now. An item supplied twice
   counts once, so removing one entry can save zero. Your current preset and project choices still apply.
 
+### Status bar
+
+The **Team plugins** entry in the status bar stays in sight with the sidebar closed:
+`Backend · ◷ 2 · ~1.8k` is your preset, the number of temporary additions you can remove and the estimated tokens
+per chat. It says `Team plugins` in place of the name while you have a single personal preset, and it shortens a name
+over 24 characters. Hover to see the full name, the additions with their source, the cost and the repositories.
+
+The icon says the state: an error when Cursor can't load plugins, a spinner while a repository syncs, a warning when
+**Needs attention** has something or your setup can't be read, a plug-off when offline, else a plug.
+
+Click the entry, or run **Team Plugins: Current setup…**, to add or remove temporary additions, switch preset or
+**Open Team Plugins**. With no repository, draft or addition, it opens the view directly.
+
 ### Project customizations
 
 Every tick or untick saves a private addition or exclusion for the open project. A multi-root workspace has one
@@ -239,8 +252,8 @@ same folder or workspace again brings back your choices. Ticking items never edi
 
 The view estimates the per-chat context cost of your active selection (~4 chars/token):
 
-- **Active items** (`24 · ~1.2k tokens per chat`, with the breakdown in its tooltip) and the status bar tooltip show
-  the total for active items in this window.
+- **Active items** (`24 · ~1.2k tokens per chat`, with the breakdown in its tooltip) and the status bar show the total
+  for active items in this window.
 - Enabled plugins show their token count; tooltips break down always-applied rules, skill/rule descriptions, and
   glob-matched rules (shown separately, not in the always-on total).
 - Command and agent tooltips estimate the instructions loaded when invoked.
@@ -546,10 +559,11 @@ If access fails, the error notification offers **Open terminal** to run `git ls-
 
 - **Logs**: check **Output > Team Plugins** (URL credentials are redacted) and **Output > Cursor Plugins** (look for
   `Registered extension plugin: <name>`).
-- **Status bar** (`Team plugins: <count>`): hover for per-repository status, last commit and registered plugins. A
-  warning icon means a paused/failed sync; a plug-off icon means offline.
-- **Blank Team Plugins view after a reload**: a Cursor bug. Click **Team plugins** in the status bar, run
-  **Team Plugins: Open view**, or open another view and come back. The view's own icon can't repair it.
+- **Status bar**: hover for per-repository status, last commit and registered plugins. A warning icon means that
+  **Needs attention** has something or that your setup can't be read; a plug-off icon means offline.
+- **Blank Team Plugins view after a reload**: a Cursor bug. Click the Team plugins entry in the status bar and choose
+  **Open Team Plugins**, run **Team Plugins: Open view**, or open another view and come back. The view's own icon
+  can't repair it.
 - **Missing item**: look under **Needs attention** in **My setup**, then check its row in Catalog for an error icon
   explaining why Cursor drops it.
 - **`vscode.cursor.plugins is missing`**: update Cursor. **`git was not found`**: install git 2.38+ (or set `git.path`)

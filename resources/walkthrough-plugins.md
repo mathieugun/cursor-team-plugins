@@ -8,6 +8,7 @@ The **Team Plugins** view lists the repositories you follow and their plugins.
 - **Project customizations** lists your private additions and exclusions. Remove a row to follow your personal
   preset again, or use **Reset project customizations** to remove them all.
 
-The status bar item `Team plugins: <count>` shows how many plugins this window registered.
+The status bar shows your preset (`Team plugins` while you have only one), your temporary additions and the estimated
+context cost. Click it to add or remove temporary tools, switch preset or open the view.
 
 When a teammate improves a plugin, the update reaches you by itself: start a new chat to use it.

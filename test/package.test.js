@@ -269,3 +269,10 @@ test('the sidebar: My setup, Catalog, Outside, with My setup at its smallest', (
     assert.ok(menus.commandPalette.some((m) => m.command === command && m.when === 'false'), command);
   }
 });
+
+test('the status bar picker is a command of the palette', () => {
+  const { commands, menus } = require('../package.json').contributes;
+  const command = commands.find((c) => c.command === 'teamPlugins.currentSetup');
+  assert.deepEqual(command, { command: 'teamPlugins.currentSetup', title: 'Current setup…', category: 'Team Plugins' });
+  assert.ok(!menus.commandPalette.some((m) => m.command === 'teamPlugins.currentSetup'));
+});

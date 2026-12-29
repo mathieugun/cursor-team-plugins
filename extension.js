@@ -26,8 +26,8 @@ const copyState = require('./lib/copyState');
 const configured = require('./lib/configured');
 const sample = require('./lib/sample');
 const teamLinks = require('./lib/teamLinks');
-const contextCost = require('./lib/context'); // not `context`: activate and others take a parameter of that name
 const setupTree = require('./lib/setupTree');
+const statusBar = require('./lib/statusBar');
 const {
   isActive,
   isEmptyDrafts: isEmptyDraftsRepo,
@@ -117,6 +117,7 @@ const realUi = {
   // under --extensionTestsPath vscode.openFolder makes Cursor quit: Test mode records the call instead
   openFolder: (fsPath) =>
     vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(fsPath), { forceNewWindow: true }),
+  focusEditor: () => vscode.commands.executeCommand('workbench.action.focusActiveEditorGroup'),
 };
 // redactingUi: a notification never shows the credentials of a URL
 let ui = redactingUi(realUi);
@@ -188,6 +189,7 @@ let additions = []; // immutable list for this activation only, never part of cu
 // { preset, project } read together at the last apply or edit; nothing is ticked until the file was read
 const NO_SETUP = { preset: { name: 'Default', enabled: [], excluded: [] }, project: { enabled: [], excluded: [] } };
 let currentSetup = NO_SETUP;
+let onlyPreset = false; // setup.json has a single personal preset: the status bar entry doesn't name it
 let setupProblem = ''; // why nothing is applied: setup.json can't be read, or this window has no slot
 let setupEdits = Promise.resolve(); // the edits of setup.json, in the order they were asked for
 let copyPlans = new Map(); // repo key -> settings, catalog and revision used for its copies
@@ -373,6 +375,12 @@ function readCurrentSetup() {
   return setup.setupOf(setup.readSetup(setupFile), projectKey);
 }
 
+// What was read of setup.json for this project; null: nothing was.
+function useSetup(data) {
+  currentSetup = data ? setup.setupOf(data, projectKey) : NO_SETUP;
+  onlyPreset = data?.presets.length === 1;
+}
+
 // The ticks of 1.x, imported once.
 function oldSelection() {
   const config = cfg();
@@ -414,7 +422,7 @@ async function openSetup() {
     takeWindowSlot();
     step = ['read your personal setup', "Your personal setup can't be read"];
     const data = await setup.loadSetup(setupFile, oldSelection);
-    currentSetup = setup.setupOf(data, projectKey);
+    useSetup(data);
     setupProblem = '';
   } catch (err) {
     const message = err.message || String(err);
@@ -523,7 +531,6 @@ async function syncRepo(d, run, { userInitiated, check, ask = false }) {
   const hadClone = fs.existsSync(path.join(d.dir, '.git'));
   let checkFailed = false;
   s.syncing = true;
-  updateStatus();
   refreshViews();
   // a branch the project pins: a branch not found names .vscode/settings.json, not the user settings
   const described = (result) =>
@@ -1307,7 +1314,6 @@ async function doApply() {
     await leaveLostCopies();
     activeKnown = true;
     refreshViews();
-    updateStatus();
     await setNothingToShow();
     return;
   }
@@ -1432,7 +1438,6 @@ async function doApply() {
   await refreshChanges();
   await refreshUpdates(readAt);
   outsideProvider.updateMatches(eff);
-  updateStatus();
   await setNothingToShow();
 }
 
@@ -2282,13 +2287,10 @@ function syncCopies() {
   }
   const changed = updateConflicts();
   if (flushed.toSource) {
-    return refreshChanges()
-      .then(updateStatus)
-      .then(() => flushed);
+    return refreshChanges().then(() => flushed);
   }
   if (changed) {
     refreshViews();
-    updateStatus();
   }
   return flushed;
 }
@@ -2409,37 +2411,41 @@ function stopCopyWatcher() {
 
 // ---- status bar --------------------------------------------------------------------------------------------------
 
+// The rule that hides My setup (setNothingToShow), answered before the first apply too: `descs` is empty until then, and
+// the drafts folder is read here.
+function nothingConfigured() {
+  const holdsDraft = (d) =>
+    (catalogs.get(d.key) || readCatalog(d.dir)).plugins.length > 0 || !!stateOf(d.key).link || copyConflicts.some((c) => c.repo === d.key);
+  return !setupProblem && !additions.length && rawRepos().every((d) => d.kind === 'drafts' && !holdsDraft(d));
+}
+
+// Redrawn with My setup: only refreshViews calls it.
 function updateStatus() {
   if (!statusItem) {
     return;
   }
-  const count = registrar ? registrar.current.size : 0;
   const states = descs.map((d) => [d, stateOf(d.key)]);
   const failedCopies = [...copyPlans.values()].flatMap((plan) => [...plan.failed.keys()]);
-  let text;
-  if (states.some(([, s]) => s.syncing)) {
-    text = '$(sync~spin) Team plugins';
-  } else if (descs.every((d) => d.kind === 'drafts')) {
-    text = '$(plug) Team plugins: not configured';
-  } else if (!api) {
-    text = '$(error) Team plugins';
-  } else if (
-    setupProblem ||
-    states.some(([d, s]) => repoStatus(d, s).problem) ||
-    registrationErrors.length > 0 ||
-    failedCopies.length > 0 ||
-    copyConflicts.length > 0 ||
-    states.some(([, s]) => s.changes && s.changes.error)
-  ) {
-    text = `$(warning) Team plugins: ${count}`;
-  } else if (states.some(([d, s]) => isManaged(d) && s.lastResult && s.lastResult.kind === 'offline')) {
-    text = `$(debug-disconnect) Team plugins: ${count}`; // after the warnings: being offline is the least of them
-  } else {
-    text = `$(plug) Team plugins: ${count}`;
-  }
+  const shown = setupState();
+  const cost = shown.active ? setupTree.activeCost(catalog, shown.active) : null;
+  const { entries } = shown.temporary;
+  const state = statusBar.entryState({
+    api: !apiMissing,
+    configured: !nothingConfigured(),
+    setupProblem,
+    // not `descs`: it stays empty until the first apply ends
+    syncing: [...repoStates.values()].some((s) => s.syncing),
+    attention: shown.problems.length,
+    offline: states.some(([d, s]) => isManaged(d) && s.lastResult && s.lastResult.kind === 'offline'),
+  });
+  const { text, label } = statusBar.entry({ state, preset: shown.preset, onlyPreset, additions: entries.length, cost });
   statusItem.text = text;
+  statusItem.accessibilityInformation = { label };
 
-  const lines = ['Team plugins'];
+  const lines = statusBar.headLines({ preset: shown.preset, followsDefault: shown.followsDefault, additions: entries, cost });
+  if (!shown.preset.id) {
+    lines.unshift('Team plugins');
+  }
   if (remoteMachine()) {
     lines.push(`Machine: ${remoteMachine()} (remote window)`);
   }
@@ -2461,7 +2467,7 @@ function updateStatus() {
     }
     lines.push(line);
   }
-  if (!api) {
+  if (apiMissing) {
     lines.push('vscode.cursor.plugins is missing in this Cursor');
   }
   if (setupProblem) {
@@ -2476,11 +2482,8 @@ function updateStatus() {
   if (registrationErrors.length > 0) {
     lines.push(`Registration errors: ${registrationErrors.length} (see the log)`);
   }
-  const { paused: pausedNow } = effectiveSelection();
-  const cost = setupTree.activeCost(catalog, currentActive() || new Set());
-  lines.push(...contextCost.statusLines(cost));
-  if (pausedNow.size > 0) {
-    lines.push(`Paused until you review them: ${pausedNow.size}`);
+  if (shown.paused.size > 0) {
+    lines.push(`Paused until you review them: ${shown.paused.size}`);
   }
   if (registrar) {
     const { filteredRoot } = paths();
@@ -2489,7 +2492,7 @@ function updateStatus() {
       const suffix = isFilteredPath(filteredRoot, p) && entry?.partial ? ' (partial)' : '';
       return name + suffix;
     });
-    lines.push(`Active: ${names.join(', ') || 'none'}`);
+    lines.push(`Registered plugins (${names.length}): ${names.join(', ') || 'none'}`);
   }
   statusItem.tooltip = lines.join('\n');
 }
@@ -2987,6 +2990,39 @@ class PluginTree extends RowTree {
   }
 }
 
+// What My setup shows, also the status bar entry and its picker (lib/statusBar.js): the argument of buildSetupTree,
+// without the Undo.
+function setupState() {
+  const { preset, project } = normalizedSetup();
+  const layer = windowSelection();
+  const { eff, paused } = effectiveSelection(layer.raw);
+  const active = currentActive(eff);
+  return {
+    temporary: temporary.withSavings(catalog, layer, active),
+    preset: { ...preset, id: currentSetup.preset.id },
+    followsDefault: !currentSetup.project.presetId,
+    project,
+    catalog,
+    active,
+    paused,
+    problems: setupTree.problems({
+      api: !apiMissing,
+      catalog,
+      repos: descs.filter((d) => !isEmptyDrafts(d)).map((desc) => ({
+        desc,
+        state: stateOf(desc.key),
+        planProblem: copyPlans.get(desc.key)?.problem,
+        failed: copyPlans.get(desc.key)?.failed,
+      })),
+      registrationErrors,
+      registered: registrar?.current ?? new Map(),
+      eff,
+      paused,
+      conflicts: copyConflicts,
+    }),
+  };
+}
+
 class SetupTree extends RowTree {
   getChildren(node) {
     if (node) {
@@ -2996,35 +3032,7 @@ class SetupTree extends RowTree {
     if (!treeView.visible) {
       updateRowStates(treeProvider.build().pluginNodes);
     }
-    const { preset, project } = normalizedSetup();
-    const layer = windowSelection();
-    const { eff, paused } = effectiveSelection(layer.raw);
-    const active = currentActive(eff);
-    const roots = setupTree.buildSetupTree({
-      temporary: temporary.withSavings(catalog, layer, active),
-      preset: { ...preset, id: currentSetup.preset.id },
-      followsDefault: !currentSetup.project.presetId,
-      project,
-      catalog,
-      active,
-      paused,
-      problems: setupTree.problems({
-        api: !apiMissing,
-        catalog,
-        repos: descs.filter((d) => !isEmptyDrafts(d)).map((desc) => ({
-          desc,
-          state: stateOf(desc.key),
-          planProblem: copyPlans.get(desc.key)?.problem,
-          failed: copyPlans.get(desc.key)?.failed,
-        })),
-        registrationErrors,
-        registered: registrar?.current ?? new Map(),
-        eff,
-        paused,
-        conflicts: copyConflicts,
-      }),
-      undo: offeredUndo(),
-    });
+    const roots = setupTree.buildSetupTree({ ...setupState(), undo: offeredUndo() });
     this._keep(roots);
     return roots;
   }
@@ -3033,6 +3041,7 @@ class SetupTree extends RowTree {
 function refreshViews() {
   treeProvider.refresh();
   setupProvider.refresh();
+  updateStatus();
 }
 
 // The ids of the active items, null until this window knows them.
@@ -3102,10 +3111,9 @@ function editSetup(change, onWritten) {
       await change(data, key);
     }, oldSelection);
     if (projectKey === key) {
-      currentSetup = readCurrentSetup();
+      useSetup(setup.readSetup(setupFile));
       const then = onWritten?.();
       refreshViews();
-      updateStatus();
       then?.();
     }
   });
@@ -3212,7 +3220,6 @@ function setAdditions(next) {
 function removeAdditions(next) {
   setAdditions(next);
   refreshViews();
-  updateStatus();
   return apply();
 }
 
@@ -3306,6 +3313,42 @@ function keepInProject(node) {
 const temporaryAction = {
   label: 'Add temporarily…', action: 'temporary', detail: 'Keep your current setup and add these items in this window only.',
 };
+
+// ---- the status bar's picker -------------------------------------------------------------------------------------
+
+// The click on the status bar entry (fromStatusBar) and Current setup…, for the keyboard.
+async function currentSetupCommand({ fromStatusBar } = {}) {
+  if (nothingConfigured()) {
+    return openView();
+  }
+  const shown = setupState();
+  const { title, rows } = statusBar.picker({
+    roots: setupTree.buildSetupTree(shown),
+    preset: shown.preset,
+    active: shown.active,
+    cost: shown.active ? setupTree.activeCost(catalog, shown.active) : null,
+    setupProblem,
+    separator: vscode.QuickPickItemKind.Separator,
+  });
+  const picked = await ui.showQuickPick(rows, { title, matchOnDescription: true });
+  if (!picked) {
+    return; // Escape and a click elsewhere look the same: the focus stays where it is
+  }
+  if (picked.action === 'open') {
+    return openView();
+  }
+  if (fromStatusBar) {
+    // Cursor would give the focus back to the entry. At once: the action can wait minutes for a sync, and must not take
+    // the focus then.
+    await ui.focusEditor();
+  }
+  switch (picked.action) {
+    case 'add': return addTemporarily();
+    case 'remove': return removeTemporary({ temporaryId: picked.temporaryId });
+    case 'clear': return removeAdditions([]);
+    default: return pickPreset(await presetSession());
+  }
+}
 
 // ---- personal presets --------------------------------------------------------------------------------------------
 
@@ -3778,7 +3821,10 @@ function startWatchers() {
   const selectionWatcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(storage), 'setup.json'));
   const onSelection = () => {
     try {
-      if (!setupProblem && JSON.stringify(readCurrentSetup()) === JSON.stringify(currentSetup)) {
+      const data = setup.readSetup(setupFile);
+      // the number of presets counts too: another window's second one makes the status bar entry name this window's
+      if (!setupProblem && JSON.stringify(setup.setupOf(data, projectKey)) === JSON.stringify(currentSetup) &&
+          (data.presets.length === 1) === onlyPreset) {
         return;
       }
     } catch {
@@ -7423,6 +7469,7 @@ function registerCommands(context) {
     }
   });
   reg('teamPlugins.openView', openView);
+  reg('teamPlugins.currentSetup', currentSetupCommand);
   reg('teamPlugins.revealInCatalog', (node) => node?.key && revealInTree(`item:${node.key}`));
   reg('teamPlugins.undoUntick', undoUntickCommand);
   reg('teamPlugins.showProblem', showProblem);
@@ -7787,7 +7834,6 @@ async function resolveConflictCommand(node, keep) {
       entry.conflicts = (entry.conflicts || []).filter((c) => c.rel !== node.rel);
       updateConflicts();
       await refreshChanges();
-      updateStatus();
     } catch (err) {
       if (err.code === 'ESTALECOPY') {
         debouncedApply();
@@ -8365,6 +8411,7 @@ function makeTestUi() {
       const options = args[1];
       return {
         record: {
+          title: options && options.title,
           placeHolder: options && options.placeHolder,
           items: items.map(pickLabel),
           picked: items.filter((i) => i && i.picked).map(pickLabel),
@@ -8393,6 +8440,7 @@ function makeTestUi() {
     openExternal: make('openExternal', (args) => ({ record: { url: args[0] } })),
     writeClipboard: make('writeClipboard', (args) => ({ record: { text: args[0] } })),
     openFolder: make('openFolder', (args) => ({ record: { path: args[0] } })),
+    focusEditor: make('focusEditor', () => ({ record: {} })),
   };
 }
 
@@ -8612,7 +8660,12 @@ function testHook(context, uriHandler) {
         },
         changes: s.changes,
       })),
-    status: () => ({ text: statusItem.text, tooltip: String(statusItem.tooltip || '') }),
+    status: () => ({
+      text: statusItem.text,
+      tooltip: String(statusItem.tooltip || ''),
+      label: statusItem.accessibilityInformation?.label,
+      command: statusItem.command,
+    }),
     // the sync a timer does (it asks before installing an update that would pause something)
     timedSync: () => refresh({ sync: true, ask: true }),
     // the same sync as the first of a session: nothing that only an apply fills is known yet
@@ -8632,7 +8685,7 @@ function testHook(context, uriHandler) {
         repoStates.clear();
         pluginCopies = new Map();
         copyPlans = new Map();
-        currentSetup = NO_SETUP;
+        useSetup(null);
         activeKnown = false;
         registrationErrors = [];
         undo = null;
@@ -8663,7 +8716,7 @@ async function activate(context) {
   storage = context.globalStorageUri.fsPath;
   setupFile = path.join(storage, 'setup.json');
   projectKey = setup.projectKey(vscode.workspace);
-  currentSetup = NO_SETUP;
+  useSetup(null);
   setupProblem = '';
   extensionRoot = context.extension.extensionPath; // the live runner's substitute context has only `extension`
   fs.mkdirSync(storage, { recursive: true });
@@ -8675,7 +8728,7 @@ async function activate(context) {
 
   statusItem = vscode.window.createStatusBarItem('teamPlugins.status', vscode.StatusBarAlignment.Left, 100);
   statusItem.name = 'Team plugins';
-  statusItem.command = 'teamPlugins.openView';
+  statusItem.command = { command: 'teamPlugins.currentSetup', title: 'Current setup…', arguments: [{ fromStatusBar: true }] };
   statusItem.text = '$(plug) Team plugins';
   statusItem.show();
   context.subscriptions.push(statusItem);
@@ -8738,9 +8791,9 @@ async function activate(context) {
   context.subscriptions.push(vscode.window.registerUriHandler(uriHandler));
 
   // after the log, the view and the commands: a setup that can't be read is shown there, and each apply tries again
-  if (await openSetup()) {
-    refreshViews();
-  } else {
+  const opened = await openSetup();
+  refreshViews();
+  if (!opened) {
     await setNothingToShow();
   }
 
@@ -8757,7 +8810,7 @@ async function activate(context) {
     log(`plugin API: ${api.name}`);
   } else {
     log('vscode.cursor.plugins is missing: plugins cannot be registered');
-    statusItem.text = '$(error) Team plugins';
+    refreshViews();
     ui.showErrorMessage(
       'Team plugins: this Cursor cannot register plugins from extensions (vscode.cursor.plugins is missing). Update Cursor.',
     );

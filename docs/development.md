@@ -232,12 +232,16 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
     click), `registrations`, `diagnostics` (the
     problems published to the Problems panel, by path), `decoration`, `rowColor` (the colour of a row, by id), `badge` (the
     number on the view's icon), `updates` (a repository's counts, marks and removed items), `states` (per repository),
-    `status` (status bar), `logLines`, `gitCheck` (the result of the last **Check git**), `storage` and `logUri`.
+    `status` (the status bar entry: text, tooltip, accessible label and command), `logLines`, `gitCheck` (the result of the last **Check git**), `storage` and `logUri`.
   - Scenario `my-setup`: two repositories with a skill of the same name. Active items and the counts against the
     registered folders, a window that starts while another one syncs, Untick and Undo in My setup, Reveal in Catalog
     with everything collapsed, a repository that opens once for its first local change (and never reads its changes
     as none while git runs), a conflict and a pause followed from Needs attention, and an Undo of a server that an
     update changed meanwhile.
+  - Scenario `status-bar`: the entry and its picker against My setup's rows, with one preset and more, additions of one
+    name, a sync that never ends, offline, paused code, a conflict, a failed copy, a damaged setup, the first sync of a
+    window, nothing configured and drafts only. The test `ui` records `focusEditor`, so it shows when the focus is
+    taken, not where it goes on screen. No API has no scenario: `test/statusBar.test.js` covers its text and label.
   - Scenario `temporary` covers an overlapping team and personal preset, exclusions, Keep, a team edit,
     changing the base, the copies Cursor received, cancellation, a pending edit, a fresh session and a paused server.
   - Scenario `walkthrough`: **Get started** opens the walkthrough tab (`Walkthrough: Team plugins`, run again until it
@@ -765,7 +769,13 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
 ### My setup and Catalog
 
 Request 94. Two tree views over two providers (`RowTree` in `extension.js` draws the rows and keeps the ids): My setup
-(`lib/setupTree.js`) and Catalog (`lib/treeModel.js`), plus Outside team plugins. `refreshViews` refreshes the first two.
+(`lib/setupTree.js`) and Catalog (`lib/treeModel.js`), plus Outside team plugins. `refreshViews` refreshes the first two
+and redraws the status bar entry.
+
+- **Status bar** (`lib/statusBar.js`): the entry, the tooltip's first lines and the picker's rows start from
+  `setupState`, the argument of `buildSetupTree`, so they can't disagree with My setup. The picker is
+  `teamPlugins.currentSetup`; from the entry it passes `fromStatusBar`, which gives the focus to the editor before the
+  action. `nothingConfigured` is `teamPlugins.nothingToShow` answered before the first apply too.
 
 - **Active** (`activeItems`): selected, not paused, and in what Cursor received: the plugin is registered and, from a
   copy, the item is in the entry's `ids`. The list, the counts of the repositories, the cost of Active items and the
@@ -1268,8 +1278,8 @@ blobs with `git cat-file --batch` into an in-memory `fs` passed to `readCatalog`
 
 ## Known limits (details)
 
-- After a reload Cursor can leave the Team Plugins view blank (see `docs/code-shape.md`). The status bar item, the
-  notifications, the walkthrough and the commands that open the view repair it; the view's icon and Cursor's own
+- After a reload Cursor can leave the Team Plugins view blank (see `docs/code-shape.md`). **Open Team Plugins** in the status bar
+  entry's picker, the notifications, the walkthrough and the commands that open the view repair it; the view's icon and Cursor's own
   **View: Show Team Plugins** can't: the extension isn't told about them. Not repaired either when the view was moved to
   the other side bar than the Explorer's: the detour through the Explorer then changes nothing there
   (from Cursor's code, not tested).

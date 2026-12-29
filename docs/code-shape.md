@@ -418,6 +418,17 @@
   section, so that only a blank view is still not visible 500 ms later (a healthy one takes up to 80 ms) and goes
   through the Explorer. Nothing repairs it at startup: the extension can't tell that the user has moved on to another
   view, and the view must not come up by itself.
+- The status bar entry (request 96; Cursor 3.36.19, macOS, 2026-12-29: read in `workbench.desktop.main.js` and its
+  CSS; only the cut of a long name was seen on screen, not the focus or the label as read):
+  - An entry is at most 40% of the window wide and its text is cut at the end without "…". So the preset name, which
+    comes first, is cut at 24 characters, else a long one hides the additions and the cost.
+  - With no accessible label of its own, an entry is read as its text followed by the whole tooltip: it has its own.
+  - A quick pick gives the focus back to the element that had it, after a click that is the entry. So the picker's
+    command gives it to the editor (`workbench.action.focusActiveEditorGroup`) before the action, which can wait
+    minutes for a sync. With no row picked nothing touches the focus: Escape and a click elsewhere get the same answer,
+    and after a click into the chat the focus must stay there.
+  - `setup.json`'s watcher applies also when only the number of presets changed: another window's second preset makes
+    the entry name this window's.
 - `merge-tree --write-tree` needs git 2.38: `checkConflicts` and `mergeDefault` call `ensureGitVersion`, which checks
   `git version` once per underlying `run` function and caches a passing result.
 - git runs non-interactive and in the C locale: `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never` (GCM 2.6 then fails
