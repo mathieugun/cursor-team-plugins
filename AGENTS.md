@@ -1,9 +1,7 @@
 # cursor-team-plugins: developer notes
 
-Cursor (VS Code) extension, version in `package.json` (1.2.0). Plain JavaScript, CommonJS, no npm dependency, no
-build step. User documentation: `README.md` (for Cursor users: what it does, install, usage; it shows
-only the current version, with no history). Internals, platform notes, detailed limits and the release process:
-`docs/development.md`.
+Cursor extension (1.2.0 in `package.json`). Plain JavaScript, CommonJS, no dependencies or build. `README.md` covers current usage
+and installation only. Internals, platform limits and releases are in `docs/development.md`.
 
 ## Rules
 
@@ -76,7 +74,8 @@ only the current version, with no history). Internals, platform notes, detailed 
   removal shared by Share and Create team repository), `projectSettings` (`stringList`, `projectScopes`,
   `projectValues`: branch pin settings scopes),
   `setup` (private preset storage and project choices), `personal` (snapshots, editor and summary),
-  `presetActions` (personal preset changes and previews), `outside`
+  `presetActions` (personal preset changes and previews), `temporary` (window additions, previews and savings),
+  `windowCopies` (window slots, shared review guards and idle copy recovery), `outside`
   (`scan`, `match`, `shareItem`, `canRemoveOriginal`: loose project and personal inventory, other plugins from
   `~/.cursor/plugins/{local,cache}` and `~/.claude/plugins/`, team marks and Share),
   `rename`
@@ -128,6 +127,7 @@ only the current version, with no history). Internals, platform notes, detailed 
   `scripts/test.js`. `live-test.test.js` runs the launcher against a fake Cursor (`fixtures/live-fake/`).
   `pausing.live.js`, `pausing-ask.live.js` and `pausing-commands.live.js` check pausing, the question before an automatic
   update that would pause, and the commands that don't ask.
+  `temporary.live.js` checks temporary additions and removal.
   `setup-file.live.js` checks a damaged or locked `setup.json`, edits during a sync and renames.
   `local-copies.live.js` checks partly ticked plugins of a local clone and of a draft.
   `links.live.js` checks a symbolic link in a plugin, pushed (never installed) or made on disk, and its repair.

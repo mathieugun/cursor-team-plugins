@@ -15,6 +15,7 @@ improvements never reach everyone else. Team plugins keeps them in normal git re
   groups, with an estimate of their per-chat context cost.
 - **Private project choices.** Start from a personal preset and tick or untick items just for this project.
   Your teammates keep their own setup.
+- **Temporary tools.** Add a skill or a debugging preset to one window and clear it when you're done.
 - **Improve skills in place.** Edit a team skill (or ask the agent to) while working; review it under **Local
   changes**, then **Commit and push** or **Push to a new branch…** and open a pull request.
 - **Author and share.** Create local drafts, scaffold new items, inspect items loaded **Outside team plugins**, and
@@ -192,11 +193,32 @@ row is **Add repository…**.
   that is not loaded or not up to date, local changes that can't be read. Click a paused row or a conflict to go to its
   row in Catalog, and any other row to open the log.
 - **Project customizations** shows how many items this project adds and excludes (`+3 −2`).
+- **Add temporarily…** makes extra tools available to all chats in this window.
 - **Active items** lists what Cursor received, by kind, with its repository: selected, not paused, and in a registered
   plugin. A click opens the file. **Reveal in Catalog** (on the row) finds it in the tree. Untick a row to remove it
   from this project, and click **Undo** to restore what the project said about it before. There is one undo, gone with
   the next change of your selection, preset or project. A server or hook that an update changed meanwhile comes back
   paused.
+
+### Temporary additions
+
+Choose **Add temporarily…** in **My setup** or run **Team Plugins: Add temporarily…** from the Command Palette.
+Search personal presets, team presets, plugins and individual items. The picker shows the source, the extra items
+and the estimated extra tokens per chat. You can also use the clock or right-click menu in **Catalog**, or
+choose **Add temporarily…** when viewing a preset.
+
+- A temporary addition can bring back an item you excluded. It lasts across preset switches in this window.
+  Closing or reloading the window, or restarting the extension host, clears it. Other windows keep their own tools.
+- Expand a temporary preset or plugin to see what you added. Its list stays fixed, even if the preset changes
+  or a teammate adds a skill. The tools themselves still receive updates. Adding or removing them leaves
+  paused code waiting for review.
+- A clock marks items supplied only temporarily. Choose **Keep in this project** on an item to save it as a
+  project choice. Saving a preset leaves temporary additions out.
+- A tick marked **also temporary** controls your everyday choice. Untick it and the item stays available with a
+  clock. Hover to see which additions supply it. **Remove temporary addition** lets you choose between suppliers.
+- Click **×** on an entry to remove it or **Clear all temporary additions** on **Temporary** to remove them all.
+  Each estimate shows how many tokens per chat removing that entry would save now. An item supplied twice
+  counts once, so removing one entry can save zero. Your current preset and project choices still apply.
 
 ### Project customizations
 
@@ -274,7 +296,7 @@ missing descriptions, invalid JSON, conflict markers) and reports them in the vi
 Background updates keep your local changes on top of new team commits. If the same lines conflict, updates pause until
 you push to a new branch or discard. If you edit the same file differently in the copy and the repository before
 they sync, use **Conflicts** (in orange, `teamPlugins.conflictForeground`) to **Compare** and choose **Keep repository version** or **Keep copy version**.
-Unticking a conflicted item keeps the pending edit outside the active copy. Ticking it again puts
+Unticking an item or clearing a temporary addition keeps any unsent edit as a conflict outside the active copy. Ticking it again puts
 your edit back in the copy, still in conflict. Commands that act on a
 repository (**Commit and push**, **Push to a new branch…**, **Merge default branch**, **Switch branch…**, **Use global
 branch**, **Rename**, **Move to a repository**, and team preset edits) stop for that repository if its copies have unresolved conflicts, a busy sync

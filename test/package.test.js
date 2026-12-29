@@ -182,35 +182,68 @@ const MENU_BEFORE = {
 
 // The view that has the rows of a contextValue: a menu entry for another view would never show.
 function viewOf(contextValue) {
-  if (/^(customizations?|active.*|attention|problem)$/.test(contextValue)) {
+  if (/^(customizations?|active.*|temporary.*|attention|problem)$/.test(contextValue)) {
     return 'setup';
   }
   return contextValue.startsWith('outside') ? 'outside' : 'plugins';
 }
 
-function menuOf(contextValue) {
+function menuEntries(contextValue) {
   const menu = require('../package.json').contributes.menus['view/item/context'];
-  const offered = menu.filter(({ when }) => {
+  return menu.filter(({ when }) => {
     const m = /^view == teamPlugins\.(setup|plugins|outside) && viewItem (?:=~ \/(.*)\/|== (\S+))$/.exec(when);
     assert.ok(m, `a when expression this test can't read: ${when}`);
     return m[1] === viewOf(contextValue) && (m[2] !== undefined ? new RegExp(m[2]).test(contextValue) : m[3] === contextValue);
   });
-  return [...new Set(offered.map((e) => e.command.replace('teamPlugins.', '')))].sort();
 }
 
-test('the right-click menu: Convert to OpenCode on plugins, agents and servers, the rest as before', () => {
+function menuOf(contextValue) {
+  return [...new Set(menuEntries(contextValue).map((e) => e.command.replace('teamPlugins.', '')))].sort();
+}
+
+test('Catalog menus preserve prior actions and offer Add temporarily on plugins and items', () => {
   const sorted = (text) => text.split(' ').filter(Boolean).sort();
   for (const [contextValue, commands] of Object.entries(MENU_BEFORE)) {
-    const added = contextValue.startsWith('plugin') ? ['convertToOpenCode'] : [];
-    assert.deepEqual(menuOf(contextValue), [...sorted(commands), ...added].sort(), contextValue);
+    const selectable = /^(plugin|child|hooks)(\.|$)/.test(contextValue);
+    const additions = selectable ? ['addTemporarily'] : [];
+    if (contextValue.startsWith('plugin')) {
+      additions.push('convertToOpenCode');
+    }
+    const expected = [...sorted(commands), ...additions];
+    assert.deepEqual(menuOf(contextValue), expected.sort(), contextValue);
+    if (selectable) {
+      assert.deepEqual(menuOf(`${contextValue}.temporary`), [...expected, 'removeTemporary'].sort(), contextValue);
+      const keep = contextValue.startsWith('plugin') ? [] : ['keepInProject'];
+      assert.deepEqual(menuOf(`${contextValue}.temporaryOnly`), [...expected, 'removeTemporary', ...keep].sort(), contextValue);
+    }
     // an agent or a server: the same commands as another item, and the two new ones
     if (/^child(\.|$)/.test(contextValue)) {
       const suffix = contextValue.slice('child'.length);
-      assert.deepEqual(menuOf(`child.convertible${suffix}`), [...sorted(commands), 'convertToOpenCode'].sort(), contextValue);
-      assert.deepEqual(menuOf(`child.convertible.outdated${suffix}`),
-        [...sorted(commands), 'convertToOpenCode', 'markOpenCodeUpToDate'].sort(), contextValue);
+      const convertible = [...expected, 'convertToOpenCode'];
+      const outdated = [...convertible, 'markOpenCodeUpToDate'];
+      assert.deepEqual(menuOf(`child.convertible${suffix}`), convertible.sort(), contextValue);
+      assert.deepEqual(menuOf(`child.convertible.outdated${suffix}`), outdated.sort(), contextValue);
+      assert.deepEqual(menuOf(`child.convertible.outdated${suffix}.temporaryOnly`),
+        [...outdated, 'removeTemporary', 'keepInProject'].sort(), contextValue);
     }
   }
+});
+
+test('Temporary menu actions work with the mouse and keyboard', () => {
+  const { commands, menus } = require('../package.json').contributes;
+  assert.equal(commands.find((c) => c.command === 'teamPlugins.addTemporarily').icon, '$(clock)');
+  assert.ok(!menus.commandPalette.some((m) => m.command === 'teamPlugins.addTemporarily' && m.when === 'false'));
+  const groups = (contextValue, command) => menuEntries(contextValue)
+    .filter((m) => m.command === `teamPlugins.${command}`).map((m) => m.group);
+  for (const row of ['plugin', 'child', 'hooks.paused', 'child.convertible.paused.temporaryOnly']) {
+    assert.deepEqual(groups(row, 'addTemporarily'), ['inline', '0_temporary@1'], row);
+  }
+  assert.deepEqual(groups('temporary', 'clearTemporary'), ['inline', '0_temporary@2']);
+  assert.deepEqual(groups('temporaryEntry', 'removeTemporary'), ['inline', '0_temporary@2']);
+  assert.deepEqual(menuOf('temporaryEntry.temporaryOnly'), ['keepInProject', 'removeTemporary']);
+  assert.deepEqual(menuOf('temporaryMember.temporaryOnly'), ['keepInProject']);
+  assert.deepEqual(menuOf('activeItem.temporaryOnly'), ['keepInProject', 'removeTemporary', 'revealInCatalog']);
+  assert.deepEqual(menuOf('activeItem.temporary'), ['removeTemporary', 'revealInCatalog']);
 });
 
 test('the sidebar: My setup, Catalog, Outside, with My setup at its smallest', () => {
@@ -227,7 +260,7 @@ test('the sidebar: My setup, Catalog, Outside, with My setup at its smallest', (
   assert.ok(titles(false).includes('addRepository') && titles(false).includes('openRepo') && titles(false).includes('showLog'));
   // every command of a menu of an active item exists, and Reveal in Catalog is also an icon on the row
   const known = new Set(commands.map((c) => c.command));
-  const active = menus['view/item/context'].filter((m) => m.when.includes('viewItem == activeItem'));
+  const active = menuEntries('activeItem');
   assert.ok(active.length > 0 && active.every((m) => known.has(m.command)));
   assert.ok(active.some((m) => m.command === 'teamPlugins.revealInCatalog' && m.group === 'inline'));
   assert.ok(commands.find((c) => c.command === 'teamPlugins.revealInCatalog').icon);

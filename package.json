@@ -205,6 +205,29 @@
         "category": "Team Plugins"
       },
       {
+        "command": "teamPlugins.addTemporarily",
+        "title": "Add temporarily…",
+        "category": "Team Plugins",
+        "icon": "$(clock)"
+      },
+      {
+        "command": "teamPlugins.removeTemporary",
+        "title": "Remove temporary addition",
+        "category": "Team Plugins",
+        "icon": "$(close)"
+      },
+      {
+        "command": "teamPlugins.clearTemporary",
+        "title": "Clear all temporary additions",
+        "category": "Team Plugins",
+        "icon": "$(clear-all)"
+      },
+      {
+        "command": "teamPlugins.keepInProject",
+        "title": "Keep in this project",
+        "category": "Team Plugins"
+      },
+      {
         "command": "teamPlugins.syncNow",
         "title": "Sync now",
         "category": "Team Plugins",
@@ -499,12 +522,12 @@
       "view/item/context": [
         {
           "command": "teamPlugins.revealInCatalog",
-          "when": "view == teamPlugins.setup && viewItem == activeItem",
+          "when": "view == teamPlugins.setup && viewItem =~ /^activeItem(\\.temporary(Only)?)?$/",
           "group": "inline"
         },
         {
           "command": "teamPlugins.revealInCatalog",
-          "when": "view == teamPlugins.setup && viewItem == activeItem",
+          "when": "view == teamPlugins.setup && viewItem =~ /^activeItem(\\.temporary(Only)?)?$/",
           "group": "1_catalog@1"
         },
         {
@@ -522,12 +545,57 @@
           "group": "inline"
         },
         {
+          "command": "teamPlugins.clearTemporary",
+          "when": "view == teamPlugins.setup && viewItem == temporary",
+          "group": "inline"
+        },
+        {
+          "command": "teamPlugins.clearTemporary",
+          "when": "view == teamPlugins.setup && viewItem == temporary",
+          "group": "0_temporary@2"
+        },
+        {
+          "command": "teamPlugins.removeTemporary",
+          "when": "view == teamPlugins.setup && viewItem =~ /^temporaryEntry(\\.temporaryOnly)?$/",
+          "group": "inline"
+        },
+        {
+          "command": "teamPlugins.removeTemporary",
+          "when": "view == teamPlugins.setup && viewItem =~ /^(temporaryEntry(\\.temporaryOnly)?|activeItem\\.temporary(Only)?)$/",
+          "group": "0_temporary@2"
+        },
+        {
+          "command": "teamPlugins.keepInProject",
+          "when": "view == teamPlugins.setup && viewItem =~ /^(activeItem|temporaryMember|temporaryEntry)\\.temporaryOnly$/",
+          "group": "0_temporary@1"
+        },
+        {
+          "command": "teamPlugins.addTemporarily",
+          "when": "view == teamPlugins.plugins && viewItem =~ /^(plugin|child|hooks)(\\.|$)/",
+          "group": "inline"
+        },
+        {
+          "command": "teamPlugins.addTemporarily",
+          "when": "view == teamPlugins.plugins && viewItem =~ /^(plugin|child|hooks)(\\.|$)/",
+          "group": "0_temporary@1"
+        },
+        {
+          "command": "teamPlugins.keepInProject",
+          "when": "view == teamPlugins.plugins && viewItem =~ /^(child|hooks)\\..*temporaryOnly$/",
+          "group": "0_temporary@2"
+        },
+        {
+          "command": "teamPlugins.removeTemporary",
+          "when": "view == teamPlugins.plugins && viewItem =~ /^(plugin|child|hooks)\\.(.*\\.)?temporary(Only)?$/",
+          "group": "0_temporary@3"
+        },
+        {
           "command": "teamPlugins.setWholePluginOn",
-          "when": "view == teamPlugins.plugins && viewItem =~ /^plugin(\\.draft)?(\\.paused)?$/"
+          "when": "view == teamPlugins.plugins && viewItem =~ /^plugin(\\.draft)?(\\.paused)?(\\.temporary(Only)?)?$/"
         },
         {
           "command": "teamPlugins.setWholePluginOff",
-          "when": "view == teamPlugins.plugins && viewItem =~ /^plugin(\\.draft)?(\\.paused)?$/"
+          "when": "view == teamPlugins.plugins && viewItem =~ /^plugin(\\.draft)?(\\.paused)?(\\.temporary(Only)?)?$/"
         },
         {
           "command": "teamPlugins.commitAndPush",
@@ -581,7 +649,7 @@
         },
         {
           "command": "teamPlugins.showChanges",
-          "when": "view == teamPlugins.plugins && viewItem =~ /^(child(\\.convertible(\\.outdated)?)?(\\.paused)?|skillFile(\\.(new|updated))?|(plugin|child|hooks)\\.paused|script\\.paused)$/",
+          "when": "view == teamPlugins.plugins && viewItem =~ /^(child(\\.convertible(\\.outdated)?)?(\\.paused)?|skillFile(\\.(new|updated))?|(plugin|child|hooks)\\.paused|script\\.paused)(\\.temporary(Only)?)?$/",
           "group": "0_updates@1"
         },
         {
@@ -641,7 +709,7 @@
         },
         {
           "command": "teamPlugins.moveDraft",
-          "when": "view == teamPlugins.plugins && viewItem == plugin.draft",
+          "when": "view == teamPlugins.plugins && viewItem =~ /^plugin\\.draft(\\.temporary(Only)?)?$/",
           "group": "1_draft@1"
         },
         {
@@ -711,6 +779,18 @@
         },
         {
           "command": "teamPlugins.removeCustomization",
+          "when": "false"
+        },
+        {
+          "command": "teamPlugins.removeTemporary",
+          "when": "false"
+        },
+        {
+          "command": "teamPlugins.clearTemporary",
+          "when": "false"
+        },
+        {
+          "command": "teamPlugins.keepInProject",
           "when": "false"
         },
         {

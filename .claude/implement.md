@@ -56,7 +56,7 @@ scenarios can't show.
   fixture its own `--name`), one project folder per project setup under the scratchpad (open it with `Ctrl+R`),
   and git identities in the test clones. Set up personal presets and project customizations in Cursor and verify
   them in the extension host's `setup.json`. A branch pin still uses `projectRepositories` in workspace settings.
-  Windows on the same host share managed clones. Windows of the same project share its plugin copies. Run tests
+  Windows on the same host share managed clones. Windows of the same project have separate plugin copies. Run tests
   that change them last.
 - **Ping me** cases here: a teammate's push arriving, an edit of a registered copy or of the clone.
 - The user is almost always out of Cursor usage: never ask. A test that needs Cursor's own agent goes in the optional

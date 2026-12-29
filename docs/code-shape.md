@@ -5,7 +5,7 @@
   after its **folder** (not `plugin.json`'s `name`): filtered copies keep the plugin's folder name
   (`filtered/<name>-<hash>/<folder>`). Every plugin of a managed repository needs a copy, even a text-only plugin, since
   Git can add its first script or hook during a pull. Registering the clone would expose files as Git writes them.
-  The copy's hash uses the plugin name, canonical source, registered folder and project key. A project pin
+  The copy's hash uses the plugin name, canonical source, registered folder and project window slot. A project pin
   already has its own clone. Two projects with different presets and no customizations must have different copies,
   while a change of preset or customizations keeps the same editing path. `syncCopy` rejects a different source or
   a holder with another child instead of the expected plugin. `gcFiltered` matches temporary builds with
@@ -143,7 +143,7 @@
   (sync, commit and push, push to a new branch, discard: `lock.withLock` of `lib/lock.js` plus the removal of a stale
   `index.lock`; the lock's mtime is refreshed every minute, so a 30-minute clone
   is never taken for a stale lock) and `lock.withLockSync` (copy syncs and conflict resolution, including
-  local repositories where windows can also share a copy). Within a window they also go through the operation
+  local repositories where windows also edit the same source). Within a window they also go through the operation
   queue (`enqueue`). When another operation holds the repository lock, `doApply` defers the update of the copy
   and escalates the retry timer
   to run `doApply` once the lock clears (continuing on capped backoff past 60 s so long remote operations never leave a
@@ -317,15 +317,57 @@
   fixes) turned the plugin off for a project on a branch without the rename and after a rename was discarded before its commit.
   The cost is that an old name can't be used again: `followRenames` never redirects an id that exists, so an old stored id would
   turn on the new, unrelated plugin. The extension refuses that name (rule 1 of 04-simple-rules.md).
+- A record leads to an agent (OpenCode gives it permissions), to a server, to hooks or to a whole plugin only from an old id that
+  can't have been another kind of item (`LEADS_TO`). One
+  written by hand from a skill to a server turned that server on for everyone who had the skill, without a question if its code was
+  accepted already. Comparing the kinds of both ids was tried first. It can't work: an old id only has its text, a plugin's name can hold
+  a `/`, and `docs/mcp/tools/skills/w` or `review/skills/mcp` read like a server. The cost: after the rename of a plugin with a
+  `/` in its name, its agents, servers and hooks that were ticked one by one have to be ticked again. All other renames are followed.
 - A rename waits until all the code it moves was accepted, whatever is on. The first check looked at what this project has
   paused, and a rename from a project with the plugin off let another project's unreviewed script through.
 - The project key ignores letter case on Windows and macOS. Two folders that differ only in case, possible on a
   case-sensitive macOS volume, share their choices: rarer than one folder opened under two spellings.
 - Both recent managed copy formats used the same hash with two empty override lists for an ordinary copy. The
   first project to take the repository lock adopts it by rename, so it inherits saved conflicts and unsent edits.
-  Other projects build their own copies from the source. Never switch holders as a way to change ticks. Request
-  95-temporary-additions.md needs distinct copies for simultaneous windows of the same project with different
-  temporary additions. It must keep each editing path stable for the whole window session.
+  Other projects build their own copies from the source. Never switch holders as a way to change ticks.
+- Temporary additions (request 95) belong to one activation. On macOS with Cursor 3.36.19, a test window loaded
+  a temporary skill before both Reload Window and Restart Extension Host. Each command started a new host with
+  only the lasting selection, in the same registered folder. In two isolated Cursor processes opening the same
+  folder with shared extension storage, the same plugin loaded different skills from different folders. After both
+  exited, a third launch recovered an unsent edit in the second copy as a conflict and kept the skill off.
+- Take a slot before registering anything. Moving to a private copy on the first temporary choice would strand
+  editors writing to the original path. Slot zero keeps the ordinary project key. The others use the key and a
+  number so a future session can recover a closed window's edits. `openSetup` takes it, not `activate`: a storage folder that
+  can't be written then shows its reason in the view and is tried again. A local plugin that becomes full only through
+  temporary choices stays in a copy, or Cursor would see new items in the source before the next apply.
+- A window slot is held for days, so "its pid is alive" and "another host" can't mean busy for ever as they do for the other
+  locks: after a crash, a reused pid or a renamed machine kept the slot, its edits and its ids. Each window refreshes its slot's lock
+  every minute and looks at the others. One whose lock did not change for ten beats of the watching window is freed
+  (`freeAbandonedSlots`). It counts beats and doesn't compare times: after a machine slept, every lock looks old until its own
+  window beats, and a window that just woke up would have lost its slot. All projects are looked at, as the ids of a dead window
+  count in every project. The other locks keep their rule.
+- A window that hung that long can wake up without its slot. It used to go on writing there, and wiped the ids that the new owner
+  shares to protect paused code. So it asks (`owned`) before it publishes, cleans up or syncs a copy (`checkCopyPlan`), and
+  `holdWindowSlot` takes another slot and shares its additions there. Its beat notices too (`lost`), as nothing else may happen in it.
+  A lock that can't be read counts as lost: it may be the new owner's. When the beat saw that, the slot stays lost, as nothing
+  refreshes its lock any more; opening one again usually gives the same slot. While the setup can't be read, what runs stays, except from a
+  lost slot (`leaveLostCopies`): the other window decides what is in those copies.
+- A slot of before that can't be used is passed over, at the start (`openWindow`) and when its copies are checked
+  (`withIdleSlots`). Only a new slot's error is thrown, and its folder removed: the storage
+  itself can't be written, and trying more numbers would never end.
+- One copy left by a closed window that can't be read or synced is logged and passed over (`recoverCopies`). Its error used to stop
+  the whole repository. A conflict found earlier in it stays listed, also while the repository is busy.
+- The ids of the other windows are never guessed: when one can't be read, `liveIds` throws. A tick is then saved but accepts no
+  code, and an update that would ask first ends with an error until the ids can be read.
+- Originals are removed only when their replacement is on without the temporary additions (`isOnNow`): those end with the window.
+- The memory of an addition is a list of available ids in their original repositories. Following a preset, a
+  plugin wildcard or a replacement repository of the same name could enable something the user never picked.
+  The list has no effect on preset saving. The host shares just the ids under its slot lock to guard code review
+  across windows. Without them, ticking an item elsewhere could accept a change paused here, and a timed sync
+  could skip the question before pausing it. The ids follow recorded renames as a lasting choice does (`overlay`), only within
+  their repository. A draft has no such record, so its rename or move changes the ids themselves (`moveEntries`).
+  The lock token ties the shared ids to one live session. They never
+  restore an addition. OpenCode uses a shared publication and has no Cursor window selection.
 - `collapsibleState` counts only the first time Cursor draws a row: a refresh keeps the rows as the user left them, so
   `PluginTree` opens what an update marked or paused with `treeView.reveal(node, { expand: true, select: false, focus: false })`
   (Cursor 3.33, live scenario `pausing`). It also returns `Expanded` for those rows: one drawn later starts open, and then

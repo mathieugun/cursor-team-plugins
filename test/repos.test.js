@@ -518,8 +518,48 @@ test('followRenames and normalizeIds read ids through the records', (t) => {
     'team:review',
     'team:review/skills/new',
   ]);
+  // a record from a skill to a server, hooks or a whole plugin is not followed: nobody chose that one
+  const kinds = { plugins: [{ name: 't:p', children: [
+    { id: 't:p/mcp/lint', kind: 'mcp' }, { id: 't:p/hooks', kind: 'hooks' }, { id: 't:p/skills/c', kind: 'skill' },
+  ] }], renamed: new Map([
+    ['t:p/skills/a', 't:p/mcp/lint'], ['t:p/skills/h', 't:p/hooks'], ['t:p/skills/w', 't:p'], ['t:old', 't:p/mcp/lint'],
+    ['t:p/skills/b', 't:p/skills/a'], ['t:q', 't:p'], ['t:p/mcp/old', 't:p/mcp/lint'], ['t:p/commands/c', 't:p/skills/c'],
+  ]) };
+  assert.deepEqual(['a', 'h', 'w', 'b'].map((n) => followRenames(kinds, `t:p/skills/${n}`)),
+    ['t:p/skills/a', 't:p/skills/h', 't:p/skills/w', 't:p/skills/b']);
+  assert.equal(followRenames(kinds, 't:old'), 't:old');
+  assert.equal(followRenames(kinds, 't:q/skills/c'), 't:p/skills/c');
+  assert.equal(followRenames(kinds, 't:q/mcp/lint'), 't:p/mcp/lint');
+  assert.equal(followRenames(kinds, 't:q/hooks'), 't:p/hooks');
+  assert.equal(followRenames(kinds, 't:p/mcp/old'), 't:p/mcp/lint');
+  assert.equal(followRenames(kinds, 't:p/commands/c'), 't:p/skills/c');
   // a catalog built by hand has no records
   assert.equal(followRenames({ plugins: [] }, 'team:docs'), 'team:docs');
+});
+
+test('followRenames with plugins whose name holds a slash', () => {
+  const kinds = { skills: 'skill', mcp: 'mcp', agents: 'agent' };
+  const follow = (id, plugins, renamed) => followRenames({
+    plugins: Object.entries(plugins).map(([name, items]) => ({
+      name: `t:${name}`, children: items.map((item) => ({ id: `t:${name}/${item}`, kind: kinds[item.split('/')[0]] })),
+    })),
+    renamed: new Map(Object.entries(renamed).map(([from, to]) => [`t:${from}`, `t:${to}`])),
+  }, `t:${id}`).slice(2);
+  // the old name of the plugin is in no catalog any more
+  assert.equal(follow('group/docs', { newdocs: ['skills/a'] }, { 'group/docs': 'newdocs' }), 'newdocs');
+  assert.equal(follow('@org/a/skills/d', { '@org/b': ['skills/d'] }, { '@org/a/skills/d': '@org/b/skills/d' }), '@org/b/skills/d');
+  assert.equal(follow('review/mcp/t', { 'docs/mcp/custom': ['mcp/t'] }, { review: 'docs/mcp/custom' }), 'docs/mcp/custom/mcp/t');
+  // an agent is followed from an agent only: OpenCode gives it permissions
+  const toAgent = (id) => follow(id, { ops: ['agents/deploy.md'] }, { [id]: 'ops/agents/deploy.md' });
+  for (const id of ['p/agents/ship.md', 'p/agents/team/ship.md']) {
+    assert.equal(toAgent(id), 'ops/agents/deploy.md');
+  }
+  for (const id of ['p/skills/a', 'p/commands/a.md', 'p/rules/a.mdc', 'p/skills/agents/a', 'docs/agents/skills/a', 'docs/agents/x/skills/a']) {
+    assert.equal(toAgent(id), id);
+  }
+  // a skill whose id looks like a server's, by its former plugin or by a plugin added since
+  assert.equal(follow('docs/mcp/tools/skills/w', { review: ['mcp/lint'] }, { 'docs/mcp/tools/skills/w': 'review/mcp/lint' }), 'docs/mcp/tools/skills/w');
+  assert.equal(follow('review/skills/mcp', { review: [], 'review/skills': [], ops: ['mcp/prod'] }, { 'review/skills/mcp': 'ops/mcp/prod' }), 'review/skills/mcp');
 });
 
 test('rememberNames', () => {

@@ -238,6 +238,8 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
     with everything collapsed, a repository that opens once for its first local change (and never reads its changes
     as none while git runs), a conflict and a pause followed from Needs attention, and an Undo of a server that an
     update changed meanwhile.
+  - Scenario `temporary` covers an overlapping team and personal preset, exclusions, Keep, a team edit,
+    changing the base, the copies Cursor received, cancellation, a pending edit, a fresh session and a paused server.
   - Scenario `walkthrough`: **Get started** opens the walkthrough tab (`Walkthrough: Team plugins`, run again until it
     shows: Cursor registers the walkthrough a few seconds after startup, and before that the command opens the generic
     Welcome tab), then **Check git** with the machine's git and with a `git.path` that doesn't exist. Step completion
@@ -337,9 +339,9 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   A full selection copies ordinary files including MCP and hook configs verbatim. Keep scripts and
   dependencies inside the plugin since paths to siblings of the plugin resolve against the holder.
   Fully selected local plugins and drafts run from source unless they need a different folder
-  name or a saved hook exclusion.
+  name or a saved hook exclusion, or temporary additions supply part of that selection.
 - A holder's name depends on the qualified plugin name, canonical source directory, registration folder
-  and private project key. A project branch has its own source directory. Selection changes, new items
+  and project window slot. A project branch has its own source directory. Selection changes, new items
   and hook changes update the existing folder. The first project to need the old shared holder from
   1.1.0 or 1.2.0 takes it over under the repository lock, with pending edits and conflicts.
 - Each holder has a `README.md` beside the registered plugin folder. The note names the repository and the absolute
@@ -463,7 +465,16 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   and a `SKILL.md`, in any case, directly in it is refused like a link); a local clone and the drafts also skip a folder that can be
   neither listed nor entered (`local`). In a copy such links are left out (see the log). A file created in a copy at the
   path of an excluded skill or rule never syncs automatically to the repository.
-- Windows of the same project share a copy. Every open window marks the copies it uses
+- Each window holds a slot in `window-copies/<project key>/<number>/` for its activation (`lib/windowCopies.js`).
+  Slot 0 uses the original project key for `holderName` and takes over any old shared copy. Extra slots use
+  `[projectKey, number]`. A local owner known to have exited gives up its slot immediately. One that can't be known to
+  (a reused PID, a foreign host) gives it up once another open window saw ten minutes pass without its heartbeat; with
+  no other window open for that long, its slot stays busy. An extension host that hangs that long while another window runs
+  also loses its slot: it goes on in another one. A slot whose files can't be read or written is logged and passed over. Under the repository lock, `recoverCopies` claims idle
+  slots briefly, checks their copies for unsent edits, and passes edits through the same sync before the current
+  window's copy is built. A copy that fails is logged and doesn't stop the others. Idle conflicts are tracked by holder and
+  can be resolved while the slot stays free.
+  Every open window marks the copies it uses
   hourly. Unused holders are eligible for cleanup after a week, except those that hold a
   conflict, a saved edit or an edit that never reached the repository. A copy whose plugin leaves the catalog,
   or runs from another copy, is never synced again: when the window drops it, a warning counts its conflicts and its
@@ -472,7 +483,7 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   digits, `.`, `_` and `-` replaced by `_` (the plugin's own folder name, which Cursor uses, is unchanged).
 - Each apply reads the selected preset and choices for its project from the private setup. Under the repository
   lock, copy updates and queued flushes compare that serialized setup with the latest read and also check the
-  catalog and checkout. Changes in another project's setup matter only if they edit the preset this window
+  catalog, checkout and identity of the in-memory temporary list. Changes in another project's setup matter only if they edit the preset this window
   follows. An outdated plan waits for a new apply. Commands that flush copies or resolve conflicts run a pending
   or outdated apply first (`applyIfStale`). `headOf` in `lib/checkout.js` reads the checkout commit from ref files.
 - Several windows share one clone: a lock file serialises every operation that changes it (sync, commit and push, push
@@ -666,7 +677,8 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   `readCatalog` returns `renamed`; `mergeCatalogs` prefixes it with the repository name (a `Map`) and builds
   `formerNames`; `normalizeIds` runs every id through `followRenames`: an id that exists in the catalog is never
   redirected (a hand-made reuse of an old name, which the view reports); else the repository's former name is replaced, then the records are
-  followed (the exact id, else its plugin part, up to 10 steps, never twice through one id). Personal presets and
+  followed (the exact id, else its plugin part, up to 10 steps, never twice through one id, and to an agent, a server,
+  hooks or a plugin only from an id that can't be another kind of item). Personal presets and
   project choices follow recorded renames when they are read, and an edit keeps the names as they were written
   (`selection.preserveAliases`). An old name is therefore not given to something else: `authoring.oldNameError` refuses a new,
   shared, moved or renamed plugin or item whose id is a key of `renamed`, except to undo that rename, and `readCatalog` warns
@@ -765,6 +777,23 @@ Request 94. Two tree views over two providers (`RowTree` in `extension.js` draws
 - **Undo** holds the setup as written (`after`): offered only while the setup and the project are still those.
 - `teamPlugins.nothingToShow` hides My setup while Catalog has no repository, so that only the welcome text shows.
   It is false while unknown.
+
+### Temporary additions
+
+`lib/temporary.js` expands each available choice to specific ids and repository keys. A plugin with no
+children matches only while it has none. Ids follow the renames that their repository recorded, and `moveEntries` those of a draft.
+`overlay` gives each entry its label of now and a `currentId`, by which `isAdded` knows a renamed item again.
+Missing items remain listed as unavailable. Removing and adding an
+entry again takes a fresh snapshot. `overlay` combines these ids with the project's lasting selection before
+pauses. It keeps the suppliers of each id for both views. The picker uses the eligible items after pauses,
+and removal estimates use the active inventory. `costDifference` rounds the two context buckets separately
+before and after each change. Shared items only contribute to savings when the final supplier goes away.
+
+`presetSession` checks the preview again under the setup lock. Adding leaves the stored setup untouched.
+`selectionChanges` supplies the same executable confirmation as switching presets. Keep writes a single
+project choice without accepting code. The slot's optional `selection.json` advertises ids bound to the
+current `owner.lock` token. Only shared review checks read those ids (`allSelections` in `extension.js`).
+They become irrelevant on release or host exit. The window's own entries live only in memory.
 
 ### Outside team plugins
 
@@ -1212,7 +1241,7 @@ blobs with `git cat-file --batch` into an in-memory `fs` passed to `readCatalog`
 - Each machine has its own clones: an agent's edit in a remote window lands in that machine's clone and shows in its
   Local changes; it is committed and pushed from a window on that machine. Several windows on the same remote machine
   share its clone, as local windows do.
-- Windows on the same SSH host and project share its setup and plugin copies.
+- Windows on the same SSH host and project share lasting choices. Each has its own temporary additions and plugin copies.
 - The status bar tooltip shows `Machine: <host> (remote window)`, and the error messages name the machine. In a remote
   window, **Output > Team Plugins** and Cursor's own plugin log are on the remote machine.
 

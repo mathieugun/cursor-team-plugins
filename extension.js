@@ -20,6 +20,8 @@ const personal = require('./lib/personal');
 const presetActions = require('./lib/presetActions');
 const selection = require('./lib/selection');
 const setup = require('./lib/setup');
+const temporary = require('./lib/temporary');
+const windowCopies = require('./lib/windowCopies');
 const copyState = require('./lib/copyState');
 const configured = require('./lib/configured');
 const sample = require('./lib/sample');
@@ -178,13 +180,15 @@ let queue = Promise.resolve();
 let storage = '';
 let extensionRoot = ''; // the extension's folder: where resources/sample is
 let lastGitCheck = null; // the result of the last Check git (Test mode reads it)
-let pluginCopies = new Map(); // plugin name -> { plugin, ids, hooksDisabled, holder, copyRoot, conflicts }
+let pluginCopies = new Map(); // plugin name (idle conflicts: holder) -> { plugin, ids, hooksDisabled, holder, copyRoot, conflicts }
 let setupFile;
 let projectKey;
+let windowSlot; // undefined until openSetup could take one
+let additions = []; // immutable list for this activation only, never part of currentSetup
 // { preset, project } read together at the last apply or edit; nothing is ticked until the file was read
 const NO_SETUP = { preset: { name: 'Default', enabled: [], excluded: [] }, project: { enabled: [], excluded: [] } };
 let currentSetup = NO_SETUP;
-let setupProblem = ''; // why setup.json can't be read
+let setupProblem = ''; // why nothing is applied: setup.json can't be read, or this window has no slot
 let setupEdits = Promise.resolve(); // the edits of setup.json, in the order they were asked for
 let copyPlans = new Map(); // repo key -> settings, catalog and revision used for its copies
 let copyConflicts = []; // the conflicts of all copies, as given to buildConflictsNode
@@ -375,19 +379,51 @@ function oldSelection() {
   return { enabled: config.get('enabled'), excluded: config.get('excluded') };
 }
 
-// Reads setup.json for this window. false when it can't: what runs stays as it is, and the view and a message say why.
+// This window's slot for its project, taken before anything is registered. Additions end with the project.
+function takeWindowSlot() {
+  const key = setup.projectKey(vscode.workspace);
+  if (key !== projectKey) {
+    windowSlot?.close();
+    windowSlot = undefined;
+    projectKey = key;
+    additions = [];
+  }
+  holdWindowSlot();
+}
+
+// A window that hung for minutes can have lost its slot to another one (windowCopies.freeAbandonedSlots). It goes on in a
+// free slot, with its additions: the next apply registers the copies of that slot.
+function holdWindowSlot() {
+  if (windowSlot && !windowSlot.owned()) {
+    log('another window took over the plugin copies of this one: using others');
+    windowSlot.close();
+    windowSlot = undefined;
+  }
+  windowSlot ??= windowCopies.openWindow(storage, projectKey, {
+    skipped: (dir, err) => logOnce(`slot:${dir}:${err.message}`, `cannot use ${dir}, its plugin copies are left as they are: ${err.message}`),
+    lost: debouncedApply,
+  });
+  windowSlot.publish(additions.flatMap((e) => e.ids));
+}
+
+// Takes the window's slot and reads setup.json for this window. false when it can't: what runs stays as it is, and the
+// view and a message say why.
 async function openSetup() {
+  let step = ['prepare the plugin copies of this window', "This window's plugin copies can't be prepared"];
   try {
+    takeWindowSlot();
+    step = ['read your personal setup', "Your personal setup can't be read"];
     const data = await setup.loadSetup(setupFile, oldSelection);
     currentSetup = setup.setupOf(data, projectKey);
     setupProblem = '';
   } catch (err) {
     const message = err.message || String(err);
-    if (setupProblem !== message) {
-      setupProblem = message;
-      log(`cannot read the personal setup: ${err.stack || message}`);
+    const problem = `${step[1]}: ${message}`;
+    if (setupProblem !== problem) {
+      setupProblem = problem;
+      log(`cannot ${step[0]}: ${err.stack || message}`);
       ui
-        .showErrorMessage(`Team plugins: cannot read your personal setup, so your plugins stay as they are: ${message}`, 'Show log')
+        .showErrorMessage(`Team plugins: cannot ${step[0]}, so your plugins stay as they are: ${message}`, 'Show log')
         .then((choice) => (choice === 'Show log' ? output.show() : undefined))
         .then(undefined, (e) => log(`cannot open log: ${e.message}`));
     }
@@ -395,7 +431,7 @@ async function openSetup() {
       copyRetry.finishApply({ retry: 'personal setup', retryApply: true }); // a repaired file is seen by its watcher
     }
   }
-  setupView.message = setupProblem ? `Your personal setup can't be read: ${setupProblem}` : undefined;
+  setupView.message = setupProblem || undefined;
   return !setupProblem;
 }
 
@@ -751,8 +787,8 @@ function notifyAfterSync(result, d, { hadClone, userInitiated }) {
   }
 }
 
-// Filtered copies are shared by windows with the same selection; every window touches the copies it registered at each
-// apply and every hour, and copies nobody touched for a week are removed.
+// Every window touches the copies it registered at each apply and every hour. Copies with no pending edits
+// that nobody touched for a week are removed.
 const FILTERED_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const KEEP_ALIVE_MS = 60 * 60 * 1000;
 let keepAliveTimer = null;
@@ -839,11 +875,30 @@ async function loadPauses(d, checkout, rawEff) {
   s.record = result.record;
 }
 
+function windowSelection(shown = catalog, { preset, project } = currentSetup, entries = additions) {
+  const { eff } = configured.selectionOf({ catalog: shown, user: preset, project });
+  return temporary.overlay(shown, eff, entries);
+}
+
+// The record of accepted code and the check before an automatic update concern every project. Live
+// selections only protect code from implicit acceptance here. They never supply another window's ticks.
+function allSelections(data) {
+  const setups = setup.allSetups(data);
+  let enabled;
+  try {
+    enabled = windowCopies.liveIds(storage);
+  } catch (err) {
+    throw new Error(`cannot tell what the other windows use: ${err.message}`, { cause: err });
+  }
+  if (enabled.length) {
+    setups.push({ preset: { enabled, excluded: [] }, project: { enabled: [], excluded: [] } });
+  }
+  return setups;
+}
+
 // The selection with the pauses of every managed repository applied (what is registered and shown): { eff, raw, paused }.
 // paused: id -> entry of lib/pausing.js pausedItems.
-function effectiveSelection(raw = configured.selectionOf({
-  catalog, user: currentSetup.preset, project: currentSetup.project,
-}).eff) {
+function effectiveSelection(raw = windowSelection().raw) {
   const paused = new Map();
   for (const d of descs) {
     const s = stateOf(d.key);
@@ -917,7 +972,13 @@ async function onInOtherClones(d, setups) {
 // with it (lib/pausing.js componentsToAccept). What is on already, here or in another project, stays as it is: all projects
 // share the record, and a change that waits for a review there must not start because of a tick here. data: setup.json.
 async function acceptTurnedOn(ids, data) {
-  const setups = setup.allSetups(data);
+  let setups;
+  try {
+    setups = allSelections(data);
+  } catch (err) {
+    log(`nothing new is accepted: ${err.message}`); // the tick is still saved, as below
+    return;
+  }
   const raw = configured.selectionOfAll({ catalog, setups });
   for (const d of descs) {
     const s = stateOf(d.key);
@@ -966,11 +1027,10 @@ function pauseCheck(d, run, ask) {
     const prefix = `${self.name}:`;
     const data = await setup.loadSetup(setupFile, oldSelection);
     const { preset, project } = setup.setupOf(data, projectKey);
+    const setups = allSelections(data);
     const selectionWith = (own) => {
-      const { merged, eff } = configured.selectionWith({
-        entries: repos, key: d.key, catalog: own, user: preset, project,
-      });
-      return { eff, all: configured.selectionOfAll({ catalog: merged, setups: setup.allSetups(data) }) };
+      const merged = configured.mergedWith({ entries: repos, key: d.key, catalog: own });
+      return { eff: windowSelection(merged, { preset, project }).raw, all: configured.selectionOfAll({ catalog: merged, setups }) };
     };
     // what is paused already, from the commit the clone is on: at startup no apply has told it yet
     const now = await pausedBeyondOwn(d, run, {
@@ -1060,7 +1120,7 @@ function checkCopyPlan(plan, repos) {
   if (plan?.problem) {
     throw plan.problem;
   }
-  if (!plan || plan.projectKey !== projectKey || plan.selection !== JSON.stringify(readCurrentSetup()) || !planMatches(plan, repos)) {
+  if (!plan || plan.slot !== windowSlot || !windowSlot?.owned() || plan.projectKey !== projectKey || plan.additions !== additions || plan.selection !== JSON.stringify(readCurrentSetup()) || !planMatches(plan, repos)) {
     throw staleCopyError();
   }
 }
@@ -1103,6 +1163,11 @@ function prepareCopies({ plan, entries, settings, desired, copies, previous, old
     for (const entry of entries) {
       keep(entry, null);
     }
+    for (const last of previous.values()) {
+      if (last.idle && last.plugin.repoKey === d.key && !windowCopies.droppedCopies([last], entries).length) {
+        copies.set(last.holder, { ...last, revision: undefined });
+      }
+    }
   };
   try {
     if (plan.problem) {
@@ -1114,21 +1179,28 @@ function prepareCopies({ plan, entries, settings, desired, copies, previous, old
         throw staleCopyError();
       }
       checkCopyPlan(plan, settings);
+      const idleFailed = (plugin, holder, err) => {
+        logOnce(`idle:${holder}:${err.message}`, `cannot check the copy of ${plugin.name} left by a closed window (${holder}): ${err.message}`);
+        if (previous.has(holder)) {
+          copies.set(holder, { ...previous.get(holder), revision: plan.revision });
+        }
+      };
+      for (const idle of windowCopies.recoverCopies(windowSlot, entries, logCopyResult, idleFailed)) {
+        copies.set(idle.holder, { ...idle, revision: plan.revision });
+      }
       for (const entry of entries) {
         const { plugin, ids, hooksDisabled, held } = entry;
         try {
-          adoptSharedCopy(plugin, entry.holder);
+          if (plugin.copyProject === projectKey) {
+            adoptSharedCopy(plugin, entry.holder);
+          }
           // On reopening, an edit can still be waiting in a copy that the new setup leaves out.
           const pending = (justUnticked(lastOf(entry)) || !oldPlan || oldPlan.problem || oldPlan.failed.has(plugin.name)) &&
             fs.existsSync(entry.copyRoot);
           if (!entry.frozen && (entry.active || pending)) {
-            const { actions, conflicts, skipped, notes } = syncCopy(plugin, ids, entry.holder, hooksDisabled, held, {
-              skipUnreadable: !plugin.managed,
-            });
-            logCopyActions(plugin, actions);
-            logSkipped(plugin, skipped);
-            logNotes(plugin, notes);
-            entry.conflicts = conflicts;
+            const result = syncCopy(plugin, ids, entry.holder, hooksDisabled, held, { skipUnreadable: !plugin.managed });
+            logCopyResult(plugin, result);
+            entry.conflicts = result.conflicts;
           } else {
             entry.conflicts = readCopyConflicts(plugin, entry.holder);
             // a plugin paused as a whole is not touched: an edit waiting in its copy is sent once it is back
@@ -1162,6 +1234,23 @@ function prepareCopies({ plan, entries, settings, desired, copies, previous, old
   }
   if (plan.problem) {
     log(`cannot apply plugin copies for ${labelOf(d)}: ${plan.problem.message}`);
+  }
+}
+
+// What runs stays while the setup can't be read, except from the copies of a slot that this window doesn't hold any more:
+// they follow the choices of another window now.
+async function leaveLostCopies() {
+  const own = JSON.stringify(windowSlot?.copyProject);
+  const lost = ([name, registered]) => {
+    const copy = pluginCopies.get(name);
+    return copy?.copyRoot === registered && JSON.stringify(copy.plugin.copyProject) !== own;
+  };
+  const current = [...(registrar?.current || [])];
+  const names = current.filter(lost).map(([name]) => name);
+  if (names.length) {
+    log(`off until the setup can be read, as another window uses their copies: ${names.join(', ')}`);
+    const result = await registrar.apply(new Map(current.filter((entry) => !lost(entry))));
+    registrationErrors = result.errors;
   }
 }
 
@@ -1214,8 +1303,8 @@ async function doApply() {
       log(`catalog warning: ${w}`);
     }
   }
-  projectKey = setup.projectKey(vscode.workspace);
   if (!(await openSetup())) {
+    await leaveLostCopies();
     activeKnown = true;
     refreshViews();
     updateStatus();
@@ -1223,7 +1312,8 @@ async function doApply() {
     return;
   }
   const applied = currentSetup; // an edit can replace it before this apply ends: another apply follows
-  const { eff: rawEff } = configured.selectionOf({ catalog, user: applied.preset, project: applied.project });
+  const appliedAdditions = additions;
+  const { raw: rawEff, lasting } = windowSelection(catalog, applied, appliedAdditions);
   const settings = rawRepos();
   const pauseProblems = new Map();
   const held = new Map(); // plugin id -> the scripts its copy must not get yet
@@ -1252,7 +1342,7 @@ async function doApply() {
   const plans = new Map();
   for (const d of active) {
     plans.set(d.key, {
-      d, projectKey, selection: JSON.stringify(applied), revision: Symbol(),
+      d, projectKey, slot: windowSlot, additions: appliedAdditions, selection: JSON.stringify(applied), revision: Symbol(),
       catalog: copyState.catalogKey(catalogs.get(d.key)), checkout: checkouts.get(d.key),
       accepted: stateOf(d.key).record ? stateOf(d.key).record.revision : null, // the record the pauses were decided by
       failed: new Map(), // the plugins whose copy could not be updated -> the error
@@ -1261,7 +1351,7 @@ async function doApply() {
   const entries = new Map([...plans.keys()].map((key) => [key, []]));
   // frozen: the plugin is paused as a whole and its copy isn't touched
   const addCopy = (source, ids, hooksDisabled, active, frozen = false) => {
-    const plugin = { ...source, copyProject: projectKey };
+    const plugin = { ...source, copyProject: windowSlot.copyProject };
     const holder = path.join(filteredRoot, holderName(plugin));
     const raw = eff.get(plugin.name).raw;
     entries.get(plugin.repoKey).push({
@@ -1273,10 +1363,12 @@ async function doApply() {
   };
   let retry = '';
   let retryApply = false;
+  // A local plugin made full only by a temporary addition must keep its filtered path. Loading it in
+  // place would also expose new files before the next apply can filter them.
   const desired = selection.desiredRegistrations(catalog, eff, (plugin, ids, hooksDisabled) => {
     addCopy(plugin, ids, hooksDisabled, true);
     return null;
-  });
+  }, { lasting });
   // A plugin that doesn't run from a copy, off or read in place, has an inactive entry: an edit waiting in its copy is
   // still sent, and its conflicts stay listed.
   for (const plugin of catalog.plugins) {
@@ -1314,7 +1406,7 @@ async function doApply() {
   }
   copyPlans = plans;
   copyRetry.finishApply({ retry, retryApply });
-  warnDroppedCopies(pluginCopies, new Set([...entries.values()].flat().map((e) => e.holder)));
+  warnDroppedCopies(windowCopies.droppedCopies([...pluginCopies.values()], [...entries.values()].flat()));
   pluginCopies = copies;
   updateConflicts();
   updateDiagnostics();
@@ -1347,7 +1439,7 @@ async function doApply() {
 // My setup is hidden while Catalog has nothing to show, so that the welcome text is all there is. Said once it is known:
 // the section doesn't appear late.
 function setNothingToShow() {
-  return vscode.commands.executeCommand('setContext', 'teamPlugins.nothingToShow', !setupProblem && descs.every(isEmptyDrafts));
+  return vscode.commands.executeCommand('setContext', 'teamPlugins.nothingToShow', !setupProblem && !additions.length && descs.every(isEmptyDrafts));
 }
 
 // The former names of the repositories this window follows; repo-names.json is outside state/, which is watched.
@@ -1357,6 +1449,12 @@ function rememberRepoNames(named, previewCatalogs) {
     file: path.join(storage, 'repo-names.json'), named, readable: (d) => read.has(d.key) && fs.existsSync(d.dir),
     log, preview: !!previewCatalogs,
   });
+}
+
+function logCopyResult(plugin, { actions, skipped, notes }) {
+  logCopyActions(plugin, actions);
+  logSkipped(plugin, skipped);
+  logNotes(plugin, notes);
 }
 
 function logCopyActions(plugin, actions) {
@@ -1920,14 +2018,10 @@ async function showChangesCommand(node) {
   });
 }
 
-// A copy whose plugin left the catalog, or runs from another copy now (`current`: the holders of the catalog just read),
-// is never synced again: its conflict versions would only wait for the cleanup and its unsent edits would be forgotten,
-// so say where they are.
-function warnDroppedCopies(before, current) {
-  for (const entry of before.values()) {
-    if (current.has(entry.holder)) {
-      continue;
-    }
+// A copy whose plugin left the catalog, or runs from another copy now (windowCopies.droppedCopies), is never synced again:
+// its conflict versions would only wait for the cleanup and its unsent edits would be forgotten, so say where they are.
+function warnDroppedCopies(dropped) {
+  for (const entry of dropped) {
     let unsent = [];
     try {
       unsent = unsentEdits(entry.holder);
@@ -2166,9 +2260,7 @@ function syncCopies() {
       const res = syncCopy(entry.plugin, entry.ids, entry.holder, entry.hooksDisabled, entry.held, {
         skipUnreadable: !entry.plugin.managed,
       });
-      logCopyActions(entry.plugin, res.actions);
-      logSkipped(entry.plugin, res.skipped);
-      logNotes(entry.plugin, res.notes);
+      logCopyResult(entry.plugin, res);
       entry.conflicts = res.conflicts;
       return {
         ...res,
@@ -2373,7 +2465,7 @@ function updateStatus() {
     lines.push('vscode.cursor.plugins is missing in this Cursor');
   }
   if (setupProblem) {
-    lines.push(`Your personal setup can't be read: ${setupProblem}`);
+    lines.push(setupProblem);
   }
   if (copyConflicts.length > 0) {
     lines.push(`Plugin copy conflicts: ${copyConflicts.length} (see the Conflicts groups)`);
@@ -2451,7 +2543,7 @@ function conflictUri(id) {
 // The URI that carries a row's badge and colour: a row with a checkbox (a plugin, an item, a paused script) by its key, a
 // marked file or a folder by its owner and path.
 function rowUri(node) {
-  if (node.checked !== undefined) {
+  if (node.checked !== undefined || node.temporarySuppliers) {
     return itemUri(node.key);
   }
   const shown = (node.kind === 'file' || node.kind === 'folder') && node.item && (node.mark || node.pausedBelow);
@@ -2716,7 +2808,7 @@ class RowTree {
     let state = vscode.TreeItemCollapsibleState.None;
     if (node.children.length) {
       state =
-        node.kind === 'customizations' || node.kind === 'attention' || node.kind === 'changes' || node.kind === 'conflicts' || this._above.has(node.id)
+        node.kind === 'temporary' || node.kind === 'customizations' || node.kind === 'attention' || node.kind === 'changes' || node.kind === 'conflicts' || this._above.has(node.id)
           ? vscode.TreeItemCollapsibleState.Expanded
           : vscode.TreeItemCollapsibleState.Collapsed;
     }
@@ -2745,6 +2837,8 @@ class RowTree {
         isError ? 'error' : 'warning',
         new vscode.ThemeColor(isError ? 'list.errorForeground' : 'list.warningForeground'),
       );
+    } else if (node.icon) {
+      item.iconPath = new vscode.ThemeIcon(node.icon);
     } else if (TREE_ICONS[node.kind]) {
       item.iconPath = new vscode.ThemeIcon(node.kind === 'plugin' && node.partial ? 'pie-chart' : TREE_ICONS[node.kind]);
     }
@@ -2758,6 +2852,8 @@ class RowTree {
       item.command = { command: 'teamPlugins.showProblem', title: 'Show', arguments: [node] };
     } else if (node.kind === 'undo') {
       item.command = { command: 'teamPlugins.undoUntick', title: 'Undo' };
+    } else if (node.kind === 'addTemporary') {
+      item.command = { command: 'teamPlugins.addTemporarily', title: 'Add temporarily…' };
     } else if (node.kind === 'add') {
       item.command = { command: 'teamPlugins.addRepository', title: 'Add repository' };
     } else if (node.kind === 'error') {
@@ -2773,7 +2869,7 @@ class RowTree {
       const checkState = node.checked ? vscode.TreeItemCheckboxState.Checked : vscode.TreeItemCheckboxState.Unchecked;
       item.checkboxState = node.checkboxTooltip ? { state: checkState, tooltip: node.checkboxTooltip } : checkState;
     }
-    if (node.file && (node.checked !== undefined || node.kind === 'hookEvent' || node.kind === 'file')) {
+    if (node.file && (rowUri(node) || ['hookEvent', 'file', 'temporaryMember', 'temporaryEntry'].includes(node.kind))) {
       item.command = { command: 'teamPlugins.openItem', title: 'Open file', arguments: [node] };
     }
     return item;
@@ -2798,8 +2894,8 @@ class PluginTree extends RowTree {
   }
 
   build() {
-    const { preset, project } = normalizedSetup();
-    const { eff, paused } = effectiveSelection(selection.effective(catalog, preset, project));
+    const layer = windowSelection();
+    const { eff, paused } = effectiveSelection(layer.raw);
     const states = new Map();
     for (const d of descs) {
       if (!isEmptyDrafts(d)) {
@@ -2808,12 +2904,13 @@ class PluginTree extends RowTree {
       }
     }
     return buildRepositoryTree({
+      temporary: layer,
       descs,
       catalog,
       catalogs,
       states,
       eff,
-      active: currentActive(),
+      active: currentActive(eff),
       conflicts: copyConflicts,
       machine: remoteMachine(),
       paused,
@@ -2900,13 +2997,16 @@ class SetupTree extends RowTree {
       updateRowStates(treeProvider.build().pluginNodes);
     }
     const { preset, project } = normalizedSetup();
-    const { eff, paused } = effectiveSelection();
+    const layer = windowSelection();
+    const { eff, paused } = effectiveSelection(layer.raw);
+    const active = currentActive(eff);
     const roots = setupTree.buildSetupTree({
+      temporary: temporary.withSavings(catalog, layer, active),
       preset: { ...preset, id: currentSetup.preset.id },
       followsDefault: !currentSetup.project.presetId,
       project,
       catalog,
-      active: currentActive(),
+      active,
       paused,
       problems: setupTree.problems({
         api: !apiMissing,
@@ -2936,12 +3036,12 @@ function refreshViews() {
 }
 
 // The ids of the active items, null until this window knows them.
-function currentActive() {
+function currentActive(eff) {
   if (!activeKnown) {
     return null;
   }
   return setupTree.activeItems({
-    catalog, eff: effectiveSelection().eff, registered: registrar?.current ?? new Map(), copies: pluginCopies,
+    catalog, eff: eff || effectiveSelection().eff, registered: registrar?.current ?? new Map(), copies: pluginCopies,
   });
 }
 
@@ -3035,7 +3135,7 @@ function onCheckboxChange(e) {
       review.push(node.key);
     } else {
       ticks.push({ id: node.key, checked });
-      if (!checked && node.contextValue === 'activeItem') {
+      if (!checked && node.id.startsWith('active:')) {
         unticked = node;
       }
     }
@@ -3053,7 +3153,7 @@ function untickActive(node, ticks, review) {
       next = setupTree.nextAfterUntick(setupProvider.getChildren(), node.id);
     },
     written: () => {
-      undo = { projectKey, id: node.key, label: node.label, previous, after: JSON.stringify(currentSetup) };
+      undo = { projectKey, id: node.key, label: node.label, covered: !!node.temporarySuppliers, previous, after: JSON.stringify(currentSetup) };
       // at once, not after the apply: a sync can hold that for minutes
       return () => selectInSetup(next).catch((err) => log(`cannot select ${next}: ${err.message}`));
     },
@@ -3095,6 +3195,118 @@ function changeCustomization(id) {
   });
 }
 
+// ---- temporary additions -----------------------------------------------------------------------------------------
+
+// Publish only to the guards for shared code. No setup, settings or preset is saved.
+function setAdditions(next) {
+  if (!windowSlot) {
+    throw new Error(setupProblem || 'This window is still starting. Try again.');
+  }
+  holdWindowSlot();
+  windowSlot.publish(next.flatMap((e) => e.ids));
+  additions = next;
+  undo = null;
+}
+
+// Shown at once like an edit of the setup, and not after the apply: a sync can hold that for minutes.
+function removeAdditions(next) {
+  setAdditions(next);
+  refreshViews();
+  updateStatus();
+  return apply();
+}
+
+async function addEntry(session, entry, team) {
+  const layer = windowSelection(session.catalog, session, session.entries);
+  if (temporary.isAdded(layer.entries, entry)) {
+    ui.showInformationMessage(`${entry.label} is already temporary in this window. Remove it first to choose its current contents.`);
+    return;
+  }
+  if (!entry.ids.length) {
+    ui.showInformationMessage(`${entry.label} has no available items to add.`);
+    return;
+  }
+  const review = temporary.review(session.catalog, layer, entry);
+  if (review.runsCommands && !await confirmPreset(
+    `Add ${entry.label} temporarily in this window?`, `${entry.source}\n${review.detail}`, 'Add temporarily',
+  )) {
+    return;
+  }
+  await session.add(entry, team);
+}
+
+async function addTemporarily(node) {
+  const session = await presetSession();
+  const shown = session.catalog;
+  if (node?.key) {
+    const owner = selection.findOwner(shown, node.key);
+    if (owner) {
+      const item = owner.plugin.children.find((c) => c.id === node.key);
+      await addEntry(session, temporary.catalogEntry(owner.plugin, item));
+    }
+    return;
+  }
+  const layer = windowSelection(shown, session, session.entries);
+  const all = selection.effective(shown, { enabled: shown.plugins.map((p) => p.name) });
+  const row = temporary.picker(shown, layer, effectiveSelection(all).eff);
+  const teams = session.repos.filter((r) => r.desc.kind !== 'drafts').flatMap((r) => teamRows(session, r));
+  const rows = [
+    ...session.data.presets.map((p) => row(temporary.presetEntry(shown, p))),
+    ...teams.map((team) => ({ ...row(temporary.presetEntry(shown, team.preset, team)), team })),
+    ...shown.plugins.map((p) => row(temporary.catalogEntry(p))),
+    ...shown.plugins.flatMap((p) => p.children.map((c) => row(temporary.catalogEntry(p, c)))),
+  ];
+  const picked = await ui.showQuickPick(rows, {
+    title: 'Add temporarily · All chats in this window until close, reload or extension host restart',
+    placeHolder: 'Search presets, plugins and items · Extra items and estimated cost over your current selection',
+    matchOnDescription: true, matchOnDetail: true, ignoreFocusOut: true,
+  });
+  if (picked) {
+    await addEntry(session, picked.entry, picked.team);
+  }
+}
+
+async function removeTemporary(node) {
+  const shown = additions;
+  let id = node?.temporaryId;
+  if (!id && node?.key) {
+    const layer = windowSelection();
+    const supplying = new Set(node.temporarySuppliers || layer.suppliers.get(node.key)?.map((e) => e.id));
+    const entries = layer.entries.filter((e) => supplying.has(e.id));
+    if (entries.length > 1) {
+      const picked = await ui.showQuickPick(entries.map((e) => ({ label: e.label, description: e.source, id: e.id })), {
+        placeHolder: 'Remove which temporary addition? Other additions keep supplying their items.',
+        matchOnDescription: true,
+      });
+      id = picked?.id;
+    } else {
+      id = entries[0]?.id;
+    }
+  }
+  if (id && shown === additions && shown.some((e) => e.id === id)) {
+    await removeAdditions(shown.filter((e) => e.id !== id));
+  }
+}
+
+function keepInProject(node) {
+  if (!node?.key) {
+    return;
+  }
+  // Already selected, possibly paused. Making it permanent must never count as a review.
+  return editSetup((data, key) => {
+    const now = setup.setupOf(data, key);
+    const layer = windowSelection(catalog, now);
+    const owner = selection.findOwner(catalog, node.key);
+    if (owner?.child && layer.suppliers.has(node.key) && !layer.lasting.get(owner.plugin.name).included.has(node.key)) {
+      setProjectChoices(data, key, selection.customize(normalizedSetup(now).project, node.key, true));
+    }
+  });
+}
+
+const temporaryAction = {
+  label: 'Add temporarily…', action: 'temporary', detail: 'Keep your current setup and add these items in this window only.',
+};
+
 // ---- personal presets --------------------------------------------------------------------------------------------
 
 // A picker can outlive a refresh or a switch of project. Keep the catalog the user saw, including which clone
@@ -3105,7 +3317,8 @@ async function presetSession() {
   const data = await setup.loadSetup(setupFile, oldSelection);
   const key = projectKey;
   const seen = new Map(repos.map((r) => [r.desc.key, copyState.catalogKey(r.catalog)]));
-  const save = (action, team) => editSetup(async (latest) => {
+  const entries = additions;
+  const verify = async (action, team) => {
     const { repos: now, catalog: latestCatalog } = await reposAndCatalogs();
     const stale = () => new Error('The project or its catalog changed. Review the preset again.');
     if (key !== projectKey || now.length !== repos.length ||
@@ -3141,9 +3354,22 @@ async function presetSession() {
         }
       }
     }
+  };
+  const save = (action, team) => editSetup(async (latest) => {
+    await verify(action, team);
     presetActions.applyAction(latest, key, data, action);
   });
-  return { data, ...setup.setupOf(data, key), repos, catalog: shown, save };
+  // Use the same setup lock as a tick, so it cannot accept code between checking the selection and
+  // publishing these ids. updateSetup writes nothing when its argument is unchanged.
+  const add = (entry, team) => editSetup(async (latest) => {
+    await verify({ type: 'temporary' }, team);
+    if (entries !== additions || JSON.stringify(data.presets) !== JSON.stringify(latest.presets) ||
+        JSON.stringify(setup.setupOf(data, key)) !== JSON.stringify(setup.setupOf(latest, key))) {
+      throw new Error('Your selection changed. Review the temporary addition again.');
+    }
+    setAdditions([...entries, entry]);
+  });
+  return { data, ...setup.setupOf(data, key), repos, catalog: shown, entries, save, add };
 }
 
 function personalRows({ data, preset, project, catalog }) {
@@ -3240,6 +3466,7 @@ async function managePreset(session, target) {
   const { name, id } = target;
   const picked = await ui.showQuickPick([
     { label: 'Use in this project', description: 'Keep project customizations', action: 'use' },
+    temporaryAction,
     { label: 'Edit…', description: 'Change this preset for every project using it', action: 'edit' },
     { label: 'Duplicate', action: 'duplicate' },
     { label: 'Rename', action: 'rename' },
@@ -3248,6 +3475,7 @@ async function managePreset(session, target) {
   ], { placeHolder: `My presets · ${name} · ${personal.summary(session.catalog, target)}` });
   switch (picked?.action) {
     case 'use': return switchPreset(session, target);
+    case 'temporary': return addEntry(session, temporary.presetEntry(session.catalog, target));
     case 'edit': return editPersonalPreset(session, target);
     case 'duplicate': {
       const copy = await personalName(session, `Name of your copy of ${name}`, `${name} copy`);
@@ -3383,19 +3611,23 @@ async function copyTeamPreset(session, team) {
   const choice = await ui.showQuickPick([
     { label: 'Make a personal copy…', detail: 'Save in My presets without changing this project.' },
     { label: 'Copy and use in this project…', detail: `Replace ${session.preset.name} here and keep project customizations.`, use: true },
+    temporaryAction,
     { label: 'Included in the preset · Select to preview a file', kind: vscode.QuickPickItemKind.Separator },
     ...plugins.filter(personal.onlyWhole).map((plugin) => ({
       label: plugin.name, description: 'Whole plugin, including future items',
       file: path.join(plugin.dir, '.cursor-plugin', 'plugin.json'),
     })),
     ...items.map((item) => ({ label: item.id, description: item.name, file: item.file })),
-  ], { title, placeHolder: 'Preview the team preset and choose how to copy it', matchOnDescription: true, ignoreFocusOut: true });
+  ], { title, placeHolder: 'Preview the team preset, add it temporarily or make a copy', matchOnDescription: true, ignoreFocusOut: true });
   if (!choice) {
     return;
   }
   if (choice.file) {
     await vscode.window.showTextDocument(vscode.Uri.file(choice.file), { preview: true });
     return;
+  }
+  if (choice.action === 'temporary') {
+    return addEntry(session, temporary.presetEntry(catalog, preset, team), team);
   }
   const name = await personalName(session, `Name of your personal preset copied from ${source.name} · ${preset.name}`, preset.name);
   if (!name) {
@@ -4729,10 +4961,11 @@ async function enableNew(id, { warn = true } = {}) {
   return !blocked;
 }
 
-// Whether a plugin (all of it) or an item runs in this project now.
+// Whether a plugin (all of it) or an item runs in this project now, and still will without this window's temporary
+// additions: originals are removed on its answer.
 function isOnNow(id) {
   const owner = selection.findOwner(catalog, id);
-  const e = owner && effectiveSelection().eff.get(owner.plugin.name);
+  const e = owner && effectiveSelection(windowSelection().lasting).eff.get(owner.plugin.name);
   return Boolean(e && (owner.child ? e.included.has(id) : e.full));
 }
 
@@ -5268,11 +5501,15 @@ async function newItemCommand(kind, node) {
   await vscode.window.showTextDocument(vscode.Uri.file(result.file));
 }
 
-// Only drafts lack a marketplace rename record. Carry this project's selection at the
-// old path to the new one without editing any preset or another project. The files have moved already, so a failure
-// only says what to tick.
-async function moveDraftChoices(from, to) {
+// Only drafts lack a marketplace rename record. Carry this project's selection and this window's additions at the
+// old path to the new one (in the repository repoKey) without editing any preset or another project. The files have moved
+// already, so a failure only says what to tick.
+async function moveDraftChoices(from, to, repoKey) {
   try {
+    const moved = temporary.moveEntries(additions, from, to, repoKey);
+    if (moved !== additions) {
+      setAdditions(moved);
+    }
     await editSetup((data, key) => {
       const { preset, project } = normalizedSetup(setup.setupOf(data, key));
       setProjectChoices(data, key, selection.moveChoices(preset, project, from, to));
@@ -5360,7 +5597,7 @@ async function moveDraftCommand(node) {
     return;
   }
   const to = `${labelOf(target)}:${plugin.pluginName}`;
-  await moveDraftChoices(plugin.name, to);
+  await moveDraftChoices(plugin.name, to, target.key);
   log(`moved draft ${plugin.pluginName} to ${labelOf(target)} (${result.dir})`);
   if (result.leftover) {
     ui.showWarningMessage(
@@ -5500,7 +5737,7 @@ async function renameCommand(node) {
   if (record) {
     await apply(); // every project follows the recorded rename against its own branch
   } else {
-    await moveDraftChoices(from, to);
+    await moveDraftChoices(from, to, repo.key);
   }
   log(`renamed ${label} ${from} to ${to}`);
   offerPublish(repo, `Renamed ${fullName} to ${newFullName}`);
@@ -7232,6 +7469,10 @@ function registerCommands(context) {
   reg('teamPlugins.switchBranch', switchBranchCommand);
   reg('teamPlugins.useGlobalBranch', useGlobalBranchCommand);
   reg('teamPlugins.usePersonalPreset', async () => pickPreset(await presetSession()));
+  reg('teamPlugins.addTemporarily', addTemporarily);
+  reg('teamPlugins.removeTemporary', removeTemporary);
+  reg('teamPlugins.keepInProject', keepInProject);
+  reg('teamPlugins.clearTemporary', () => removeAdditions([]));
   reg('teamPlugins.savePersonalPreset', async () => saveCurrentSetup(await presetSession()));
   reg('teamPlugins.saveCustomizations', async () => saveCustomizations(await presetSession()));
   reg('teamPlugins.removeCustomization', (node) => node?.key && changeCustomization(node.key));
@@ -7510,7 +7751,25 @@ async function resolveConflictCommand(node, keep) {
         if (problem) {
           throw problem;
         }
-        return resolveConflict(entry.plugin, entry.holder, node.rel, keep, shown);
+        const resolve = () => resolveConflict(entry.plugin, entry.holder, node.rel, keep, shown);
+        if (!entry.idle) {
+          return resolve();
+        }
+        // A window may have reclaimed this copy since we listed the conflict.
+        let result;
+        windowSlot?.withIdleSlots((copyProject) => {
+          if (JSON.stringify(copyProject) === JSON.stringify(entry.plugin.copyProject)) {
+            result = resolve();
+          }
+        }, (copyProject, err) => {
+          if (JSON.stringify(copyProject) === JSON.stringify(entry.plugin.copyProject)) {
+            throw err;
+          }
+        });
+        if (!result) {
+          throw staleCopyError();
+        }
+        return result;
       });
       if (locked.kind === 'busy') {
         ui.showWarningMessage(BUSY_TEXT);
@@ -8191,6 +8450,8 @@ function testTree(provider) {
         icon: (item.iconPath && item.iconPath.id) || null,
         checked: box === undefined || box === null ? null : state === vscode.TreeItemCheckboxState.Checked,
         contextValue: item.contextValue,
+        temporaryId: node.temporaryId,
+        temporarySuppliers: node.temporarySuppliers,
         children: snapshot(node.children),
       };
     });
@@ -8225,6 +8486,7 @@ function testHook(context, uriHandler) {
     viewMessage: () => setupView.message,
     selection: () => treeView.selection.map((n) => n.id),
     setupVisible: () => setupView.visible,
+    onSetupRefresh: (fn) => setupProvider.onDidChangeTreeData(fn),
     setupSelection: () => setupView.selection.map((n) => n.id),
     // a command of a row's menu, or its click
     invoke: (command, id) => vscode.commands.executeCommand(command, testFindNode(id)),
@@ -8374,7 +8636,10 @@ function testHook(context, uriHandler) {
         activeKnown = false;
         registrationErrors = [];
         undo = null;
+        additions = [];
         await registrar.apply(new Map());
+        windowSlot?.close();
+        windowSlot = undefined;
         await doApply();
       }),
     // what the last apply paused for a repository key, and its record file (request 60)
@@ -8402,6 +8667,8 @@ async function activate(context) {
   setupProblem = '';
   extensionRoot = context.extension.extensionPath; // the live runner's substitute context has only `extension`
   fs.mkdirSync(storage, { recursive: true });
+  windowSlot = undefined; // openSetup takes it, once the view and the log can say why it can't
+  additions = [];
 
   output = vscode.window.createOutputChannel('Team Plugins');
   context.subscriptions.push(output);
@@ -8566,9 +8833,12 @@ async function deactivate() {
   keepAliveTimer = null;
   stopWatchers();
   stopCopyWatcher();
-  if (registrar) {
-    await registrar.removeAll();
-  }
+  await enqueue(async () => {
+    if (registrar) {
+      await registrar.removeAll();
+    }
+    windowSlot?.close();
+  });
 }
 
 module.exports = { activate, deactivate };

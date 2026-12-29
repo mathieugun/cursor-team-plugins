@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('path');
 const { effective } = require('../lib/selection');
+const { applyPauses } = require('../lib/pausing');
 const {
   buildTree,
   buildRepositoryTree,
@@ -75,6 +76,58 @@ test('tree nodes', () => {
   assert.equal(p3.checked, false);
   assert.equal(p3.description, '');
   assert.equal(p3.partial, false);
+});
+
+test('Catalog marks temporary coverage while the checkboxes reflect lasting choices', () => {
+  const [a, b, rule] = catalog.plugins[0].children.map((c) => c.id);
+  const skill = catalog.plugins[1].children[0].id;
+  const entry = { id: 'debug', label: 'Debugging', source: 'Personal preset' };
+  const overlap = { id: 'perf', label: 'Debugging', source: 'acme · Team preset' };
+  const suppliers = new Map([[a, [entry, overlap]], [b, [entry]], [skill, [entry]], ['P3', [entry]]]);
+  const lasting = effective(catalog, { enabled: [a, rule] });
+  const eff = effective(catalog, { enabled: ['P1', 'P2', 'P3'] });
+  const [p1, p2, p3] = buildTree(catalog, eff, { temporary: { suppliers, lasting } });
+  const [also, only, uncovered] = p1.children;
+  assert.equal(p1.checked, false);
+  assert.equal(p1.contextValue, 'plugin.temporary');
+  assert.equal(p1.partial, true);
+  assert.match(p1.checkboxTooltip, /Partly enabled: 2 of 3 items/);
+  assert.deepEqual(p1.temporarySuppliers, ['debug', 'perf']);
+  assert.equal(also.checked, true);
+  assert.equal(also.contextValue, 'child.temporary');
+  assert.match(also.checkboxTooltip, /still supply this after you untick it/);
+  assert.match(also.tooltip, /Debugging \(Personal preset\), Debugging \(acme · Team preset\)/);
+  assert.equal(only.checked, undefined);
+  assert.equal(only.icon, 'clock');
+  assert.equal(only.contextValue, 'child.temporaryOnly');
+  assert.equal(uncovered.contextValue, 'child');
+  for (const row of [p2, p2.children[0], p3]) {
+    assert.equal(row.checked, undefined);
+    assert.equal(row.icon, 'clock');
+    assert.match(row.contextValue, /\.temporaryOnly$/);
+  }
+});
+
+test('Catalog preserves review checkboxes for temporary-only executable items', () => {
+  const mcp = child('review/mcp/lint', 'mcp');
+  const hooks = { ...child('review/hooks', 'hooks'), events: [] };
+  const plugin = { name: 'review', repoKey: 'team', displayName: 'Review', dir: '/repo/review', children: [mcp, hooks] };
+  const cat = { plugins: [plugin] };
+  const paused = new Map([mcp, hooks].map(({ id, kind }) => [id, { id, kind, plugin: plugin.name, reason: 'added' }]));
+  const lasting = effective(cat, { enabled: [] });
+  const eff = applyPauses(effective(cat, { enabled: ['review'] }), paused);
+  const entry = { id: 'review', label: 'Review' };
+  const suppliers = new Map([mcp, hooks].map(({ id }) => [id, [entry]]));
+  const descs = [{ key: 'team', name: 'team', kind: 'local', source: '/repo' }];
+  const { pluginNodes: [node] } = buildRepositoryTree({ descs, catalog: cat, eff, paused, temporary: { suppliers, lasting } });
+  assert.equal(node.contextValue, 'plugin.temporaryOnly');
+  assert.deepEqual(node.children.map((r) => r.contextValue), ['child.convertible.paused.temporaryOnly', 'hooks.paused.temporaryOnly']);
+  for (const row of node.children) {
+    assert.equal(row.checked, false);
+    assert.match(row.checkboxTooltip, /tick to accept/i);
+    assert.match(row.description, /Paused: added by update.*temporary/);
+    assert.equal(row.paused.reason, 'added');
+  }
 });
 
 test('buildChangesNode', () => {

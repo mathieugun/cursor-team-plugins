@@ -11,6 +11,7 @@ const {
   selectionCost,
   statusLines,
   itemLine,
+  costDifference,
 } = require('../lib/context');
 const { parseItemFrontmatter } = require('../lib/checks');
 const { effective } = require('../lib/selection');
@@ -209,4 +210,16 @@ test('itemContext with pre-parsed frontmatter matches default behavior', () => {
     const parsed = parseItemFrontmatter(text);
     assert.deepEqual(itemContext(kind, text, parsed), itemContext(kind, text));
   }
+});
+
+test('costDifference counts always-applied items and descriptions, each rounded after the change', () => {
+  const item = (apply, chars) => ({ context: { apply, chars } });
+  const active = [item('always', 5), item('description', 6)];
+  const total = (items) => costOf(items).total;
+  const difference = costDifference(active);
+  for (const items of [[item('always', 400)], [item('always', 3)], [item('always', 4), item('description', 2)], [item('description', 40)]]) {
+    assert.equal(difference(items), total([...active, ...items]) - total(active));
+    assert.equal(costDifference([...active, ...items])(items, -1), total(active) - total([...active, ...items]));
+  }
+  assert.equal(difference([item('always', 400)]), 100);
 });

@@ -79,21 +79,84 @@ const tree = (over = {}) => buildSetupTree({ preset, followsDefault: false, proj
 const rootOf = (roots, id) => roots.find((r) => r.id === id);
 const group = (roots, kind) => rootOf(roots, 'active-items').children.find((c) => c.id === `active-group:${kind}`);
 
-test('My setup: the preset, then Active items, loading until the active items are known', () => {
+test('My setup: the preset, Add temporarily, then Active items, loading until the active items are known', () => {
   const loading = tree({ active: null, undo: { label: 'x' } });
-  assert.deepEqual(loading.map((r) => r.id), ['active-preset', 'active-items']);
+  assert.deepEqual(loading.map((r) => r.id), ['active-preset', 'add-temporary', 'active-items']);
   assert.equal(loading[0].label, 'Backend');
   assert.equal(loading[0].description, 'Personal preset');
   assert.equal(tree({ followsDefault: true })[0].description, 'Following default');
-  assert.equal(loading[1].description, 'loading…');
-  assert.deepEqual(loading[1].children, []);
-  assert.deepEqual(tree({ preset: { ...preset, id: undefined } }).map((r) => r.id), ['active-items']);
+  assert.equal(loading[1].label, 'Add temporarily…');
+  assert.match(loading[1].tooltip, /closes or reloads.*extension host restarts/);
+  assert.equal(loading[2].description, 'loading…');
+  assert.deepEqual(loading[2].children, []);
+  assert.deepEqual(tree({ preset: { ...preset, id: undefined } }).map((r) => r.id), ['add-temporary', 'active-items']);
 
-  const [, items] = tree();
+  const items = rootOf(tree(), 'active-items');
   assert.equal(items.description, `${active().size} · ~20 tokens per chat`);
   assert.equal(items.tooltip, `8 active items\nIn every chat: ~20 tokens (2 descriptions ~20)`);
   assert.equal(activeCost(catalog, active()).total, 20);
   assert.equal(rootOf(tree({ active: new Set() }), 'active-items').description, '0');
+});
+
+test('Temporary lists frozen membership and removal savings, and Active items distinguishes a tick from a clock', () => {
+  const [kept, debug] = ids(review);
+  const unavailable = 'acme:review/rules/style.mdc';
+  const server = 'acme:review/mcp/lint';
+  const entries = [
+    { id: 'debug', label: 'Debugging', source: 'acme · Team preset', kind: 'team', ids: [kept, debug, server, unavailable], savings: 0 },
+    { id: 'skill', label: 'security', source: 'review · acme', kind: 'item', ids: [debug], savings: 0 },
+    { id: 'docs', label: 'Documentation', source: 'tools · Plugin', kind: 'plugin', ids: ids(other), savings: 10 },
+  ];
+  const lasting = effOf({ enabled: [], disabled: [debug, server, other.name] });
+  const suppliers = new Map([
+    [kept, [entries[0]]], [debug, entries.slice(0, 2)], [server, [entries[0]]],
+    ...ids(other).map((id) => [id, [entries[2]]]),
+  ]);
+  const actual = active();
+  actual.delete(server);
+  const paused = new Map([[server, { id: server, kind: 'mcp', plugin: review.name, reason: 'changed' }]]);
+  const layer = { entries, lasting, suppliers };
+  const roots = tree({ active: actual, paused, temporary: layer });
+  assert.deepEqual(roots.map((r) => r.id), ['active-preset', 'temporary', 'active-items']);
+  const temporary = rootOf(roots, 'temporary');
+  assert.equal(temporary.description, '3');
+  assert.match(temporary.tooltip, /closes or reloads.*extension host restarts/);
+  assert.deepEqual(temporary.children.map((r) => [r.id, r.description]), [
+    ['temporary:debug', 'Save 0 tokens · acme · Team preset'],
+    ['temporary:skill', 'Save 0 tokens · review · acme'],
+    ['temporary:docs', 'Save ~10 tokens · tools · Plugin'],
+    ['add-temporary', undefined],
+  ]);
+  const [presetRow, skillRow, pluginRow] = temporary.children;
+  assert.match(presetRow.tooltip, /acme · Team preset\nRemoving this addition would save 0 tokens per chat/);
+  assert.deepEqual(presetRow.children.map(({ key, contextValue }) => [key, contextValue]), [
+    [kept, 'temporaryMember'], [debug, 'temporaryMember.temporaryOnly'], [server, 'temporaryMember.temporaryOnly'], [unavailable, undefined],
+  ]);
+  assert.match(presetRow.children[2].description, /Paused: changed by update/);
+  assert.equal(presetRow.children[3].description, 'Unavailable');
+  assert.equal(skillRow.contextValue, 'temporaryEntry.temporaryOnly');
+  assert.equal(skillRow.temporaryId, 'skill');
+  assert.equal(skillRow.key, debug);
+  assert.deepEqual(skillRow.children, []);
+  assert.deepEqual(pluginRow.children.map((c) => c.key), ids(other));
+  assert.match(pluginRow.tooltip, /save ~10 tokens per chat/);
+  const waiting = rootOf(tree({ active: null, temporary: layer }), 'temporary').children[0];
+  assert.equal(waiting.description, 'acme · Team preset');
+  assert.match(waiting.tooltip, /once the active items are known/);
+
+  const skills = group(roots, 'skill').children;
+  const ordinary = skills.find((r) => r.key === kept);
+  assert.equal(ordinary.checked, true);
+  assert.equal(ordinary.contextValue, 'activeItem.temporary');
+  assert.match(ordinary.checkboxTooltip, /still supply this after you untick it/);
+  const only = skills.find((r) => r.key === debug);
+  assert.equal(only.checked, undefined);
+  assert.equal(only.contextValue, 'activeItem.temporaryOnly');
+  assert.equal(only.icon, 'clock');
+  assert.match(only.description, /temporary \(2\)/);
+  assert.deepEqual(only.temporarySuppliers, ['debug', 'skill']);
+  assert.match(only.tooltip, /Debugging \(acme · Team preset\), security \(review · acme\)/);
+  assert.doesNotMatch(only.tooltip, /On in Backend/);
 });
 
 test('Active items: grouped by kind without the empty ones, sorted by name, told apart by their source', () => {
@@ -263,7 +326,7 @@ test('Needs attention: what passes by itself is silent; a plugin without items t
 test('Needs attention is a group before the customizations, only with something to say', () => {
   const rows = found({ api: false });
   const roots = tree({ problems: rows, project: { enabled: [], disabled: ['acme:lint'] } });
-  assert.deepEqual(roots.map((r) => r.id), ['active-preset', 'needs-attention', 'project-customizations', 'active-items']);
+  assert.deepEqual(roots.map((r) => r.id), ['active-preset', 'needs-attention', 'project-customizations', 'add-temporary', 'active-items']);
   assert.deepEqual([roots[1].label, roots[1].description, roots[1].children], ['Needs attention', '1', rows]);
   assert.ok(!tree({ problems: [] }).some((r) => r.id === 'needs-attention'));
 });
@@ -272,6 +335,8 @@ test('the undo row is the first of Active items; nextAfterUntick: the next of th
   const roots = tree({ undo: { label: 'Code review' } });
   const [undo] = rootOf(roots, 'active-items').children;
   assert.deepEqual([undo.id, undo.label, undo.contextValue], ['active-undo', 'Undo: Code review removed', 'activeUndo']);
+  const covered = tree({ undo: { label: 'Code review', covered: true } });
+  assert.equal(rootOf(covered, 'active-items').children[0].label, 'Undo: Code review excluded in this project');
   const skills = group(roots, 'skill').children.map((r) => r.id);
   assert.equal(nextAfterUntick(roots, skills[1]), skills[2], 'in the middle');
   assert.equal(nextAfterUntick(roots, skills[3]), skills[2], 'at the end');

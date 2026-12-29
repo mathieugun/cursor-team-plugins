@@ -1,6 +1,6 @@
 'use strict';
 
-// setup.json, the presets and choices of every project: a start with a damaged file still shows the view, the commands and
+// setup.json, the presets and choices of every project: a start that can't take a window slot, or with a damaged file, still shows the view, the commands and
 // why; a repaired file is read; a lock left behind doesn't stop a window; edits are saved while a sync holds the queue and
 // don't refuse each other, preset edits included, also before a new window's first apply; a rename in marketplace.json is followed and not saved, and its old name is refused.
 
@@ -19,6 +19,7 @@ module.exports = {
     const storage = path.join(ctx.root, 'ud', 'User', 'globalStorage', EXTENSION);
     fs.mkdirSync(storage, { recursive: true });
     fs.writeFileSync(path.join(storage, 'setup.json'), '{');
+    fs.writeFileSync(path.join(storage, 'window-copies'), 'a file where the slots go');
     return { settings: { 'teamPlugins.repositories': [url], 'teamPlugins.enabled': ['team-test:docs'] }, data: { url } };
   },
 
@@ -32,8 +33,17 @@ module.exports = {
     const choices = () => Object.values(stored().projects)[0] || { enabled: [], excluded: [] };
     const errors = () => t.messages('showErrorMessage').map((c) => c.message);
 
-    t.step('a damaged setup: the view, the log and the commands are there and say why');
+    t.step('no window slot: the view, the log and the commands are there and say why, and it is tried again');
     await t.waitFor(() => t.find(`plugin:${review}`), 'the catalog', 60000);
+    assert.equal(errors().length, 1, JSON.stringify(errors()));
+    assert.match(errors()[0], /cannot prepare the plugin copies of this window/);
+    assert.match(hook.viewMessage(), /This window's plugin copies can't be prepared/);
+    assert.deepEqual(hook.registrations(), {});
+    hook.clearCalls();
+    fs.rmSync(path.join(hook.storage, 'window-copies'));
+
+    t.step('a damaged setup: the view, the log and the commands are there and say why');
+    await t.waitFor(() => /personal setup/.test(hook.viewMessage() || ''), 'the slot to be taken', 60000);
     await t.idle();
     assert.equal(errors().length, 1, JSON.stringify(errors()));
     assert.ok(errors()[0].includes('cannot read your personal setup') && errors()[0].includes(file), errors()[0]);

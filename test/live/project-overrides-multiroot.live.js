@@ -64,6 +64,19 @@ module.exports = {
     assert.ok(fs.existsSync(rule));
     assert.equal(questions().length, 0);
 
+    t.step('a team copy that is on only temporarily does not replace the original');
+    await share('window-only', async (row) => {
+      await vscode.commands.executeCommand('teamPlugins.addTemporarily', { key: row.slice('item:'.length) });
+      await hook.check(row, false);
+      await t.idle();
+      assert.match(t.find(row).contextValue, /temporaryOnly/);
+    });
+    await t.waitFor(() => t.messages('showInformationMessage').filter((c) => /left .*shared\.mdc in place because/.test(c.message)).length > 0, 'the original to be left');
+    await t.idle();
+    assert.ok(fs.existsSync(rule));
+    assert.equal(questions().length, 0);
+    await vscode.commands.executeCommand('teamPlugins.clearTemporary');
+
     t.step('a rule of a workspace folder: asked, as the folder opened alone is another project');
     await share('second', async () => {}, undefined);
     await t.waitFor(() => questions().length === 1, 'the question');
