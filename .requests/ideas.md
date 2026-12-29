@@ -63,17 +63,14 @@ healthy.
 ## OpenCode
 
 From the roadmap and architecture advice of 12-opencode.md. MCP server status and reconnect is
-86-opencode-server-status.md.
+86-opencode-server-status.md. Project selection, presets and the context estimate are part of the
+workflow starting with 99-opencode-project-selection.md.
 
 - **Diagnostics.** A log file: `opencode/index.js` throws away every message `lib/` logs, such as a cleanup that failed.
   Keep credentials and expanded MCP commands out of it.
 - **Check Git**: explain authentication, `PATH` and environment differences between Desktop and a terminal.
-- **Apply repository presets**, to reuse the team's onboarding choices.
 - **Change branch from the repository menu**, instead of editing `team-plugins.json`.
-- **A selection per project**: every project now gets the same one. Limit tools and instructions to the projects that
-  need them.
 - **Search and filter the tree**: active, paused, outdated or unsupported items in large catalogs.
-- **Context cost estimate**, from `lib/context.js`.
 - **Read-only status in the command line**: the active, excluded and paused items.
 - Splitting `opencode/manager.js`: 13-opencode-manager-split.md.
 

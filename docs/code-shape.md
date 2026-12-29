@@ -1037,6 +1037,22 @@
     - Held files are looked up with `keyOfDisk`: macOS takes an `é` written as one character and one written as two for the same name, and
       spells the folder as the first that came: a paused agent got through under the other spelling.
     - `agent` isn't in `ALL_KINDS` (`lib/pausing.js`), which Cursor uses: Cursor runs its own agent files and pauses none.
+- OpenCode project scope (requests 99–104, OpenCode Desktop and bundled CLI 2.7.0, macOS). A throwaway copy of
+  the plugin in the sandbox of `scripts/opencode-live-test.js` logged a distinct setup identifier per instance,
+  the editor arguments and the session IDs in the context hook. A test switch in one directory added a skill
+  in that instance's transform and called `ctx.skill.reload()`. A local fake model recorded the messages.
+  - Settings reached the home directory. A and B had separate instances. The skill, command, agent and MCP
+    transforms each received one editor argument without a session ID. The context hook did receive one.
+    Two different `run --server` chats in A reached the same instance and both sent the skill description to
+    the model. Neither sent its body. B sent neither. The skill list changed in A alone and reverted on removal.
+    A session-specific UI control therefore can't promise session-specific registration of a set of tools.
+  - With the skill on again, killing the isolated Desktop process left its server running. Another CLI chat on
+    that server in A still sent the description. Closing a window is an unreliable boundary for temporary tools.
+  - A test `ctx.AddComposerPill` in the window half, using the existing plugin manifest, showed as a button.
+    Clicking it opened its menu. Opening another project's chat changed both `sessionId` and `directory`
+    passed to `show`. The installed `opencode.d.ts` requires a synchronous answer. Use already computed state
+    for that directory and obtain changes outside rendering. This probe did not measure older Desktop versions,
+    normal idle disposal or a specific time after which an instance goes away.
 - Convert to OpenCode (request 73, `lib/openCode.js`, `lib/openCodeConvert.js`):
   - The frontmatter of an OpenCode agent is read by a strict parser of our own, and what isn't surely read is an error. OpenCode reads a file with an
     unknown key and none of its new ones in its old format: the agent then has every tool (probe, OpenCode 2.6.7: `readonly: true` restricted nothing).
