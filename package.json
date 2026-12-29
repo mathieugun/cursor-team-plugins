@@ -180,7 +180,8 @@
       {
         "command": "teamPlugins.savePersonalPreset",
         "title": "Save current setup as…",
-        "category": "Team Plugins"
+        "category": "Team Plugins",
+        "icon": "$(save-as)"
       },
       {
         "command": "teamPlugins.removeCustomization",
@@ -248,6 +249,11 @@
       {
         "command": "teamPlugins.openView",
         "title": "Open view",
+        "category": "Team Plugins"
+      },
+      {
+        "command": "teamPlugins.browseCatalog",
+        "title": "Browse catalog…",
         "category": "Team Plugins"
       },
       {
@@ -526,6 +532,26 @@
       ],
       "view/item/context": [
         {
+          "command": "teamPlugins.savePersonalPreset",
+          "when": "view == teamPlugins.setup && viewItem =~ /^preset(\\.customized)?$/",
+          "group": "inline"
+        },
+        {
+          "command": "teamPlugins.usePersonalPreset",
+          "when": "view == teamPlugins.setup && viewItem =~ /^preset(\\.customized)?$/",
+          "group": "1_preset@1"
+        },
+        {
+          "command": "teamPlugins.savePersonalPreset",
+          "when": "view == teamPlugins.setup && viewItem =~ /^preset(\\.customized)?$/",
+          "group": "1_preset@2"
+        },
+        {
+          "command": "teamPlugins.saveCustomizations",
+          "when": "view == teamPlugins.setup && viewItem == preset.customized",
+          "group": "1_preset@3"
+        },
+        {
           "command": "teamPlugins.revealInCatalog",
           "when": "view == teamPlugins.setup && viewItem =~ /^activeItem(\\.temporary(Only)?)?$/",
           "group": "inline"
@@ -771,6 +797,10 @@
       ],
       "commandPalette": [
         {
+          "command": "teamPlugins.browseCatalog",
+          "when": "false"
+        },
+        {
           "command": "teamPlugins.revealInCatalog",
           "when": "false"
         },
@@ -874,7 +904,7 @@
           "id": "teamPlugins.setup",
           "name": "My setup",
           "when": "!teamPlugins.nothingToShow",
-          "initialSize": 1
+          "initialSize": 2
         },
         {
           "id": "teamPlugins.plugins",
@@ -890,6 +920,11 @@
       ]
     },
     "viewsWelcome": [
+      {
+        "view": "teamPlugins.setup",
+        "when": "teamPlugins.emptySetup",
+        "contents": "Choose a preset, browse the catalog, or add tools for this window.\n[Choose a preset…](command:teamPlugins.usePersonalPreset)\n[Browse catalog…](command:teamPlugins.browseCatalog)\n[Add temporarily…](command:teamPlugins.addTemporarily)"
+      },
       {
         "view": "teamPlugins.plugins",
         "when": "teamPlugins.state == unconfigured",
@@ -926,7 +961,7 @@
           {
             "id": "pickPlugins",
             "title": "Pick your plugins",
-            "description": "Tick the plugins you want in the Team Plugins view: the agent uses them in this project, in new chats. Expand a plugin to pick single skills, rules, commands, agents or MCP servers.\n[Open the Team Plugins view](command:teamPlugins.openView)",
+            "description": "Choose a preset in My setup, or expand a repository in Catalog and tick plugins or individual items: the agent uses them in this project, in new chats. Click the preset name to save your setup for other projects.\n[Open the Team Plugins view](command:teamPlugins.openView)",
             "media": { "markdown": "resources/walkthrough-plugins.md" },
             "completionEvents": ["onContext:teamPlugins.hasSelection"]
           },

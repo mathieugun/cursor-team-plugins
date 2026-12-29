@@ -17,9 +17,10 @@ A secret value in an MCP server's `env` or headers is replaced by `${env:NAME}`:
 on each machine and restart Cursor, and a server reads it in its `env` (for headers, test the server once). Values
 that only look like a secret are left unticked for you to check.
 
-At the end, **Replace the originals** moves the originals you tick to the trash and removes the ticked MCP servers
-from their `mcp.json` (backed up first), once the new plugin is cloned and in use, so the agent does not read each item
-twice. **Keep them** leaves
-everything in place; tick the plugin later in the Team Plugins view.
+At the end, **Replace the originals** moves the originals you tick to the trash (or deletes them permanently on
+Remote-SSH) and removes the ticked MCP servers from their `mcp.json` (backed up first), once the new plugin is cloned
+and in use, so the agent does not read each item twice. It turns the new plugin on in this project, and asks before
+turning it on everywhere for personal or multi-project originals. **Keep them** leaves everything in place; tick the
+plugin later in **Catalog**.
 
 Already have a team repository? Go to the next step.

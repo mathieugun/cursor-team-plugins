@@ -2,7 +2,8 @@
 
 This project is a sample for the Team plugins extension: one file, `cart.js`, with a few planted bugs.
 
-1. Open the **Team Plugins** view in the activity bar and tick `review` under `sample`.
+1. Open the **Team Plugins** view in the activity bar and tick `review` under `sample` in **Catalog** (or pick
+   **Choose a preset…** in **My setup** and use `reviewer`). Your choice stays private to this project.
 2. Open a new chat: `Ctrl+L` (`Cmd+L` on macOS). Plugins reach the agent in new chats only.
 3. Type `Review cart.js` and send it.
 

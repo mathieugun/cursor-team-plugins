@@ -155,6 +155,9 @@ test('the bundled catalog is clean', () => {
       assert.equal(c.problems, undefined, JSON.stringify(c.problems));
     }
   }
+  assert.deepEqual(read.presets, [
+    { name: 'reviewer', description: 'Code review checklist', enable: ['review'] },
+  ]);
   assert.equal(
     read.plugins[0].children[0].description,
     'Review code for bugs, risky patterns and unclear names. Use when the user asks for a review of a file, a function or a change.',

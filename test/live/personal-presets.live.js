@@ -67,23 +67,17 @@ module.exports = {
       }
     };
 
-    t.step('copy and use the team backend from the active preset row');
+    t.step('copy and use the team backend from the empty setup, then reopen the picker from the preset row');
     await t.waitFor(() => t.find(`item:${secondRule}`) && t.find(`item:${code}`), 'both repositories loaded', 60000);
     await t.idle();
-    assert.equal(active(), 'Default');
-    hook.respond((r) => {
-      if (r.kind === 'showQuickPick') {
-        return ['backend', 'Copy and use in this project…', 'Follow whole plugins'].find((label) => r.items.includes(label));
-      }
-      if (r.kind === 'showInputBox') {
-        return 'From Team';
-      }
-      return r.modal ? 'Copy and use' : undefined;
-    });
-    await hook.open('active-preset');
-    await t.idle();
+    assert.deepEqual(hook.setupTree(), [], 'an unchosen setup starts in the empty welcome state');
+    await choose(['backend', 'Copy and use in this project…', 'Follow whole plugins'], 'From Team', 'Copy and use');
     assert.equal(active(), 'From Team');
     assert.deepEqual([...hook.setup().preset.enabled].sort(), [docs, review]);
+    hook.clearCalls();
+    hook.respond(() => undefined);
+    await hook.open('active-preset');
+    assert.ok(t.messages('showQuickPick').some((m) => m.items.includes('My presets')), JSON.stringify(t.messages()));
 
     t.step('save my backend from the current setup, with my exclusion and the rule from the second repository');
     await hook.check(`item:${security}`, false);

@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const { effective } = require('../lib/selection');
 const { applyPauses } = require('../lib/pausing');
 const { buildRepositoryTree } = require('../lib/treeModel');
-const { activeItems, activeCost, knowsActive, problems, buildSetupTree, nextAfterUntick } = require('../lib/setupTree');
+const { activeItems, activeCost, knowsActive, problems, isEmptySetup, buildSetupTree, nextAfterUntick } = require('../lib/setupTree');
 
 const item = (plugin, rel, kind, more = {}) => ({
   id: `${plugin}/${rel}`, kind, name: rel.split('/').pop(), file: `/x/${plugin}/${rel}`, ...more,
@@ -84,7 +84,11 @@ test('My setup: the preset, Add temporarily, then Active items, loading until th
   assert.deepEqual(loading.map((r) => r.id), ['active-preset', 'add-temporary', 'active-items']);
   assert.equal(loading[0].label, 'Backend');
   assert.equal(loading[0].description, 'Personal preset');
+  assert.equal(loading[0].contextValue, 'preset');
+  assert.match(loading[0].tooltip, /save/i);
   assert.equal(tree({ followsDefault: true })[0].description, 'Following default');
+  assert.equal(tree({ project: { enabled: ['acme:lint'], disabled: [] } })[0].contextValue, 'preset.customized');
+  assert.match(tree({ project: { enabled: ['acme:lint'], disabled: [] } })[0].tooltip, /save this project's setup/i);
   assert.equal(loading[1].label, 'Add temporarily…');
   assert.match(loading[1].tooltip, /closes or reloads.*extension host restarts/);
   assert.equal(loading[2].description, 'loading…');
@@ -345,4 +349,40 @@ test('the undo row is the first of Active items; nextAfterUntick: the next of th
   assert.equal(nextAfterUntick(single, 'active:acme:review/rules/style.mdc'), 'active-undo', 'alone in the list');
   // only the undo row left
   assert.deepEqual(rootOf(tree({ active: new Set(), undo: { label: 'x' } }), 'active-items').children.map((r) => r.id), ['active-undo']);
+});
+
+test('isEmptySetup: returns [] only with a loaded empty selection and nothing else needing access', () => {
+  const emptyPreset = { id: 'default', name: 'Default', enabled: [], excluded: [] };
+  const base = {
+    preset: emptyPreset,
+    followsDefault: true,
+    project: nothing,
+    catalog,
+    active: new Set(),
+    paused: new Map(),
+    problems: [],
+    undo: null,
+    temporary: { entries: [], lasting: new Map(), suppliers: new Map() },
+  };
+  assert.equal(isEmptySetup(base), true);
+  assert.deepEqual(buildSetupTree(base), []);
+
+  const keep = [
+    ['explicitly chosen empty preset', { followsDefault: false }],
+    ['still loading', { active: null }],
+    ['unreadable setup', { preset: { name: 'Default', enabled: [], excluded: [] } }],
+    ['something active', { active: new Set(['acme:lint/skills/code-review']) }],
+    ['needs attention', { problems: found({ api: false }) }],
+    ['paused item', { paused: new Map([['x', { id: 'x' }]]) }],
+    ['project addition', { project: { enabled: ['missing:plugin'], disabled: [] } }],
+    ['project exclusion', { project: { enabled: [], disabled: ['acme:lint'] } }],
+    ['preset selection', { preset: { ...emptyPreset, enabled: ['missing:plugin'] } }],
+    ['preset exclusion', { preset: { ...emptyPreset, excluded: ['acme:lint'] } }],
+    ['temporary addition', { temporary: { entries: [{ id: 't', label: 'Debug', source: 'x', kind: 'team', ids: [], savings: 0 }], lasting: new Map(), suppliers: new Map() } }],
+    ['undo waiting', { undo: { label: 'code-review' } }],
+  ];
+  for (const [label, over] of keep) {
+    assert.equal(isEmptySetup({ ...base, ...over }), false, label);
+    assert.ok(buildSetupTree({ ...base, ...over }).length > 0, label);
+  }
 });

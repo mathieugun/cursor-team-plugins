@@ -79,9 +79,13 @@ The two extensions read the same repositories, and keep their own settings: what
 
 | | Cursor | OpenCode |
 | --- | --- | --- |
+| **Sidebar** | `My setup` active inventory, `Needs attention`, `Project customizations`, `Catalog` and `Outside team plugins` | Single view in OpenCode settings and side panel |
 | **Choosing** | Plugins or single items | The same |
 | **Per project** | Private additions and exclusions over a personal preset | No: the same choice in every project. An item of the project with the same name wins |
 | **Presets** | Personal presets and shared team presets | Not used: tick the items yourself |
+| **Temporary additions** | Window-only presets, plugins or items with **Keep in this project** | Not available |
+| **Status bar** | Current preset, temporary count, context cost and quick picker | Not available |
+| **Context cost** | Per-chat token estimate in the view, pickers and status bar | Not shown |
 | **Writing plugins** | Drafts, new items, rename, share, commit and push | Read only. Edit in a [local clone](#local-clones) and push with Git |
 | **Skills and commands** | Yes | Yes |
 | **Rules** | All | Those with `alwaysApply: true` |

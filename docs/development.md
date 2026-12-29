@@ -43,7 +43,7 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   On another supported architecture, choose the matching asset. Rename it to `biome.exe` on Windows or `biome` on
   Linux. On Linux, run `chmod +x biome` in the directory containing the binary. Put that directory on `PATH` and
   check the version with `biome --version`. [Biome 2.6.9 release](https://github.com/biomejs/biome/releases/tag/%40biomejs%2Fbiome%402.6.9)
-- Run `biome lint --error-on-warnings extension.js lib scripts test` from the repository root. This read-only check
+- Run `biome lint --error-on-warnings extension.js lib opencode scripts test` from the repository root. This read-only check
   uses Biome's recommended correctness rules, with undeclared variables and unused bindings treated as errors.
   Warnings, such as unused function parameters, fail the check too: remove the parameter, or prefix it with `_` when
   its position is needed.
@@ -268,6 +268,13 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   - Scenario `personal-presets` opens the picker from the active name, copies a team preset, saves a
     cross-repository selection and receives an update to the original. It exercises management and
     cancellation with another project recorded in the same setup file.
+  - Scenario `first-use` exercises the empty profile, sample catalog, invite link skipping the preset picker, single
+    skill selection, reopening, Reveal in Catalog, untick and Undo, keeping an empty selection empty, showing
+    customizations/paused/diagnostics when nothing is active, **Browse catalog…**, and inline preset save.
+  - Scenario `upgrade` exercises importing 1.1.0/1.2.0 `teamPlugins.enabled`/`excluded` into **Default** across two
+    projects, preserving `teamPlugins.projectRepositories` branch pins, ignoring retired
+    `teamPlugins.projectEnabled`/`projectDisabled`, never re-importing after **Default** is changed or emptied, and
+    starting with an empty **Default** on fresh profiles.
 - **By hand** (`test/manual-remote-checks.md`): what needs a real server or the real ssh and credential manager, and
   the look of the view (icons, colours). `python scripts/live_check.py` helps there: `install` (package and install
   in the Cursor you use, or with `--host` on a Remote-SSH host), `status --since install` (installed files against
@@ -694,12 +701,16 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   `desc.formerNames`.
 - Private setup (`lib/setup.js` and `lib/selection.js`): one `setup.json` per extension host's global storage.
   The project key hashes the workspace file URI, the folder URI for a single-folder window, or an identity shared
-  by no-folder windows; the URI is lower-cased on Windows and macOS. A project without a preset id follows the current default. The first write imports the
-  global enabled and excluded lists from 1.1.0 or 1.2.0. Changes and that import happen under `setup.json.lock`;
-  an existing file is read without it (`loadSetup`). Writes replace the file atomically, and open windows watch it for
-  replacements. An empty saved preset remains empty. A file that can't be read is never replaced: `openSetup` shows one
-  error, a message above the view and the status bar's warning, leaves what is registered alone, and reads it again when
-  it changes (a damaged file) or on the copy retry timer (any other error).
+  by no-folder windows; the URI is lower-cased on Windows and macOS. A project without a preset id follows the current default.
+  Upgrading from 1.1.0/1.2.0 (`92-project-selection.md`): the first write imports `teamPlugins.enabled` and
+  `teamPlugins.excluded` into **Default** atomically under `setup.json.lock`, even when several windows open together;
+  an existing file is read without the lock (`loadSetup`). The old settings are left untouched with a
+  `deprecationMessage`, retired `teamPlugins.projectEnabled`/`projectDisabled` settings are ignored without touching
+  workspace files, and `teamPlugins.projectRepositories` branch pins are preserved. Writes replace `setup.json`
+  atomically, and open windows watch it for replacements. An intentionally emptied **Default** stays empty and never
+  re-imports, and fresh profiles start with an empty **Default**. A file that can't be read is never replaced: `openSetup`
+  shows one error, a message above the view and the status bar's warning, leaves what is registered alone, and reads it
+  again when it changes (a damaged file) or on the copy retry timer (any other error).
 - `editSetup` writes `setup.json` at once, outside the queue, one edit after the other (`setupEdits`), and queues only the
   apply. `presetSession` captures the project, setup and catalog. Before the first apply, `reposAndCatalogs` reads
   catalogs from disk and resolves former names against that same snapshot so a rename cannot hide servers or
@@ -782,11 +793,23 @@ and redraws the status bar entry.
   status bar use it, computed at each draw from the selection as it is now and the registrations and copies of the last
   apply. Unknown (`loading…`) until the first apply of the window that registers something or meets no repository held by a
   sync or another window (`knowsActive`).
-- **Needs attention** (`problems`): one row per cause. A repository row stands for its link errors, a failed copy plan
-  for its plugins, no plugin API for all of them. `EBUSY` and `ESTALECOPY` pass by themselves and get none.
+- **Needs attention** (`problems`): one row per cause, placed above **Project customizations** so a few customizations
+  don't push it out of the section's compact height. A repository row stands for its link errors, a failed copy plan
+  for its plugins, no plugin API for all of them. `EBUSY` and `ESTALECOPY` pass by themselves and get none. In Catalog,
+  plugin row counts exclude paused items while keeping the plugin checkbox ticked from the raw selection (so ticking
+  it won't silently accept paused code).
 - **Undo** holds the setup as written (`after`): offered only while the setup and the project are still those.
 - `teamPlugins.nothingToShow` hides My setup while Catalog has no repository, so that only the welcome text shows.
   It is false while unknown.
+- **First-use empty state and preset row menu**: `isEmptySetup` (`lib/setupTree.js`) returns true only when `preset.id`
+  is set, `followsDefault` is true, `active` is known and empty, and there are no problems, paused items, project
+  customizations, preset choices, temporary additions or undo row. `buildSetupTree` then returns `[]` and
+  `teamPlugins.emptySetup` is set to true (left unset at startup so the welcome never flashes while loading) so Cursor
+  displays the `viewsWelcome` on `teamPlugins.setup` (**Choose a preset…**, **Browse catalog…** and **Add
+  temporarily…**; `teamPlugins.browseCatalog` focuses **Catalog** and reveals the first repository). The `active-preset`
+  row carries `contextValue` `preset` or `preset.customized` with an inline **Save current setup as…** action and
+  context menu entries for switching, saving as a new preset, and (when customized) saving customizations to the
+  current preset.
 
 ### Temporary additions
 
@@ -1425,6 +1448,10 @@ blobs with `git cat-file --batch` into an in-memory `fs` passed to `readCatalog`
   folders that 0.9.3 named otherwise (a URL with `@` in its password, a `<transport>::` prefix, an IPv6 or one-letter
   host), and the copies of 1.0.18. Such a repository is cloned again and such a copy made again; the old folders stay on
   disk, with any edit in them (`gcFiltered` never removes a copy that holds one).
+- Upgrade from 1.1.0/1.2.0 to v2.0.0 (`92-project-selection.md`): `teamPlugins.enabled` and `teamPlugins.excluded`
+  are imported once into the personal **Default** preset (left untouched with `deprecationMessage`). Retired
+  `teamPlugins.projectEnabled`/`projectDisabled` are ignored without modifying workspace files, while
+  `teamPlugins.projectRepositories` branch pins remain active. Emptying **Default** never triggers another import.
 - Writing a plugin rewrites the `marketplace.json` or `mcp.json` it edits with `JSON.stringify(obj, null, 2)`: their
   formatting (indentation, key layout) changes.
 - Drafts live on the extension host, with no backup or cross-machine sync. A drafts folder created by another

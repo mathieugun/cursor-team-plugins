@@ -148,6 +148,8 @@ let registrar = null;
 let api = null;
 let apiMissing = false; // looked for and not there: until then nothing is said about it
 let activeKnown = false; // an apply of this window told what is active (lib/setupTree.js knowsActive)
+let emptySetupShown = false; // last value sent for teamPlugins.emptySetup (unset at startup)
+let emptySetupSync = Promise.resolve();
 // the last untick in Active items, while nothing else changed: { projectKey, id, label, previous, after } (after: the
 // setup as it was written)
 let undo = null;
@@ -1441,10 +1443,31 @@ async function doApply() {
   await setNothingToShow();
 }
 
+function isNothingToShow() {
+  return !setupProblem && !additions.length && descs.every(isEmptyDrafts);
+}
+
+function currentEmptySetup() {
+  return !isNothingToShow() && setupTree.isEmptySetup({ ...setupState(), undo: offeredUndo() });
+}
+
+// Serialised so rapid toggles never land out of order; left unset at startup so the welcome view never flashes
+// before activation and the first apply finish.
+function syncEmptySetup(empty) {
+  if (empty !== emptySetupShown) {
+    emptySetupShown = empty;
+    const send = () => vscode.commands.executeCommand('setContext', 'teamPlugins.emptySetup', empty);
+    emptySetupSync = emptySetupSync.then(send, send);
+  }
+  return emptySetupSync;
+}
+
 // My setup is hidden while Catalog has nothing to show, so that the welcome text is all there is. Said once it is known:
 // the section doesn't appear late.
-function setNothingToShow() {
-  return vscode.commands.executeCommand('setContext', 'teamPlugins.nothingToShow', !setupProblem && !additions.length && descs.every(isEmptyDrafts));
+async function setNothingToShow() {
+  const none = isNothingToShow();
+  await vscode.commands.executeCommand('setContext', 'teamPlugins.nothingToShow', none);
+  await syncEmptySetup(!none && setupTree.isEmptySetup({ ...setupState(), undo: offeredUndo() }));
 }
 
 // The former names of the repositories this window follows; repo-names.json is outside state/, which is watched.
@@ -3042,6 +3065,7 @@ function refreshViews() {
   treeProvider.refresh();
   setupProvider.refresh();
   updateStatus();
+  syncEmptySetup(currentEmptySetup()).catch(() => {});
 }
 
 // The ids of the active items, null until this window knows them.
@@ -4059,6 +4083,15 @@ async function revealInTree(id) {
 }
 
 const revealRepo = (repoKey) => revealInTree(`repo:${repoKey}`);
+
+async function browseCatalogCommand() {
+  const first = descs.find((d) => !isEmptyDrafts(d));
+  if (first) {
+    await revealRepo(first.key);
+  } else {
+    await openView();
+  }
+}
 
 // A click on a row of Needs attention.
 async function showProblem(node) {
@@ -7469,6 +7502,7 @@ function registerCommands(context) {
     }
   });
   reg('teamPlugins.openView', openView);
+  reg('teamPlugins.browseCatalog', browseCatalogCommand);
   reg('teamPlugins.currentSetup', currentSetupCommand);
   reg('teamPlugins.revealInCatalog', (node) => node?.key && revealInTree(`item:${node.key}`));
   reg('teamPlugins.undoUntick', undoUntickCommand);
@@ -8562,6 +8596,7 @@ function testHook(context, uriHandler) {
     // ends this instance so the live runner can start the next scenario in the same extension host (request 52)
     shutdown: async () => {
       await testIdle();
+      await syncEmptySetup(false).catch(() => {});
       await deactivate();
       const errors = [];
       for (const d of context.subscriptions.splice(0).reverse()) {
@@ -8577,6 +8612,7 @@ function testHook(context, uriHandler) {
     },
     tree: () => testTree(treeProvider),
     setupTree: () => testTree(setupProvider),
+    emptySetup: () => emptySetupShown,
     outside: () => {
       const snapshot = (nodes) => nodes.map((node) => {
         const item = outsideProvider.getTreeItem(node);
@@ -8687,6 +8723,7 @@ function testHook(context, uriHandler) {
         copyPlans = new Map();
         useSetup(null);
         activeKnown = false;
+        await syncEmptySetup(false).catch(() => {});
         registrationErrors = [];
         undo = null;
         additions = [];

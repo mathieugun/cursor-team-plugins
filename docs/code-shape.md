@@ -379,9 +379,10 @@
   repository that `reveal` opens start open and fire no `onDidExpandElement`.
 - The sidebar's sections (request 94; probe extension, Cursor 3.36.16 for behaviour and VS Code 1.151.1 for the look,
   as the sign-in screen covers a signed-out Cursor's sidebar, 2026-12-28, macOS): both refuse less than 120 px for an
-  open section. `initialSize` weights of 1, 8 and 1 give My setup that height, also over the stored layout of the two
-  sections of 1.2.0; with 2, 6 and 2 it got 37%, as a closed section's share goes to the others; a section without
-  `initialSize` counts as 20. `reveal` selects a row in another section, also below collapsed rows, in a closed section
+  open section. `initialSize` weights of 1, 8 and 1 gave My setup that 120 px minimum (with 2, 6 and 2 it got 37%, as
+  a closed section's share goes to the others; a section without `initialSize` counts as 20); request 97 raised My
+  setup to 2, 8 and 1 (~20% of sidebar height) so its 1-line, 3-button empty welcome (~180 px with `.welcome-view-content`'s
+  `1em` vertical margins) fits without scrolling on standard windows while Catalog keeps ~80%. `reveal` selects a row in another section, also below collapsed rows, in a closed section
   and with the sidebar on another view: it is the only way to expand a row already drawn, it brings the view up, and it
   scrolls to the row when it is out of sight (read in Cursor's code). So a row of My setup is selected only while that
   section is visible. A refresh keeps the open rows open; a selected row that leaves the tree leaves nothing selected.
@@ -391,6 +392,15 @@
   `--disable-backgrounding-occluded-windows`. Not measured: keys in the lists.
 - Undo of an untick in Active items writes the previous project choice **without** `acceptTurnedOn`: code that an update
   changed between the untick and the undo was never reviewed, so it comes back paused, as after Remove customization.
+- **My setup**'s first-use empty state uses `viewsWelcome` gated by `when: teamPlugins.emptySetup` (left unset at
+  startup, serialized via `syncEmptySetup`), and `buildSetupTree` (`lib/setupTree.js`) returns `[]` only when
+  `isEmptySetup` is true. Cursor's `shouldShowWelcome()` treats a view as empty before its provider loads, so an
+  inverted `when` clause (`!teamPlugins.nothingToShow`) would flash the welcome on every window reload before activation
+  finishes; leaving `teamPlugins.emptySetup` unset until the first apply confirms the empty state prevents that flash.
+  `isEmptySetup` also requires `followsDefault` so an explicitly chosen empty personal preset keeps its preset row
+  visible, and keeps customizations, paused items, diagnostics, temporary additions and undo accessible even when 0
+  items are active. In `lib/statusBar.js`, `picker` checks `preset.id` instead of `root('active-preset')` so
+  **Switch preset…** stays available while the welcome view is shown.
 - `treeView.reveal` of a row and a refresh of the view (Cursor 3.36.4, macOS 27.3, 2026-12-23, probes and Cursor's code;
   request 77). `reveal` first waits for a pending refresh, which makes new node objects: with `getParent` looking the
   parent up by object, the old node had none, Cursor took it for a root and it failed with "Cannot resolve tree item".

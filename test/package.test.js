@@ -158,6 +158,8 @@ const MENU_BEFORE = {
   'changes.error': '',
   'change': '',
   'conflicts': '',
+  'preset': 'savePersonalPreset usePersonalPreset',
+  'preset.customized': 'saveCustomizations savePersonalPreset usePersonalPreset',
   'customizations': 'saveCustomizations resetProjectCustomizations',
   'customization': 'removeCustomization',
   'activeItem': 'revealInCatalog',
@@ -182,7 +184,7 @@ const MENU_BEFORE = {
 
 // The view that has the rows of a contextValue: a menu entry for another view would never show.
 function viewOf(contextValue) {
-  if (/^(customizations?|active.*|temporary.*|attention|problem)$/.test(contextValue)) {
+  if (/^(preset(\.customized)?|customizations?|active.*|temporary.*|attention|problem)$/.test(contextValue)) {
     return 'setup';
   }
   return contextValue.startsWith('outside') ? 'outside' : 'plugins';
@@ -246,10 +248,10 @@ test('Temporary menu actions work with the mouse and keyboard', () => {
   assert.deepEqual(menuOf('activeItem.temporary'), ['removeTemporary', 'revealInCatalog']);
 });
 
-test('the sidebar: My setup, Catalog, Outside, with My setup at its smallest', () => {
+test('the sidebar: My setup, Catalog, Outside, with My setup sized for the empty welcome', () => {
   const { views, menus, commands } = require('../package.json').contributes;
   assert.deepEqual(views.teamPlugins.map((v) => [v.id, v.name, v.initialSize, v.when, v.visibility]), [
-    ['teamPlugins.setup', 'My setup', 1, '!teamPlugins.nothingToShow', undefined],
+    ['teamPlugins.setup', 'My setup', 2, '!teamPlugins.nothingToShow', undefined],
     ['teamPlugins.plugins', 'Catalog', 8, undefined, undefined],
     ['teamPlugins.outside', 'Outside team plugins', 1, undefined, 'collapsed'],
   ]);
@@ -264,10 +266,23 @@ test('the sidebar: My setup, Catalog, Outside, with My setup at its smallest', (
   assert.ok(active.length > 0 && active.every((m) => known.has(m.command)));
   assert.ok(active.some((m) => m.command === 'teamPlugins.revealInCatalog' && m.group === 'inline'));
   assert.ok(commands.find((c) => c.command === 'teamPlugins.revealInCatalog').icon);
-  for (const command of ['teamPlugins.revealInCatalog', 'teamPlugins.undoUntick', 'teamPlugins.showProblem']) {
+  for (const command of ['teamPlugins.browseCatalog', 'teamPlugins.revealInCatalog', 'teamPlugins.undoUntick', 'teamPlugins.showProblem']) {
     assert.ok(known.has(command), command);
     assert.ok(menus.commandPalette.some((m) => m.command === command && m.when === 'false'), command);
   }
+  assert.equal(commands.find((c) => c.command === 'teamPlugins.savePersonalPreset').icon, '$(save-as)');
+  for (const row of ['preset', 'preset.customized']) {
+    assert.ok(menuEntries(row).some((m) => m.command === 'teamPlugins.savePersonalPreset' && m.group === 'inline'), row);
+  }
+  const welcome = require('../package.json').contributes.viewsWelcome.find((w) => w.view === 'teamPlugins.setup');
+  assert.ok(welcome, 'My setup welcome view');
+  assert.equal(welcome.when, 'teamPlugins.emptySetup');
+  assert.match(welcome.contents, /Choose a preset, browse the catalog, or add tools for this window\./);
+  assert.match(welcome.contents, /\[Choose a preset…\]\(command:teamPlugins\.usePersonalPreset\)/);
+  assert.match(welcome.contents, /\[Browse catalog…\]\(command:teamPlugins\.browseCatalog\)/);
+  assert.match(welcome.contents, /\[Add temporarily…\]\(command:teamPlugins\.addTemporarily\)/);
+  const pickStep = require('../package.json').contributes.walkthroughs[0].steps.find((s) => s.id === 'pickPlugins');
+  assert.deepEqual(pickStep.completionEvents, ['onContext:teamPlugins.hasSelection']);
 });
 
 test('the status bar picker is a command of the palette', () => {

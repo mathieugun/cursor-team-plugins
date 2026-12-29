@@ -64,8 +64,10 @@ Cursor opens a guided walkthrough after install (reopen anytime via **Team Plugi
    `.cursor` rules, skills, commands, agents and MCP servers.
 3. **Add the repository.** Open **Team Plugins** in the activity bar and click **Add repository**, or add URLs to
    `teamPlugins.repositories`.
-4. **Pick your plugins.** Expand a repository under **Catalog** and tick plugins or individual items, or copy and use a
-   team preset (see "Presets" below). Your choices are available immediately in new chats.
+4. **Pick your plugins.** Open **Team Plugins** in the activity bar. When nothing is selected yet, **My setup** offers
+   **Choose a preset…**, **Browse catalog…** and **Add temporarily…**. Choose a preset, or skip it and expand a
+   repository under **Catalog** to tick plugins or individual items directly. Your choices are available immediately in
+   new chats.
 
 No team repository to follow yet? Run **Team Plugins: Try the sample catalog**: it adds a small catalog bundled with the
 extension (plugins `review` and `writing`, nothing to clone) and offers a sample project. Open the
@@ -188,7 +190,18 @@ row is **Add repository…**.
 
 ### My setup
 
-- The first row is your preset. Click it to switch or manage presets.
+When you have a catalog and are following an empty default preset with nothing set up yet, **My setup** offers three
+starting actions: **Choose a preset…**, **Browse catalog…** and **Add temporarily…**. You can skip the preset picker and
+tick items directly under **Catalog**, and your choices stay active the next time you open the project. An empty
+selection you choose deliberately stays empty (explicitly choosing an empty personal preset keeps its preset row
+visible).
+
+Once you have a selection, a customization, a temporary addition, a paused item, a problem to review or an **Undo**
+row, **My setup** shows its rows (even when nothing is active):
+
+- The first row is your preset. Click it to switch or manage presets, or use the inline **Save current setup as…**
+  action (also in its right-click menu) to save your current setup as a reusable personal preset. When this project has
+  customizations, the right-click menu also offers **Save customizations to preset…**.
 - **Needs attention** appears when something needs you: paused code, conflicts, a repository with an error, a plugin
   that is not loaded or not up to date, local changes that can't be read. Click a paused row or a conflict to go to its
   row in Catalog, and any other row to open the log.
@@ -257,6 +270,35 @@ The view estimates the per-chat context cost of your active selection (~4 chars/
 - Enabled plugins show their token count; tooltips break down always-applied rules, skill/rule descriptions, and
   glob-matched rules (shown separately, not in the always-on total).
 - Command and agent tooltips estimate the instructions loaded when invoked.
+
+### A workflow across two projects
+
+Suppose you work in `acme-web` and `acme-api`:
+
+1. **Start in `acme-web`.** Click **Choose a preset…**, preview the team's `backend` preset and choose
+   **Copy and use in this project…**. Add an extra skill from **Catalog** (for example `docs/rules/changelog.mdc`,
+   which appears under **Project customizations**), then click the inline **Save current setup as…** button on the
+   preset name to save it as a personal preset called `Full-stack` and switch `acme-web` to `Full-stack` (**Use in
+   this project**).
+2. **Reuse it in `acme-api`.** Switch to `acme-api`, click **Choose a preset…** in **My setup** and choose
+   **Use in this project** on `Full-stack`. Untick one skill there—`acme-api` records a private exclusion, while
+   `acme-web` keeps it active.
+3. **Debug an incident in `acme-web`.** With the sidebar closed, click the status bar entry (e.g.
+   `Full-stack · ~900`), choose **Add temporarily…**, and add the team's `debugging` preset plus a single
+   `release/skills/cut-release` skill. The status bar updates to `Full-stack · ◷ 2 · ~1.5k`.
+4. **Keep what helped, clear the rest.** Choose **Keep in this project** on `trace-requests` (from `debugging`) so
+   it stays in `acme-web`, then open the status bar picker and choose **Clear all temporary additions**. The estimate
+   drops back down to cover only your everyday selection plus the kept skill—and `acme-api` never received any of the
+   temporary tools.
+
+### Scope of each action
+
+| Scope | Actions |
+| --- | --- |
+| **This window only** | Temporary additions (**Add temporarily…**, removing or clearing them). Lost when the window closes or reloads. |
+| **This project only (private)** | Ticks and unticks (except paused items), **Turn on whole plugin** / **Turn off whole plugin**, **Remove customization** / **Reset project customizations**, **Keep in this project**, **Use in this project** / **Use default**, **Switch branch… → This project** (writes `.vscode/settings.json`). |
+| **Other projects on this machine** | **Edit…** / **Save customizations to preset…**, **Make default**, **Delete** / **Rename** a personal preset, ticking a paused row to accept executable code, **Switch branch… → Global**, adding or removing repositories. |
+| **Team repository files** *(in your clone until pushed)* | **Save as team preset…**, **Remove team preset…**, **New plugin**, **New skill / rule / command / agent / MCP server**, **Rename** a plugin or item, **Share with team...**, editing plugin files. |
 
 ## Outside team plugins
 
@@ -398,7 +440,8 @@ yours and never pause.
   **Local changes** in a managed clone) or in local **drafts** (machine-only, not pushed). Right-click a draft and
   choose **Move to a repository** when it is ready to share.
 - **New skill / rule / command / agent / MCP server** (right-click a plugin or command palette): scaffolds the file
-  with valid frontmatter (or edits `mcp.json` in place, preserving comments and layout), enables it and opens it.
+  with valid frontmatter (or edits `mcp.json` in place, preserving comments and layout), enables it in this project only
+  and opens it.
 - **Share with team...** (right-click in Explorer or **Outside team plugins**, or command palette): copies a project or
   personal rule, skill, command or agent into a plugin (or creates one) and offers to remove the original so the agent
   doesn't read it twice (unless the target is disabled in this project, in which case it warns instead of offering to

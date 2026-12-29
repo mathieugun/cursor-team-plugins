@@ -1,6 +1,7 @@
 'use strict';
 
-// Seeds a realistic team plugin repository (`acme`) and sample workspace for capturing README screenshots and GIFs.
+// Seeds a realistic team plugin repository (`acme`) and two sample workspaces (`acme-web` and `acme-api`)
+// for capturing README screenshots and GIFs.
 //
 // Usage:
 //   node scripts/make-demo.js [dir]              Create/recreate <dir> (default: %TEMP%/tp-demo)
@@ -43,7 +44,18 @@ function populateRepo(work) {
           { name: 'review', source: 'review' },
           { name: 'docs', source: 'docs' },
           { name: 'release', source: 'release' },
+          { name: 'debug', source: 'debug' },
         ],
+        teamPresets: {
+          backend: {
+            description: 'Everyday code review and README writing',
+            enable: ['review', 'docs/skills/write-readme'],
+          },
+          debugging: {
+            description: 'Temporary request tracing and incident notes',
+            enable: ['debug'],
+          },
+        },
       },
       null,
       2,
@@ -234,6 +246,52 @@ function populateRepo(work) {
     )}\n`,
   );
   writeFile(work, 'release/scripts/check-tag.sh', '#!/usr/bin/env sh\nexit 0\n');
+
+  // Plugin 4: debug (temporary debugging preset with measurable context cost)
+  writeFile(
+    work,
+    'debug/.cursor-plugin/plugin.json',
+    `${JSON.stringify(
+      {
+        name: 'debug',
+        description: 'Request tracing and incident notes for temporary debugging sessions.',
+      },
+      null,
+      2,
+    )}\n`,
+  );
+  writeFile(
+    work,
+    'debug/skills/trace-requests/SKILL.md',
+    [
+      '---',
+      'name: trace-requests',
+      'description: Trace failing HTTP requests across logs, headers, upstream timeouts and retry loops.',
+      '---',
+      '',
+      '# Trace requests',
+      '',
+      '1. Capture the request ID, status code, latency and upstream target.',
+      '2. Compare failing and healthy payloads before changing retry or timeout logic.',
+      '3. Narrow the root cause to one boundary (auth, routing, storage or downstream API).',
+      '',
+    ].join('\n'),
+  );
+  writeFile(
+    work,
+    'debug/rules/incident-notes.mdc',
+    [
+      '---',
+      'description: Capture timeline, hypotheses and verified findings while investigating an incident.',
+      'alwaysApply: true',
+      '---',
+      '',
+      'During active debugging, record every hypothesis, the command or log line that tested it, and whether it was',
+      'confirmed or ruled out. Separate temporary workarounds from the root-cause fix, and include the exact request ID',
+      'and service version when summarizing findings so teammates can reproduce the issue without rerunning the trace.',
+      '',
+    ].join('\n'),
+  );
 }
 
 function createDemo(root) {
@@ -256,9 +314,9 @@ function createDemo(root) {
   }
 
   const repoUrl = bare.split(path.sep).join('/');
-  const ws = path.join(dir, 'acme-web');
+  const webWs = path.join(dir, 'acme-web');
   writeFile(
-    ws,
+    webWs,
     '.cursor/rules/api-routes.mdc',
     [
       '---',
@@ -270,24 +328,50 @@ function createDemo(root) {
       '',
     ].join('\n'),
   );
-  writeFile(ws, 'AGENTS.md', '# acme-web\n\nRun `npm test` before finishing any change.\n');
+  writeFile(webWs, 'AGENTS.md', '# acme-web\n\nRun `npm test` before finishing any change.\n');
   writeFile(
-    ws,
+    webWs,
     'src/index.js',
     "'use strict';\n\nfunction greet(name) {\n  return `Hello, ${name}`;\n}\n\nmodule.exports = { greet };\n",
   );
 
+  const apiWs = path.join(dir, 'acme-api');
+  writeFile(
+    apiWs,
+    '.cursor/rules/service-handlers.mdc',
+    [
+      '---',
+      'description: Conventions for background jobs and API handlers in acme-api.',
+      'globs: "src/handlers/**/*.js"',
+      '---',
+      '',
+      'Log structured context with the request ID on every error path.',
+      '',
+    ].join('\n'),
+  );
+  writeFile(apiWs, 'AGENTS.md', '# acme-api\n\nKeep endpoint responses backwards compatible.\n');
+  writeFile(
+    apiWs,
+    'src/handlers/health.js',
+    "'use strict';\n\nfunction healthCheck() {\n  return { ok: true };\n}\n\nmodule.exports = { healthCheck };\n",
+  );
+
   console.log(`Demo created in: ${dir}`);
   console.log(`  Repository: ${repoUrl}`);
-  console.log(`  Workspace:  ${ws}`);
+  console.log(`  Workspace:  ${webWs}`);
+  console.log(`  Workspace:  ${apiWs}`);
   console.log('');
   console.log('Suggested recording steps:');
-  console.log(`  1. Open ${ws} in Cursor.`);
-  console.log(`  2. In Team Plugins, add ${repoUrl} and tick "review" in this project.`);
-  console.log('  3. Expand "docs" and tick "write-readme" (shows partial plugin 1/2 + pie chart).');
-  console.log(`  4. Run: node scripts/make-demo.js push-update "${dir}"`);
-  console.log('  5. Click "Sync now" in Cursor -> capture sidebar.png and what-changed.png.');
-  console.log('  6. Edit review/skills/code-review -> show Local changes diff -> Push to a new branch… for demo.gif.');
+  console.log(`  1. Open ${webWs} in Cursor.`);
+  console.log(`  2. In Team Plugins, add ${repoUrl}; skip or preview the "backend" team preset (Esc skips).`);
+  console.log('  3. In My setup, choose "Choose a preset…" -> copy and use "backend" in this project.');
+  console.log(`  4. Open ${apiWs} in a second window and use your copied "backend" preset there too.`);
+  console.log('  5. In acme-web, expand "release" in Catalog and tick "cut-release" (shows Project customizations +1).');
+  console.log('  6. Click the status bar (or "Add temporarily…" in My setup), add the "debugging" preset, and compare context cost.');
+  console.log('  7. Confirm acme-api did not receive "debugging" or "cut-release"; clear the temporary addition when done.');
+  console.log(`  8. Run: node scripts/make-demo.js push-update "${dir}"`);
+  console.log('  9. Click "Sync now" in Catalog -> capture sidebar.png and what-changed.png.');
+  console.log('  10. Edit review/skills/code-review -> show Local changes diff -> Push to a new branch… for demo.gif.');
 }
 
 function pushUpdate(root) {

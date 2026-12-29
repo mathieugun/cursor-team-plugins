@@ -153,6 +153,13 @@ test('picker: nothing to remove, no preset row without one, what is unknown left
   const nothingOn = picker({ ...setup([], { active: new Set() }), active: new Set(), cost: costOfTokens(0) });
   assert.equal(nothingOn.title, 'Backend · 0 active items');
 
+  const emptyPreset = { id: 'default', name: 'Default', enabled: [], excluded: [] };
+  const emptyTree = buildSetupTree({ preset: emptyPreset, followsDefault: true, project, catalog, active: new Set() });
+  assert.deepEqual(emptyTree, []);
+  const emptySetup = picker({ roots: emptyTree, preset: emptyPreset, active: new Set(), cost: costOfTokens(0), setupProblem: '', separator: -1 });
+  assert.deepEqual(emptySetup.rows.map((r) => r.action), ['add', undefined, 'switch', 'open']);
+  assert.equal(emptySetup.title, 'Default · 0 active items');
+
   const unread = picker({ ...setup([], { preset: { name: 'Default' }, active: null }), preset: { name: 'Default' }, active: null, cost: null });
   assert.deepEqual(unread.rows.map((r) => r.action), ['add', undefined, 'open']);
   assert.equal(unread.title, 'Team plugins');

@@ -45,7 +45,7 @@ and installation only. Internals, platform limits and releases are in `docs/deve
   (takes the `drafts` folder), `assignNames`, `mergeCatalogs`, `normalizeIds`, `followRenames`, `rememberNames`,
   `originUrl`, `withProjectBranch`, `projectBranchOf`, `followsDefault`, `withBranch`, `isAbsolutePath`), `hooks` (plugin hook configuration discovery, `normalizeDeclaredPath`,
   `matchesDeclaredComponent`, `manifestFromEntries`, `manifestOptions`, event validation and manifest filtering), `selection` (selection model, on the merged catalog, including `customize`, `combinedSelection`, `anyOf` and `preserveAliases`), `treeModel` (`isActive`, `isEmptyDrafts`, `buildTree`,
-  `buildRepositoryTree`, `buildChangesNode`, `buildConflictsNode`, `repoStatus`, `buildRepoNode`, `itemDecoration`, `rowsToShow`, `rowsNotShown`), `setupTree` (My setup: `activeItems`, `problems`, `buildSetupTree`, `nextAfterUntick`), `statusBar` (`entryState`, `entry`, `headLines`, `picker`: the status bar), `configured` (`readExistingClones`, `rememberRepoNames`, `nameAndMerge`, `selectionOf`, `selectionOfAll`, `mergedWith`, `selectionWith`: the
+  `buildRepositoryTree`, `buildChangesNode`, `buildConflictsNode`, `repoStatus`, `buildRepoNode`, `itemDecoration`, `rowsToShow`, `rowsNotShown`), `setupTree` (My setup: `activeItems`, `problems`, `isEmptySetup`, `buildSetupTree`, `nextAfterUntick`), `statusBar` (`entryState`, `entry`, `headLines`, `picker`: the status bar), `configured` (`readExistingClones`, `rememberRepoNames`, `nameAndMerge`, `selectionOf`, `selectionOfAll`, `mergedWith`, `selectionWith`: the
   steps from the settings to the merged catalog and selection, used by both extensions), `materialize`
   (`holderName`, `adoptSharedCopy`, `copyRootOf`, `syncCopy`, `markCopySynced`, `resolveConflict`, `conflictVersions`, `readCopyConflicts`, `unsentEdits`, `gcFiltered`, `isTempBuildName`, `hashCache`, `createCopyRetry`, `flushCopyEntries`, `flushBlockMessage`: the plugin copies, kept
   in sync both ways), `copyState` (`keepsCopy`, `catalogKey`: copy registration and catalog checks),
@@ -102,7 +102,7 @@ and installation only. Internals, platform limits and releases are in `docs/deve
 - `scripts/`: `test.js` (test runner: requires git, test-owned global git config and `XDG_CONFIG_HOME`, no inherited
   `GIT_*` variable, takes test file names or paths and Node's `--flag=value` flags; first removes `team-plugins-*` temp folders over an hour old), `zip.js` + `package.js` (VSIX writer), `make-test-repo.js` (bare test team
   repository for live tests, from `test/fixtures/team-repo`; `--name` gives a copy another repository name, `--presets` gives it sample `teamPresets`),
-  `make-demo.js` (seeds a sample `acme` repo and `acme-web` workspace for README screenshots/GIFs; `push-update` pushes a commit by Alice),
+  `make-demo.js` (seeds `acme` repo with presets plus `acme-web` and `acme-api` workspaces; `push-update` pushes a commit by Alice),
   `live-test.js` (isolated-Cursor scenario runner, each worker's Cursor runs scenarios one after another, parallel workers with `--jobs`, root `%TEMP%\tp-live`), `win_desktop_run.py` (stdlib Python, hidden Win32 desktop launcher for `live-test.js`, not packaged), `mac-background-app.js` (its macOS counterpart: `findMacCursor`, `appOf`, `backgroundCopy`, a copy of Cursor that can't take the focus), `opencode-live-test.js` (the OpenCode plugin in the real OpenCode Desktop, two projects open, then its command-line program with a fake model; macOS, sandboxed copy with no window),
   `live_check.py`
   (hand live tests in the user's Cursor: logs since an install or reload, installed files against the working tree,
@@ -133,10 +133,10 @@ and installation only. Internals, platform limits and releases are in `docs/deve
   `links.live.js` checks a symbolic link in a plugin, pushed (never installed) or made on disk, and its repair.
   `outside.live.js` checks the lazy view, opening, refresh, team marks and Share. `presets.live.js` and
   `personal-presets.live.js` check team copies, authoring, personal presets and invitations; `open-git-server.js` serves
-  a repository over http for it and for `invite-link.live.js`. `sample.live.js` checks the sample catalog and project
-  (linked-directory refusal, copies into storage, local repository, `ui.openFolder`). `copy-edits.live.js` holds an
-  edit in a plugin copy (watcher debounce stretched) through branch switches, a conflict, a commit on the same branch
-  and a plugin leaving the catalog.
+  http for them, `invite-link.live.js` and `first-use.live.js` (empty state, sample, invite, untick/undo). `upgrade.live.js`
+  checks 1.x import into Default. `sample.live.js` checks the sample catalog and project (linked-directory refusal,
+  copies, `ui.openFolder`). `copy-edits.live.js` holds a copy edit through branch switches, a conflict, a commit and
+  catalog removal.
   `manual-remote-checks.md` is the short hand checklist for what these can't cover (the real ssh and
   credential manager, a protected branch on a real server).
 - `biome.json`: read-only JavaScript correctness checks for `extension.js`, `lib/`, `opencode/`, `scripts/` and `test/`.
