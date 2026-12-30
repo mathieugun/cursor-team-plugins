@@ -152,7 +152,7 @@ and installation only. Internals, platform limits and releases are in `docs/deve
 - `.githooks/pre-commit`: Python, the same Biome lint as CI before each commit (LF line endings: `.gitattributes`).
 - `.claude/settings.json` and `.claude/hooks/lint.py`: Claude Code `Stop` and `SubagentStop` hooks that run the
   pre-commit hook, so an agent fixes the lint before it finishes (not `PostToolUse`: half-written code would be flagged).
-- `.github/workflows/checks.yml`: on branch pushes, runs tests on Ubuntu, macOS and Windows (2-way sharded, `TEMP` on
+- `.github/workflows/checks.yml`: on branch pushes, runs tests on Ubuntu and Windows (2-way sharded, `TEMP` on
   `$RUNNER_TEMP`, native `ucrt64\bin` git), lint on Ubuntu and the Python checks in parallel on all. For a
   `Release: v<version>` commit pushed to `main`, it calls the release job after checks pass.
 - `.github/workflows/release.yml`: checks the release commit subject against `package.json`, builds the VSIX,

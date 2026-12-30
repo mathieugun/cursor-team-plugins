@@ -80,8 +80,10 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   less than the cores). On Windows CI (`checks.yml`), the suite is sharded across two runners (`--test-shard=1/2`,
   `2/2`), `TEMP`/`TMP` point into `$RUNNER_TEMP` (on the local `D:` SSD instead of the slower `C:` OS disk; 2–3.4×
   faster file I/O), native `Git\ucrt64\bin` is prepended to `PATH` (skipping the `Git\bin\git.exe` launcher shim,
-  saving ~7 ms per git call), and the three Python test scripts run in parallel. CI runs checks on Ubuntu, macOS
-  and Windows with Node 24 on branch pushes, including releases.
+  saving ~7 ms per git call), and the three Python test scripts run in parallel. CI runs checks on Ubuntu
+  and Windows with Node 24 on branch pushes, including releases. Not on macOS: on 2026-12-29 and 2026-12-30 GitHub had
+  no macOS machine to give, cancelled the job after 15 minutes without starting it, and so failed the run, which would
+  also stop a release. The maintainer's Mac covers it: `live_check.py test` there runs the suite on macOS and Linux.
   **Keeping tests fast when adding new ones:** avoid spawning Git in unit tests when pure JS or filesystem fixtures
   suffice. When multiple tests share the same starting Git state (bare origin, work clone, initial commit/push, synced
   managed clone), cache the template with `copyFixture` (`test/helpers.js`) or reuse `cachedTestRepo`/`cachedClone`
