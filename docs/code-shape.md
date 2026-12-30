@@ -298,7 +298,7 @@
 - Tree checkboxes have only two states (no mixed state in Cursor 3.31): a partial plugin is unticked and shows a
   `pie-chart` icon. A plugin action replaces all item choices, including temporarily unavailable ones. A reset
   removes just the selected customization. Ticking an item always stores an explicit choice, even when it agrees
-  with the preset. The distinction matters after a switch. OpenCode still writes its single user selection.
+  with the preset. The distinction matters after a switch. OpenCode writes the choices of one project.
 - Cursor stores the personal presets and project choices together in `setup.json` in global storage, which belongs
   to the extension host (on the server for Remote-SSH). Workspace files get one identity even if the roots are
   reordered. A folder opened alone is a different project. Windows with neither share the no-folder setup.
@@ -1125,6 +1125,20 @@
     - A composer pill's `show` is called on `Refresh()`, a change of chat, a reconnection and any activity of the plugin (a timer,
       an answer), and not in 5 idle seconds. In an unsent chat it gets a `directory` and an empty `sessionId`. OpenCode opens such
       a chat in the home folder. The pill shows in a window of 420 points; a panel without a `mobile` view goes below 768.
+- Personal presets in OpenCode (request 100, probes of 2.7.0):
+  - The rules are Cursor's, but it can't load every item, so `lib/personal.js` and `lib/presetActions.js` take `usable`. Cursor's
+    preview and counts were wrong there: a Cursor server and hooks were said to be turned on, 7 items counted where 2 load, and a
+    finite copy wrote all 7. An unusable item gets no box, and the editor writes no exclusion for one that it didn't show. One that
+    was ticked by itself is kept by a save: it is the user's choice.
+  - A question (`Dialog.PromptAsync`, `SelectAsync`) opens over a dialog of ours and leaves it open. A confirmation can't hold the
+    preview: 60 servers made it 836 points high, its buttons out of sight in a window of 600. So the last look is a view of our
+    dialog, whose list scrolls and whose buttons don't. 600 boxes with a filter took 30 ms.
+  - `SelectAsync` suits the picker (groups, a second line, search). A click on an entry answers at once. It shows about four
+    entries at a time, so it holds presets only: what a project can do with its setup are buttons of the panel's row.
+  - An RPC answer with an `undefined` value is refused by the server (`Server failed to encode its response`), after the change was made.
+  - What is shown is what is saved: the preview gives a token of the change and of the view, and both are worked out again under
+    the lock. A tick of another project changes neither.
+  - A preset switch accepts no code, unlike a tick: the user chose a list of names, and read no file.
 - Convert to OpenCode (request 73, `lib/openCode.js`, `lib/openCodeConvert.js`):
   - The frontmatter of an OpenCode agent is read by a strict parser of our own, and what isn't surely read is an error. OpenCode reads a file with an
     unknown key and none of its new ones in its old format: the agent then has every tool (probe, OpenCode 2.6.7: `readonly: true` restricted nothing).

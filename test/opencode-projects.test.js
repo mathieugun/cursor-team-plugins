@@ -8,7 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const { writeFile } = require('./helpers');
 const { RULE, ruleText, makeBase, makeManager, openPlugin, pluginDirOf, loadAll, idsOf, serversText, skillChange,
-  PROJECT, writeDefault, choose, choicesOf, linkFile } = require('./opencode-helpers');
+  PROJECT, writeDefault, choose, choicesOf, linkFile, actOnPreset } = require('./opencode-helpers');
 const pathsLib = require('../opencode/paths');
 const pausing = require('../lib/pausing');
 const repos = require('../lib/repos');
@@ -140,11 +140,11 @@ test('a project can follow a preset of its own, and an unknown one is refused', 
   const data = JSON.parse(fs.readFileSync(setupFileOf(m), 'utf8'));
   data.presets.push({ id: 'docs', name: 'Docs', enabled: [DOCS], excluded: [] });
   fs.writeFileSync(setupFileOf(m), JSON.stringify(data));
-  await assert.rejects(m.mgr.choosePreset({ project: A, presetId: 'none' }), { code: 'not_found' });
-  await m.mgr.choosePreset({ project: A, presetId: 'docs' });
+  await assert.rejects(actOnPreset(m.mgr, { type: 'use', id: 'none' }, A), { code: 'not_found' });
+  await actOnPreset(m.mgr, { type: 'use', id: 'docs' }, A);
   assert.deepEqual(loadedIn(m.mgr, m.root, A), [WRITE_README]);
   assert.deepEqual((await m.mgr.getState({ project: A })).project.preset, { id: 'docs', name: 'Docs' });
-  await m.mgr.choosePreset({ project: A, presetId: null });
+  await actOnPreset(m.mgr, { type: 'use', id: null }, A);
   assert.equal((await m.mgr.getState({ project: A })).project.followsDefault, true);
 });
 
@@ -213,8 +213,8 @@ test('a change names the project it is for: else nothing is written', async (t) 
   });
   const text = () => fs.readFileSync(setupFileOf(m), 'utf8');
   const before = text();
-  for (const change of ['toggleItem', 'resetChoices', 'choosePreset']) {
-    const input = { id: DOCS, checked: true, presetId: null };
+  for (const change of ['toggleItem', 'resetChoices', 'savePreset']) {
+    const input = { id: DOCS, checked: true, action: { type: 'use', id: null } };
     await assert.rejects(async () => handlers[change](input), /project of the change is required/, change);
     await assert.rejects(async () => handlers[change]({ ...input, project: B }), /another project/, change);
   }

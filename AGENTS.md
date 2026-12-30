@@ -103,7 +103,7 @@ and installation only. Internals, platform limits and releases are in `docs/deve
   `GIT_*` variable, takes test file names or paths and Node's `--flag=value` flags; first removes `team-plugins-*` temp folders over an hour old), `zip.js` + `package.js` (VSIX writer), `make-test-repo.js` (bare test team
   repository for live tests, from `test/fixtures/team-repo`; `--name` gives a copy another repository name, `--presets` gives it sample `teamPresets`),
   `make-demo.js` (seeds `acme` repo with presets plus `acme-web` and `acme-api` workspaces; `push-update` pushes a commit by Alice),
-  `live-test.js` (isolated-Cursor scenario runner, each worker's Cursor runs scenarios one after another, parallel workers with `--jobs`, root `%TEMP%\tp-live`), `win_desktop_run.py` (stdlib Python, hidden Win32 desktop launcher for `live-test.js`, not packaged), `mac-background-app.js` (its macOS counterpart: `findMacCursor`, `appOf`, `backgroundCopy`, a copy of Cursor that can't take the focus), `opencode-live-test.js` (the OpenCode plugin in the real OpenCode Desktop, two projects open, then its command-line program with a fake model; macOS, sandboxed copy with no window),
+  `live-test.js` (isolated-Cursor scenario runner, each worker's Cursor runs scenarios one after another, parallel workers with `--jobs`, root `%TEMP%\tp-live`), `win_desktop_run.py` (stdlib Python, hidden Win32 desktop launcher for `live-test.js`, not packaged), `mac-background-app.js` (its macOS counterpart: `findMacCursor`, `appOf`, `backgroundCopy`, a copy of Cursor that can't take the focus), `opencode-live-test.js` with `opencode-live-presets.js` (the OpenCode plugin in the real OpenCode Desktop, two projects open, then its command-line program with a fake model; macOS, sandboxed copy with no window),
   `live_check.py`
   (hand live tests in the user's Cursor: logs since an install or reload, installed files against the working tree,
   install, settings backup and restore; local or over SSH; `test`: the suite here and on a Linux host at once, before
@@ -131,11 +131,10 @@ and installation only. Internals, platform limits and releases are in `docs/deve
   `setup-file.live.js` checks a damaged or locked `setup.json`, edits during a sync and renames.
   `local-copies.live.js` checks partly ticked plugins of a local clone and of a draft.
   `links.live.js` checks a symbolic link in a plugin, pushed (never installed) or made on disk, and its repair.
-  `outside.live.js` checks the lazy view, opening, refresh, team marks and Share. `presets.live.js` and
+  `outside.live.js` checks the outside view. `presets.live.js` and
   `personal-presets.live.js` check team copies, authoring, personal presets and invitations; `open-git-server.js` serves
-  http for them, `invite-link.live.js` and `first-use.live.js` (empty state, sample, invite, untick/undo). `upgrade.live.js`
-  checks 1.x import into Default. `sample.live.js` checks the sample catalog and project (linked-directory refusal,
-  copies, `ui.openFolder`). `copy-edits.live.js` holds a copy edit through branch switches, a conflict, a commit and
+  http for them, `invite-link.live.js` and `first-use.live.js` (the empty state). `upgrade.live.js`
+  checks 1.x import into Default. `sample.live.js` checks the sample catalog and project. `copy-edits.live.js` holds a copy edit through branch switches, a conflict, a commit and
   catalog removal.
   `manual-remote-checks.md` is the short hand checklist for what these can't cover (the real ssh and
   credential manager, a protected branch on a real server).
@@ -143,8 +142,9 @@ and installation only. Internals, platform limits and releases are in `docs/deve
 - `opencode/`: standalone OpenCode plugin (`@mathieugun/opencode-team-plugins`, plain CommonJS, zero dependencies, shares
   `../lib/` directly): `package.json`, `index.js`, `paths.js`, `config.js` (and `setup.json`), `convert.js`, `collisions.js`, `agents.js`,
   `effective.js` (what is active, for the publication and `getState`), `servers.js` (MCP variables), `connection.js` (server states), `snapshots.js`, `resolved.js`, `localClones.js` (the user's local clones, read in place by each session, never given to
-  git), `manager.js`, `marks.js` (update marks), `rpc.js`, `README.md`, and self-contained Desktop GUI
-  `gui/` (`plugin.toml`, `app.js`, `init.js`, `tree.js`: the rows of the settings page and the side panel).
+  git), `manager.js`, `marks.js` (update marks), `presets.js` (presets: what each answer shows and each action writes), `rpc.js`,
+  `README.md`, and self-contained Desktop GUI `gui/` (`plugin.toml`, `app.js`, `init.js`, `tree.js`: the rows,
+  `presets.js`, `presetDialog.js`).
 - `scripts/package-opencode.js`: zero-dependency POSIX tar + gzip builder/verifier for
   `dist/opencode-team-plugins-<version>.tgz` (`package/opencode/` and `package/lib/` side by side).
 - `.github/workflows/release-opencode.yml`: called by `checks.yml` for `Release: opencode-v<version>` commits on `main`;
@@ -182,7 +182,7 @@ node scripts/package.js
 node scripts/package-opencode.js [--verify <tgz>]
 node scripts/make-test-repo.js <target.git> [--name <marketplace name>] [--presets]
 node scripts/live-test.js [scenario ...] [--jobs <n>] [--timeout <seconds>] [--visible]
-node scripts/opencode-live-test.js [--npm] [--keep]
+node scripts/opencode-live-test.js [main | presets] [--npm] [--keep]
 python scripts/live_check_test.py
 python scripts/check_vsix_test.py
 python scripts/release_test.py

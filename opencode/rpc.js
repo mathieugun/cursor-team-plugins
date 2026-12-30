@@ -44,7 +44,9 @@ const RPC_DEFINITION = {
     removeRepository: METHOD_DEF,
     toggleItem: METHOD_DEF,
     resetChoices: METHOD_DEF,
-    choosePreset: METHOD_DEF,
+    getPreset: METHOD_DEF,
+    previewPreset: METHOD_DEF,
+    savePreset: METHOD_DEF,
     getDiff: METHOD_DEF,
     acceptPaused: METHOD_DEF,
     getItemFile: METHOD_DEF,
@@ -83,6 +85,16 @@ function createRpcHandlers({ getManager, reload, getContextInfo, retryServer, pr
     }
     return project;
   };
+  // A preset request from a panel names its project; one from the settings page names none. `context` is what tells the
+  // names that are taken there.
+  const presetRequest = async (input) => {
+    if (input.project === undefined || input.project === null) {
+      return { project: null, context: {} };
+    }
+    const project = target(input);
+    const { projectDir = '', builtins = {} } = typeof getContextInfo === 'function' ? await getContextInfo() : {};
+    return { project, context: { projectDir, builtins } };
+  };
   return {
     getState: wrapHandler(async (input) => {
       const mgr = getManager();
@@ -115,9 +127,17 @@ function createRpcHandlers({ getManager, reload, getContextInfo, retryServer, pr
       const project = target(input);
       return getManager().resetChoices({ project, id: input.id });
     }),
-    choosePreset: wrapHandler(async (input) => {
-      const project = target(input);
-      return getManager().choosePreset({ project, presetId: input.presetId });
+    getPreset: wrapHandler(async (input) => {
+      const request = await presetRequest(input);
+      return getManager().getPreset({ id: input.id, team: input.team, ...request });
+    }),
+    previewPreset: wrapHandler(async (input) => {
+      const request = await presetRequest(input);
+      return getManager().previewPreset({ action: input.action, ...request });
+    }),
+    savePreset: wrapHandler(async (input) => {
+      const request = await presetRequest(input);
+      return getManager().savePreset({ action: input.action, token: input.token, ...request });
     }),
     getDiff: wrapHandler(async (input) => {
       const mgr = getManager();

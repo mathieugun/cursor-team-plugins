@@ -2,8 +2,9 @@
 
 // Runs the OpenCode plugin in the real OpenCode Desktop, on macOS, without a window.
 //
-//   node scripts/opencode-live-test.js [--npm] [--keep]
+//   node scripts/opencode-live-test.js [main | presets] [--npm] [--keep]
 //
+// Without a name, both scenarios run at the same time, each in an app of its own.
 // The app is OPENCODE_APP, else /Applications/OpenCode.app; it is only read. A copy of it runs with its own home folder
 // in a sandbox that can't reach the window server: nothing can appear or take the focus, whatever the app does. The
 // background-only copy made for Cursor (mac-background-app.js) isn't enough here, as a native app can leave that mode
@@ -22,15 +23,18 @@ const http = require('http');
 const net = require('net');
 const os = require('os');
 const path = require('path');
+const readline = require('readline');
 const { isDeepStrictEqual } = require('util');
 const { spawn, spawnSync } = require('child_process');
 const { convertAgent, emptyRecord, recordText, serverHash, textHash } = require('../lib/openCode');
 const { matches } = require('../opencode/agents');
 const { makeTestRepo } = require('./make-test-repo');
+const { presetScenario } = require('./opencode-live-presets');
 const { name: PACKAGE } = require('../opencode/package.json');
 const { buildTarball } = require('./package-opencode');
 const { gitConfigText, testEnv } = require('./test');
 
+const SCENARIOS = ['main', 'presets'];
 const CALL_MS = 10000;
 const WAIT_MS = 12000;
 
@@ -1514,14 +1518,32 @@ function stopAll(root) {
   }
 }
 
+// Every scenario in a process of its own. Resolves to whether all passed.
+async function runAll(names, flags) {
+  const codes = await Promise.all(names.map((name) => new Promise((resolve) => {
+    const child = spawn(process.execPath, [__filename, name, ...flags], { stdio: ['ignore', 'pipe', 'pipe'] });
+    for (const stream of [child.stdout, child.stderr]) {
+      readline.createInterface({ input: stream }).on('line', (line) => console.log(`${name.padEnd(8)}${line}`));
+    }
+    child.on('close', resolve);
+  })));
+  return codes.every((code) => code === 0);
+}
+
 async function main(argv) {
   if (process.platform !== 'darwin') {
     throw new Error('this test needs macOS: its sandbox is what keeps the window away');
   }
-  const unknown = argv.find((arg) => !['--npm', '--keep'].includes(arg));
+  const unknown = argv.find((arg) => ![...SCENARIOS, '--npm', '--keep'].includes(arg));
   if (unknown) {
     throw new Error(`unknown argument: ${unknown}`);
   }
+  const names = SCENARIOS.filter((name) => argv.includes(name));
+  if (names.length !== 1) {
+    process.exitCode = await runAll(names.length ? names : SCENARIOS, argv.filter((arg) => arg.startsWith('--'))) ? 0 : 1;
+    return;
+  }
+  const presets = names[0] === 'presets';
   const keep = argv.includes('--keep');
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'team-plugins-')));
   const home = path.join(root, 'home');
@@ -1558,7 +1580,7 @@ async function main(argv) {
     fs.writeFileSync(profile, sandboxProfile(os.homedir()));
     // Its own port: the user's background server outlives their app, and a second one on the same port waits without a word.
     fs.writeFileSync(path.join(configDir, 'service.json'), JSON.stringify({ port: await freePort() }));
-    fs.writeFileSync(configFile, '{ "repositories": [');
+    fs.writeFileSync(configFile, presets ? '{}' : '{ "repositories": [');
     const team = makeTestRepo(path.join(root, 'team.git'), { name: 'team' });
     const other = makeTestRepo(path.join(root, 'other.git'), { name: 'other' });
     const work = path.join(root, 'work');
@@ -1600,27 +1622,34 @@ async function main(argv) {
     };
     const note = (text) => console.log(`     ${text}`);
     const data = path.join(home, '.local', 'share', 'opencode', 'team-plugins');
-    await scenario({ step, note, drive, root, configFile, data, team, other, work, localDir, service, projects: [project, secondProject] });
-
-    await drive.screenshot(path.join(root, 'end.png'));
-    drive.socket.close();
-    drive = null;
-    app.kill('SIGKILL');
-    stopAll(root);
-    const start = (args, more = {}) => {
-      const child = spawn(cli[0], [...cli.slice(1), ...args], {
-        cwd: project, env: { ...cliEnv, ...more }, stdio: ['ignore', 'pipe', 'pipe'],
+    if (presets) {
+      await presetScenario({
+        step, drive, root, data, team, other, work, service, project, secondProject, secret: SECRET, serverText: SERVER_TEXT,
+        commitAndPush, convertedRecord, serversFile, serversOf, startsIn, until, delay, run,
       });
-      let output = '';
-      for (const stream of [child.stdout, child.stderr]) {
-        stream.on('data', (chunk) => {
-          output += chunk;
-          fs.appendFileSync(logFile, chunk);
+    } else {
+      await scenario({ step, note, drive, root, configFile, data, team, other, work, localDir, service, projects: [project, secondProject] });
+
+      await drive.screenshot(path.join(root, 'end.png'));
+      drive.socket.close();
+      drive = null;
+      app.kill('SIGKILL');
+      stopAll(root);
+      const start = (args, more = {}) => {
+        const child = spawn(cli[0], [...cli.slice(1), ...args], {
+          cwd: project, env: { ...cliEnv, ...more }, stdio: ['ignore', 'pipe', 'pipe'],
         });
-      }
-      return { output: () => output, ended: () => child.exitCode !== null, kill: () => child.kill('SIGKILL') };
-    };
-    await commandLineScenario({ step, start, root, data, configDir, project, secondProject, localDir });
+        let output = '';
+        for (const stream of [child.stdout, child.stderr]) {
+          stream.on('data', (chunk) => {
+            output += chunk;
+            fs.appendFileSync(logFile, chunk);
+          });
+        }
+        return { output: () => output, ended: () => child.exitCode !== null, kill: () => child.kill('SIGKILL') };
+      };
+      await commandLineScenario({ step, start, root, data, configDir, project, secondProject, localDir });
+    }
   } catch (err) {
     failed = err;
   }

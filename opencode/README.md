@@ -9,7 +9,7 @@ repositories. You don't need Cursor to use it. Writing plugins is done in Cursor
 
 [Requirements](#requirements) · [First use](#first-use) · [Compared with Cursor](#compared-with-cursor) ·
 [What runs, and what waits](#what-runs-and-what-waits) · [Desktop and the command line](#desktop-and-the-command-line) ·
-[The tree](#the-tree) · [Configuration](#configuration) · [Local clones](#local-clones) · [What loads](#what-loads) ·
+[The tree](#the-tree) · [Presets](#presets) · [Configuration](#configuration) · [Local clones](#local-clones) · [What loads](#what-loads) ·
 [Agents](#agents) · [MCP servers](#mcp-servers) · [Converting an agent and a server](#converting-an-agent-and-a-server) ·
 [Troubleshooting](#troubleshooting)
 
@@ -40,10 +40,11 @@ repositories. You don't need Cursor to use it. Writing plugins is done in Cursor
 2. **Open OpenCode Desktop**, or restart it, and approve the plugin's desktop extension when it asks. Without the approval, there is no
    Team Plugins page.
 3. **Add your team's repository**: **Settings → Team Plugins → Add repository**. Give its Git URL, then a branch, or nothing for the
-   repository's default branch.
+   repository's default branch. If the repository has [team presets](#presets), they are offered next; **Skip** leaves them.
 4. **Open the panel of a project.** Open a session there and choose **Open as panel** on the Team Plugins page. The panel names the
    project's folder above the tree.
 5. **Tick** a plugin, or unfold it and tick single items, in that panel. The choice is for this project only. Nothing is active before.
+   Or choose a [preset](#presets), in the panel's first row.
    Read [What runs, and what waits](#what-runs-and-what-waits) first: a tick lets scripts, agents and MCP servers run. A row that says only
    its kind, such as `skill`, is loaded in this project. More text, such as `not loaded in this project`, says what differs (see
    [Troubleshooting](#troubleshooting)). To run a ticked command, type `/` and its name.
@@ -83,7 +84,7 @@ The two extensions read the same repositories, and keep their own settings: what
 | **Sidebar** | `My setup` active inventory, `Needs attention`, `Project customizations`, `Catalog` and `Outside team plugins` | Single view in OpenCode settings and side panel |
 | **Choosing** | Plugins or single items | The same |
 | **Per project** | Private additions and exclusions over a personal preset | Private choices for each project, ticked in its panel |
-| **Presets** | Personal presets and shared team presets | Not used yet: tick the items in each project |
+| **Presets** | Personal presets and shared team presets | [Personal presets](#presets), and copies of the team's |
 | **Temporary additions** | Window-only presets, plugins or items with **Keep in this project** | Not available |
 | **Status bar** | Current preset, temporary count, context cost and quick picker | Not available |
 | **Context cost** | Per-chat token estimate in the view, pickers and status bar | Not shown |
@@ -208,6 +209,41 @@ Git, the folder that was opened, so that a subfolder of it is another project.
 - **Keyboard**: Up and Down move between rows, Left and Right fold them, Tab goes to the checkbox and the buttons of a row, and
   Space presses them.
 
+## Presets
+
+A preset is a set of choices with a name. Each project uses one, and its own ticks in the panel are added to it. You always have one:
+**Default**, empty until you change it. Presets are yours: they are in your storage folder, and nothing is written in a repository.
+
+**In Settings → Team Plugins** you look after them. These actions change no project's choices, though an edit, a new default or a
+deletion changes what the projects that use the preset have.
+
+| Action | What it does |
+| --- | --- |
+| **New preset…**, **Duplicate…**, **Rename…** | A preset of yours. It is used only where you choose it |
+| **Edit…** (a click) | Its items. It changes every project that uses it; each keeps its own ticks |
+| **Make default** | What every project that didn't choose a preset uses |
+| **Delete…** | If projects use it, you choose another preset for them. Your only preset can't be deleted |
+| **Make a personal copy…** (on a team preset) | A preset of yours with its items. Nothing is turned on |
+
+**In the panel**, the first row names the preset of this project (`default preset` when it follows your default). A click on it chooses another, and
+its buttons, also in its right-click menu, do the rest:
+
+- **Choose a preset**, or **Use default** to follow your default again. The project keeps its own ticks.
+- **Copy and use in this project…** on a team preset.
+- **Save current setup as…**: a new preset of what this project has. The project stays on its preset.
+- **Save customizations to …**: your ticks of this project go into its preset, for every project that uses it, and are cleared here.
+- **Manage presets…** opens the settings page.
+
+Before a change is saved you are shown what it turns on and off, with what each agent may do without asking. If anything changed
+meanwhile, nothing is saved and you are asked to look again. **A preset accepts nothing**: what an update paused stays paused, and is
+listed under `Waits for your review`.
+
+**Team presets** are lists that a repository offers. You never use one directly: you make a copy, which is then yours and doesn't follow
+the team's changes to the list. A copy takes the items that OpenCode can load today; it can instead follow the preset's whole plugins,
+and so also get what the team adds to them later. The same choice is offered when you save a setup.
+
+Projects are counted and not named, because no name or path of a project is stored. A folder that no longer exists still counts.
+
 ## Configuration
 
 Config lives at `$XDG_CONFIG_HOME/opencode/team-plugins.json` (default `~/.config/opencode/team-plugins.json`,
@@ -233,10 +269,10 @@ Runtime storage lives at `$XDG_DATA_HOME/opencode/team-plugins/` (default `~/.lo
 overridable via `OPENCODE_TEAM_PLUGINS_DATA`): `setup.json`, `repos/`, `snapshots/`, `resolved.json`, `locks/`, `state/`, `accepted/`,
 `code-cache/`, `incoming/`, `seen/`, `repo-names.json`, `user-folders.json`, and `load-errors.log`.
 
-**What you ticked** is in `setup.json` in that folder: it is yours and no project's files hold it. The default, which every
-project's choices are added to, is empty and can't be changed from the screen yet. If `setup.json` can't be used (it isn't what the plugin writes, or can't
+**What you ticked**, and your [presets](#presets), are in `setup.json` in that folder: they are yours and no project's files hold
+them. If `setup.json` can't be used (it isn't what the plugin writes, or can't
 be read), nothing is synced or changed and what was loaded stays, as for `team-plugins.json`: the message names the file. Correcting it is
-enough. Deleting it makes every project start again from an empty default.
+enough. Deleting it loses your presets, and makes every project start again from an empty default.
 
 Each update of a plugin gets a new folder under `snapshots/`, so an open chat keeps the files it started with. A replaced
 one is deleted after 7 days, except the latest. After an update, start a new chat.

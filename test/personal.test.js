@@ -236,3 +236,11 @@ test('snapshot preserves aliases for slash-named plugins and refuses ambiguous o
     /ambiguous/i,
   );
 });
+
+test('a host that loads no declared server keeps no plugin of only such servers in a finite snapshot', () => {
+  const only = { ...plugin('servers', []), customPaths: ['mcpServers'] };
+  const cat = mergeCatalogs([entry('team', [only])]);
+  const preset = { enabled: ['team:servers'], excluded: [] };
+  assert.deepEqual(snapshot(cat, preset, null, false), preset, 'Cursor can only keep it whole');
+  assert.deepEqual(snapshot(cat, preset, null, false, { usable: () => true }), { enabled: [], excluded: [] });
+});

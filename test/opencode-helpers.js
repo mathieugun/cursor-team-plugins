@@ -69,6 +69,12 @@ function inProject(mgr, key = PROJECT) {
   };
 }
 
+// One action on the presets, as the window does it: what it shows first, then saved with that token.
+async function actOnPreset(mgr, action, project = null) {
+  const { token } = await mgr.previewPreset({ project, action });
+  return mgr.savePreset({ project, action, token });
+}
+
 // Like scripts/make-test-repo.js's makeTestRepo, copied from a per-process bare template so later calls spawn no git.
 function cachedTestRepo(target, { name } = {}) {
   const bare = path.resolve(target);
@@ -318,6 +324,7 @@ module.exports = {
   choose,
   choicesOf,
   inProject,
+  actOnPreset,
   cachedTestRepo,
   cachedClone,
   commitAs,

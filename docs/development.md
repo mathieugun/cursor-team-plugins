@@ -1481,9 +1481,11 @@ blobs with `git cat-file --batch` into an in-memory `fs` passed to `readCatalog`
 
 - Lives under `opencode/` with its own `opencode/package.json` (`@mathieugun/opencode-team-plugins`, version `0.1.1`,
   plain CommonJS, zero dependencies). Requires shared modules via `../lib/...` directly (`lib/` is never duplicated).
-- `node scripts/opencode-live-test.js [--npm] [--keep]` (macOS, about 2.5 min) runs the packed plugin in the real OpenCode Desktop
+- `node scripts/opencode-live-test.js [main | presets] [--npm] [--keep]` (macOS, about 2.5 min: without a name, both scenarios at the
+  same time, each in an app of its own; `presets` alone takes 20 s) runs the packed plugin in the real OpenCode Desktop
   (`OPENCODE_APP`, else `/Applications/OpenCode.app`, only read) with no window: a copy with its own home folder, in a
-  sandbox without the window server, the Keychain, the internet or the user's OpenCode files. It covers an invalid
+  sandbox without the window server, the Keychain, the internet or the user's OpenCode files. `presets`
+  (`scripts/opencode-live-presets.js`) covers personal and team presets. `main` covers an invalid
   `team-plugins.json` and its recovery, adding and removing a repository, the tree (dash, folding, keyboard, hover buttons,
   right-click menu, the panel in a session), loading, pausing and accepting a script and an agent (also with an update that arrives meanwhile), an unreadable clone, two projects open
   at once with other choices (a change meant for the other one refused, a damaged `setup.json`, a tick that leaves the servers of the other one running, a
@@ -1495,10 +1497,17 @@ blobs with `git cat-file --batch` into an in-memory `fs` passed to `readCatalog`
   after the app is closed, and beside another run: on the same port, the second server waits without a word.
   With `--npm` (needs `npm`), the plugin is installed as a user would: `npm publish` to a registry that the test runs on this
   machine, then `opencode plugin add`. Run it before a release, and after a change to `scripts/package-opencode.js`.
-- `opencode/gui/` (`plugin.toml`, `app.js`, `init.js`, `tree.js`) is self-contained for OpenCode Desktop's sandbox (no `../../lib/`
+- `opencode/gui/` (`plugin.toml`, `app.js`, `init.js`, `tree.js`, `presets.js`, `presetDialog.js`) is self-contained for OpenCode Desktop's sandbox (no `../../lib/`
   requires: they fail there). `app.js` runs once per Desktop process for startup and periodic syncs; `init.js` runs per window for
   the settings page, the side panel, diff dialogs, and live reloads via `rpc.team-plugins.stateChanged`. `tree.js` turns the answer
-  of `getState` into rows, as plain data; `init.js` draws them the same way in both places.
+  of `getState` into rows, as plain data; `init.js` draws them the same way in both places. `presets.js` has the flows of the presets
+  and their one dialog (a stack of views), `presetDialog.js` draws the views.
+- Presets (request 100): `opencode/presets.js` works out the library, the editor, the team preset and the last look; the rules are those
+  of Cursor (`lib/personal.js`, `lib/presetActions.js`) with `usable`, the items that OpenCode can load. RPC: `getPreset`,
+  `previewPreset` (returns a view and a token, writes nothing) and `savePreset` (works out the same again under the lock of
+  `setup.json` and refuses another token). An action that changes one project's setup names it. Tests:
+  `test/opencode-presets.test.js` (server) and `test/opencode-presets-gui.test.js` (window, with a server that answers as asked);
+  `actOnPreset` of `test/opencode-helpers.js` does both calls.
 - MCP servers (request 75): the manager publishes a server with its entry of `opencode/mcp.json` as written; `opencode/index.js`
   expands the variables (`opencode/servers.js`) and gives it to OpenCode through `ctx.mcp.transform`. Pausing and marks use
   the kind `openCodeServer`; the catalog item and its row stay `mcp`. An automatic sync that would restart a connected server

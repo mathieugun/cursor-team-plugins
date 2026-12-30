@@ -17,6 +17,7 @@ const { withLockRetry } = require('../lib/lock');
 const { openCodeServerText } = require('../lib/openCode');
 const pausing = require('../lib/pausing');
 const polling = require('../lib/polling');
+const presetActions = require('../lib/presetActions');
 const { hasCredentials, openCodeResult, redactUrls, withoutCredentials } = require('../lib/remoteErrors');
 const repos = require('../lib/repos');
 const setup = require('../lib/setup');
@@ -31,6 +32,7 @@ const effective = require('./effective');
 const localClones = require('./localClones');
 const marksLib = require('./marks');
 const pathsLib = require('./paths');
+const presetsLib = require('./presets');
 const resolved = require('./resolved');
 const mcpServers = require('./servers');
 const snapshots = require('./snapshots');
@@ -926,6 +928,7 @@ function createManager({
       repositories,
       plugins,
       pausedScripts,
+      presets: presetsLib.library({ data, merged, entries: activeEntries, usable: presetsLib.usableIn(effectives) }),
     };
     return { ...state, ...marksLib.rowsToOpen(state, shown) };
   }
@@ -1448,16 +1451,55 @@ function createManager({
     return changeChoices(project, ({ merged }) => (data) => setup.resetProject(data, project, merged, id));
   }
 
-  // The preset that the project follows; null: the default, whichever it is.
-  function choosePreset({ project, presetId } = {}) {
-    if (presetId !== null && (typeof presetId !== 'string' || !presetId)) {
-      throw codedError('validation', 'The id of a preset is a text, or null for the default');
-    }
-    return changeChoices(project, () => (data) => {
-      if (presetId !== null && !data.presets.some((p) => p.id === presetId)) {
-        throw codedError('not_found', `Preset not found: ${presetId}`);
-      }
-      setup.choosePreset(data, project, presetId);
+  // What presets.js works out an answer from. data: that of a fresh read of setup.json, else what the file says now.
+  // project: the key of the project of the request, or null. context: { projectDir, builtins } of that project.
+  async function presetContext({ project, context = {}, data = null }) {
+    const cfgRes = validConfig(project || undefined);
+    const loaded = await loadCatalogsAndSelection(data ? { ...cfgRes, setup: data } : cfgRes);
+    const pauseByRepo = await evaluatePauses(loaded);
+    // what can't be read is an error: it would leave an item out of a copy
+    const effectives = readStrictly(() => effective.effectivePlugins({ plugins: loaded.merged.plugins, selection: loaded.rawEff }));
+    return {
+      data: loaded.setup,
+      merged: loaded.merged,
+      entries: loaded.activeEntries,
+      effectives,
+      usable: presetsLib.usableIn(effectives),
+      pauseByRepo,
+      kinds: OPENCODE_PAUSING_KINDS,
+      project,
+      context,
+      env,
+      home,
+      platform,
+    };
+  }
+
+  // A preset for the editor ({ id }, {} for a new one) or a team's ({ team: { repoKey, name } }).
+  async function getPreset({ id, team, project = null, context } = {}) {
+    return presetsLib.answer(await presetContext({ project, context }), { id, team });
+  }
+
+  // What an action on the presets would do, and the token that saving it takes.
+  async function previewPreset({ project = null, action, context } = {}) {
+    const { view, token } = presetsLib.workOut(await presetContext({ project, context }), action);
+    return { view, token };
+  }
+
+  // One action on the presets, then a publication. It is worked out again under the lock of setup.json, and refused when
+  // that isn't what was shown. No preset action accepts code.
+  function savePreset({ project = null, action, token, context } = {}) {
+    return enqueue(async () => {
+      validConfig(project || undefined);
+      fs.mkdirSync(paths.root, { recursive: true });
+      let presetId;
+      await setup.updateSetup(paths.setupFile, async (data) => {
+        const now = presetsLib.workOut(await presetContext({ project, context, data: structuredClone(data) }), action, { token });
+        presetsLib.checkShown(action, token, now.token);
+        presetId = presetActions.changeSetup(data, project, now.change);
+      }, () => ({}));
+      const published = await rebuildAndPublish();
+      return { generation: published.generation, presetId: presetId ?? null }; // OpenCode can't send undefined
     });
   }
 
@@ -1585,7 +1627,9 @@ function createManager({
     removeRepository,
     toggleItem,
     resetChoices,
-    choosePreset,
+    getPreset,
+    previewPreset,
+    savePreset,
     getDiff,
     acceptPaused,
     getItemFile,

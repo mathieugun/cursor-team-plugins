@@ -281,11 +281,97 @@ function scriptRow(script) {
   };
 }
 
+const itemsText = (n) => `${n} item${n === 1 ? '' : 's'}`;
+
+// The library of presets, above the repositories of the settings page. A click on a preset opens it.
+function libraryRows({ mine, team }, isOpen) {
+  const section = (key, name, actions) => ({
+    key, depth: 0, open: isOpen(key, true), icon: 'sliders', name, detail: '', tone: '', help: '', actions,
+  });
+  const action = (id, title, icon, preset, more) => ({ id, title, icon, preset, ...more });
+  const rows = [section('presets:mine', 'My presets', [{ id: 'preset-new', title: 'New preset…', icon: 'plus' }])];
+  if (rows[0].open) {
+    rows.push(...mine.map((preset) => ({
+      key: `preset:${preset.id}`,
+      depth: 1,
+      icon: 'checklist',
+      name: preset.name,
+      detail: joined(
+        preset.isDefault && 'default',
+        `${itemsText(preset.items)}${preset.unused ? `, ${preset.unused} not used in OpenCode` : ''}`,
+        preset.projects > 0 && `${preset.projects} project${preset.projects === 1 ? '' : 's'}`,
+        preset.unavailable > 0 && `${preset.unavailable} unavailable`,
+      ),
+      tone: '',
+      help: '',
+      press: 'preset-edit',
+      actions: [
+        action('preset-edit', 'Edit…', 'edit', preset),
+        action('preset-duplicate', 'Duplicate…', 'copy', preset),
+        action('preset-rename', 'Rename…', 'pencil-line', preset),
+        ...(preset.isDefault ? [] : [action('preset-default', 'Make default', 'check', preset)]),
+        action('preset-delete', 'Delete…', 'trash', preset, { danger: true }),
+      ],
+    })));
+  }
+  if (team.length === 0) {
+    return rows;
+  }
+  const header = section('presets:team', 'Team presets', []);
+  rows.push(header);
+  if (header.open) {
+    rows.push(...team.map((preset) => ({
+      key: `team-preset:${preset.repoKey}:${preset.name}`,
+      depth: 1,
+      icon: 'checklist',
+      name: preset.name,
+      detail: joined(preset.repoName, itemsText(preset.items)),
+      tone: '',
+      help: preset.description,
+      press: 'team-open',
+      actions: [action('team-open', 'Open', 'eye', preset)],
+    })));
+  }
+  return rows;
+}
+
+// The row of a panel that names the preset of its project, and opens the picker.
+function presetRow(state) {
+  if (!state.project || !state.presets) {
+    return null;
+  }
+  const { enabled, excluded } = state.project.choices;
+  return {
+    key: 'preset',
+    depth: 0,
+    icon: 'sliders',
+    name: state.project.preset.name,
+    detail: state.project.followsDefault ? 'default preset' : 'preset',
+    tone: '',
+    help: 'Choose the preset of this project',
+    alwaysShowActions: true,
+    press: 'preset-pick',
+    // not in the picker, which shows four entries at a time
+    actions: [
+      { id: 'preset-pick', title: 'Choose a preset', icon: 'selector', state },
+      { id: 'preset-save', title: 'Save current setup as…', icon: 'plus', state },
+      ...(enabled.length + excluded.length > 0
+        ? [{ id: 'preset-absorb', title: `Save customizations to ${state.project.preset.name}…`, icon: 'arrow-up', state }]
+        : []),
+      { id: 'preset-manage', title: 'Manage presets…', icon: 'settings-gear' },
+    ],
+  };
+}
+
 // state: the answer of getState. isOpen(key, byDefault): whether a row is unfolded. isSyncing(repository key): a sync that this
 // window started. Returns the rows to show, in order. A row with `open` folds; one with `press` does
 // that action; one with `error` has a line of text under it.
 function treeRows(state, { isOpen, isSyncing = () => false, now = new Date() }) {
   const rows = [];
+  // the settings page stands beside no project, and has the library
+  if (state.project === null && state.presets) {
+    rows.push(...libraryRows(state.presets, isOpen));
+  }
   for (const repo of state.repositories || []) {
     const plugins = (state.plugins || []).filter((p) => p.repoKey === repo.key);
     const paused = plugins.reduce((n, p) => n + (p.pausedScripts || []).length + pausedItems(p), 0);
@@ -346,4 +432,4 @@ function treeRows(state, { isOpen, isSyncing = () => false, now = new Date() }) 
   return state.project === null ? rows.map(({ box: _box, ...row }) => row) : rows;
 }
 
-module.exports = { ACCEPT_SCOPE, treeRows, countsText };
+module.exports = { ACCEPT_SCOPE, treeRows, presetRow, countsText };

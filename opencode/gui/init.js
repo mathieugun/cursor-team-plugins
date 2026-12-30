@@ -3,7 +3,8 @@
 // OpenCode Desktop per-window UI half (contract 1.23).
 // Self-contained: never requires files outside opencode/gui/ so it runs cleanly inside Desktop's sandbox.
 
-const { ACCEPT_SCOPE, countsText, treeRows } = require('./tree');
+const { createPresetFlows } = require('./presets');
+const { ACCEPT_SCOPE, countsText, presetRow, treeRows } = require('./tree');
 
 const RPC_ID = 'team-plugins';
 const PANEL_ID = 'tree';
@@ -300,7 +301,13 @@ function createWindowController(ctx, ui) {
     Layout.OpenPanel(PANEL_ID, { sessionId: tab.sessionId });
   }
 
-  async function handleAddRepository() {
+  // Where a flow of the presets starts, and whose setup it changes: kept whatever is in front later.
+  const flowOf = ({ directory = '', project = null } = {}, state = null) => ({
+    location: directory, project: project || null, directory: state?.project?.directory || directory,
+  });
+  const targetOf = (location) => ({ directory: location, project: viewOf(location).state?.project?.key });
+
+  async function handleAddRepository(flow = flowOf()) {
     const url = await Dialog.PromptAsync({
       title: 'Add team repository',
       body: 'Git URL or absolute local bare repository path',
@@ -319,26 +326,32 @@ function createWindowController(ctx, ui) {
       return;
     }
     try {
-      await rpc('addRepository', {
+      const added = await rpc('addRepository', {
         url: String(url).trim(),
         branch: branch.trim(),
       });
       notifySuccess('Repository added');
       invalidate();
+      if (added?.key) {
+        await presets.offer(flow, added.key);
+      }
     } catch (err) {
       notifyError(err && err.message ? err.message : err);
     }
   }
 
-  async function handleAddLocalClone() {
+  async function handleAddLocalClone(flow = flowOf()) {
     try {
       const folder = await workspace().PickDirectoryAsync({ title: 'Add local clone' });
       if (!folder) {
         return;
       }
-      await rpc('addLocalRepository', { path: folder });
+      const added = await rpc('addLocalRepository', { path: folder });
       notifySuccess('Local clone added');
       invalidate();
+      if (added?.key) {
+        await presets.offer(flow, added.key);
+      }
     } catch (err) {
       notifyError(err && err.message ? err.message : err);
     }
@@ -474,6 +487,10 @@ function createWindowController(ctx, ui) {
     run: openPanel,
   });
 
+  const presets = createPresetFlows(ctx, ui, {
+    rpc, notifyError, notifySuccess, invalidate, languageOf,
+  });
+
   ctx.AddDialog({
     id: VIEWER_DIALOG_ID,
     title: 'Team plugin file',
@@ -528,9 +545,20 @@ function createWindowController(ctx, ui) {
     diff: ({ script }) => handleShowDiff(script),
     retry: ({ ref }) => handleRetryServer(ref),
     accept: ({ script }) => handleAcceptPaused([script.id], script.componentKey ? { [script.id]: script.componentKey } : undefined),
+    'preset-pick': ({ state }, target) => presets.pick(flowOf(target, state), state),
+    'preset-save': ({ state }, target) => presets.saveSetup(flowOf(target, state)),
+    'preset-absorb': ({ state }, target) => presets.saveCustomizations(flowOf(target, state)),
+    'preset-manage': () => Layout.OpenSettings(SETTINGS_PAGE_ID),
+    'preset-new': (_action, target) => presets.create(flowOf(target)),
+    'preset-edit': ({ preset }, target) => presets.edit(flowOf(target), preset.id, preset.name),
+    'preset-duplicate': ({ preset }, target) => presets.duplicate(flowOf(target), preset),
+    'preset-rename': ({ preset }, target) => presets.rename(flowOf(target), preset),
+    'preset-default': ({ preset }, target) => presets.makeDefault(flowOf(target), preset),
+    'preset-delete': ({ preset }, target) => presets.remove(flowOf(target), preset),
+    'team-open': ({ preset }, target) => presets.openTeam(flowOf(target), preset),
   };
 
-  async function openMenu(row, { x, y }) {
+  async function openMenu(row, { x, y }, target) {
     const picked = await Menu.OpenAsync({
       x,
       y,
@@ -539,7 +567,7 @@ function createWindowController(ctx, ui) {
     });
     const action = row.actions.find((a) => a.id === picked);
     if (action) {
-      await ACTIONS[action.id](action);
+      await ACTIONS[action.id](action, target);
     }
   }
 
@@ -583,7 +611,7 @@ function createWindowController(ctx, ui) {
         help: action.help || action.title,
         size: 'small',
         disabled: Boolean(action.disabled),
-        onPress: () => ACTIONS[action.id](action),
+        onPress: () => ACTIONS[action.id](action, target),
       }))));
     }
     if (row.letter) {
@@ -610,8 +638,8 @@ function createWindowController(ctx, ui) {
         keys: ['ArrowLeft', 'ArrowRight'],
         onKey: (event) => setOpen(row.key, event.keyName === 'ArrowRight'),
       } : {}),
-      ...(press ? { onPress: () => ACTIONS[press.id](press) } : {}),
-      ...(row.actions.length > 0 ? { onContextMenu: (event) => openMenu(row, event) } : {}),
+      ...(press ? { onPress: () => ACTIONS[press.id](press, target) } : {}),
+      ...(row.actions.length > 0 ? { onContextMenu: (event) => openMenu(row, event, target) } : {}),
     }, children);
     return row.error
       ? ui.col({ key: `${row.key}:with-error`, w: 'full' }, [line, longText(row.error, { pl: 48, pr: 6, pb: 4, size: 12, color: 'status-danger' })])
@@ -626,8 +654,8 @@ function createWindowController(ctx, ui) {
     const blocked = Boolean(viewOf(location).state?.configError);
     return [
       button('sync-now', 'Sync now', () => handleSync(), { loading: syncing.has('*') }),
-      button('add-repository', 'Add repository', () => handleAddRepository(), { disabled: blocked }),
-      button('add-local-clone', 'Add local clone', () => handleAddLocalClone(), { disabled: blocked }),
+      button('add-repository', 'Add repository', () => handleAddRepository(flowOf(targetOf(location), viewOf(location).state)), { disabled: blocked }),
+      button('add-local-clone', 'Add local clone', () => handleAddLocalClone(flowOf(targetOf(location), viewOf(location).state)), { disabled: blocked }),
     ];
   }
 
@@ -702,9 +730,16 @@ function createWindowController(ctx, ui) {
       if (banner) {
         children.push(banner);
       }
-      children.push(rows.length > 0
-        ? ui.frame({ key: 'rows', direction: 'col', w: 'full', role: 'list', label: 'Team plugins', focusGroup: true }, rows.map((row) => drawRow(row, target)))
-        : ui.text('No repositories configured yet.', { color: 'text-weak' }));
+      const current = presetRow(state);
+      if (current) {
+        children.push(drawRow(current, target));
+      }
+      if (rows.length > 0) {
+        children.push(ui.frame({ key: 'rows', direction: 'col', w: 'full', role: 'list', label: 'Team plugins', focusGroup: true }, rows.map((row) => drawRow(row, target))));
+      }
+      if ((state.repositories || []).length === 0) {
+        children.push(ui.text('No repositories configured yet.', { color: 'text-weak' }));
+      }
     } else if (!error) {
       children.push(ui.text('Loading…', { color: 'text-weak' }));
     }
