@@ -1,6 +1,6 @@
 # 104. First use and the complete OpenCode workflow
 
-**Status.** Draft, after 99-opencode-project-selection.md through 103-opencode-current-setup.md.
+**Status.** Done on 2026-12-30, with results in 104-opencode-first-use.plan.md. Agreed after 99-opencode-project-selection.md through 103-opencode-current-setup.md. "Decided before the plan" below wins over the rest.
 Bring the six changes together for OpenCode. Release version and publication are separate decisions.
 
 ## A first visit
@@ -63,3 +63,44 @@ number alone proves too little.
 6. **Check both hosts.** Run the repository's cross-platform tests and lint, verify the OpenCode
    tarball and isolated install including the local npm route. Exercise Cursor regressions for shared
    code. Record host versions, actual results and outstanding checks before choosing a release.
+
+## Tested before the plan (2026-12-30, OpenCode 2.7.0, macOS, isolated copy)
+
+| Question | Result |
+| --- | --- |
+| Is there a moment without a session? | Hardly. A new OpenCode opens an unsent chat in the home folder by itself, so **Open as panel** almost always meets an unsent chat. A panel needs a sent one |
+| Does the plugin work when it is installed while OpenCode runs? | Yes, at once. The open window asks for the approval, and the server that was running already has the plugin. No restart is needed, which the README asks for |
+| What does a command-line session do before Desktop was ever opened? | Nothing of the team is in the request to the model, no folder is written, and Desktop then starts as on a new computer |
+| What does an address with a mistake say? | **Repository added**, as if it had worked. The error is only under its row |
+| What does the panel offer without a repository? | Dead ends: the preset, **Add temporarily…** and **Active items, 0**, above "No repositories configured yet." |
+| And with a repository and nothing chosen? | `Default`, **Active items, 0** and a folded repository. Nothing says how to start, nor does Settings after **Skip** or a copy |
+| Can the real pictures be taken in the live test? | Yes, at double size, without a window |
+
+All five live scenarios and the 1,894 Node tests pass before the change.
+
+## Decided before the plan
+
+Agreed with the user on 2026-12-30. Reviewer: codex.
+
+**The panel**
+
+- *Nothing chosen* is what `isEmptySetup` of `lib/setupTree.js` says, as in Cursor: it follows an empty default, and has no active item, problem, customization, temporary addition or Undo. Never
+  before the first load. An empty preset that was chosen keeps its row and its name.
+- **My setup** then has one sentence and three rows in place of the preset and **Active items**: **Choose a preset…**, **Browse catalog**, **Add temporarily…**. The first tick brings the usual rows back.
+- **Browse catalog** unfolds Catalog and its first repository that has a plugin (else the first; decided after the review, 2026-12-30), and gives that row the focus.
+- Without a repository there is one sentence and one row, **Add a repository in Settings…**, and no Catalog. Customizations and temporary additions that are left keep their rows.
+
+**Settings**
+
+- Without a repository, the page starts with what to add, and has **Add repository** and **Add local clone** beside that text.
+- With a repository, when nothing is on now (no project has a preset, a tick, an untick or a temporary addition, and the default preset is empty; decided after the review, 2026-12-30), one line says where to choose: in the panel beside a project's chat. A copy says the same once it is saved.
+- A repository that can't be used (not read, a conflict, a name that is taken) stays in the list, and the message says so with the reason, in place of **Repository added**: after a sign-in, **Sync now** is enough. A wrong address is removed and added again.
+  One that another window of the same user is still downloading counts as added, without a word about it: the user is doing that, and its row says it (decided after the review, 2026-12-30).
+- **Make default** says that it also counts for projects opened later, and on the command line.
+- **Open as panel** without a sent chat says: `Open a chat in your project and send a first message. The Team Plugins panel shows beside it.`
+
+**The README**: the journey of this request with the demo's repository (`scripts/make-demo.js`), in new pictures of the settings, the panel and the control. A new live scenario, `first`, walks the same
+journey and checks the README's figures, so that they can't go out of date unseen.
+
+**Checks**: most of the list above has a test since 99 to 103. The plan says which ones, and adds the missing: a command line before Desktop, a first visit from nothing, a restart with lasting choices, a
+third folder opened by the command line with a default that isn't empty, and what the host and the model receive, with versions and paths, against the panel and the control.

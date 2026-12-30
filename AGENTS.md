@@ -103,7 +103,7 @@ and installation only. Internals, platform limits and releases are in `docs/deve
   `GIT_*` variable, takes test file names or paths and Node's `--flag=value` flags; first removes `team-plugins-*` temp folders over an hour old), `zip.js` + `package.js` (VSIX writer), `make-test-repo.js` (bare test team
   repository for live tests, from `test/fixtures/team-repo`; `--name` gives a copy another repository name, `--presets` gives it sample `teamPresets`),
   `make-demo.js` (seeds `acme` repo with presets plus `acme-web` and `acme-api` workspaces; `push-update` pushes a commit by Alice),
-  `live-test.js` (isolated-Cursor scenario runner, parallel workers with `--jobs`, root `%TEMP%\tp-live`), `win_desktop_run.py` (stdlib Python, hidden Win32 desktop launcher for `live-test.js`, not packaged), `mac-background-app.js` (its macOS counterpart: `findMacCursor`, `appOf`, `backgroundCopy`, a copy of Cursor that can't take the focus), `opencode-live-test.js` with `opencode-live-{presets,setup,temporary,current}.js` (the plugin in the real OpenCode Desktop and its command line, with a fake model; macOS, no window),
+  `live-test.js` (isolated-Cursor scenario runner, parallel workers with `--jobs`, root `%TEMP%\tp-live`), `win_desktop_run.py` (stdlib Python, hidden Win32 desktop launcher for `live-test.js`, not packaged), `mac-background-app.js` (its macOS counterpart: `findMacCursor`, `appOf`, `backgroundCopy`, a copy of Cursor that can't take the focus), `opencode-live-test.js` with `opencode-live-{first,presets,setup,temporary,current}.js` (the plugin in the real OpenCode Desktop and its command line, with a fake model; macOS, no window),
   `live_check.py`
   (hand live tests in the user's Cursor: logs since an install or reload, installed files against the working tree,
   install, settings backup and restore; local or over SSH; `test`: the suite here and on a Linux host at once, before
@@ -180,7 +180,7 @@ node scripts/package.js
 node scripts/package-opencode.js [--verify <tgz>]
 node scripts/make-test-repo.js <target.git> [--name <marketplace name>] [--presets]
 node scripts/live-test.js [scenario ...] [--jobs <n>] [--timeout <seconds>] [--visible]
-node scripts/opencode-live-test.js [main | presets | setup | temporary | current] [--npm] [--keep]
+node scripts/opencode-live-test.js [main | first | presets | setup | temporary | current] [--npm] [--keep]
 python scripts/live_check_test.py
 python scripts/check_vsix_test.py
 python scripts/release_test.py

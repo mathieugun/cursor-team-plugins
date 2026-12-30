@@ -7,7 +7,8 @@ inside OpenCode. Plain CommonJS, zero dependencies.
 It is the companion of [Team plugins for Cursor](https://github.com/mathieugun/cursor-team-plugins#readme), and reads the same
 repositories. You don't need Cursor to use it. Writing plugins is done in Cursor, or with an editor and Git.
 
-[Requirements](#requirements) · [First use](#first-use) · [Compared with Cursor](#compared-with-cursor) ·
+[Requirements](#requirements) · [First use](#first-use) · [One setup for two projects](#one-setup-for-two-projects) ·
+[What each action changes](#what-each-action-changes) · [Compared with Cursor](#compared-with-cursor) ·
 [What runs, and what waits](#what-runs-and-what-waits) · [Desktop and the command line](#desktop-and-the-command-line) ·
 [The tree](#the-tree) · [The panel](#the-panel) · [Current setup](#current-setup) · [Presets](#presets) · [Configuration](#configuration) · [Local clones](#local-clones) · [What loads](#what-loads) ·
 [Agents](#agents) · [MCP servers](#mcp-servers) · [Converting an agent and a server](#converting-an-agent-and-a-server) ·
@@ -15,7 +16,7 @@ repositories. You don't need Cursor to use it. Writing plugins is done in Cursor
 
 ## Requirements
 
-- **OpenCode Desktop**, to add repositories and choose what is active. Tested with OpenCode 2.6.7 on macOS. The parts that don't need the
+- **OpenCode Desktop**, to add repositories and choose what is active. Tested with OpenCode 2.7.0 on macOS. The parts that don't need the
   app are also tested on Windows and Linux. Older versions weren't tried, so no minimum is known.
 - **Git 2.38 or later** on the `PATH` of OpenCode. An older one is refused when an update has to be merged with edits in the plugin's clone. Command-line
   sessions don't need git.
@@ -37,19 +38,23 @@ repositories. You don't need Cursor to use it. Writing plugins is done in Cursor
    /Applications/OpenCode.app/Contents/Resources/opencode-cli plugin add @mathieugun/opencode-team-plugins
    ```
 
-2. **Open OpenCode Desktop**, or restart it, and approve the plugin's desktop extension when it asks. Without the approval, there is no
-   Team Plugins page.
+2. **Open OpenCode Desktop** and approve the plugin's desktop extension when it asks. If the app was open, it asks at once: nothing has to be
+   restarted. Without the approval, there is no Team Plugins page.
 3. **Add your team's repository**: **Settings → Team Plugins → Add repository**. Give its Git URL, then a branch, or nothing for the
-   repository's default branch. If the repository has [team presets](#presets), they are offered next; **Skip** leaves them.
-4. **Open the panel of a project.** Open a session there and choose **Open as panel** on the Team Plugins page. The panel names the
-   project's folder at the top, above **My setup** and **Catalog** (see [The panel](#the-panel)).
-5. **Tick** a plugin in the panel's **Catalog** (unfold its repository), or unfold the plugin and tick single items. The choice is for this project only. Nothing is active before.
-   Or choose a [preset](#presets), in the first row of **My setup**.
-   Read [What runs, and what waits](#what-runs-and-what-waits) first: a tick lets scripts, agents and MCP servers run. A row that says only
-   its kind, such as `skill`, is loaded in this project. More text, such as `not loaded in this project`, says what differs (see
-   [Troubleshooting](#troubleshooting)). To run a ticked command, type `/` and its name.
-6. **On the command line**, a new `opencode` session has the same items: see [Desktop and the command line](#desktop-and-the-command-line) for
-   those that have to be restarted.
+   repository's default branch. A repository that can't be read stays in the list with the reason: sign in and choose **Sync now**, or
+   **Remove** it and add the right address. If it has [team presets](#presets), they are offered next; **Skip** leaves them. Nothing is
+   active yet.
+4. **Open the panel of a project.** Open a chat in that project, send a first message, and choose **Open as panel** on the Team Plugins page
+   (or the command **Open Team Plugins panel**). OpenCode shows a panel only beside a chat that was sent.
+5. **Choose what the project uses.** Until you do, **My setup** has three ways to start:
+   - **Browse catalog**: unfold a plugin and tick what you need. A tick is loaded at once, and is there again next time.
+   - **Choose a preset…**: a set of your team's, or one of yours.
+   - **Add temporarily…**: until you clear it or the server restarts.
+
+   Read [What runs, and what waits](#what-runs-and-what-waits) first: a tick lets scripts, agents and MCP servers run. To run a ticked
+   command, type `/` and its name.
+6. **On the command line**, a new `opencode` session in that folder has the same items: see
+   [Desktop and the command line](#desktop-and-the-command-line) for those that have to be restarted.
 
 ### Without npm
 
@@ -75,6 +80,61 @@ The restart interrupts chats that are still working, and gives the server the en
 
 OpenCode Desktop asks for its approval again after an update of the plugin, never after a sync of your repositories.
 
+## One setup for two projects
+
+An example from start to end. The team `acme` has a repository with a team preset `backend` for everyday work and another one, `debugging`, for
+incidents. You work on `acme-web` and `acme-api`.
+
+**1. Copy the preset once.** In **Settings → Team Plugins**, click `backend` under **Team presets**, then **Make a personal copy…**. You are shown
+its 7 items, ~170 tokens (three skills, a rule, a command, an agent and an MCP server) and what OpenCode can't use. The copy is yours, and turns
+nothing on. It isn't your default either: only **Make default** does that, after it says which projects change.
+
+![The settings page with a personal and two team presets](https://raw.githubusercontent.com/mathieugun/cursor-team-plugins/main/docs/media/opencode-settings.png)
+
+**2. Choose it in both projects.** In the panel of each, **Choose a preset…**, then `backend`. The last look names the agent and the server that
+start. The control above the message box now says `backend` and the estimate, `~170`: what these tools add to each request of a new chat.
+
+**3. Leave one tool out of acme-web.** Untick `security-check` there, in **Active items** or in **Catalog**. **Project customizations** says
+`+0 −1`, and the estimate is `~120`. acme-api and the preset stay as they are.
+
+**4. Trace an incident in acme-api.** Click the control above the message box, choose **Add temporarily…** and type `debugging`. Its row says
+~+130 tokens before you choose it. The control then says `backend · ◷ 1 · ~300`. Every chat of acme-api on this server has the tools, a
+chat of the shared command line too; acme-web doesn't.
+
+![The control above the message box, with its menu](https://raw.githubusercontent.com/mathieugun/cursor-team-plugins/main/docs/media/opencode-control.png)
+
+**5. Keep one, clear the rest.** In the panel, unfold **Temporary** and `debugging`, and choose **Keep in this project** on `trace-requests`. Then
+**Clear all**. The control says `backend · ~220`: the skill stayed and the long rule went.
+
+**6. Go on from the command line.** `opencode` in each folder has that folder's setup. You didn't configure it there, and no file was written
+in the projects.
+
+**What the panel tells you meanwhile**, here in acme-web after an update by a teammate:
+
+![My setup and Catalog beside a chat of acme-web](https://raw.githubusercontent.com/mathieugun/cursor-team-plugins/main/docs/media/opencode-panel.png)
+
+- `reviewer`, `previous version in use`: the update changed this agent. The version that you accepted runs until you choose **Accept**.
+- `changelog`, `rule · not always applied`, faint: OpenCode can't load it, and it isn't counted.
+- `lint`, `not connected`: the server was loaded, but its program isn't on this computer. Install it, then **Try again**.
+
+## What each action changes
+
+| Action | Whom it changes | Until |
+| --- | --- | --- |
+| A tick, an untick, **Choose a preset…**, **Reset** | This project, in every chat and on the command line | You change it |
+| **Add temporarily…**, **Clear all** | Every chat of this project on this server, command line included. Not a server of its own (`--standalone`, `serve`) | You clear it, or the server restarts. Closing a chat or quitting Desktop doesn't end it |
+| **Keep in this project** | This project: one tick | You change it |
+| **Edit…** and **Delete…** of a preset, **Save customizations to …** | Every project that uses the preset. You are shown how many | You change it |
+| **Make default** | Every project that didn't choose a preset, also one that you open later | You change it |
+| **Make a personal copy…**, **Save current setup as…** | No project, unless you choose **Copy and use in this project…** | |
+| **Accept**, and what a tick accepts | Every project that uses the item: there is one accepted version on your computer | The next change of its code |
+| **Sync now**, **Update now**, adding and removing a repository | Every project | |
+| **Try again** on a server | Every open project where it isn't connected | |
+
+Two files hold all of it: `team-plugins.json`, in OpenCode's configuration folder, has the repositories, and `setup.json`, in the plugin's storage folder, has
+your presets and what each project chose (see [Configuration](#configuration)). Temporary additions are in neither: they are in the memory of the
+server, which goes on running when you quit Desktop.
+
 ## Compared with Cursor
 
 The two extensions read the same repositories, and keep their own settings: what you tick in one isn't ticked in the other.
@@ -82,6 +142,7 @@ The two extensions read the same repositories, and keep their own settings: what
 | | Cursor | OpenCode |
 | --- | --- | --- |
 | **Sidebar** | `My setup` active inventory, `Needs attention`, `Project customizations`, `Catalog` and `Outside team plugins` | The side panel has `My setup` and `Catalog`; the settings page has the repositories. No `Outside team plugins` |
+| **Getting started** | A walkthrough and a sample catalog | The first rows of the settings and the panel, and [the example above](#one-setup-for-two-projects) |
 | **Choosing** | Plugins or single items | The same |
 | **Per project** | Private additions and exclusions over a personal preset | Private choices for each project, ticked in its panel |
 | **Presets** | Personal presets and shared team presets | [Personal presets](#presets), and copies of the team's |
@@ -172,11 +233,9 @@ team items of the same kind and name, the first wins: by repository order, then 
 
 ## The tree
 
-![Team Plugins beside a chat](https://raw.githubusercontent.com/mathieugun/cursor-team-plugins/main/docs/media/opencode-panel.png)
-
 **Settings → Team Plugins** (command **Open Team Plugins settings**) and a panel beside a chat (**Open as panel**, or the command
 **Open Team Plugins panel**) show the same tree: repositories, their plugins, and the items of each. In both, repositories start folded.
-Only the panel has checkboxes, as a choice belongs to a project. The panel needs an open session. The settings page stands beside no
+Only the panel has checkboxes, as a choice belongs to a project. The panel needs a chat that was sent. The settings page stands beside no
 project: it says nothing of what is loaded. In a window narrower than 768 points, the panel is in the **More…** menu.
 
 **What a project is.** Its folder, as OpenCode names it: the root of a Git repository (each worktree is a project of its own), or, outside
@@ -214,6 +273,10 @@ Git, the folder that was opened, so that a subfolder of it is another project.
 ## The panel
 
 The panel has the project's folder at the top, with a button that opens the settings page, and two parts that fold.
+
+Without a repository, it only leads to the settings. While nothing is chosen for the project, **My setup** has three ways to start, **Choose a
+preset…**, **Browse catalog** and **Add temporarily…**, in place of the list below. A preset without anything in it that you chose yourself is shown by its name:
+the panel never fills it.
 
 **My setup** is what this project has:
 

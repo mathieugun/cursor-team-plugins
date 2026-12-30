@@ -1087,7 +1087,12 @@ function createManager({
         data, merged, entries: activeEntries, usable: presetsLib.usableIn(effectives), contexts: costLib.contextsOf(effectives),
       }),
     };
-    if (!settings) {
+    if (settings) {
+      // while no project has anything, nor the default: the page says where to choose. A project that was reset keeps its record.
+      const isEmpty = (row) => !row.presetId && row.enabled.length === 0 && row.excluded.length === 0;
+      const nothing = [chosen.preset, ...Object.values(data.projects)].every(isEmpty) && additions.all().length === 0;
+      state.start = (repositories.length === 0 && 'repository') || (nothing ? 'choose' : '');
+    } else {
       const offered = setup.offeredUndo(lastUndo, { key: projectKey, setup: chosen, catalog: merged });
       if (lastUndo && !offered && undos.get(projectKey) === lastUndo) {
         undos.delete(projectKey);
@@ -1102,6 +1107,7 @@ function createManager({
         state,
         merged,
         preset: { id: chosen.preset.id, name: chosen.preset.name, ...view.user },
+        followsDefault: state.project.followsDefault,
         choices: view.project,
         loadedItems,
         currentIds,
@@ -1111,6 +1117,7 @@ function createManager({
         undo: offered ? { id: offered.currentId, label: offered.label } : null,
         temporary: { ...layer, scope: additionsLib.scopeText(directory), paused: pausedRows, loaded, saves },
       });
+      state.start = panel.start;
       state.setup = panel.setup;
       state.repositories = state.repositories.map((r) => ({ ...r, counts: panel.counts?.repos.get(r.key) || null }));
       state.plugins = state.plugins.map((p) => ({ ...p, counts: panel.counts?.plugins.get(p.id) || null }));

@@ -209,6 +209,25 @@ test('addRepository refuses credentials and invalid URLs before any write or git
   );
 });
 
+test('an address that is wrong is kept, and its answer says why, without a user name or password', async (t) => {
+  const root = tmpDir();
+  t.after(() => rmDir(root));
+  const cfgFile = path.join(root, 'team-plugins.json');
+  const mgr = inProject(managerLib.createManager({ configFile: cfgFile, dataDir: path.join(root, 'data'), home: path.join(root, 'home') }));
+
+  const wrong = path.join(root, 'nothing.git').split(path.sep).join('/');
+  const added = await mgr.addRepository({ url: wrong });
+  assert.deepEqual(added.results.map((r) => [r.key, r.kind]), [[added.key, 'error']]);
+  assert.match(added.results[0].message, /nothing\.git/);
+  assert.equal(configLib.readConfig(cfgFile).config.repositories.length, 1);
+
+  // one with a user name or password, written by hand, is never synced: no message can have them
+  writeFile(root, 'team-plugins.json', JSON.stringify({ repositories: ['https://user:SECRET@127.0.0.1:1/org/team.git'] }));
+  const synced = await mgr.syncNow();
+  assert.deepEqual([synced.results, Boolean(synced.configError)], [[], true]);
+  assert.doesNotMatch(JSON.stringify(synced), /SECRET/);
+});
+
 test('rpc definition exposes Standard Schema input/output/errors/events and throws rpcCtx.error', async () => {
   const rpcLib = require('../opencode/rpc');
   const def = rpcLib.RPC_DEFINITION;

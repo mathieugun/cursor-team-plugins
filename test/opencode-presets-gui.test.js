@@ -73,7 +73,7 @@ const TEAM_PRESET = {
 
 // A window. answers: method -> (input, location) => output; prompts and selects: what the dialogs of OpenCode give, in turn.
 function openWindow({ answers = {}, state = stateFor, prompts = [], selects = [] } = {}) {
-  const win = { calls: [], prompted: [], selected: [], opened: [], toasts: [], dialogs: [] };
+  const win = { calls: [], prompted: [], selected: [], opened: [], toasts: [], successes: [], dialogs: [] };
   const editors = [];
   const services = {
     Server: {
@@ -103,7 +103,7 @@ function openWindow({ answers = {}, state = stateFor, prompts = [], selects = []
       Close: () => win.opened.push(''),
     },
     Layout: { OpenSettings: (id) => win.opened.push(`settings:${id}`), OpenPanel: () => {} },
-    Toast: { Error: (text) => win.toasts.push(text), Success: () => {}, Show: () => ({ Dismiss: () => {} }) },
+    Toast: { Error: (text) => win.toasts.push(text), Success: (text) => win.successes.push(text), Show: () => ({ Dismiss: () => {} }) },
     Menu: { OpenAsync: async () => null },
     Diff: { FromFiles: () => ({ Close: () => {} }) },
     Workspace: { PickDirectoryAsync: async () => '/clone' },
@@ -553,4 +553,132 @@ test('after a repository is added, its team presets are offered and can be skipp
   assert.equal(win.opened.at(-1), '');
   await win.ctrl.handleAddLocalClone(); // no team preset of that one
   assert.deepEqual([win.opened.length, win.sent('savePreset').length], [2, 0]);
+});
+
+// ---- the first use (request 104) -----------------------------------------------------------------------------------
+
+const settingsState = (start) => (location) => stateFor(location, location ? {} : { start, repositories: [], plugins: [] });
+const ADD_FIRST = 'Add the Git repository that holds your team\'s plugins, or the folder of a clone that you have. Then choose what each project uses, in the Team Plugins panel beside its chat.';
+const CHOOSE_IN_PANEL = 'No project uses anything yet. Open a chat in a project and choose Open as panel: there you choose what it uses.';
+
+test('Settings without a repository starts with what to add, and its buttons do what those of the header do', async () => {
+  const win = openWindow({
+    state: settingsState('repository'),
+    answers: { addRepository: () => ({ key: 'r1' }), addLocalRepository: () => ({ key: 'r9' }), getPreset: () => TEAM_PRESET },
+    prompts: ['https://example.com/x.git', ''],
+  });
+  const first = await win.draw('');
+  const again = await win.draw(''); // rowsOfList also asks each drawing for a row twice
+  assert.equal(byKey(again, 'list').props.rowKey(0), 'start', 'above My presets');
+  assert.ok(texts(again).includes(ADD_FIRST));
+  assert.notEqual(byKey(again, 'start-add-repository'), byKey(first, 'start-add-repository'));
+  assert.deepEqual(['start-add-repository', 'start-add-local-clone'].map((key) => byKey(again, key).props.text), ['Add repository', 'Add local clone']);
+  await byKey(again, 'start-add-repository').props.onPress();
+  await byKey(again, 'start-add-local-clone').props.onPress();
+  await settled();
+  assert.deepEqual(win.sent('addRepository'), [{ url: 'https://example.com/x.git', branch: '' }]);
+  assert.deepEqual(win.sent('addLocalRepository'), [{ path: '/clone' }]);
+});
+
+test('Settings says where to choose while nothing is chosen, else it starts with My presets', async () => {
+  for (const [start, shown] of [['choose', true], ['', false], [undefined, false]]) {
+    const win = openWindow({ state: settingsState(start) });
+    const tree = await win.draw('');
+    assert.equal(byKey(tree, 'list').props.rowKey(0) === 'start', shown);
+    assert.equal(texts(tree).includes(CHOOSE_IN_PANEL), shown);
+    assert.ok(!texts(tree).includes(ADD_FIRST));
+    assert.equal(byKey(tree, 'start-add-repository'), undefined);
+  }
+  const broken = openWindow({ state: () => ({ start: 'repository', configError: { file: 'f', message: 'bad' }, repositories: [], plugins: [] }) });
+  const tree = await broken.draw('');
+  assert.ok(!texts(tree).includes(ADD_FIRST));
+  assert.equal(byKey(tree, 'start-add-repository'), undefined);
+});
+
+// What the row of an added repository says, and why it can't be used. The sync's result isn't enough: git can clone what can't be read.
+const UNUSABLE = [
+  [{ kind: 'error', text: 'error', problem: true, error: 'not found, check its URL' }, 'not found, check its URL'],
+  [{ kind: 'offline', text: 'offline', problem: false, error: 'could not reach the server' }, 'could not reach the server'],
+  [{ kind: 'conflict', text: 'updates paused: conflict', problem: true, error: 'Sync conflict in p/a.md' }, 'Sync conflict in p/a.md'],
+  [{ kind: 'hidden', text: 'same name as x: not loaded', problem: true, error: '' }, 'same name as x: not loaded'],
+];
+const USABLE = [{ kind: 'ok', text: 'up to date' }, { kind: 'busy', text: 'another window is updating it' }, { kind: 'local', text: 'local clone' }];
+const ADDS = [
+  ['handleAddRepository', 'addRepository', 'repository', 'Repository added'],
+  ['handleAddLocalClone', 'addLocalRepository', 'local clone', 'Local clone added'],
+];
+
+test('what was added and cannot be used is said so, with the reason of its row, and offers no presets', async () => {
+  for (const [handler, method, what, success] of ADDS) {
+    const add = async (row) => {
+      const win = openWindow({
+        answers: { [method]: () => ({ key: 'r9', results: [{ key: 'r9', kind: 'cloned' }] }), getPreset: () => TEAM_PRESET },
+        prompts: ['https://example.com/x.git', ''],
+        state: (location) => {
+          if (row instanceof Error) {
+            throw row;
+          }
+          return stateFor(location, {
+            repositories: [repository, { ...repository, key: 'r9', name: 'new', problem: false, error: '', ...row }],
+            presets: { mine: MINE, team: [...TEAM, { ...TEAM[0], repoKey: 'r9', repoName: 'new' }] },
+          });
+        },
+      });
+      await win.ctrl[handler]();
+      return [win.toasts, win.successes, win.opened, win.sent('getPreset').map((input) => input.repoKey || input.key)];
+    };
+    for (const [row, failure] of [...UNUSABLE, [new Error('no answer'), 'no answer']]) {
+      assert.deepEqual(await add(row), [[`The ${what} was added, but it can't be used yet: ${failure}`], [], [], []], `${what}: ${failure}`);
+    }
+    for (const row of USABLE) {
+      const [toasts, successes, opened] = await add(row);
+      assert.deepEqual([toasts, successes, opened], [[], [success], ['presets']], `${what}: ${row.kind}`);
+    }
+  }
+});
+
+test('a failed sync is said also when the row hides it, and a refresh that failed is never taken for a success', async () => {
+  const hidden = { ...repository, key: 'r9', kind: 'hidden', text: 'replaced by your local clone', problem: false };
+  const add = async (result, state) => {
+    const win = openWindow({
+      answers: { addRepository: () => ({ key: 'r9', results: [{ key: 'other', kind: 'error', message: 'of another one' }, { key: 'r9', ...result }] }), getPreset: () => TEAM_PRESET },
+      prompts: ['https://example.com/x.git', ''],
+      state,
+    });
+    await win.draw(''); // what the window knew before
+    await win.ctrl.handleAddRepository();
+    return [win.toasts, win.successes];
+  };
+  const listed = (location) => stateFor(location, { repositories: [hidden] });
+  for (const kind of ['error', 'offline']) {
+    assert.deepEqual(await add({ kind, message: 'branch x not found' }, listed), [["The repository was added, but it can't be used yet: branch x not found"], []], kind);
+  }
+  assert.deepEqual(await add({ kind: 'cloned' }, listed), [[], ['Repository added']]);
+
+  // the first answer still has a row of this key, from before it was removed
+  let asked = 0;
+  const failing = (location) => {
+    if (asked++ > 0) {
+      throw new Error('no answer');
+    }
+    return listed(location);
+  };
+  assert.deepEqual(await add({ kind: 'cloned' }, failing), [["The repository was added, but it can't be used yet: no answer"], []]);
+  const without = (location) => stateFor(location, { repositories: [repository] }); // removed meanwhile in another window
+  assert.deepEqual(await add({ kind: 'cloned' }, without), [["The repository was added, but it can't be used yet: it is not in the list"], []]);
+  const broken = () => ({ configError: { file: 'f', message: 'Invalid JSON' }, repositories: [], plugins: [] });
+  assert.deepEqual(await add({ kind: 'cloned' }, broken), [["The repository was added, but it can't be used yet: Invalid JSON"], []]);
+});
+
+test('a preset saved from the settings says where it is chosen, one saved from a project does not', async () => {
+  const win = openWindow({ answers: looking({ getPreset: () => TEAM_PRESET }), prompts: ['Mine', 'Mine'], selects: ['team:0'] });
+  await win.click('', 'team-preset:r1:backend');
+  await win.press('preset-copy');
+  await win.press('preset-confirm');
+  await win.click('/a', 'preset');
+  await win.press('preset-copy-use');
+  await win.press('preset-confirm');
+  assert.deepEqual(win.successes, [
+    'Saved Mine in My presets. Choose it in the Team Plugins panel of a project.', 'Saved Mine in My presets',
+  ]);
 });

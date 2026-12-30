@@ -1481,13 +1481,17 @@ blobs with `git cat-file --batch` into an in-memory `fs` passed to `readCatalog`
 
 - Lives under `opencode/` with its own `opencode/package.json` (`@mathieugun/opencode-team-plugins`, version `0.1.1`,
   plain CommonJS, zero dependencies). Requires shared modules via `../lib/...` directly (`lib/` is never duplicated).
-- `node scripts/opencode-live-test.js [main | presets | setup | temporary | current] [--npm] [--keep]` (macOS, about 2.5 min: without a name, all scenarios at the
+- `node scripts/opencode-live-test.js [main | first | presets | setup | temporary | current] [--npm] [--keep]` (macOS, about 2.5 min: without a name, all scenarios at the
   same time, each in an app of its own; `presets` alone takes 20 s) runs the packed plugin in the real OpenCode Desktop
   (`OPENCODE_APP`, else `/Applications/OpenCode.app`, only read) with no window: a copy with its own home folder, in a
   sandbox without the window server, the Keychain, the internet or the user's OpenCode files. `presets`
   (`scripts/opencode-live-presets.js`) covers personal and team presets, `setup` (`scripts/opencode-live-setup.js`) My setup and Catalog in the panel,
   `temporary` (`scripts/opencode-live-temporary.js`) addition lifetime, overlap, confirmation and project isolation, and `current`
-  (`scripts/opencode-live-current.js`) the control above the message box and its estimate against what a model is sent. `main` covers an invalid
+  (`scripts/opencode-live-current.js`) the control above the message box and its estimate against what a model is sent. `first`
+  (`scripts/opencode-live-first.js`) is the journey of `opencode/README.md` on the demo of `scripts/make-demo.js`, from an OpenCode without any
+  setup to two projects, a restart, a paused agent and the command line. It checks the README's numbers and leaves its pictures (`settings.png`,
+  `control.png` and `panel.png`, copied by hand to `docs/media/opencode-*.png`) in the run's folder with `--keep`; `TMPDIR=/private/tmp` gives
+  shorter paths in them. `main` covers an invalid
   `team-plugins.json` and its recovery, adding and removing a repository, the tree (dash, folding, keyboard, hover buttons,
   right-click menu, the panel in a session), loading, pausing and accepting a script and an agent (also with an update that arrives meanwhile), an unreadable clone, two projects open
   at once with other choices (a change meant for the other one refused, a damaged `setup.json`, a tick that leaves the servers of the other one running, a
@@ -1527,6 +1531,13 @@ blobs with `git cat-file --batch` into an in-memory `fs` passed to `readCatalog`
   state and parts of the control are those of Cursor's entry (`lib/statusBar.js`), worked out in `setupView.js`;
   `gui/currentSetup.js` draws the control and its menu from them, and `init.js` wires the composer pill, the command and the focus.
   Tests: `test/opencode-cost.test.js` and `test/opencode-current-setup-gui.test.js`.
+- First use (request 104): `getState` answers `start`, which is worked out at each question and not stored: `repository` without any
+  repository or local clone, `choose` while nothing is chosen, else `''`. In a project `setupView.js` decides with `isEmptySetup`
+  (`lib/setupTree.js`, as Cursor's first use; `''` before the first load); in the settings it is `choose` while no project has a
+  preset, a choice or a temporary addition and the default preset is empty. `setupRows.js` draws the ways to start in place of the preset and Active items,
+  and no Catalog without a repository; `init.js` adds the first row of the settings, and says a repository that was added but can't
+  be used (the problem of its row, read after the add) instead of offering its presets. Tests:
+  `test/opencode-setup-view.test.js`, `test/opencode-setup-gui.test.js` and `test/opencode-presets-gui.test.js`.
 - Two OpenCode servers with a Desktop window each can share the same data folder. Each guards approvals for its own additions, so a tick on one
   server can accept changed code that is temporarily active only on the other server. A single Desktop instance shares one server.
 - MCP servers (request 75): the manager publishes a server with its entry of `opencode/mcp.json` as written; `opencode/index.js`

@@ -530,7 +530,7 @@ const ACTIONS = {
     const shown = comparison(ctx, indexOf(ctx.effectives), data);
     const kept = Object.values(ctx.data.projects).filter((p) => p.presetId).length;
     shown.about.unshift(
-      `Every project that didn't choose a preset switches from ${old.name} to ${preset.name}.`,
+      `Every project that didn't choose a preset switches from ${old.name} to ${preset.name}, also one that you open later or on the command line.`,
       ...(kept > 0 ? [`${plural(kept, 'project')} chose a preset and keep${kept === 1 ? 's' : ''} it.`] : []),
     );
     return {

@@ -261,12 +261,12 @@ test('Settings has no panel of its own, and nothing of a server but its name is 
 });
 
 // setupView alone, with the rows that getState makes: which causes are a problem.
-function viewOf({ items = [], repo = {}, delivered = true, loadedItems = [], waiting = [], failedRepos = [], unsupported = [], scripts = [] }) {
+function viewOf({ items = [], repo = {}, delivered = true, loadedItems = [], waiting = [], failedRepos = [], unsupported = [], scripts = [], ...more }) {
   const repository = { key: 'r', name: 'team', kind: 'ok', error: '', text: 'up to date', problem: ['error', 'conflict'].includes(repo.kind), ...repo };
   const plugin = { id: 'team:p', name: 'p', displayName: 'P', repoKey: 'r', repoName: 'team', items, unsupported };
   return setupView({
     state: { plugins: [plugin], repositories: [repository], pausedScripts: scripts }, merged: { plugins: [] }, preset: { name: 'Default', enabled: [], excluded: [] },
-    choices: { enabled: [], disabled: [] }, loadedItems, currentIds: (refs) => new Set(refs.map((r) => r.id)), delivered, failedRepos, waiting, undo: null,
+    choices: { enabled: [], disabled: [] }, loadedItems, currentIds: (refs) => new Set(refs.map((r) => r.id)), delivered, failedRepos, waiting, undo: null, ...more,
   });
 }
 const one = (name, more) => ({
@@ -465,4 +465,118 @@ test('customizations: a redundant one says so, an unavailable one can be removed
   assert.equal(await rows(), null);
   assert.deepEqual(choicesOf(m.options.dataDir, OTHER), { enabled: [REVIEW], excluded: [] });
   assert.ok(dataOf(m).presets.length >= 1);
+});
+
+// ---- how the panel and the settings start (request 104) ------------------------------------------------------------
+
+// The source of one item in the picker of temporary additions, added to the project.
+async function addTemporarily(m, id) {
+  const context = { delivered: false, loadedItems: [] };
+  const row = (await m.mgr.listTemporary({ project: PROJECT, context })).rows.find((r) => r.source.id === id);
+  const { token } = await m.mgr.previewTemporary({ project: PROJECT, source: row.source, context });
+  await m.mgr.addTemporary({ project: PROJECT, source: row.source, token, context });
+}
+
+test('an Undo alone is not nothing chosen', () => {
+  // the untick behind a real Undo writes an exclusion, which is enough by itself
+  const start = (undo) => viewOf({ followsDefault: true, preset: { id: 'default', name: 'Default', enabled: [], excluded: [] }, undo }).start;
+  assert.deepEqual([start(null), start({ id: CODE, label: 'code' })], ['choose', '']);
+});
+
+test('a project with nothing chosen starts with the ways to choose, and anything it has ends that', async (t) => {
+  const m = await makeManager(t, FILES);
+  const start = async (more) => (await state(m, more)).start;
+  const nothing = () => {
+    choose(m.options.dataDir, {});
+    return m.mgr.rebuildAndPublish();
+  };
+  assert.equal(await start(), '', 'a tick');
+  const stale = given(m);
+  await nothing();
+  assert.equal(await start(), 'choose');
+  assert.equal(await start({ loadedItems: [], delivered: false }), '', 'before the first load');
+  assert.equal(await start(stale), '', 'something is still loaded');
+  assert.equal(await start({ failedRepos: [{ repoKey: '', repoName: 'All repositories', message: 'damaged' }] }), '', 'a problem');
+
+  // the untick through Catalog is kept as the project's own, as in Cursor: that is a customization
+  await m.mgr.toggleItem({ id: CODE, checked: true });
+  await m.mgr.toggleItem({ id: CODE, checked: false });
+  const after = await state(m);
+  assert.deepEqual([after.start, after.setup.customizations.excluded, after.setup.active.total], ['', 1, 0]);
+  await m.mgr.resetChoices({ project: PROJECT });
+  assert.equal(await start(), 'choose', 'once that is removed');
+
+  choose(m.options.dataDir, { excluded: [CODE] });
+  await m.mgr.rebuildAndPublish();
+  assert.equal(await start(), '', 'an exclusion');
+  await nothing();
+  await addTemporarily(m, CODE);
+  rmDir(path.join(m.clone, 'review/skills/code-review'));
+  const added = await state(m, { loadedItems: [] });
+  assert.deepEqual([added.start, added.setup.temporary.entries.length, added.setup.problems], ['', 1, []], 'an addition, with nothing else');
+  await m.mgr.removeTemporary({ project: PROJECT });
+  await nothing();
+  assert.equal(await start(), 'choose');
+
+  writeDefault(m.options.dataDir, { enabled: ['team-test:gone'] });
+  await m.mgr.rebuildAndPublish();
+  assert.equal(await start(), '', 'a default that is not empty');
+  writeDefault(m.options.dataDir, { excluded: ['team-test:gone'] });
+  await m.mgr.rebuildAndPublish();
+  assert.equal(await start(), '', 'a default with an exclusion only');
+  writeDefault(m.options.dataDir, {});
+  const data = dataOf(m);
+  data.presets.push({ id: 'empty', name: 'Empty', enabled: [], excluded: [] });
+  data.projects[PROJECT] = { ...data.projects[PROJECT], presetId: 'empty' };
+  fs.writeFileSync(setupFile(m), JSON.stringify(data));
+  await m.mgr.rebuildAndPublish();
+  const chosen = await state(m);
+  assert.deepEqual([chosen.start, chosen.project.preset.name], ['', 'Empty'], 'an empty preset that was chosen');
+});
+
+test('without a repository a project and Settings start with adding one, whatever is left of the project', async (t) => {
+  const m = await makeManager(t);
+  await addTemporarily(m, `${DOCS}/skills/write-readme`);
+  await m.mgr.removeRepository({ key: m.key });
+  for (const more of [{ loadedItems: [] }, { loadedItems: [], delivered: false }]) {
+    assert.equal((await state(m, more)).start, 'repository');
+  }
+  const left = await state(m, { loadedItems: [] });
+  assert.deepEqual([left.setup.temporary.entries.length, Boolean(left.setup.customizations)], [1, true]);
+  const settings = await m.mgr.getState({ settings: true });
+  assert.equal(settings.start, 'repository');
+  for (const answer of [left, settings]) {
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(answer)), answer, 'OpenCode refuses an undefined value');
+  }
+});
+
+test('Settings says where to choose while no project and no default has anything', async (t) => {
+  const m = await makeManager(t);
+  const settings = async () => (await m.mgr.getState({ settings: true })).start;
+  assert.equal(await settings(), '', 'a project with a choice');
+  fs.rmSync(setupFile(m));
+  assert.equal(await settings(), 'choose');
+  await m.mgr.toggleItem({ id: CODE, checked: true });
+  await m.mgr.toggleItem({ id: CODE, checked: false });
+  assert.equal(await settings(), '', 'an untick is a choice');
+  await m.mgr.resetChoices({ project: PROJECT });
+  assert.ok(dataOf(m).projects[PROJECT], 'its record stays');
+  assert.equal(await settings(), 'choose', 'after a reset nothing is on');
+  await addTemporarily(m, CODE);
+  assert.equal(await settings(), '', 'a temporary addition');
+  await m.mgr.removeTemporary({ project: PROJECT });
+  assert.equal(await settings(), 'choose');
+  const data = dataOf(m);
+  data.presets.push({ id: 'empty', name: 'Empty', enabled: [], excluded: [] });
+  data.projects[PROJECT].presetId = 'empty';
+  fs.writeFileSync(setupFile(m), JSON.stringify(data));
+  assert.equal(await settings(), '', 'an empty preset that was chosen');
+  fs.rmSync(setupFile(m));
+  for (const value of [{ enabled: [DOCS] }, { excluded: [DOCS] }]) {
+    writeDefault(m.options.dataDir, value);
+    assert.equal(await settings(), '', 'a default that is not empty');
+  }
+  writeFile(m.root, 'team-plugins.json', '{');
+  assert.ok(!('start' in await m.mgr.getState({ settings: true })), 'as there are no repositories either');
+  assert.ok(!('start' in await state(m, { loadedItems: [] })));
 });

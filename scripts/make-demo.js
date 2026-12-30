@@ -294,7 +294,8 @@ function populateRepo(work) {
   );
 }
 
-function createDemo(root) {
+// say: where the steps to record go; the live test of the OpenCode plugin wants none.
+function createDemo(root, { say = console.log } = {}) {
   const dir = path.resolve(root);
   if (fs.existsSync(dir)) {
     removeTree(dir);
@@ -356,22 +357,22 @@ function createDemo(root) {
     "'use strict';\n\nfunction healthCheck() {\n  return { ok: true };\n}\n\nmodule.exports = { healthCheck };\n",
   );
 
-  console.log(`Demo created in: ${dir}`);
-  console.log(`  Repository: ${repoUrl}`);
-  console.log(`  Workspace:  ${webWs}`);
-  console.log(`  Workspace:  ${apiWs}`);
-  console.log('');
-  console.log('Suggested recording steps:');
-  console.log(`  1. Open ${webWs} in Cursor.`);
-  console.log(`  2. In Team Plugins, add ${repoUrl}; skip or preview the "backend" team preset (Esc skips).`);
-  console.log('  3. In My setup, click "Choose a preset…" -> preview "backend" -> "Copy and use in this project…".');
-  console.log('  4. In Catalog, tick "docs/rules/changelog.mdc" (glob-matched rule; Project customizations +1), then click the inline "Save current setup as…" button on the preset row to save "Full-stack" and switch acme-web to it (status bar shows Full-stack · ~67).');
-  console.log(`  5. Open ${apiWs} in a second window, use "Full-stack", and untick "security-check" (private exclusion in acme-api; ~50 tokens there, ~67 in acme-web).`);
-  console.log('  6. In acme-web with the sidebar closed, click the status bar entry -> "Add temporarily…" -> add the "debugging" team preset and "release/skills/cut-release" (status bar updates to Full-stack · ◷ 2 · ~190).');
-  console.log('  7. Choose "Keep in this project" on "trace-requests", then "Clear all temporary additions" from the status bar picker (drops to Full-stack · ~88; confirm acme-api received neither temporary addition).');
-  console.log(`  8. Run: node scripts/make-demo.js push-update "${dir}"`);
-  console.log('  9. Click "Sync now" in Catalog -> capture docs/media/sidebar.png and docs/media/what-changed.png.');
-  console.log('  10. Edit review/skills/code-review -> show Local changes diff -> Push to a new branch… for docs/media/demo.gif.');
+  say(`Demo created in: ${dir}`);
+  say(`  Repository: ${repoUrl}`);
+  say(`  Workspace:  ${webWs}`);
+  say(`  Workspace:  ${apiWs}`);
+  say('');
+  say('Suggested recording steps:');
+  say(`  1. Open ${webWs} in Cursor.`);
+  say(`  2. In Team Plugins, add ${repoUrl}; skip or preview the "backend" team preset (Esc skips).`);
+  say('  3. In My setup, click "Choose a preset…" -> preview "backend" -> "Copy and use in this project…".');
+  say('  4. In Catalog, tick "docs/rules/changelog.mdc" (glob-matched rule; Project customizations +1), then click the inline "Save current setup as…" button on the preset row to save "Full-stack" and switch acme-web to it (status bar shows Full-stack · ~67).');
+  say(`  5. Open ${apiWs} in a second window, use "Full-stack", and untick "security-check" (private exclusion in acme-api; ~50 tokens there, ~67 in acme-web).`);
+  say('  6. In acme-web with the sidebar closed, click the status bar entry -> "Add temporarily…" -> add the "debugging" team preset and "release/skills/cut-release" (status bar updates to Full-stack · ◷ 2 · ~190).');
+  say('  7. Choose "Keep in this project" on "trace-requests", then "Clear all temporary additions" from the status bar picker (drops to Full-stack · ~88; confirm acme-api received neither temporary addition).');
+  say(`  8. Run: node scripts/make-demo.js push-update "${dir}"`);
+  say('  9. Click "Sync now" in Catalog -> capture docs/media/sidebar.png and docs/media/what-changed.png.');
+  say('  10. Edit review/skills/code-review -> show Local changes diff -> Push to a new branch… for docs/media/demo.gif.');
 }
 
 function pushUpdate(root) {

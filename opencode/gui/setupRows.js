@@ -188,40 +188,83 @@ function activeRows(setup, placeOf, isOpen) {
   return rows;
 }
 
-// state: the answer of getState for a project. extras: the rows that init.js draws itself, { banner, empty }, each
-// { key, draw } or null. syncing: whether this window syncs all repositories.
-function panelRows(state, { isOpen, isSyncing, now, syncing = false, banner = null, empty = null }) {
+// In place of the preset and Active items while nothing is chosen (state.start): only the ways to start.
+function chooseRows(state) {
+  const repositories = state.repositories || [];
+  const repo = repositories.find((r) => (state.plugins || []).some((p) => p.repoKey === r.key)) || repositories[0];
+  const way = (key, name, icon, id, more) => row({
+    key, depth: 1, icon, name, press: id, actions: [{ id, title: name, icon, ...more }],
+  });
+  return [
+    row({ key: 'start', depth: 1, name: 'Nothing is chosen for this project yet.', wrapped: true }),
+    way('start-preset', 'Choose a preset…', 'sliders', 'preset-pick', { state }),
+    way('start-browse', 'Browse catalog', 'folder', 'reveal', { to: { repo: repo.key } }),
+    addRow(state.setup.temporary.scope, 1),
+  ];
+}
+
+const repositoryRows = () => [
+  row({
+    key: 'start', depth: 1, wrapped: true,
+    name: 'No repository is configured yet. Your team\'s plugins come from a Git repository, or from a clone of it on this computer.',
+  }),
+  row({
+    key: 'start-settings', depth: 1, icon: 'settings-gear', name: 'Add a repository in Settings…', press: 'settings',
+    actions: [{ id: 'settings', title: 'Add a repository in Settings…', icon: 'settings-gear' }],
+  }),
+];
+
+// The rows of My setup. Without a repository, only what is left of the project has any beside the way to add one.
+function mySetupRows(state, isOpen) {
+  if (state.start === 'choose') {
+    return chooseRows(state);
+  }
+  const none = state.start === 'repository';
+  const rows = none ? repositoryRows() : [];
+  const preset = presetRow(state);
+  if (preset && !(none && state.project.followsDefault)) {
+    rows.push({ ...preset, depth: 1, noBox: true });
+  }
+  const setup = state.setup;
+  if (setup?.problems.length > 0) {
+    const open = isOpen('attention', true);
+    rows.push(row({ key: 'attention', depth: 1, open, name: 'Needs attention', detail: String(setup.problems.length), tone: 'warning' }));
+    if (open) {
+      rows.push(...setup.problems.map(problemRow));
+    }
+  }
+  if (setup?.customizations) {
+    rows.push(...customizationRows(setup.customizations, state.project.preset.name, isOpen));
+  }
+  if (setup) {
+    const placeOf = placesOf(state.plugins || []);
+    // without a repository there is nothing to add
+    if (setup.temporary && !(none && setup.temporary.entries.length === 0)) {
+      rows.push(...temporaryRows(setup.temporary, isOpen, placeOf));
+    }
+    if (!none || setup.undo || setup.active?.total !== 0) {
+      rows.push(...activeRows(setup, placeOf, isOpen));
+    }
+  }
+  return rows;
+}
+
+// state: the answer of getState for a project. banner: the row that init.js draws itself, { key, draw } or null. syncing:
+// whether this window syncs all repositories.
+function panelRows(state, { isOpen, isSyncing, now, syncing = false, banner = null }) {
   const heading = (key, name, actions = []) => row({ key, depth: 0, open: isOpen(key, true), heading: true, name, actions, alwaysShowActions: true });
   const mine = heading('section:setup', 'My setup');
   const rows = [mine];
   if (mine.open) {
-    const preset = presetRow(state);
-    if (preset) {
-      rows.push({ ...preset, depth: 1, noBox: true });
-    }
-    const setup = state.setup;
-    if (setup?.problems.length > 0) {
-      const open = isOpen('attention', true);
-      rows.push(row({ key: 'attention', depth: 1, open, name: 'Needs attention', detail: String(setup.problems.length), tone: 'warning' }));
-      if (open) {
-        rows.push(...setup.problems.map(problemRow));
-      }
-    }
-    if (setup?.customizations) {
-      rows.push(...customizationRows(setup.customizations, state.project.preset.name, isOpen));
-    }
-    if (setup) {
-      const placeOf = placesOf(state.plugins || []);
-      if (setup.temporary) {
-        rows.push(...temporaryRows(setup.temporary, isOpen, placeOf));
-      }
-      rows.push(...activeRows(setup, placeOf, isOpen));
-    }
+    rows.push(...mySetupRows(state, isOpen));
+  }
+  if (state.start === 'repository') {
+    return rows; // no Catalog: there is nothing in it
   }
   const catalog = heading('section:catalog', 'Catalog', [{ id: 'sync-all', title: 'Sync now', icon: 'refresh', disabled: syncing }]);
   rows.push(catalog);
   if (catalog.open) {
-    rows.push(...[banner].filter(Boolean), ...treeRows(state, { isOpen, isSyncing, now }), ...[empty].filter(Boolean));
+    rows.push(...[banner].filter(Boolean), ...treeRows(state, { isOpen, isSyncing, now }));
     rows.push(row({
       key: 'manage', depth: 0, icon: 'settings-gear', name: 'Manage repositories…', help: 'Add and remove repositories in Settings',
       press: 'settings', actions: [{ id: 'settings', title: 'Manage repositories…', icon: 'settings-gear' }],

@@ -158,7 +158,9 @@ function createPresetFlows(ctx, ui, deps) {
       return;
     }
     view.busy = false;
-    notifySuccess(action.name ? `Saved ${action.name} in My presets` : 'Saved');
+    // from the settings page nothing was chosen yet: it says where that is done
+    const next = view.flow.project ? '' : '. Choose it in the Team Plugins panel of a project.';
+    notifySuccess(action.name ? `Saved ${action.name} in My presets${next}` : 'Saved');
     if (alive(view)) {
       close();
     }

@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const appMod = require('../opencode/gui/app');
 const initMod = require('../opencode/gui/init');
@@ -1033,11 +1034,17 @@ test('the buttons of a row, its right-click menu, and the sync of one repository
 });
 
 test('the panel opens beside the session in front, and says that it needs one', () => {
-  for (const tabs of [[], [{ id: 'a', active: true }, { id: 'b', active: false, sessionId: 's2' }]]) {
+  const cases = [
+    [],
+    [{ id: 'a', active: true, directory: os.homedir() }], // the unsent chat that OpenCode opens by itself
+    [{ id: 'a', active: true, directory: '/project' }],
+    [{ id: 'a', active: true, directory: '/project' }, { id: 'b', active: false, directory: '/project', sessionId: 's2' }],
+  ];
+  for (const tabs of cases) {
     const win = openWindow(async () => ({}), { tabs });
     win.commands['open-panel'].run();
     assert.deepEqual(win.opened, []);
-    assert.match(win.toasts[0], /Open a session first/);
+    assert.equal(win.toasts[0], 'Open a chat in your project and send a first message. The Team Plugins panel shows beside it.');
     win.ctrl.dispose();
   }
   const win = openWindow(async () => ({}), { tabs: [{ id: 'a', active: false, sessionId: 's1' }, { id: 'b', active: true, sessionId: 's2' }] });
@@ -1109,9 +1116,9 @@ test('a panel that cannot be read again does not block changes once team-plugins
 });
 
 test('an empty list says so', async () => {
-  const win = openWindow(async () => ({ repositories: [], plugins: [] }));
+  const win = openWindow(async () => ({ start: 'repository', repositories: [], plugins: [] }));
   await win.ctrl.loadState();
-  assert.match(JSON.stringify(win.settings()), /No repositories configured yet/);
+  assert.match(JSON.stringify(win.settings()), /Add the Git repository that holds your team's plugins/);
   win.ctrl.dispose();
 });
 

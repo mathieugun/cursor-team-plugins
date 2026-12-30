@@ -5,7 +5,7 @@
 
 const { costOf } = require('../lib/context');
 const { redactUrls } = require('../lib/remoteErrors');
-const { buildCustomizationsNode, groupItems, scriptLine } = require('../lib/setupTree');
+const { buildCustomizationsNode, groupItems, isEmptySetup, scriptLine } = require('../lib/setupTree');
 const statusBar = require('../lib/statusBar');
 const { onlyFrom, temporaryMembers } = require('../lib/temporary');
 const costLib = require('./cost');
@@ -302,10 +302,11 @@ function controlOf({ preset, onlyPreset, additions, cost, repositories, attentio
 // state: the plugins, repositories and pausedScripts of getState's answer. merged: the catalog. preset: the project's, with
 // its ids as they are now; choices: what the project added to it, { enabled, disabled }. loadedItems: what the project gave
 // to OpenCode, { repoKey, id, kind, name, repoName, pluginId, pluginName }; delivered: whether it gave every kind once.
-// failedRepos, waiting: as getState has them. undo: { id, label } or null.
-// Returns { setup, counts }, counts: null until everything was given.
+// failedRepos, waiting: as getState has them. undo: { id, label } or null. followsDefault: the project chose no preset.
+// Returns { start, setup, counts }, counts: null until everything was given. start: how the panel starts, '' for its usual
+// rows, 'repository' without any repository, 'choose' while nothing is chosen (as Cursor's first use).
 function setupView({
-  state, merged, preset, choices, loadedItems, currentIds, delivered, failedRepos, waiting, undo, onlyPreset,
+  state, merged, preset, followsDefault, choices, loadedItems, currentIds, delivered, failedRepos, waiting, undo, onlyPreset,
   temporary = { entries: [], suppliers: new Map(), lasting: new Map(), scope: '', paused: new Map(), loaded: new Set() },
 }) {
   const { plugins, repositories, pausedScripts } = state;
@@ -321,7 +322,11 @@ function setupView({
   ];
   // unknown until everything was given: never 0
   const total = delivered ? costOf([...costLib.loadedContexts(entries).values()]) : null;
+  const empty = () => isEmptySetup({
+    preset, followsDefault, project: choices, active: delivered ? entries : null, problems, undo, temporary: additions,
+  });
   return {
+    start: (repositories.length === 0 && 'repository') || (empty() ? 'choose' : ''),
     setup: {
       cost: total && costLib.costView(total),
       entry: controlOf({ preset, onlyPreset, additions: additions.entries.length, cost: total, repositories, attention: problems.length }),

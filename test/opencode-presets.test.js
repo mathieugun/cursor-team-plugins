@@ -447,6 +447,9 @@ test('no answer has an undefined value, which OpenCode refuses to send', async (
   const loadedItems = [{ repoKey: m.key, id: 'team-test:gone/skills/x' }, { repoKey: 'f'.repeat(64), id: 'team-test:gone/skills/x', kind: 'skill' }];
   answers.push(await m.mgr.getState({ project: A, loadedItems }), await m.mgr.getState({ project: A, delivered: false }));
   answers.push(await m.mgr.undoUntick({ project: A, id: CODE_REVIEW }));
+  // how the panel and the settings start (request 104)
+  answers.push(await m.mgr.getState({ settings: true }), await m.mgr.getState({ project: B, directory: '/b' }));
+  assert.deepEqual(answers.slice(-2).map((a) => typeof a.start), ['string', 'string']);
   for (const answer of answers) {
     assert.deepStrictEqual(JSON.parse(JSON.stringify(answer)), answer);
   }
@@ -464,7 +467,7 @@ test('a rename follows its users, a new default moves followers only, and a dele
   assert.deepEqual([(await on(A)).preset.name, (await on(B)).preset.name], ['Data', 'Data']);
 
   const shown = await view(m.mgr, { type: 'default', id: 'front' });
-  assert.deepEqual(shown.about, ['Every project that didn\'t choose a preset switches from Default to Front.', '3 projects chose a preset and keep it.']);
+  assert.deepEqual(shown.about, ['Every project that didn\'t choose a preset switches from Default to Front, also one that you open later or on the command line.', '3 projects chose a preset and keep it.']);
   await actOnPreset(m.mgr, { type: 'default', id: 'front' });
   assert.equal((await on(C)).preset.id, 'default');
   assert.equal((await on(pathsLib.projectKey('/fresh'))).preset.id, 'front');

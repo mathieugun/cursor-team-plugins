@@ -228,7 +228,7 @@ test('the settings page has no My setup and no counts', async (t) => {
   assert.ok(byKey(tree, 'repo:r1:remove'));
 });
 
-test('what is new and the line of an empty list are rows of Catalog too', async (t) => {
+test('what is new is a row of Catalog too, and an empty list adds none', async (t) => {
   const win = openWindow(t, {
     state: (location) => {
       const answer = stateFor(location);
@@ -242,7 +242,7 @@ test('what is new and the line of an empty list are rows of Catalog too', async 
   await settled();
   assert.equal(win.sent('markSeen').length, 1);
   const bare = openWindow(t, { state: (location) => ({ ...stateFor(location), repositories: [], plugins: [] }) });
-  assert.deepEqual(keys(await bare.draw()).slice(-3), ['section:catalog', 'empty', 'manage']);
+  assert.deepEqual(keys(await bare.draw()).slice(-2), ['section:catalog', 'manage']);
 });
 
 test('the count says loading while what was given is unknown', async (t) => {
@@ -496,4 +496,95 @@ test('customizations: one is removed, all after a question', async (t) => {
   win.confirm = true;
   await win.press('customizations', 'reset-all');
   assert.deepEqual(win.sent('resetChoices').at(-1).input, { project: 'key-of-/a' });
+});
+
+// ---- the first use of a project (request 104) --------------------------------------------------------------------
+
+const EMPTY_SETUP = { active: { total: 0, groups: [] }, temporary: { scope: TEMP_SCOPE, entries: [] }, customizations: null, problems: [], undo: null };
+const FRONT = { ...stateFor('/a').plugins[0], id: 'front:q', name: 'q', displayName: 'Q', repoKey: 'r2', items: [] };
+
+// A project with a repository that has no plugin, then one that has, and nothing chosen.
+const chooseState = (location) => {
+  const answer = stateFor(location);
+  if (!location) {
+    return answer;
+  }
+  const [team] = answer.repositories;
+  return { ...answer, start: 'choose', repositories: [{ ...team, key: 'r0', name: 'bare' }, { ...team, key: 'r2', name: 'front' }], plugins: [FRONT], setup: EMPTY_SETUP };
+};
+
+// A project without any repository. more: what is left of it in setup, and in project.
+const noRepository = (setup = {}, project = {}) => (location) => ({
+  ...stateFor(location),
+  start: 'repository',
+  repositories: [],
+  plugins: [],
+  ...(location ? { project: { ...stateFor(location).project, ...project }, setup: { ...EMPTY_SETUP, ...setup } } : {}),
+});
+
+test('while nothing is chosen, My setup has one sentence and the three ways to start', async (t) => {
+  const win = openWindow(t, { state: chooseState, selects: ['default'] });
+  const tree = await win.draw();
+  assert.deepEqual(keys(tree), [
+    'section:setup', 'start', 'start-preset', 'start-browse', 'add-temporary', 'section:catalog', 'repo:r0', 'repo:r2', 'manage',
+  ]);
+  assert.ok(all(tree).some((n) => n.type === 'text' && n.props.content === 'Nothing is chosen for this project yet.' && n.props.wrap));
+  assert.deepEqual(labels(tree).slice(1, 4), ['Choose a preset…', 'Browse catalog', 'Add temporarily…']);
+  assert.deepEqual(['start-preset', 'start-browse'].map((key) => all(byKey(tree, key)).find((n) => n.type === 'icon').props.name), ['sliders', 'folder']);
+
+  // of the project of the drawing, also with another one in front by then
+  const drawn = byKey(win.side('/a'), 'start-preset');
+  await win.draw('/b');
+  drawn.props.onPress();
+  await settled();
+  assert.equal(win.selected[0].title, 'Preset for a');
+  assert.deepEqual(win.sent('previewPreset').map((c) => [c.input.project, c.location]), [['key-of-/a', '/a']]);
+  byKey(win.side('/a'), 'add-temporary').props.onPress();
+  await settled();
+  assert.deepEqual(win.sent('listTemporary').map((c) => [c.input.project, c.location]), [['key-of-/a', '/a']]);
+});
+
+test('Browse catalog unfolds and focuses the first repository that has a plugin, else the first', async (t) => {
+  for (const [plugins, key] of [[[FRONT], 'repo:r2'], [[], 'repo:r0']]) {
+    const win = openWindow(t, { state: (l) => ({ ...chooseState(l), plugins }) });
+    await win.draw();
+    await win.press('section:catalog');
+    assert.ok(!keys(win.side()).includes(key));
+    await win.press('start-browse');
+    const list = listOf(win.side()).props;
+    assert.equal(list.rowKey(list.scrollToIndex), key);
+    assert.match(byKey(win.side(), key).props.label, /, open$/);
+    await later(120);
+    assert.deepEqual(win.focused, [key]);
+  }
+});
+
+test('without a repository the panel has the way to Settings and no Catalog', async (t) => {
+  const win = openWindow(t, { state: noRepository() });
+  const tree = await win.draw();
+  assert.deepEqual(keys(tree), ['section:setup', 'start', 'start-settings']);
+  assert.ok(all(tree).some((n) => n.type === 'text' && n.props.wrap && n.props.content ===
+    'No repository is configured yet. Your team\'s plugins come from a Git repository, or from a clone of it on this computer.'));
+  assert.equal(byKey(tree, 'start-settings').props.label, 'Add a repository in Settings…');
+  await win.press('start-settings');
+  assert.deepEqual(win.opened, ['team-plugins']);
+  await win.press('section:setup');
+  assert.deepEqual(keys(win.side()), ['section:setup']);
+});
+
+test('without a repository, what is left of a project keeps its rows', async (t) => {
+  const failed = { key: 'all', name: 'All repositories', text: 'error', source: '', help: 'damaged', reveal: { repo: null, plugin: null, item: null }, retry: null };
+  const cases = [
+    ['an explicit preset', {}, { followsDefault: false }, ['preset']],
+    ['a customization', { customizations: { added: 1, excluded: 0, help: 'h', items: [] } }, {}, ['customizations']],
+    ['an addition', { temporary: { scope: TEMP_SCOPE, entries: TEMP_ENTRIES.slice(0, 1) } }, {}, ['temporary', 'temporary-scope', 'temporary:one', 'add-temporary']],
+    ['a loaded item', { active: { total: 1, groups: [] } }, {}, ['active']],
+    ['an Undo', { undo: { id: CODE, label: 'code' } }, {}, ['active']],
+    ['before the first load', { active: null }, {}, ['active']],
+    ['a failure of the whole list', { problems: [failed] }, {}, ['attention', 'problem:all']],
+  ];
+  for (const [what, setup, project, rows] of cases) {
+    const win = openWindow(t, { state: noRepository(setup, project) });
+    assert.deepEqual(keys(await win.draw()), ['section:setup', 'start', 'start-settings', ...rows], what);
+  }
 });

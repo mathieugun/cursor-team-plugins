@@ -103,7 +103,7 @@ async function setupScenario(tools) {
       await openChat(title);
       await openSettings();
       await drive.click('Open as panel');
-      await row(/^Active items, 0/);
+      await row(/^Nothing is chosen for this project yet/);
     }
     await row(/^team, 0\/\d+, folded$/);
     assert.equal((await service().rpc('getState', A, { settings: true })).setup, undefined);
@@ -270,7 +270,7 @@ async function setupScenario(tools) {
     await shot('reset');
     await drive.click('Reset');
     await until('all are gone', async () => (await choices(A)).flat().length === 0);
-    await row(/^Active items, 0/);
+    await row(/^Nothing is chosen for this project yet/);
     assert.deepEqual(await choices(B), inB);
     assert.deepEqual((await itemsOf(A)).filter((i) => i.selected), []);
   });

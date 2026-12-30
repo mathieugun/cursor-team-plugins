@@ -1178,6 +1178,14 @@
   - A command can't open the menu, so it shows the same rows in a dialog. A chat that wasn't sent and has no project reports the home
     folder.
   - `show` of the pill is synchronous: it asks only for a folder whose state is stale, so it doesn't loop.
+- First use (request 104, `opencode/setupView.js`, `opencode/gui/setupRows.js`, `opencode/gui/init.js`):
+  - `start` isn't stored: what the project has says it at each question, so nothing has to be kept in step or upgraded. A tick that
+    is unticked through Catalog stays as the project's own exclusion, as in Cursor: that is a customization, and the usual rows stay.
+  - Without a repository the panel has no Catalog, which could only say that it is empty. Customizations, temporary additions and
+    what still runs keep their rows: they are the project's, and it must be able to remove them.
+  - An address with a mistake is kept, as a sign-in that git can't do yet fails the same way: after it, **Sync now** is enough. So
+    the message says that the repository was added and can't be used yet, with the reason, and offers no team preset. The reason is that
+    of its row: git can clone a repository that can't be read or whose name is taken, and a conflict's result has no message.
 - Convert to OpenCode (request 73, `lib/openCode.js`, `lib/openCodeConvert.js`):
   - The frontmatter of an OpenCode agent is read by a strict parser of our own, and what isn't surely read is an error. OpenCode reads a file with an
     unknown key and none of its new ones in its old format: the agent then has every tool (probe, OpenCode 2.6.7: `readonly: true` restricted nothing).

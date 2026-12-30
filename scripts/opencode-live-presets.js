@@ -144,12 +144,6 @@ async function presetScenario(tools) {
     assert.equal(preset('backend').enabled.includes(TICKETS), false);
   });
 
-  const usePreset = async (name) => {
-    await drive.pointer('preset', 'left');
-    await until('the picker', async () => (await nodes()).some((n) => n.role === 'dialog' || (n.label || '').startsWith('Preset for')));
-    await shot('picker');
-    await clickRow(name, 'option');
-  };
   await step('it is used in one project from its panel, with a last look, and in the other', async () => {
     await service().post('/api/session', { title: 'Presets', location: { directory: A } });
     await closeSettings();
@@ -157,7 +151,10 @@ async function presetScenario(tools) {
     await drive.click('Presets');
     await openSettings();
     await drive.click('Open as panel');
-    await usePreset('backend');
+    await drive.pointer('start-preset', 'left'); // nothing is chosen in A
+    await until('the picker', async () => (await nodes()).some((n) => n.role === 'dialog' || (n.label || '').startsWith('Preset for')));
+    await shot('picker');
+    await clickRow('backend', 'option');
     await drive.see('Use in this project');
     await shot('use-last-look');
     await drive.see('lint');

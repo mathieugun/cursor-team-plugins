@@ -2,7 +2,7 @@
 
 // Runs the OpenCode plugin in the real OpenCode Desktop, on macOS, without a window.
 //
-//   node scripts/opencode-live-test.js [main | presets | setup | temporary | current] [--npm] [--keep]
+//   node scripts/opencode-live-test.js [main | first | presets | setup | temporary | current] [--npm] [--keep]
 //
 // Without a name, all scenarios run at the same time, each in an app of its own.
 // The app is OPENCODE_APP, else /Applications/OpenCode.app; it is only read. A copy of it runs with its own home folder
@@ -30,6 +30,7 @@ const { convertAgent, emptyRecord, recordText, serverHash, textHash } = require(
 const { matches } = require('../opencode/agents');
 const { makeTestRepo } = require('./make-test-repo');
 const { currentScenario } = require('./opencode-live-current');
+const { firstScenario } = require('./opencode-live-first');
 const { presetScenario } = require('./opencode-live-presets');
 const { setupScenario } = require('./opencode-live-setup');
 const { temporaryScenario } = require('./opencode-live-temporary');
@@ -37,7 +38,7 @@ const { name: PACKAGE } = require('../opencode/package.json');
 const { buildTarball } = require('./package-opencode');
 const { gitConfigText, testEnv } = require('./test');
 
-const SCENARIOS = ['main', 'presets', 'setup', 'temporary', 'current'];
+const SCENARIOS = ['main', 'first', 'presets', 'setup', 'temporary', 'current'];
 const CALL_MS = 10000;
 const WAIT_MS = 12000;
 
@@ -253,7 +254,14 @@ class Drive {
 
   // A real pointer over the middle of the element: hovers, or clicks with `button`. (`ui.click` and `ui.focus` press it.)
   async pointer(key, button) {
-    const { x, y, width, height } = await this.element(key);
+    let last = '';
+    const { x, y, width, height } = await until(`the element ${key} stays in its place`, async () => {
+      const found = await this.element(key);
+      const place = [found.id, found.x, found.y, found.width, found.height].join();
+      const still = place === last; // a panel slides in from outside the window
+      last = place;
+      return still && found;
+    });
     const at = { x: Math.round(x + width / 2), y: Math.round(y + height / 2) };
     await this.call('ui.mouse', { action: 'move', ...at });
     for (const action of button ? ['down', 'up'] : []) {
@@ -580,7 +588,7 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     assert.equal(await boxes(), 0);
     assert.equal((await service().rpc('getState', first, { settings: true })).project, null);
     await drive.click('Open as panel');
-    await drive.see('Open a session first');
+    await drive.see('Open a chat in your project and send a first message');
     await service().post('/api/session', { title: 'Panel test', location: { directory: first } });
     await closeSettings();
     await drive.click('Home');
@@ -1577,7 +1585,7 @@ async function main(argv) {
     process.exitCode = await runAll(names.length ? names : SCENARIOS, argv.filter((arg) => arg.startsWith('--'))) ? 0 : 1;
     return;
   }
-  const more = { presets: presetScenario, setup: setupScenario, temporary: temporaryScenario, current: currentScenario }[names[0]]; // those with a file of their own
+  const more = { first: firstScenario, presets: presetScenario, setup: setupScenario, temporary: temporaryScenario, current: currentScenario }[names[0]]; // those with a file of their own
   const keep = argv.includes('--keep');
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'team-plugins-')));
   const home = path.join(root, 'home');
@@ -1610,7 +1618,7 @@ async function main(argv) {
       fs.mkdirSync(dir, { recursive: true });
     }
     fs.writeFileSync(manifest, JSON.stringify({
-      endpoints: { ui: `ws://127.0.0.1:${port}` }, viewport: { cols: 1280, rows: 1400 }, display: { scale: 1, theme: 'light' },
+      endpoints: { ui: `ws://127.0.0.1:${port}` }, viewport: { cols: 1280, rows: 1400 }, display: { scale: names[0] === 'first' ? 2 : 1, theme: 'light' }, // `first` takes the pictures of the README
     }));
     fs.writeFileSync(profile, sandboxProfile(os.homedir()));
     // Its own port: the user's background server outlives their app, and a second one on the same port waits without a word.
@@ -1655,7 +1663,7 @@ async function main(argv) {
       }
       return { output: () => output, ended: () => child.exitCode !== null, kill: () => child.kill('SIGKILL') };
     };
-    if (['temporary', 'current'].includes(names[0])) {
+    if (['first', 'temporary', 'current'].includes(names[0])) {
       model = await fakeModel();
       useModel(configDir, model);
     }
@@ -1669,7 +1677,9 @@ async function main(argv) {
       drive = await Drive.open(port);
       return drive;
     };
-    await launch();
+    if (names[0] !== 'first') { // which starts with a command-line session, and starts the app itself
+      await launch();
+    }
     const quit = async () => {
       // The app runs without a window server, so stop Desktop directly and leave its background service up.
       app.kill('SIGTERM');

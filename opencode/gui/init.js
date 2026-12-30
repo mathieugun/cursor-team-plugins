@@ -345,7 +345,7 @@ function createWindowController(ctx, ui) {
   function openPanel() {
     const tab = (Tabs?.List() || []).find((t) => t.active);
     if (!tab?.sessionId) {
-      notifyError('Open a session first: the Team Plugins panel shows beside a chat.');
+      notifyError('Open a chat in your project and send a first message. The Team Plugins panel shows beside it.');
       return;
     }
     Tabs.Focus(tab.id); // leaves the settings
@@ -357,6 +357,36 @@ function createWindowController(ctx, ui) {
     location: directory, project: project || null, directory: state?.project?.directory || directory,
   });
   const targetOf = (location) => ({ directory: location, project: viewOf(location).state?.project?.key });
+
+  // Why what was just added can't be used, '' when it can. Its row tells more than its sync: git can clone what can't be read, or has
+  // the name of another one. A row that is hidden by a local clone doesn't tell that the sync failed. results: of the add.
+  async function whyUnusable(key, results = []) {
+    const state = await loadState();
+    const unread = viewOf('').error || state?.configError?.message; // the rows are then those of before, or none
+    if (unread) {
+      return unread;
+    }
+    const row = state?.repositories?.find((r) => r.key === key);
+    if (!row) {
+      return 'it is not in the list';
+    }
+    if (row.problem || row.kind === 'offline') {
+      return row.error || row.text;
+    }
+    const synced = results.find((r) => r.key === key);
+    return ['error', 'offline'].includes(synced?.kind) ? synced.message : '';
+  }
+
+  // what: 'repository' or 'local clone'. Only of one that can be used are the presets offered.
+  async function sayAdded(flow, what, { key, results } = {}) {
+    const failure = await whyUnusable(key, results);
+    if (failure) {
+      notifyError(`The ${what} was added, but it can't be used yet: ${failure}`);
+      return;
+    }
+    notifySuccess(`${what[0].toUpperCase()}${what.slice(1)} added`);
+    await presets.offer(flow, key);
+  }
 
   async function handleAddRepository(flow = flowOf()) {
     const url = await Dialog.PromptAsync({
@@ -381,11 +411,7 @@ function createWindowController(ctx, ui) {
         url: String(url).trim(),
         branch: branch.trim(),
       });
-      notifySuccess('Repository added');
-      invalidate();
-      if (added?.key) {
-        await presets.offer(flow, added.key);
-      }
+      await sayAdded(flow, 'repository', added);
     } catch (err) {
       notifyError(err && err.message ? err.message : err);
     }
@@ -398,11 +424,7 @@ function createWindowController(ctx, ui) {
         return;
       }
       const added = await rpc('addLocalRepository', { path: folder });
-      notifySuccess('Local clone added');
-      invalidate();
-      if (added?.key) {
-        await presets.offer(flow, added.key);
-      }
+      await sayAdded(flow, 'local clone', added);
     } catch (err) {
       notifyError(err && err.message ? err.message : err);
     }
@@ -919,13 +941,31 @@ function createWindowController(ctx, ui) {
     return ui.button({ key: id, text, size: 'small', onPress, ...props });
   }
 
-  function drawActions(location) {
+  // The two ways to add a repository. prefix: of their keys, where they are drawn a second time.
+  function addButtons(location, prefix = '') {
     const blocked = Boolean(viewOf(location).state?.configError);
+    const flow = () => flowOf(targetOf(location), viewOf(location).state);
     return [
-      button('sync-now', 'Sync now', () => handleSync(), { loading: syncing.has('*') }),
-      button('add-repository', 'Add repository', () => handleAddRepository(flowOf(targetOf(location), viewOf(location).state)), { disabled: blocked }),
-      button('add-local-clone', 'Add local clone', () => handleAddLocalClone(flowOf(targetOf(location), viewOf(location).state)), { disabled: blocked }),
+      button(`${prefix}add-repository`, 'Add repository', () => handleAddRepository(flow()), { disabled: blocked }),
+      button(`${prefix}add-local-clone`, 'Add local clone', () => handleAddLocalClone(flow()), { disabled: blocked }),
     ];
+  }
+
+  function drawActions(location) {
+    return [button('sync-now', 'Sync now', () => handleSync(), { loading: syncing.has('*') }), ...addButtons(location)];
+  }
+
+  // The first row of the settings page while there is nothing to use, or nothing is chosen anywhere (state.start).
+  function startRow(location, start) {
+    if (start === 'repository') {
+      return { key: 'start', draw: () => ui.col({ w: 'full', gap: 8, pb: 8 }, [
+        longText('Add the Git repository that holds your team\'s plugins, or the folder of a clone that you have. Then choose what each project uses, in the Team Plugins panel beside its chat.'),
+        ui.row({ gap: 8 }, addButtons(location, 'start-')),
+      ]) };
+    }
+    return start === 'choose' ? { key: 'start', draw: () => ui.col({ w: 'full', pb: 8 }, [
+      longText('No project uses anything yet. Open a chat in a project and choose Open as panel: there you choose what it uses.'),
+    ]) } : null;
   }
 
   function drawInterval(minutes) {
@@ -1027,15 +1067,10 @@ function createWindowController(ctx, ui) {
           }),
         ]));
       }
-      const extras = {
-        banner: drawBanner(state.repositories) ? { key: 'updates', draw: () => drawBanner(state.repositories) } : null,
-        empty: (state.repositories || []).length === 0
-          ? { key: 'empty', draw: () => ui.text('No repositories configured yet.', { color: 'text-weak' }) }
-          : null,
-      };
+      const banner = drawBanner(state.repositories) ? { key: 'updates', draw: () => drawBanner(state.repositories) } : null;
       const rows = beside && state.project
-        ? panelRows(state, { ...options, ...extras, syncing: syncing.has('*') })
-        : [extras.banner, ...treeRows(state, options), extras.empty].filter(Boolean);
+        ? panelRows(state, { ...options, banner, syncing: syncing.has('*') })
+        : [!beside && startRow(location, state.start), banner, ...treeRows(state, options)].filter(Boolean);
       if (rows.length > 0) {
         children.push(drawList(rows, { directory: location, project: state.project?.key }));
       }
