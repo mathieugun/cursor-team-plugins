@@ -1077,6 +1077,24 @@
     passed to `show`. The installed `opencode.d.ts` requires a synchronous answer. Use already computed state
     for that directory and obtain changes outside rendering. This probe did not measure older Desktop versions,
     normal idle disposal or a specific time after which an instance goes away.
+  - Second probe (2.7.0, macOS, 2026-12-30), same method:
+    - `ctx.location.directory` keeps the spelling it was asked with: a link and another case each got an instance of their own.
+      `ctx.location.project.directory` was the real folder for both, the root for a git subfolder, and each worktree's own
+      folder (`canonical` is the main checkout). A subfolder outside git is its own project. `opencode run` in a link used the real folder's.
+    - OpenCode cleans up by calling the function that `setup` returned. An object with `dispose` is ignored.
+    - `POST /api/location/reload` for one project set up those of all projects again. A changed `opencode.json` or project skill
+      didn't. After the server was killed, Desktop started another and the plugin was set up again.
+    - Replacing the files of an unpacked plugin set it up again with the new `index.js` and the old modules it requires, also after a
+      location reload. With Desktop restarted and the server left running, the window was new and the server old.
+    - The released 0.1.1 takes a `resolved.json` of another version for a damaged one and publishes its own over it. It drops
+      a field it doesn't know, and deletes every snapshot that its own list doesn't name.
+    - The text of the rules and the skill list is in every request to the model, also after a tool call, but not in the one for the title.
+      In an open chat a rule goes at the next message, while the skill list stays and a `<system-update>` message names what changed.
+      A description of 3,500 characters wasn't cut. `editor.add` takes `autoinvoke: false`, which keeps a skill out of that list;
+      OpenCode sets it itself for a skill file with `disable-model-invocation: true`.
+    - A composer pill's `show` is called on `Refresh()`, a change of chat, a reconnection and any activity of the plugin (a timer,
+      an answer), and not in 5 idle seconds. In an unsent chat it gets a `directory` and an empty `sessionId`. OpenCode opens such
+      a chat in the home folder. The pill shows in a window of 420 points; a panel without a `mobile` view goes below 768.
 - Convert to OpenCode (request 73, `lib/openCode.js`, `lib/openCodeConvert.js`):
   - The frontmatter of an OpenCode agent is read by a strict parser of our own, and what isn't surely read is an error. OpenCode reads a file with an
     unknown key and none of its new ones in its old format: the agent then has every tool (probe, OpenCode 2.6.7: `readonly: true` restricted nothing).

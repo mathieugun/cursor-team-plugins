@@ -25,7 +25,8 @@ Team Plugins                 acme-api   ⚙
 Show the full directory on inspection. Keep the preset, problems and active total easy to find in a
 narrow panel. Omit empty problem and customization groups. Temporary actions arrive in request 102
 and estimates in 103. Preserve keyboard access, focus and folding across refreshes. Changing tabs
-must never briefly show another project's choices as this one's.
+must never briefly show another project's choices as this one's. In a window narrower than 768 points OpenCode
+2.7.0 offers only panels with a `mobile` view, which ours lacks: add one.
 
 ## What runs here
 
@@ -68,8 +69,8 @@ must never briefly show another project's choices as this one's.
 2. Exercise an update with a held agent, held script and stopped MCP server, a refused registration
    and a registered server that fails to connect. Check actions and counts before and after recovery.
 3. Untick, refresh, undo, switch projects during a delayed response and repeat with the keyboard in a
-   narrow panel. Check folded groups stay folded, updates find their rows, and Settings still works
-   with all sessions closed.
+   narrow panel and in a window under 768 points. Check folded groups stay folded, updates find their
+   rows, and Settings still works with all sessions closed.
 
 Use the existing selected, published and loaded evidence in opencode/manager.js and opencode/index.js.
 Share grouping, customization and Undo rules in lib/ where applicable. Send computed state through RPC.

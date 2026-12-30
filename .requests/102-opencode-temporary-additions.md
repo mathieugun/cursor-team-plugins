@@ -17,6 +17,12 @@ on that server share the addition. It ends on removal, when OpenCode unloads tha
 when the server restarts. A separate server gets only lasting choices. Closing a panel, chat, window
 or Desktop is no guarantee of removal. No promise of a particular idle timeout.
 
+Probed in 2.7.0: a changed settings file or project skill keeps the instance. Killing the server ends it, and
+Desktop starts another. `POST /api/location/reload` for one project replaces the instances of every project
+on that server, so B's additions end with A's reload: say so in the README. OpenCode ends an instance by
+calling the function that setup returned. The plugin returns an object, so nothing is cleaned up today and
+dead instances keep reloading. That bug is fixed separately and must be in before this request.
+
 Show the scope before adding, especially for code, and beside the list.
 
 > All chats in acme-api on this server, including the CLI. May stay on after you quit Desktop.
@@ -63,7 +69,8 @@ loaded and how to retry. Keep concurrent changes from other projects intact.
    Repeat with a preset switch, overlapping costs, a renamed skill and a project collision.
 2. With two chats in one directory, a chat in another, a shared CLI and an independent server, add a
    previously unused plugin. Compare actual host tools and fake-model messages. Close Desktop and
-   reconnect. Check the reminder if still live. Dispose the project and restart the server separately.
+   reconnect. Check the reminder if still live. Reload the location and restart the server separately.
+   After the reload, one tick must reload each live instance once and no dead one.
    Neither recreates the addition. Compare saved choices and approval records throughout.
 3. Cancel a server confirmation. Exercise a paused server, a held agent and a slow reload racing Clear.
    Edit the source preset and replace its repository. Check no new item runs and no other project gains

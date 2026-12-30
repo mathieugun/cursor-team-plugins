@@ -14,15 +14,17 @@ which projects **Make default** will change before I confirm.
   panel, lead directly there. Keep invalid configuration, Git errors and recovery actions visible.
 - On upgrade from OpenCode 0.1.0 or 0.1.1, explain in the upgrade instructions and empty-state help
   that repositories remain configured and old ticks and exclusions are ignored. Start from an empty
-  Default and let me choose again. Include the background server restart in the instructions.
+  Default and let me choose again. Include the background server restart in the instructions, and show the
+  same advice when the window finds an older server (99).
 - With a catalog and no selection, offer **Choose a preset…**, **Browse catalog** and **Add
   temporarily…** in the project panel. A first tick works immediately and comes back next time.
   Offer **Save current setup as…** from the preset name. Link to management in Settings.
 - Never fill an intentionally empty setup. Preserve an explicitly chosen empty preset's name.
   Keep exclusions, unavailable choices, review, errors, Undo and temporary entries accessible when
   nothing is loaded. Wait for the first load before showing an empty state.
-- **Open as panel** takes me to the current session. Without one, tell me to open a chat in the
-  intended project. Keep the Settings and panel commands discoverable from either place.
+- **Open as panel** takes me to the current session. Without one, or in an unsent chat, tell me to open a
+  chat in the intended project and send a message. Keep the Settings and panel commands
+  discoverable from either place.
 
 ## Teach one journey
 
