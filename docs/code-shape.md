@@ -382,7 +382,12 @@
   open section. `initialSize` weights of 1, 8 and 1 gave My setup that 120 px minimum (with 2, 6 and 2 it got 37%, as
   a closed section's share goes to the others; a section without `initialSize` counts as 20); request 97 raised My
   setup to 2, 8 and 1 (~20% of sidebar height) so its 1-line, 3-button empty welcome (~180 px with `.welcome-view-content`'s
-  `1em` vertical margins) fits without scrolling on standard windows while Catalog keeps ~80%. `reveal` selects a row in another section, also below collapsed rows, in a closed section
+  `1em` vertical margins) fits without scrolling on standard windows. They are 5, 5 and 1 since
+  2026-12-30: repositories start collapsed, so a short Catalog left much of its 80% empty while My setup had to scroll. Measured in Cursor 3.36.19 (macOS, sidebar of
+  708 px): 364 px for My setup and 322 px for Catalog in a new layout. Cursor saves the sizes per workspace once it lays
+  the sidebar out again, and a saved size wins over the weights: where 1.2.0 had saved its one open section (686 px), My
+  setup still gets the minimum (142 px with its header) and Catalog 544 px, until the user drags the divider.
+  `reveal` selects a row in another section, also below collapsed rows, in a closed section
   and with the sidebar on another view: it is the only way to expand a row already drawn, it brings the view up, and it
   scrolls to the row when it is out of sight (read in Cursor's code). So a row of My setup is selected only while that
   section is visible. A refresh keeps the open rows open; a selected row that leaves the tree leaves nothing selected.
@@ -500,7 +505,9 @@
   window. What doesn't work: `open -g -j` (Cursor activates itself when it shows its window, about 8 s in front),
   `LSUIElement` (a forced activation still succeeds), changing the application type of the running process (it doesn't
   stick) and `--enable-smoke-test-driver --headless` (release builds drop the first flag, on purpose: don't work around
-  it). The launcher uses the real path of the temp folder, as Cursor logs `/private/var/...` for `/var/...`.
+  it). A remote debugging port (`--remote-debugging-port`) can't be used with the official Grok Build install either
+  (told by the maintainer, 2026-12-30; a probe of a copy of 3.36.19 found no answer on the port): read the state Cursor
+  saves in its profile instead, don't work around it. The launcher uses the real path of the temp folder, as Cursor logs `/private/var/...` for `/var/...`.
 - git runs through `spawn`, not `execFile` (which ignores `detached`): on Linux/macOS git gets its own process group
   and a stop kills the group; killing git alone leaves `git-remote-http`/`ssh` holding the stderr pipe and the command
   never ends.

@@ -248,11 +248,11 @@ test('Temporary menu actions work with the mouse and keyboard', () => {
   assert.deepEqual(menuOf('activeItem.temporary'), ['removeTemporary', 'revealInCatalog']);
 });
 
-test('the sidebar: My setup, Catalog, Outside, with My setup sized for the empty welcome', () => {
+test('the sidebar: My setup, Catalog, Outside, with My setup and Catalog sharing the height', () => {
   const { views, menus, commands } = require('../package.json').contributes;
   assert.deepEqual(views.teamPlugins.map((v) => [v.id, v.name, v.initialSize, v.when, v.visibility]), [
-    ['teamPlugins.setup', 'My setup', 2, '!teamPlugins.nothingToShow', undefined],
-    ['teamPlugins.plugins', 'Catalog', 8, undefined, undefined],
+    ['teamPlugins.setup', 'My setup', 5, '!teamPlugins.nothingToShow', undefined],
+    ['teamPlugins.plugins', 'Catalog', 5, undefined, undefined],
     ['teamPlugins.outside', 'Outside team plugins', 1, undefined, 'collapsed'],
   ]);
   const titles = (icons) => menus['view/title']

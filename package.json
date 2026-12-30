@@ -904,12 +904,12 @@
           "id": "teamPlugins.setup",
           "name": "My setup",
           "when": "!teamPlugins.nothingToShow",
-          "initialSize": 2
+          "initialSize": 5
         },
         {
           "id": "teamPlugins.plugins",
           "name": "Catalog",
-          "initialSize": 8
+          "initialSize": 5
         },
         {
           "id": "teamPlugins.outside",

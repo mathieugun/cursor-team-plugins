@@ -794,7 +794,7 @@ and redraws the status bar entry.
   apply. Unknown (`loading…`) until the first apply of the window that registers something or meets no repository held by a
   sync or another window (`knowsActive`).
 - **Needs attention** (`problems`): one row per cause, placed above **Project customizations** so a few customizations
-  don't push it out of the section's compact height. A repository row stands for its link errors, a failed copy plan
+  don't push it out of the section's visible rows. A repository row stands for its link errors, a failed copy plan
   for its plugins, no plugin API for all of them. `EBUSY` and `ESTALECOPY` pass by themselves and get none. In Catalog,
   plugin row counts exclude paused items while keeping the plugin checkbox ticked from the raw selection (so ticking
   it won't silently accept paused code).
