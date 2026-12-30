@@ -43,6 +43,10 @@ test('recordRename', () => {
   assert.deepEqual(recordRename({ a: 'b' }, 'b', 'a'), { b: 'a' });
   assert.deepEqual(recordRename({ 'p/skills/x': 'p/skills/y' }, 'p', 'q'), { 'p/skills/x': 'q/skills/y', p: 'q' });
   assert.deepEqual(recordRename({ c: 'd' }, 'x', 'c'), { x: 'c' });
+  assert.deepEqual(
+    recordRename({ 'old/skills/a': '@org/review/skills/a', legacy: '@org/review' }, '@org', '@acme'),
+    { 'old/skills/a': '@org/review/skills/a', legacy: '@org/review', '@org': '@acme' },
+  );
   const input = { a: 'b' };
   recordRename(input, 'b', 'c');
   assert.deepEqual(input, { a: 'b' });

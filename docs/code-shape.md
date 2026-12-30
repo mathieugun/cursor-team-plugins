@@ -390,8 +390,25 @@
   first in it. Seen in a signed-in Cursor 3.36.16 too: the same heights, and after a restart of Cursor the rows that
   changed open again. A window covered by others stops drawing: a screenshot of it is old unless Cursor runs with
   `--disable-backgrounding-occluded-windows`. Not measured: keys in the lists.
-- Undo of an untick in Active items writes the previous project choice **without** `acceptTurnedOn`: code that an update
-  changed between the untick and the undo was never reviewed, so it comes back paused, as after Remove customization.
+- Undo of an untick in Active items restores the exact raw project entry captured before the untick (`restoreUndoProject`,
+  `lib/setup.js`), **without** `acceptTurnedOn`: code that an update changed between the untick and the undo was never
+  reviewed, so it comes back paused, as after Remove customization, and pre-rename spellings stay usable on older
+  branches. `resolveUndoTarget` follows recorded renames, selects the restored row under its current name, and cancels
+  Undo if the item disappeared, moved repositories, changed kind, or gained/changed a rename record at its old id since
+  the untick (name reuse; a pre-existing record at untick time, captured via `undoRenameSnapshot`, does not hide Undo).
+- Plugin names can contain `/` (`@org/review` alongside `@org`), so `customize`, `combinedSelection`, `moveChoices`,
+  `preserveAliases`, `presetOfSelection`, `preview`, `snapshotChoice` and `followRenames` use catalog ownership (and
+  `CHILD_SUFFIX` for unavailable ids) instead of splitting on the first `/`. An unavailable id with no item suffix and no
+  parent is treated as a whole plugin so stale choices on a removed repository or branch do not block unrelated commands;
+  genuinely ambiguous ownership (a catalog collision between a plugin name and another plugin's child/hooks, an
+  unavailable id matching two plugins, or an unavailable id with an item suffix that also has stored children) refuses
+  destructive changes with an explanation. `followRenames` ignores unrenamed live plugins claiming a child suffix so a
+  reused plugin name still follows its own rename record while an unrenamed slash-named sibling is not redirected.
+- Catalog plugin counts (`x/y`) and active token costs (`buildTree` in `lib/treeModel.js`) use the same `active` set of
+  delivered items (`setupTree.activeItems`) as the repository row, **My setup** and the status bar, leaving selection
+  checkboxes independent of delivery. When `active` is `null` during startup, plugin counts and active costs stay
+  unknown; when a selected plugin has 0 delivered items, its description shows `0/N` with no active tokens and its
+  tooltip labels the estimate `If loaded, in every chat`.
 - **My setup**'s first-use empty state uses `viewsWelcome` gated by `when: teamPlugins.emptySetup` (left unset at
   startup, serialized via `syncEmptySetup`), and `buildSetupTree` (`lib/setupTree.js`) returns `[]` only when
   `isEmptySetup` is true. Cursor's `shouldShowWelcome()` treats a view as empty before its provider loads, so an

@@ -370,7 +370,15 @@ function createManager({
       if (!before || (before.repoName !== desc.name && names.has(before.repoName))) {
         return localClones.entryOf(desc, user);
       }
-      const still = (id) => stillTicked(merged, user, { id, pluginId: id.split('/')[0] });
+      const beforeIds = [...before.enabled, ...(before.excluded || [])].map((x) => repos.normalizeIds(merged, [x])[0]);
+      const still = (id) => {
+        const [now] = repos.normalizeIds(merged, [id]);
+        const isParent = beforeIds.some((x) => x !== now && x.startsWith(`${now}/`) && repos.CHILD_SUFFIX.test(x.slice(now.length + 1)));
+        if (!isParent && user.enabled.some((p) => now.startsWith(`${p}/`) && repos.CHILD_SUFFIX.test(now.slice(p.length + 1)))) {
+          return !user.excluded.includes(now);
+        }
+        return user.enabled.includes(now);
+      };
       return { ...before, dir: desc.dir, enabled: before.enabled.filter(still) };
     }).filter((entry) => entry.enabled.length > 0);
   }

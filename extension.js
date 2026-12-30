@@ -85,6 +85,8 @@ const {
   parseProjectRepositories,
   listRepos,
   assignNames,
+  followRenames,
+  CHILD_SUFFIX,
   repoOfId,
   isManaged,
   withBranch,
@@ -1894,7 +1896,17 @@ async function whatChangedCommand(arg) {
   const now = new Date();
   const picks = entries.map((e) => {
     const commit = u.last.get(e.id);
-    const plugin = e.id.split('/')[0];
+    const fullId = `${labelOf(d)}:${e.id}`;
+    const owner = selection.findOwner(catalog, fullId);
+    let plugin = owner ? owner.plugin.pluginName : e.id.split('/')[0];
+    if (!owner) {
+      for (let at = e.id.lastIndexOf('/'); at >= 0; at = e.id.lastIndexOf('/', at - 1)) {
+        if (CHILD_SUFFIX.test(e.id.slice(at + 1))) {
+          plugin = e.id.slice(0, at);
+          break;
+        }
+      }
+    }
     const what = `${plugin} · ${KIND_LABELS[e.kind] || e.kind}`;
     return {
       label: `$(${e.verb === 'removed' ? 'trash' : TREE_ICONS[e.kind]}) ${e.name}`,
@@ -3078,12 +3090,22 @@ function currentActive(eff) {
   });
 }
 
-// The undo of the last untick in Active items: gone with the next change of the selection, the preset or the project.
+// The undo of the last untick in Active items: gone with the next change of the selection, the preset or the project,
+// or if the item disappeared or was replaced by an unrelated item.
 function offeredUndo() {
-  if (undo && (undo.projectKey !== projectKey || undo.after !== JSON.stringify(currentSetup))) {
-    undo = null;
+  if (!undo) {
+    return null;
   }
-  return undo;
+  if (undo.projectKey !== projectKey || undo.after !== JSON.stringify(currentSetup)) {
+    undo = null;
+    return null;
+  }
+  const target = setup.resolveUndoTarget(catalog, undo);
+  if (!target) {
+    undo = null;
+    return null;
+  }
+  return { ...undo, currentId: target.id, label: target.label };
 }
 
 // Selects a row of My setup, but never in a section that is not on screen: `reveal` would bring it up.
@@ -3111,15 +3133,19 @@ async function undoUntickCommand() {
   if (!last) {
     return;
   }
+  let restored = false;
   // no acceptTurnedOn: code that an update changed since the untick comes back paused
   await editSetup((data, key) => {
-    const now = setup.setupOf(data, key);
-    if (JSON.stringify(now) === last.after) {
-      const { project } = normalizedSetup(now);
-      setProjectChoices(data, key, selection.customize(project, last.id, last.previous));
+    if (setup.resolveUndoTarget(catalog, last)) {
+      restored = setup.restoreUndoProject(data, key, last);
     }
   });
-  await selectInSetup(`active:${last.id}`);
+  if (restored) {
+    const target = setup.resolveUndoTarget(catalog, last);
+    if (target) {
+      await selectInSetup(`active:${target.id}`);
+    }
+  }
 }
 
 // change(data, key): changes setup.json as it is now, for the project `key`. It is written at once, in the order asked for and
@@ -3177,15 +3203,32 @@ function onCheckboxChange(e) {
 
 // A tick of Active items: the same as anywhere, and what the project said before is kept for Undo.
 function untickActive(node, ticks, review) {
-  let previous;
+  let hadBefore = false;
+  let rawBefore;
   let next;
+  let plugin = '';
+  let repoKey = '';
+  let kind = '';
+  let renamedId = null;
+  let renamedPlugin = null;
   return applyTicks(ticks, review, {
-    read: (project) => {
-      previous = project.enabled.includes(node.key) ? true : project.disabled.includes(node.key) ? false : undefined;
+    read: (data, key) => {
+      const owner = selection.findOwner(catalog, node.key);
+      plugin = owner?.child === node.key ? owner.plugin.name : '';
+      repoKey = owner?.child === node.key ? owner.plugin.repoKey : '';
+      kind = owner?.child === node.key ? owner.plugin.children.find((c) => c.id === node.key)?.kind || '' : '';
+      ({ renamedId, renamedPlugin } = setup.undoRenameSnapshot(catalog, node.key, plugin));
+      hadBefore = Object.hasOwn(data.projects, key);
+      rawBefore = hadBefore ? structuredClone(data.projects[key]) : undefined;
       next = setupTree.nextAfterUntick(setupProvider.getChildren(), node.id);
     },
     written: () => {
-      undo = { projectKey, id: node.key, label: node.label, covered: !!node.temporarySuppliers, previous, after: JSON.stringify(currentSetup) };
+      undo = ticks.length === 1 && review.length === 0 && plugin && repoKey && kind
+        ? {
+          projectKey, id: node.key, plugin, repoKey, kind, renamedId, renamedPlugin, label: node.label,
+          covered: !!node.temporarySuppliers, hadBefore, rawBefore, after: JSON.stringify(currentSetup),
+        }
+        : null;
       // at once, not after the apply: a sync can hold that for minutes
       return () => selectInSetup(next).catch((err) => log(`cannot select ${next}: ${err.message}`));
     },
@@ -3203,10 +3246,10 @@ function applyTicks(ticks, review = [], { read, written } = {}) {
     if (!ticks.length) {
       return; // reviewing a paused row never changes the selection
     }
-    let { project } = normalizedSetup(setup.setupOf(data, key));
-    read?.(project);
+    read?.(data, key);
+    let { preset, project } = normalizedSetup(setup.setupOf(data, key));
     for (const { id, checked } of ticks) {
-      project = selection.customize(project, id, checked);
+      project = selection.customize(catalog, project, id, checked, preset);
     }
     await acceptTurnedOn(ticks.filter((t) => t.checked).map((t) => t.id), data);
     setProjectChoices(data, key, project);
@@ -3223,7 +3266,7 @@ function setWholePlugin(node, checked) {
 function changeCustomization(id) {
   return editSetup((data, key) => {
     const { project } = normalizedSetup(setup.setupOf(data, key));
-    setProjectChoices(data, key, id ? selection.customize(project, id) : { enabled: [], disabled: [] });
+    setProjectChoices(data, key, id ? selection.customize(catalog, project, id) : { enabled: [], disabled: [] });
   });
 }
 
@@ -3329,7 +3372,7 @@ function keepInProject(node) {
     const layer = windowSelection(catalog, now);
     const owner = selection.findOwner(catalog, node.key);
     if (owner?.child && layer.suppliers.has(node.key) && !layer.lasting.get(owner.plugin.name).included.has(node.key)) {
-      setProjectChoices(data, key, selection.customize(normalizedSetup(now).project, node.key, true));
+      setProjectChoices(data, key, selection.customize(catalog, normalizedSetup(now).project, node.key, true));
     }
   });
 }
@@ -3645,7 +3688,9 @@ async function saveCustomizations(session) {
 async function snapshotChoice(session, preset, project) {
   const whole = personal.snapshot(session.catalog, preset, project, true);
   const current = personal.snapshot(session.catalog, preset, project, false);
-  const plugins = whole.enabled.filter((id) => !id.includes('/') && !current.enabled.includes(id));
+  const pluginNames = new Set(session.catalog.plugins.map((p) => p.name));
+  const isWhole = (id) => pluginNames.has(id) || pluginNames.has(followRenames(session.catalog, id));
+  const plugins = whole.enabled.filter((id) => isWhole(id) && !current.enabled.includes(id));
   if (!plugins.length) {
     return whole;
   }
@@ -5271,11 +5316,12 @@ async function savePresetCommand(arg) {
   const title = existing.includes(name)
     ? `Replace the team preset ${name} in ${label}?`
     : `Save ${name} as a team preset in ${label}?`;
+  const wholePlugins = new Set(shown.plugins.filter((p) => p.repoKey === d.key).map((p) => p.pluginName));
   const detail = [
     `This edits .cursor-plugin/marketplace.json in ${label}.`,
     '',
     'Included in the team preset',
-    ...ids.map((id) => id.includes('/') ? id : `${id} (whole plugin, including future items)`),
+    ...ids.map((id) => wholePlugins.has(id) ? `${id} (whole plugin, including future items)` : id),
     ...omitted,
   ].join('\n');
   const save = 'Save team preset';
@@ -5585,13 +5631,19 @@ async function newItemCommand(kind, node) {
 // already, so a failure only says what to tick.
 async function moveDraftChoices(from, to, repoKey) {
   try {
-    const moved = temporary.moveEntries(additions, from, to, repoKey);
-    if (moved !== additions) {
-      setAdditions(moved);
-    }
     await editSetup((data, key) => {
       const { preset, project } = normalizedSetup(setup.setupOf(data, key));
-      setProjectChoices(data, key, selection.moveChoices(preset, project, from, to));
+      setProjectChoices(data, key, selection.moveChoices(catalog, preset, project, from, to));
+    }, () => {
+      try {
+        const moved = temporary.moveEntries(additions, from, to, repoKey, catalog);
+        if (moved !== additions) {
+          setAdditions(moved);
+        }
+      } catch (err) {
+        log(`cannot carry the temporary additions of ${from} to ${to}: ${err.message}`);
+        ui.showWarningMessage(`Team plugins: ${from} is now ${to}, but its temporary additions could not be updated (${err.message}).`);
+      }
     });
   } catch (err) {
     log(`cannot carry the ticks of ${from} to ${to}: ${err.message}`);

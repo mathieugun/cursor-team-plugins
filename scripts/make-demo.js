@@ -364,14 +364,14 @@ function createDemo(root) {
   console.log('Suggested recording steps:');
   console.log(`  1. Open ${webWs} in Cursor.`);
   console.log(`  2. In Team Plugins, add ${repoUrl}; skip or preview the "backend" team preset (Esc skips).`);
-  console.log('  3. In My setup, choose "Choose a preset…" -> copy and use "backend" in this project.');
-  console.log(`  4. Open ${apiWs} in a second window and use your copied "backend" preset there too.`);
-  console.log('  5. In acme-web, expand "release" in Catalog and tick "cut-release" (shows Project customizations +1).');
-  console.log('  6. Click the status bar (or "Add temporarily…" in My setup), add the "debugging" preset, and compare context cost.');
-  console.log('  7. Confirm acme-api did not receive "debugging" or "cut-release"; clear the temporary addition when done.');
+  console.log('  3. In My setup, click "Choose a preset…" -> preview "backend" -> "Copy and use in this project…".');
+  console.log('  4. In Catalog, tick "docs/rules/changelog.mdc" (glob-matched rule; Project customizations +1), then click the inline "Save current setup as…" button on the preset row to save "Full-stack" and switch acme-web to it (status bar shows Full-stack · ~67).');
+  console.log(`  5. Open ${apiWs} in a second window, use "Full-stack", and untick "security-check" (private exclusion in acme-api; ~50 tokens there, ~67 in acme-web).`);
+  console.log('  6. In acme-web with the sidebar closed, click the status bar entry -> "Add temporarily…" -> add the "debugging" team preset and "release/skills/cut-release" (status bar updates to Full-stack · ◷ 2 · ~190).');
+  console.log('  7. Choose "Keep in this project" on "trace-requests", then "Clear all temporary additions" from the status bar picker (drops to Full-stack · ~88; confirm acme-api received neither temporary addition).');
   console.log(`  8. Run: node scripts/make-demo.js push-update "${dir}"`);
-  console.log('  9. Click "Sync now" in Catalog -> capture sidebar.png and what-changed.png.');
-  console.log('  10. Edit review/skills/code-review -> show Local changes diff -> Push to a new branch… for demo.gif.');
+  console.log('  9. Click "Sync now" in Catalog -> capture docs/media/sidebar.png and docs/media/what-changed.png.');
+  console.log('  10. Edit review/skills/code-review -> show Local changes diff -> Push to a new branch… for docs/media/demo.gif.');
 }
 
 function pushUpdate(root) {

@@ -560,6 +560,18 @@ test('followRenames with plugins whose name holds a slash', () => {
   // a skill whose id looks like a server's, by its former plugin or by a plugin added since
   assert.equal(follow('docs/mcp/tools/skills/w', { review: ['mcp/lint'] }, { 'docs/mcp/tools/skills/w': 'review/mcp/lint' }), 'docs/mcp/tools/skills/w');
   assert.equal(follow('review/skills/mcp', { review: [], 'review/skills': [], ops: ['mcp/prod'] }, { 'review/skills/mcp': 'ops/mcp/prod' }), 'review/skills/mcp');
+  // renaming a slash-named plugin follows its skills, still blocks restricted kinds, and renaming @org does not rewrite @org/review
+  assert.equal(follow('@org/a/skills/d', { '@org/b': ['skills/d'] }, { '@org/a': '@org/b' }), '@org/b/skills/d');
+  assert.equal(follow('@org/a/mcp/lint', { '@org/b': ['mcp/lint'] }, { '@org/a': '@org/b' }), '@org/a/mcp/lint');
+  assert.equal(follow('@org/review/skills/a', { '@acme': ['skills/core'] }, { '@org': '@acme' }), '@org/review/skills/a');
+  // a removed child of a live slash-named plugin is not redirected through a shorter renamed prefix plugin
+  assert.equal(
+    follow('@org/skills/sub/rules/r.mdc', { '@org/skills/sub': [], '@acme': ['skills/sub/rules/r.mdc'] }, { '@org': '@acme' }),
+    '@org/skills/sub/rules/r.mdc',
+  );
+  // reusing a renamed plugin's name still follows exclusions and items of the old plugin through its rename record
+  assert.equal(follow('foo/mcp/lint', { foo: [], bar: ['mcp/lint'] }, { foo: 'bar' }), 'bar/mcp/lint');
+  assert.equal(follow('foo/skills/x', { foo: [], bar: ['skills/x'] }, { foo: 'bar' }), 'bar/skills/x');
 });
 
 test('rememberNames', () => {

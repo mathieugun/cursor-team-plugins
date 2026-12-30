@@ -7,6 +7,7 @@ const {
   toggle,
   customize,
   combinedSelection,
+  moveChoices,
   desiredRegistrations,
   preserveAliases,
 } = require('../lib/selection');
@@ -129,21 +130,145 @@ test('toggle with promote: false never ticks a plugin because its items are', ()
 
 test('explicit signs survive redundant choices, opposite ticks and plugin resets', () => {
   const empty = { enabled: [], disabled: [] };
-  let project = customize(empty, 'P1', true);
-  project = customize(project, S1, false);
+  let project = customize(catalog, empty, 'P1', true);
+  project = customize(catalog, project, S1, false);
   assert.deepEqual(project, { enabled: ['P1'], disabled: [S1] });
-  assert.deepEqual(customize(project, 'P1'), { enabled: [], disabled: [S1] });
-  assert.deepEqual(customize(project, S1, true), { enabled: ['P1', S1], disabled: [] });
-  assert.deepEqual(customize(project, S1), { enabled: ['P1'], disabled: [] });
-  assert.deepEqual(customize(project, 'P1', false), { enabled: [], disabled: ['P1'] });
-  const individual = [S1, S2, R1].reduce((p, id) => customize(p, id, true), empty);
+  assert.deepEqual(customize(catalog, project, 'P1'), { enabled: [], disabled: [S1] });
+  assert.deepEqual(customize(catalog, project, S1, true), { enabled: ['P1', S1], disabled: [] });
+  assert.deepEqual(customize(catalog, project, S1), { enabled: ['P1'], disabled: [] });
+  assert.deepEqual(customize(catalog, project, 'P1', false), { enabled: [], disabled: ['P1'] });
+  const individual = [S1, S2, R1].reduce((p, id) => customize(catalog, p, id, true), empty);
   assert.deepEqual(individual.enabled, [R1, S1, S2]);
-  assert.deepEqual(combinedSelection({ enabled: [], excluded: [] }, individual), { enabled: [R1, S1, S2], excluded: [] });
+  assert.deepEqual(combinedSelection(catalog, { enabled: [], excluded: [] }, individual), { enabled: [R1, S1, S2], excluded: [] });
   const user = { enabled: ['P1', 'unavailable'], excluded: [S2] };
-  assert.deepEqual(combinedSelection(user, project), { enabled: ['P1', 'unavailable'], excluded: [S1] });
-  assert.deepEqual(combinedSelection(user, { enabled: [S2], disabled: ['P1'] }), { enabled: [S2, 'unavailable'], excluded: [] });
+  assert.deepEqual(combinedSelection(catalog, user, project), { enabled: ['P1', 'unavailable'], excluded: [S1] });
+  assert.deepEqual(combinedSelection(catalog, user, { enabled: [S2], disabled: ['P1'] }), { enabled: [S2, 'unavailable'], excluded: [] });
   // hooks stay off also without a tick of the plugin: a hook file that is invalid now can be repaired
-  assert.deepEqual(combinedSelection(user, { enabled: [S2], disabled: ['P2/hooks', 'P2/skills/s3'] }).excluded, ['P2/hooks']);
+  assert.deepEqual(combinedSelection(catalog, user, { enabled: [S2], disabled: ['P2/hooks', 'P2/skills/s3'] }).excluded, ['P2/hooks']);
+});
+
+test('slash-named plugins use actual catalog ownership in customize, combinedSelection, moveChoices and preserveAliases', () => {
+  const org = 'team:@org';
+  const scoped = 'team:@org/review';
+  const sibling = 'team:@org/review-extra';
+  const orgSkill = `${org}/skills/core`;
+  const skill = `${scoped}/skills/a`;
+  const lint = `${scoped}/mcp/lint`;
+  const extraSkill = `${sibling}/skills/b`;
+  const cat = {
+    plugins: [
+      { name: org, dir: '/r/org', children: [child(orgSkill, 'skill')] },
+      { name: scoped, dir: '/r/org-review', children: [child(skill, 'skill'), child(lint, 'mcp')] },
+      { name: sibling, dir: '/r/org-review-extra', children: [child(extraSkill, 'skill')] },
+    ],
+  };
+
+  // Core bug from request 98: team:@org/review enabled alone in Default, untick lint -> exclusion MUST stay off
+  assert.deepEqual(
+    combinedSelection(cat, { enabled: [scoped], excluded: [] }, { enabled: [], disabled: [lint] }),
+    { enabled: [scoped], excluded: [lint] },
+  );
+
+  // Item action never changes future-items choice; whole-plugin action replaces ONLY that plugin's children
+  let proj = { enabled: [org, scoped, sibling, skill, extraSkill], disabled: [orgSkill, lint] };
+  proj = customize(cat, proj, org, false);
+  assert.deepEqual(proj, { enabled: [scoped, skill, sibling, extraSkill].sort(), disabled: [org, lint].sort() });
+  proj = customize(cat, proj, scoped, true);
+  assert.deepEqual(proj, { enabled: [scoped, sibling, extraSkill].sort(), disabled: [org] });
+  proj = customize(cat, proj, lint, false);
+  assert.deepEqual(proj, { enabled: [scoped, sibling, extraSkill].sort(), disabled: [org, lint].sort() });
+  // Reset removes only that exact row
+  assert.deepEqual(customize(cat, proj, lint), { enabled: [scoped, sibling, extraSkill].sort(), disabled: [org] });
+
+  // Disabling whole @org in project does not affect @org/review in combinedSelection
+  assert.deepEqual(
+    combinedSelection(cat, { enabled: [org, scoped], excluded: [lint] }, { enabled: [], disabled: [org] }),
+    { enabled: [scoped], excluded: [lint] },
+  );
+  // Disabling whole @org/review in project clears @org/review and its children, leaving @org and @org/review-extra intact
+  assert.deepEqual(
+    combinedSelection(cat, { enabled: [org, scoped, sibling], excluded: [lint] }, { enabled: [], disabled: [scoped] }),
+    { enabled: [org, sibling], excluded: [] },
+  );
+
+  // moveChoices on @org moves @org's items only, never @org/review
+  assert.deepEqual(
+    moveChoices(
+      cat,
+      { enabled: [org, scoped], excluded: [lint] },
+      { enabled: [extraSkill], disabled: [orgSkill] },
+      org,
+      'other:@acme',
+    ),
+    { enabled: ['other:@acme', extraSkill].sort(), disabled: ['other:@acme/skills/core'] },
+  );
+
+  // preserveAliases maps a new child choice of a renamed slash-named plugin back to the plugin's old spelling
+  const renamedCat = mergeCatalogs([{
+    desc: { key: 'k', name: 'team' },
+    catalog: {
+      plugins: [{ name: '@org/checks', dir: '/r/checks', children: [child('@org/checks/skills/a', 'skill')] }],
+      renamed: { '@org/review': '@org/checks' },
+      warnings: [],
+    },
+  }]);
+  assert.deepEqual(
+    preserveAliases(renamedCat, { enabled: ['team:@org/review'], excluded: [] }, { enabled: ['team:@org/checks'], excluded: ['team:@org/checks/skills/a'] }),
+    { enabled: ['team:@org/review'], excluded: ['team:@org/review/skills/a'] },
+  );
+
+  // Ambiguous ownership refuses destructive changes with an explanation
+  const ambiguousCat = {
+    plugins: [
+      { name: org, dir: '/r/org', children: [child(orgSkill, 'skill')] },
+      { name: `${org}/skills/sub`, dir: '/r/sub', children: [child(`${org}/skills/sub/skills/x`, 'skill')] },
+    ],
+  };
+  const ambiguousId = `${org}/skills/sub/skills/gone`;
+  assert.throws(
+    () => customize(ambiguousCat, { enabled: [], disabled: [ambiguousId] }, org, false),
+    /ambiguous/i,
+  );
+  assert.throws(
+    () => combinedSelection(ambiguousCat, { enabled: [org], excluded: [ambiguousId] }, { enabled: [], disabled: [org] }),
+    /ambiguous/i,
+  );
+  // Plugin named `@org/hooks` colliding with `@org`'s synthetic hooks id is refused as ambiguous
+  const hooksCollision = {
+    plugins: [
+      { name: org, dir: '/r/org', children: [] },
+      { name: `${org}/hooks`, dir: '/r/hooks', children: [] },
+    ],
+  };
+  assert.throws(() => customize(hooksCollision, { enabled: [], disabled: [] }, `${org}/hooks`, false), /ambiguous/i);
+  // Unavailable plugin with stored child items is treated as a whole plugin when it has no item suffix
+  assert.deepEqual(
+    combinedSelection(cat, { enabled: ['offline:@org/review', 'offline:@org/review/skills/a'], excluded: [] }, { enabled: [], disabled: ['offline:@org/review'] }),
+    { enabled: [], excluded: [] },
+  );
+  // Stale choice on a missing plugin does not block unrelated commands (preview, snapshot, presetChanges, presetOfSelection, moveChoices)
+  assert.deepEqual(
+    combinedSelection(cat, { enabled: [], excluded: [] }, { enabled: ['team:gone/skills/x'], disabled: ['team:gone'] }),
+    { enabled: ['team:gone/skills/x'], excluded: [] },
+  );
+  assert.deepEqual(
+    combinedSelection(cat, { enabled: [], excluded: ['team:gone/skills/x'] }, { enabled: ['team:gone'], disabled: [] }),
+    { enabled: ['team:gone'], excluded: [] },
+  );
+  // Unavailable ID that looks like a child AND has stored children stays refused as ambiguous
+  assert.throws(
+    () => combinedSelection(cat, { enabled: ['offline:@org/skills/sub', 'offline:@org/skills/sub/mcp/lint'], excluded: [] }, { enabled: [], disabled: ['offline:@org/skills/sub'] }),
+    /ambiguous/i,
+  );
+  // Unavailable plugin referenced only in preset still triggers ambiguity in customize and combinedSelection
+  assert.throws(
+    () => customize(cat, { enabled: [], disabled: [`${org}/skills/sub/rules/r.mdc`] }, org, true, { enabled: [`${org}/skills/sub`], excluded: [] }),
+    /ambiguous/i,
+  );
+  assert.throws(
+    () => combinedSelection(cat, { enabled: [], excluded: [`${org}/skills/sub`] }, { enabled: [`${org}/skills/sub/rules/r.mdc`], disabled: [] }),
+    /ambiguous/i,
+  );
 });
 
 test('desiredRegistrations', () => {

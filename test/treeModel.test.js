@@ -37,7 +37,8 @@ const catalog = {
 test('tree nodes', () => {
   const project = { enabled: ['P2'], disabled: [] };
   const eff = effective(catalog, { enabled: ['P1'], excluded: ['P1/skills/s1'] }, project);
-  const [p1, p2, p3] = buildTree(catalog, eff);
+  const active = new Set([...eff.values()].flatMap((e) => [...e.included]));
+  const [p1, p2, p3] = buildTree(catalog, eff, { active });
 
   // the node id is for the tree, the key is the selection id (a plugin named like a built-in node can't collide)
   assert.equal(p1.id, 'plugin:P1');
@@ -608,9 +609,10 @@ test('buildTree with the update summary', () => {
 
   // a partial selection keeps its count before the marks
   const partial = effective(catalog, { enabled: ['P1'], excluded: ['P1/skills/s2'] }, []);
-  assert.equal(buildTree(catalog, partial, { updates })[0].description, 'v1.0.0 · 2/3 · 1 new · 1 updated');
+  const partialActive = new Set([...partial.values()].flatMap((e) => [...e.included]));
+  assert.equal(buildTree(catalog, partial, { updates, active: partialActive })[0].description, 'v1.0.0 · 2/3 · 1 new · 1 updated');
   const onlyUpdated = { ...updates, marks: new Map([['P1/skills/s1', 'updated']]) };
-  assert.equal(buildTree(catalog, partial, { updates: onlyUpdated })[0].description, 'v1.0.0 · 2/3 · 1 updated');
+  assert.equal(buildTree(catalog, partial, { updates: onlyUpdated, active: partialActive })[0].description, 'v1.0.0 · 2/3 · 1 updated');
 
   // without the summary the nodes are as they were
   const [plain] = buildTree(catalog, effective(catalog, { enabled: ['P1'], excluded: [] }, []));
@@ -768,7 +770,9 @@ const costCatalog = {
 
 test('the tree shows what a selection costs in the context', () => {
   const ALL = '~41 tokens (1 always-applied rule ~11, 2 descriptions ~30)';
-  const [c] = buildTree(costCatalog, effective(costCatalog, { enabled: ['C'], excluded: [] }, []));
+  const activeOf = (eff) => new Set([...eff.values()].flatMap((e) => [...e.included]));
+  const effAll = effective(costCatalog, { enabled: ['C'], excluded: [] }, []);
+  const [c] = buildTree(costCatalog, effAll, { active: activeOf(effAll) });
   assert.equal(c.description, 'v1.0 · ~41 tokens');
   assert.equal(c.tooltip, `Cost\nIn every chat: ${ALL}`);
   const [a, , r] = c.children;
@@ -778,17 +782,19 @@ test('the tree shows what a selection costs in the context', () => {
   assert.equal(a.tooltip, 'a\nIn every chat: its description (~15 tokens)');
 
   // not enabled: no tokens in the row, the tooltip says what enabling it would cost
-  const [off] = buildTree(costCatalog, effective(costCatalog, { enabled: [], excluded: [] }, []));
+  const [off] = buildTree(costCatalog, effective(costCatalog, { enabled: [], excluded: [] }, []), { active: new Set() });
   assert.equal(off.description, 'v1.0');
   assert.equal(off.tooltip, `Cost\nIf enabled, in every chat: ${ALL}`);
 
-  // partial: only the ticked items count
-  const [part] = buildTree(costCatalog, effective(costCatalog, { enabled: ['C/skills/a'], excluded: [] }, []));
+  // partial: only the delivered items count
+  const effPart = effective(costCatalog, { enabled: ['C/skills/a'], excluded: [] }, []);
+  const [part] = buildTree(costCatalog, effPart, { active: activeOf(effPart) });
   assert.equal(part.description, 'v1.0 · 1/3 · ~15 tokens');
   assert.equal(part.tooltip, 'Cost\nIn every chat: ~15 tokens (1 description ~15)');
 
-  // partial with only an item that has no context ticked
-  const [, d] = buildTree(costCatalog, effective(costCatalog, { enabled: ['D/commands/c.md'], excluded: [] }, []));
+  // partial with only an item that has no context delivered
+  const effCmd = effective(costCatalog, { enabled: ['D/commands/c.md'], excluded: [] }, []);
+  const [, d] = buildTree(costCatalog, effCmd, { active: activeOf(effCmd) });
   assert.equal(d.description, 'v1.0 · 1/2');
   assert.equal(d.tooltip, 'Mixed\nIn every chat: nothing');
 });
@@ -796,7 +802,9 @@ test('the tree shows what a selection costs in the context', () => {
 test('the cost lines come before the update lines', () => {
   const now = new Date(2026, 10, 26, 12, 0, 0);
   const updates = { marks: new Map([['C/rules/r.mdc', 'new']]), last: new Map(), now };
-  const [c] = buildTree(costCatalog, effective(costCatalog, { enabled: ['C'], excluded: [] }, []), { updates });
+  const effAll = effective(costCatalog, { enabled: ['C'], excluded: [] }, []);
+  const active = new Set([...effAll.values()].flatMap((e) => [...e.included]));
+  const [c] = buildTree(costCatalog, effAll, { updates, active });
   assert.equal(c.description, 'v1.0 · ~41 tokens · 1 new');
   assert.equal(c.children[2].description, 'rule · always · new');
   assert.equal(
@@ -1233,7 +1241,8 @@ test('paused rows: unticked, marked and not counted, and the plugin stays ticked
     ['P1/rules/r1.mdc', { id: 'P1/rules/r1.mdc', plugin: 'P1', kind: 'rule', reason: 'added', whole: false }],
   ]);
   const eff = applyPauses(raw, paused);
-  const [p1, p2] = buildTree(catalog, eff, { paused });
+  const active = new Set([...eff.values()].flatMap((e) => [...e.included]));
+  const [p1, p2] = buildTree(catalog, eff, { paused, active });
   assert.equal(p1.checked, true);
   assert.equal(p1.partial, false);
   assert.ok(p1.description.split(' · ').includes(`${p1.children.length - 2}/${p1.children.length}`), p1.description);
@@ -1416,7 +1425,11 @@ test('a partly ticked plugin counts neither its unticked nor its paused items', 
   const { applyPauses } = require('../lib/pausing');
   const raw = effective(catalog, { enabled: ['P1/skills/s1', 'P1/rules/r1.mdc'], excluded: [] }, {});
   const pause = (...ids) => new Map(ids.map((id) => [id, { id, plugin: 'P1', kind: 'rule', reason: 'changed', whole: false }]));
-  const row = (paused) => buildTree(catalog, applyPauses(raw, paused), { paused })[0];
+  const row = (paused) => {
+    const eff = applyPauses(raw, paused);
+    const active = new Set([...eff.values()].flatMap((e) => [...e.included]));
+    return buildTree(catalog, eff, { paused, active })[0];
+  };
   const total = row(new Map()).children.length;
   const seen = (...ids) => {
     const r = row(pause(...ids));
@@ -1516,6 +1529,70 @@ test('a repository has counts only when it is loaded with items and the active i
   assert.equal(first(new Set(), {}, [{ ...plugin, children: [] }]), '', 'no item');
   assert.equal(first(new Set(), { hiddenBy: { reason: 'local', source: '/l' } }), 'replaced by your local clone');
   assert.equal(first(new Set(), { duplicateOf: 'u' }), 'listed twice: not loaded');
+});
+
+test('plugin counts and active token costs follow delivery evidence like the repository row', () => {
+  const { applyPauses } = require('../lib/pausing');
+  const desc = { ...MANAGED, key: 'r1', name: 'team' };
+  const s1 = withContext('team:p/skills/a', 'skill', 'description', 60); // ~15 tokens
+  const s2 = withContext('team:p/skills/b', 'skill', 'description', 80); // ~20 tokens
+  const plugin = {
+    repoKey: 'r1', name: 'team:p', displayName: 'p', version: '1.0', description: 'Plugin', dir: '/r/p',
+    children: [s1, s2],
+  };
+  const cat = { plugins: [plugin] };
+  const build = (eff, active, extra = {}) => buildRepositoryTree({
+    descs: [desc], catalog: cat, states: new Map([['r1', { lastResult: { kind: 'upToDate' } }]]),
+    eff, active, ...extra,
+  });
+
+  // 1 of 2 selected, registration failed (active empty): repo 0/2, plugin 0/2, no active tokens, prospective tooltip, checkbox still partial
+  const partialEff = effective(cat, { enabled: [s1.id], excluded: [] });
+  const failed = build(partialEff, new Set());
+  assert.equal(failed.roots[0].description, '0/2');
+  assert.equal(failed.pluginNodes[0].description, 'v1.0 · 0/2');
+  assert.equal(failed.pluginNodes[0].partial, true);
+  assert.equal(failed.pluginNodes[0].checked, false);
+  assert.doesNotMatch(failed.pluginNodes[0].tooltip, /In every chat:/);
+  assert.match(failed.pluginNodes[0].tooltip, /If loaded, in every chat: ~15 tokens/);
+
+  // 2 of 2 selected, copy still serving previous subset {s1}: repo 1/2, plugin 1/2 with only s1's tokens, checkbox still checked
+  const fullEff = effective(cat, { enabled: ['team:p'], excluded: [] });
+  const stale = build(fullEff, new Set([s1.id]));
+  assert.equal(stale.roots[0].description, '1/2');
+  assert.equal(stale.pluginNodes[0].description, 'v1.0 · 1/2 · ~15 tokens');
+  assert.equal(stale.pluginNodes[0].checked, true);
+  assert.equal(stale.pluginNodes[0].partial, false);
+  assert.match(stale.pluginNodes[0].tooltip, /In every chat: ~15 tokens/);
+
+  // Recovery: both delivered
+  const recovered = build(fullEff, new Set([s1.id, s2.id]));
+  assert.equal(recovered.roots[0].description, '2/2');
+  assert.equal(recovered.pluginNodes[0].description, 'v1.0 · ~35 tokens');
+  assert.match(recovered.pluginNodes[0].tooltip, /In every chat: ~35 tokens/);
+
+  // Paused item: s2 paused, s1 active
+  const paused = new Map([[s2.id, { id: s2.id, plugin: 'team:p', kind: 'skill', reason: 'changed', whole: false }]]);
+  const pausedRes = build(applyPauses(fullEff, paused), new Set([s1.id]), { paused });
+  assert.equal(pausedRes.roots[0].description, '1/2');
+  assert.equal(pausedRes.pluginNodes[0].description, 'v1.0 · 1/2 · ~15 tokens · 1 paused');
+
+  // Overlapping temporary addition (lasting s1, temporary adds s2), copy still serving s1 only vs both delivered
+  const suppliers = new Map([[s2.id, [{ id: 'temp', label: 'Temp', source: 'Personal' }]]]);
+  const tempStale = build(fullEff, new Set([s1.id]), { temporary: { lasting: partialEff, suppliers } });
+  assert.equal(tempStale.pluginNodes[0].description, 'v1.0 · 1/2 · ~15 tokens · also temporary');
+  assert.equal(tempStale.pluginNodes[0].partial, true);
+  const tempLoaded = build(fullEff, new Set([s1.id, s2.id]), { temporary: { lasting: partialEff, suppliers } });
+  assert.equal(tempLoaded.pluginNodes[0].description, 'v1.0 · 2/2 · ~35 tokens · also temporary');
+
+  // Startup (active === null): unknown stays unknown on repo and plugin
+  const startup = build(partialEff, null);
+  assert.equal(startup.roots[0].description, '');
+  assert.equal(startup.pluginNodes[0].description, 'v1.0');
+  assert.doesNotMatch(startup.pluginNodes[0].tooltip, /In every chat/);
+  const startupOff = build(effective(cat, { enabled: [], excluded: [] }), null);
+  assert.equal(startupOff.pluginNodes[0].description, 'v1.0');
+  assert.match(startupOff.pluginNodes[0].tooltip, /If enabled, in every chat: ~35 tokens/);
 });
 
 test('drafts alone are a Catalog, with the row that adds a repository', () => {

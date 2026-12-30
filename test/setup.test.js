@@ -200,7 +200,7 @@ test('different presets project different files with no customizations, edits an
 });
 
 test('one project inherits edits while another keeps its redundant plus and minus across switches and reopening', async (t) => {
-  const { file, open } = fixture(t);
+  const { file, open, catalog } = fixture(t);
   let backend, frontend;
   await updateSetup(file, (data) => {
     backend = savePreset(data, 'Backend', { enabled: [sql] });
@@ -210,7 +210,7 @@ test('one project inherits edits while another keeps its redundant plus and minu
   }, () => ({}));
   const edit = (key, id, checked) => updateSetup(file, (data) => {
     const current = data.projects[key];
-    const next = customize({ enabled: current.enabled, disabled: current.excluded }, id, checked);
+    const next = customize(catalog, { enabled: current.enabled, disabled: current.excluded }, id, checked);
     Object.assign(current, { enabled: next.enabled, excluded: next.disabled });
   });
   const items = (key) => [...open(key).eff.get(plugin).included].sort();
@@ -250,10 +250,108 @@ test('the old shared holder with a waiting edit is adopted once under the same n
 });
 
 test('moving a draft carries inherited and explicit choices without editing the preset', () => {
+  const cat = {
+    plugins: [{
+      name: 'drafts:tools',
+      children: [{ id: 'drafts:tools/skills/sql' }, { id: 'drafts:tools/skills/css' }],
+    }],
+  };
   const user = { enabled: ['drafts:tools'], excluded: ['drafts:tools/skills/sql'] };
   const project = { enabled: [other], disabled: ['drafts:tools/skills/css'] };
-  assert.deepEqual(moveChoices(user, project, 'drafts:tools', plugin), {
+  assert.deepEqual(moveChoices(cat, user, project, 'drafts:tools', plugin), {
     enabled: [other, plugin], disabled: [css, sql],
   });
   assert.deepEqual(user.enabled, ['drafts:tools']);
+});
+
+test('undo after a recorded rename restores the exact previous spelling and refuses unrelated items', () => {
+  const { resolveUndoTarget, restoreUndoProject } = require('../lib/setup');
+  const mkCatalog = (pluginName, skillName, extra = {}) => ({
+    plugins: [{
+      name: `team:${pluginName}`, displayName: pluginName, repo: 'team', repoKey: extra.repoKey || 'k1',
+      children: [{ id: `team:${pluginName}/${extra.kindPath || `skills/${skillName}`}`, name: skillName, kind: extra.kind || 'skill' }],
+    }],
+    renamed: new Map(extra.renamed || []),
+    formerNames: new Map(extra.formerNames || []),
+  });
+
+  // 1. Inherited skill unticked, then renamed: restores empty project and targets new ID
+  const beforeData = {
+    defaultId: 'd',
+    presets: [{ id: 'd', name: 'Default', enabled: ['team:review'], excluded: [] }],
+    projects: {},
+  };
+  const afterData = structuredClone(beforeData);
+  afterData.projects[A] = { enabled: [], excluded: ['team:review/skills/old'] };
+  const undoInherited = {
+    projectKey: A, id: 'team:review/skills/old', plugin: 'team:review', repoKey: 'k1', kind: 'skill',
+    label: 'old', covered: false, hadBefore: false, rawBefore: undefined,
+    after: JSON.stringify(setupOf(afterData, A)),
+  };
+  const renamedSkill = mkCatalog('review', 'new', { renamed: [['team:review/skills/old', 'team:review/skills/new']] });
+  assert.deepEqual(resolveUndoTarget(renamedSkill, undoInherited), { id: 'team:review/skills/new', label: 'new' });
+  assert.equal(restoreUndoProject(afterData, A, undoInherited), true);
+  assert.equal(Object.hasOwn(afterData.projects, A), false);
+
+  // 2. Project addition with pre-rename spelling unticked, then plugin renamed: keeps old spelling usable on older branch
+  const projBefore = { presetId: 'd', enabled: ['team:legacy/skills/a'], excluded: [] };
+  const projData = {
+    defaultId: 'd',
+    presets: [{ id: 'd', name: 'Default', enabled: [], excluded: [] }],
+    projects: { [A]: { presetId: 'd', enabled: [], excluded: ['team:legacy/skills/a'] } },
+  };
+  const undoAddition = {
+    projectKey: A, id: 'team:review/skills/a', plugin: 'team:review', repoKey: 'k1', kind: 'skill',
+    label: 'a', covered: false, hadBefore: true, rawBefore: structuredClone(projBefore),
+    after: JSON.stringify(setupOf(projData, A)),
+  };
+  const renamedPlugin = mkCatalog('checks', 'a', { renamed: [['team:review', 'team:checks']] });
+  assert.deepEqual(resolveUndoTarget(renamedPlugin, undoAddition), { id: 'team:checks/skills/a', label: 'a' });
+  assert.equal(restoreUndoProject(projData, A, undoAddition), true);
+  assert.deepEqual(projData.projects[A], projBefore);
+
+  // 3. Different project choice cancels Undo
+  const changedData = structuredClone(projData);
+  changedData.projects[A].enabled = ['team:other/skills/x'];
+  assert.equal(restoreUndoProject(changedData, A, undoAddition), false);
+  assert.deepEqual(changedData.projects[A].enabled, ['team:other/skills/x']);
+
+  // 4. Unrelated item: different repo, different kind, or reused old ID while rename points away -> refused
+  const otherRepo = mkCatalog('review', 'old', { repoKey: 'k2' });
+  assert.equal(resolveUndoTarget(otherRepo, undoInherited), null);
+  const reusedOld = {
+    plugins: [{
+      name: 'team:review', displayName: 'review', repo: 'team', repoKey: 'k1',
+      children: [
+        { id: 'team:review/skills/old', name: 'old', kind: 'skill' },
+        { id: 'team:review/skills/new', name: 'new', kind: 'skill' },
+      ],
+    }],
+    renamed: new Map([['team:review/skills/old', 'team:review/skills/new']]),
+    formerNames: new Map(),
+  };
+  assert.equal(resolveUndoTarget(reusedOld, undoInherited), null);
+  const wrongKind = mkCatalog('review', 'lint', { kindPath: 'mcp/lint', kind: 'mcp', renamed: [['team:review/skills/old', 'team:review/mcp/lint']] });
+  assert.equal(resolveUndoTarget(wrongKind, undoInherited), null);
+  assert.equal(resolveUndoTarget(renamedSkill, { ...undoInherited, repoKey: '' }), null);
+  assert.equal(resolveUndoTarget(renamedSkill, { ...undoInherited, kind: '' }), null);
+
+  // 5. Reused plugin name where `foo -> bar` already existed at untick still offers Undo,
+  // while a new/changed rename record appearing after untick still refuses Undo
+  const reusedAtUntick = {
+    plugins: [
+      { name: 'team:foo', displayName: 'foo', repo: 'team', repoKey: 'k1', children: [{ id: 'team:foo/skills/x', name: 'x', kind: 'skill' }] },
+      { name: 'team:bar', displayName: 'bar', repo: 'team', repoKey: 'k1', children: [] },
+    ],
+    renamed: new Map([['team:foo', 'team:bar']]),
+    formerNames: new Map(),
+  };
+  const undoReused = {
+    projectKey: A, id: 'team:foo/skills/x', plugin: 'team:foo', repoKey: 'k1', kind: 'skill',
+    label: 'x', covered: false, hadBefore: false, rawBefore: undefined,
+    renamedId: null, renamedPlugin: 'bar', after: 'x',
+  };
+  assert.deepEqual(resolveUndoTarget(reusedAtUntick, undoReused), { id: 'team:foo/skills/x', label: 'x' });
+  const renamedAgain = { ...reusedAtUntick, renamed: new Map([['team:foo', 'team:baz']]) };
+  assert.equal(resolveUndoTarget(renamedAgain, undoReused), null);
 });

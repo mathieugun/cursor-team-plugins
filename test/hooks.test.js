@@ -146,7 +146,7 @@ test('hook group and script rows respect their respective selection and file own
   assert.deepEqual([helper.label, helper.kind, helper.file, helper.checked], ['helper', 'file', pluginScript, undefined]);
   assert.ok(!updateItems(catalog.plugins, f.root).some((item) => item.kind === 'hooks'));
 
-  const forProject = (enabled, checked) => effective(catalog, user, customize({ enabled, disabled: [] }, HOOKS, checked)).get('example');
+  const forProject = (enabled, checked) => effective(catalog, user, customize(catalog, { enabled, disabled: [] }, HOOKS, checked)).get('example');
   assert.ok(forProject([], true).included.has(HOOKS));
   assert.ok(!forProject(['example'], false).included.has(HOOKS));
   assert.deepEqual(renameIds(user.excluded, 'example', 'new-name'), ['new-name/hooks']);

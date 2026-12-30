@@ -119,3 +119,33 @@ test('shared changes review servers and hooks even when this project excludes th
   assert.match(other.detail, /Removes.*team:review\/mcp\/lint/);
   assert.match(other.detail, /unavailable selections.*offline:sql/);
 });
+
+test('preview reports slash-named plugin exclusions and future-items changes accurately', () => {
+  const scoped = 'team:@org/review';
+  const skill = `${scoped}/skills/a`;
+  const lint = `${scoped}/mcp/lint`;
+  const scopedCatalog = { plugins: [
+    { name: 'team:@org', children: [{ id: 'team:@org/skills/core', kind: 'skill' }] },
+    { name: scoped, children: [{ id: skill, kind: 'skill' }, { id: lint, kind: 'mcp' }] },
+  ] };
+  const before = { enabled: [scoped], excluded: [] };
+  const project = { enabled: [], excluded: [lint] };
+  const after = snapshot(scopedCatalog, before, project, true);
+  const shared = preview(scopedCatalog, before, after);
+  assert.equal(shared.runsCommands, false);
+  assert.match(shared.detail, /Removes · team:@org\/review\/mcp\/lint/);
+  assert.doesNotMatch(shared.detail, /No change/);
+
+  const startFollow = preview(scopedCatalog, empty, before);
+  assert.match(startFollow.detail, /Follows future items · team:@org\/review/);
+  const stopFollow = preview(scopedCatalog, before, { enabled: [skill], excluded: [] });
+  assert.match(stopFollow.detail, /Stops following future items · team:@org\/review/);
+  const unavailableOnly = preview(scopedCatalog, empty, { enabled: ['offline:tool'], excluded: [] });
+  assert.doesNotMatch(unavailableOnly.detail, /Follows future items/);
+  assert.match(unavailableOnly.detail, /Adds unavailable selections · offline:tool/);
+
+  // A stale choice on a missing plugin must not block switching presets or saving unrelated changes
+  const staleProject = { enabled: ['gone:plugin/skills/x'], excluded: ['gone:plugin'] };
+  const switchWithStale = preview(scopedCatalog, empty, before, staleProject);
+  assert.match(switchWithStale.detail, /team:@org\/review\/skills\/a/);
+});

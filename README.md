@@ -276,19 +276,19 @@ The view estimates the per-chat context cost of your active selection (~4 chars/
 Suppose you work in `acme-web` and `acme-api`:
 
 1. **Start in `acme-web`.** Click **Choose a preset…**, preview the team's `backend` preset and choose
-   **Copy and use in this project…**. Add an extra skill from **Catalog** (for example `docs/rules/changelog.mdc`,
-   which appears under **Project customizations**), then click the inline **Save current setup as…** button on the
-   preset name to save it as a personal preset called `Full-stack` and switch `acme-web` to `Full-stack` (**Use in
-   this project**).
+   **Copy and use in this project…**. Add an extra rule from **Catalog** (for example `docs/rules/changelog.mdc`,
+   which appears under **Project customizations**; because it is glob-matched to `CHANGELOG.md`, it adds 0 to the
+   always-on total), then click the inline **Save current setup as…** button on the preset name to save it as a
+   personal preset called `Full-stack` and switch `acme-web` to `Full-stack` (**Use in this project**).
 2. **Reuse it in `acme-api`.** Switch to `acme-api`, click **Choose a preset…** in **My setup** and choose
-   **Use in this project** on `Full-stack`. Untick one skill there—`acme-api` records a private exclusion, while
-   `acme-web` keeps it active.
-3. **Debug an incident in `acme-web`.** With the sidebar closed, click the status bar entry (e.g.
-   `Full-stack · ~900`), choose **Add temporarily…**, and add the team's `debugging` preset plus a single
-   `release/skills/cut-release` skill. The status bar updates to `Full-stack · ◷ 2 · ~1.5k`.
+   **Use in this project** on `Full-stack`. Untick one skill there (for example `security-check`)—`acme-api` records a
+   private exclusion (`Full-stack · ~50`), while `acme-web` keeps it active (`Full-stack · ~67`).
+3. **Debug an incident in `acme-web`.** With the sidebar closed, click the status bar entry (`Full-stack · ~67`),
+   choose **Add temporarily…**, and add the team's `debugging` preset plus a single `release/skills/cut-release` skill.
+   The status bar updates to `Full-stack · ◷ 2 · ~190`.
 4. **Keep what helped, clear the rest.** Choose **Keep in this project** on `trace-requests` (from `debugging`) so
    it stays in `acme-web`, then open the status bar picker and choose **Clear all temporary additions**. The estimate
-   drops back down to cover only your everyday selection plus the kept skill—and `acme-api` never received any of the
+   drops to `Full-stack · ~88` for your everyday selection plus the kept skill—and `acme-api` never received any of the
    temporary tools.
 
 ### Scope of each action

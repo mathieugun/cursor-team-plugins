@@ -186,3 +186,53 @@ test('the summary counts selected manifest-only plugins separately from items', 
     assert.doesNotMatch(selected([guide]), /whole plugin/);
   }
 });
+
+test('slash-named plugin exclusion stays off in both following and finite snapshots without touching sibling prefixes', () => {
+  const org = 'team:@org';
+  const scoped = 'team:@org/review';
+  const sibling = 'team:@org/review-extra';
+  const orgSkill = `${org}/skills/core`;
+  const skill = `${scoped}/skills/a`;
+  const lint = `${scoped}/mcp/lint`;
+  const extraSkill = `${sibling}/skills/b`;
+  const cat = mergeCatalogs([entry('team', [
+    plugin('@org', ['skills/core']),
+    plugin('@org/review', ['skills/a', 'mcp/lint']),
+    plugin('@org/review-extra', ['skills/b']),
+  ])]);
+  const preset = { enabled: [scoped], excluded: [] };
+  const project = { enabled: [], excluded: [lint] };
+  const following = snapshot(cat, preset, project, true);
+  assert.deepEqual(following, { enabled: [scoped], excluded: [lint] });
+  assert.deepEqual([...selectionOf({ catalog: cat, user: following }).eff.get(scoped).included], [skill]);
+
+  const withSiblings = { enabled: [org, scoped, sibling], excluded: [] };
+  const followingAll = snapshot(cat, withSiblings, project, true);
+  assert.deepEqual(followingAll, { enabled: [org, scoped, sibling], excluded: [lint] });
+  assert.deepEqual([...selectionOf({ catalog: cat, user: followingAll }).eff.get(scoped).included], [skill]);
+  assert.deepEqual([...selectionOf({ catalog: cat, user: followingAll }).eff.get(org).included], [orgSkill]);
+  assert.deepEqual([...selectionOf({ catalog: cat, user: followingAll }).eff.get(sibling).included], [extraSkill]);
+
+  const finite = snapshot(cat, withSiblings, project, false);
+  assert.deepEqual(finite, { enabled: [extraSkill, skill, orgSkill].sort(), excluded: [] });
+  assert.deepEqual([...selectionOf({ catalog: cat, user: finite }).eff.get(scoped).included], [skill]);
+});
+
+test('snapshot preserves aliases for slash-named plugins and refuses ambiguous ownership', () => {
+  const cat = mergeCatalogs([entry('team', [
+    plugin('@org/checks', ['skills/a', 'mcp/lint']),
+  ], { '@org/review': '@org/checks' })]);
+  const preset = { enabled: ['team:@org/review'], excluded: [] };
+  const project = { enabled: [], excluded: ['team:@org/review/skills/a'] };
+  const following = snapshot(cat, preset, project, true);
+  assert.deepEqual(following, { enabled: ['team:@org/review'], excluded: ['team:@org/review/skills/a'] });
+
+  const ambiguous = mergeCatalogs([entry('team', [
+    plugin('@org', ['skills/core']),
+    plugin('@org/skills/sub', ['skills/x']),
+  ])]);
+  assert.throws(
+    () => snapshot(ambiguous, { enabled: ['team:@org'], excluded: ['team:@org/skills/sub/skills/gone'] }, { enabled: [], excluded: ['team:@org'] }, true),
+    /ambiguous/i,
+  );
+});

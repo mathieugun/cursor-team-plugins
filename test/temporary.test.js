@@ -36,7 +36,7 @@ test('overlap, project exclusion, keep and clear use the current choices and the
   assert.match(next(performance).detail, /\+1 item · ~\+1 tokens per chat · D/);
   check([debug, performance], project, [a, b, c, d], 6, [1, 1]);
   check([performance], project, [a, c, d], 5, [3]);
-  const kept = customize(project, d, true);
+  const kept = customize(catalog, project, d, true);
   check([performance], kept, [a, c, d], 5, [2]);
   check([], kept, [a, d], 3, []);
   assert.deepEqual(project, { enabled: [], disabled: [b] });
@@ -53,7 +53,7 @@ test('one item can have three suppliers and a lasting tick, or become temporary-
   assert.deepEqual(withSavings(catalog, layer, new Set([a, c])).entries.map((e) => e.savings), [0, 0, 0]);
   const switched = overlay(catalog, all, entries);
   assert.deepEqual(withSavings(catalog, switched, new Set([a, b, c, d])).entries.map((e) => e.savings), [0, 0, 0]);
-  const unticked = overlay(catalog, effective(catalog, { enabled: [name] }, customize(project, c, false)), entries);
+  const unticked = overlay(catalog, effective(catalog, { enabled: [name] }, customize(catalog, project, c, false)), entries);
   assert.ok(unticked.raw.get(name).included.has(c));
   assert.ok(!unticked.lasting.get(name).included.has(c));
 });
@@ -167,6 +167,19 @@ test('a draft renamed or moved to a repository keeps its additions', () => {
   const item = moveEntries(entries, 'drafts:tools/skills/C', 'drafts:tools/skills/See', 'drafts');
   assert.deepEqual(item[1].ids, ['drafts:tools/skills/See']);
   assert.equal(moveEntries(entries, 'drafts:tool', 'team:tool', 'one'), entries, 'a longer name is another plugin');
+  const org = { ...plugin, name: 'drafts:@org', repo: 'drafts', repoKey: 'drafts', children: [{ id: 'drafts:@org/skills/core', kind: 'skill', name: 'core' }] };
+  const scoped = { ...plugin, name: 'drafts:@org/review', repo: 'drafts', repoKey: 'drafts', children: [{ id: 'drafts:@org/review/skills/a', kind: 'skill', name: 'a' }] };
+  const sharedPrefix = [catalogEntry(org), catalogEntry(scoped), catalogEntry(scoped, scoped.children[0])];
+  const movedOrg = moveEntries(sharedPrefix, 'drafts:@org', 'team:@acme', 'one');
+  assert.deepEqual(movedOrg[0].ids, ['team:@acme/skills/core']);
+  assert.deepEqual(movedOrg[1], sharedPrefix[1]);
+  assert.deepEqual(movedOrg[2], sharedPrefix[2]);
+  // moving when catalog already refreshed past `from` still moves an item addition of `from` and returns same array when nothing matches
+  const itemOnly = [catalogEntry(org, org.children[0])];
+  const movedAfterRefresh = moveEntries(itemOnly, 'drafts:@org', 'team:@acme', 'one', { plugins: [] });
+  assert.deepEqual(movedAfterRefresh[0].ids, ['team:@acme/skills/core']);
+  const unrelated = [catalogEntry(scoped)];
+  assert.equal(moveEntries(unrelated, 'drafts:@org', 'team:@acme', 'one', { plugins: [] }), unrelated);
 });
 
 test('a renamed addition shows its name of now and is not offered again', () => {

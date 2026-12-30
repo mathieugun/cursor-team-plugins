@@ -462,3 +462,57 @@ test('what an item is and what it says come from one read of its file', async (t
   assert.equal(reads, 1);
   assert.deepEqual(active.rules.map((r) => r.body), ['Always this']);
 });
+
+test('an unreadable local clone with slash-named plugins does not confuse @org with @org/review', async (t) => {
+  const { root, write, read, manager, load } = makeBase(t);
+  const mine = path.join(root, 'scoped-local');
+  writeFile(mine, '.cursor-plugin/marketplace.json', JSON.stringify({
+    name: 'team',
+    plugins: [
+      { name: '@org', source: './org' },
+      { name: '@org/review', source: './org-review' },
+    ],
+  }));
+  writeFile(mine, 'org/.cursor-plugin/plugin.json', JSON.stringify({ name: '@org' }));
+  writeFile(mine, 'org/skills/core/SKILL.md', '---\nname: core\ndescription: Core\n---\nCore\n');
+  writeFile(mine, 'org-review/.cursor-plugin/plugin.json', JSON.stringify({ name: '@org/review' }));
+  writeFile(mine, 'org-review/skills/check/SKILL.md', '---\nname: check\ndescription: Check\n---\nCheck\n');
+
+  const mgr = manager();
+  await mgr.addLocalRepository({ path: mine });
+  await mgr.toggleItem({ id: 'team:@org', checked: true });
+  await mgr.toggleItem({ id: 'team:@org/review/skills/check', checked: true });
+  assert.ok(skillOf(load(), 'core'));
+  assert.ok(skillOf(load(), 'check'));
+
+  // Clone disappears: unticking @org/review/skills/check while @org stays enabled must drop it
+  const away = path.join(root, 'scoped-away');
+  fs.renameSync(mine, away);
+  write({ ...read(), enabled: ['team:@org'], excluded: [] });
+  await mgr.rebuildAndPublish();
+  fs.renameSync(away, mine);
+  assert.ok(skillOf(load(), 'core'));
+  assert.equal(skillOf(load(), 'check'), undefined);
+
+  // Conversely, enabling whole @org/review while missing must keep @org/review/skills/check,
+  // unless it is also excluded
+  await mgr.toggleItem({ id: 'team:@org', checked: false });
+  await mgr.toggleItem({ id: 'team:@org/review/skills/check', checked: true });
+  assert.ok(skillOf(load(), 'check'));
+  fs.renameSync(mine, away);
+  write({ ...read(), enabled: ['team:@org/review'], excluded: [] });
+  await mgr.rebuildAndPublish();
+  fs.renameSync(away, mine);
+  assert.ok(skillOf(load(), 'check'));
+
+  // Unticking whole @org/review while missing and keeping @org enabled must drop @org/review
+  await mgr.toggleItem({ id: 'team:@org', checked: true });
+  await mgr.toggleItem({ id: 'team:@org/review', checked: true });
+  assert.ok(skillOf(load(), 'core') && skillOf(load(), 'check'));
+  fs.renameSync(mine, away);
+  write({ ...read(), enabled: ['team:@org'], excluded: [] });
+  await mgr.rebuildAndPublish();
+  fs.renameSync(away, mine);
+  assert.ok(skillOf(load(), 'core'));
+  assert.equal(skillOf(load(), 'check'), undefined);
+});

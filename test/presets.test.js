@@ -379,3 +379,34 @@ test('renamePresetIds normalizes surrounding spaces and deduplicates after norma
   assert.deepEqual(out.trimmed.enable, ['reviewed', 'reviewed/skills/code-review', ' docs ']);
   assert.deepEqual(out.dupes.enable, ['reviewed']);
 });
+
+test('presetOfSelection and renamePresetIds respect slash-named plugins and shared prefixes', () => {
+  const cat = {
+    plugins: [
+      {
+        name: 'team:@org', pluginName: '@org', repoKey: 'k1',
+        children: [{ id: 'team:@org/skills/core', kind: 'skill', name: 'core' }],
+      },
+      {
+        name: 'team:@org/review', pluginName: '@org/review', repoKey: 'k1',
+        children: [
+          { id: 'team:@org/review/skills/a', kind: 'skill', name: 'a' },
+          { id: 'team:@org/review/mcp/lint', kind: 'mcp', name: 'lint' },
+        ],
+      },
+    ],
+  };
+  const repo = { name: 'team', key: 'k1' };
+  const user = { enabled: ['team:@org', 'team:@org/review'], excluded: [] };
+  const project = { enabled: [], disabled: ['team:@org/review/mcp/lint'] };
+  assert.deepEqual(presetOfSelection(cat, user, project, repo), {
+    ids: ['@org', '@org/review/skills/a'],
+    unavailable: [],
+    excluded: ['@org/review/mcp/lint'],
+  });
+  // renaming @org must not rewrite a separate @org/review plugin or its items
+  const raw = { p: { enable: ['@org', '@org/skills/core', '@org/review', '@org/review/skills/a'] } };
+  assert.deepEqual(renamePresetIds(raw, '@org', '@acme').p.enable, [
+    '@acme', '@acme/skills/core', '@org/review', '@org/review/skills/a',
+  ]);
+});
