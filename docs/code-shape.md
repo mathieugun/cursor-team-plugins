@@ -1163,6 +1163,21 @@
     visible at 1,100 points. Tab moves from the filter to the rows and Enter chooses.
   - OpenCode reads the project's lasting items before the additions, which gives them priority when names collide. A separate server
     sharing the data folder has only its own in-memory additions, so ticks there guard only the temporary uses known to that process.
+- Current setup (request 103, OpenCode 2.7.0, probed 2026-12-30):
+  - A request holds, for each skill that the model is offered, 85 characters, its name twice and its description, unescaped; the text
+    of the rules; and a line `- <name>: <description>` for each agent of mode `subagent` or `all`, in the `subagent` tool. So
+    `opencode/cost.js` doesn't use `itemContext` of `lib/context.js`, which is what Cursor sends; only its sums.
+  - A changed agent or script that waits for a review is loaded in its last accepted version when it is turned on, so the estimate of a
+    change takes the items as a publication would have them (`asPublished` of `opencode/manager.js`), not as the clone has them. The
+    estimates of the preset lists stay those of the clone.
+  - The estimate is added to a view after its token: what is loaded can change between the look and the save.
+  - The composer pill has at most 300 points and cuts the end, so the name is cut at 18 characters (Cursor: 24). Its menu has no
+    heading or second line of its own, so the rows are drawn frames.
+  - Nothing closes the menu but a dialog: for the panel and the settings an empty dialog of ours is opened and closed at once. After a
+    dialog of a plugin is closed the focus is nowhere until `Composer.Focus()`.
+  - A command can't open the menu, so it shows the same rows in a dialog. A chat that wasn't sent and has no project reports the home
+    folder.
+  - `show` of the pill is synchronous: it asks only for a folder whose state is stale, so it doesn't loop.
 - Convert to OpenCode (request 73, `lib/openCode.js`, `lib/openCodeConvert.js`):
   - The frontmatter of an OpenCode agent is read by a strict parser of our own, and what isn't surely read is an error. OpenCode reads a file with an
     unknown key and none of its new ones in its old format: the agent then has every tool (probe, OpenCode 2.6.7: `readonly: true` restricted nothing).

@@ -9,7 +9,7 @@ repositories. You don't need Cursor to use it. Writing plugins is done in Cursor
 
 [Requirements](#requirements) · [First use](#first-use) · [Compared with Cursor](#compared-with-cursor) ·
 [What runs, and what waits](#what-runs-and-what-waits) · [Desktop and the command line](#desktop-and-the-command-line) ·
-[The tree](#the-tree) · [The panel](#the-panel) · [Presets](#presets) · [Configuration](#configuration) · [Local clones](#local-clones) · [What loads](#what-loads) ·
+[The tree](#the-tree) · [The panel](#the-panel) · [Current setup](#current-setup) · [Presets](#presets) · [Configuration](#configuration) · [Local clones](#local-clones) · [What loads](#what-loads) ·
 [Agents](#agents) · [MCP servers](#mcp-servers) · [Converting an agent and a server](#converting-an-agent-and-a-server) ·
 [Troubleshooting](#troubleshooting)
 
@@ -86,8 +86,8 @@ The two extensions read the same repositories, and keep their own settings: what
 | **Per project** | Private additions and exclusions over a personal preset | Private choices for each project, ticked in its panel |
 | **Presets** | Personal presets and shared team presets | [Personal presets](#presets), and copies of the team's |
 | **Temporary additions** | Window-only presets, plugins or items with **Keep in this project** | [Project-wide on the running server](#temporary-additions), including command-line chats on that server |
-| **Status bar** | Current preset, temporary count, context cost and quick picker | Not available |
-| **Context cost** | Per-chat token estimate in the view, pickers and status bar | Not shown |
+| **Status bar** | Current preset, temporary count, context cost and quick picker | [A control above the message box](#current-setup), and a command |
+| **Context cost** | Per-chat token estimate in the view, pickers and status bar | Per-request estimate in the control, the panel and the pickers |
 | **Writing plugins** | Drafts, new items, rename, share, commit and push | Read only. Edit in a [local clone](#local-clones) and push with Git |
 | **Skills and commands** | Yes | Yes |
 | **Rules** | All | Those with `alwaysApply: true` |
@@ -237,6 +237,32 @@ loaded in this project, out of 74 that OpenCode can load or still runs. The tool
 
 **Try again**, on a server that failed, starts it again in every open project where it isn't connected.
 
+## Current setup
+
+A control above every message box shows the preset of the chat's project, `◷` with the number of temporary additions, and the
+estimate, such as `Backend · ◷ 1 · ~180`. With a single preset of your own it says `Team plugins`, and a long name is cut. Its icon
+says the state: not available, not configured, syncing, needs attention or offline; the tooltip says it in words, with the full name.
+
+A click opens a menu: the project and its active items, the estimate with its details in the tooltip, **Add temporarily…**, one row to
+remove each temporary addition (with what that saves), **Switch preset…**, **Open Team Plugins panel** and the settings. The menu stays
+open after a removal. The panel needs a chat that was sent. A new chat in your home folder, where OpenCode opens one by itself, has no
+project yet: choose one below the message.
+
+**Team Plugins: Current setup…** in the command palette shows the same rows in a dialog, for the chat in front. It has no shortcut; you
+can give it one in OpenCode's settings.
+
+### The estimate
+
+It is about four characters to a token, of what team plugins add to each request of a new chat: the text of the rules, the whole entry of
+each skill that the model is offered (its name and description) and the line of each agent that the model can start. It is higher than
+Cursor's figure for the same skills, because OpenCode sends more around each description. It doesn't count MCP servers and their tools,
+commands, or the text of skills and agents, and an agent that may not use a skill or another agent gets less.
+
+It is worked out from what the project was given, so a version that you haven't accepted yet counts as the one still in use. Until
+OpenCode has taken everything once, there is no number. Before a change in a project you are shown `~180 → ~240 tokens`; a preset in a
+list shows its own estimate, to which a project's files, names and loaded versions can make a difference. An open chat keeps the skills
+it started with, so a saving shows in new chats.
+
 ## Presets
 
 A preset is a set of choices with a name. Each project uses one, and its own ticks in the panel are added to it. You always have one:
@@ -262,7 +288,8 @@ its buttons, also in its right-click menu, do the rest:
 - **Save customizations to …**: your ticks of this project go into its preset, for every project that uses it, and are cleared here.
 - **Manage presets…** opens the settings page.
 
-Before a change is saved you are shown what it turns on and off, with what each agent may do without asking. If anything changed
+Before a change is saved you are shown what it turns on and off, with what each agent may do without asking, and [the
+estimate](#the-estimate) before and after. If anything changed
 meanwhile, nothing is saved and you are asked to look again. **A preset accepts nothing**: what an update paused stays paused, and is
 listed under `Waits for your review`.
 
@@ -275,7 +302,7 @@ Projects are counted and not named, because no name or path of a project is stor
 ## Temporary additions
 
 Choose **Add temporarily…** in **My setup**, the preset picker or **Catalog**. Search personal presets, team presets, plugins and individual items.
-The picker shows the source, how many items the choice adds and why any are skipped. A choice that would turn on an agent, an MCP server or a
+The picker shows the source, how many items the choice adds, about how many tokens and why any are skipped. A choice that would turn on an agent, an MCP server or a
 script asks for confirmation. Pending code still waits for **Accept**.
 
 An addition applies to every chat in the project on the running OpenCode server, including command-line clients connected to that server. It survives
@@ -286,7 +313,8 @@ addition can bring back a project exclusion temporarily. If a name is taken, the
 the added tool was skipped.
 
 A clock marks a temporary-only item. **Keep in this project** saves that one choice. **Remove temporary addition** removes one supplier, and
-**Clear all** removes every temporary supplier in this project. A tool stays if a lasting choice or another addition supplies it. Removing a tool
+**Clear all** removes every temporary supplier in this project. Each entry says what removing it
+saves. A tool stays if a lasting choice or another addition supplies it. Removing a tool
 doesn't take back what a chat has already been told. If a tool still shows `still loaded`, **Sync now** retries the unload.
 
 ## Configuration

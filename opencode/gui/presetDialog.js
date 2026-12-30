@@ -52,7 +52,7 @@ function drawTeams(ui, view, on) {
     role: 'button',
     label: preset.name,
     onPress: () => on.openTeam(view, preset),
-  }, [ui.text(preset.name, {}), note([`${preset.items} item${preset.items === 1 ? '' : 's'}`, preset.description].filter(Boolean).join(' · '))])),
+  }, [ui.text(preset.name, {}), note([`${preset.items} item${preset.items === 1 ? '' : 's'}`, preset.cost, preset.description].filter(Boolean).join(' · '))])),
   [button('preset-skip', 'Skip', on.close)]);
 }
 
@@ -166,6 +166,7 @@ function drawLook(ui, view, on) {
   const shown = view.data?.view;
   const body = shown ? [
     ...shown.about.map((line) => text(line)),
+    ...(shown.cost ? [text(shown.cost)] : []),
     ...(shown.follow ? [
       ui.radio({
         key: 'preset-today', text: 'Only the items of today', checked: !view.action.follow, onChange: () => on.follow(view, false),

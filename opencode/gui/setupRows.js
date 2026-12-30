@@ -58,8 +58,12 @@ function entryRows(entry, isOpen, placeOf) {
     ...(single ? {} : { open: isOpen(key, false) }),
     icon: 'clock',
     name: entry.label,
-    detail: [single ? single.state : `${entry.count} item${entry.count === 1 ? '' : 's'}`, entry.source].filter(Boolean).join(' · '),
-    help: [`Removing it turns off ${entry.removes} item${entry.removes === 1 ? '' : 's'} now.`, single?.help].filter(Boolean).join('\n'),
+    detail: [single ? single.state : `${entry.count} item${entry.count === 1 ? '' : 's'}`, entry.source, entry.saves].filter(Boolean).join(' · '),
+    help: [
+      `Removing it turns off ${entry.removes} item${entry.removes === 1 ? '' : 's'} now.`,
+      entry.saves?.startsWith('Saves ~') && 'An open chat keeps the skills it started with.',
+      single?.help,
+    ].filter(Boolean).join('\n'),
     ...(single?.openable ? { press: 'file' } : {}),
     actions: [
       ...keep(single),
@@ -148,14 +152,14 @@ const placesOf = (plugins) => new Map(plugins.flatMap((plugin) => [...(plugin.it
   .map((item) => [item.id, { repo: plugin.repoKey, plugin: plugin.id, item: `item:${item.id}` }])));
 
 function activeRows(setup, placeOf, isOpen) {
-  const { active, undo } = setup;
+  const { active, undo, cost } = setup;
   const head = row({
     key: 'active',
     depth: 1,
     open: isOpen('active', false),
     name: 'Active items',
-    detail: active ? String(active.total) : 'loading…',
-    help: 'What OpenCode was given in this project',
+    detail: active ? [String(active.total), cost?.text && `${cost.text} tokens`].filter(Boolean).join(' · ') : 'loading…',
+    help: ['What OpenCode was given in this project', ...(cost?.lines || [])].join('\n'),
   });
   if (!head.open) {
     return [head];

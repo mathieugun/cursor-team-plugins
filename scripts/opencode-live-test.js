@@ -2,7 +2,7 @@
 
 // Runs the OpenCode plugin in the real OpenCode Desktop, on macOS, without a window.
 //
-//   node scripts/opencode-live-test.js [main | presets | setup | temporary] [--npm] [--keep]
+//   node scripts/opencode-live-test.js [main | presets | setup | temporary | current] [--npm] [--keep]
 //
 // Without a name, all scenarios run at the same time, each in an app of its own.
 // The app is OPENCODE_APP, else /Applications/OpenCode.app; it is only read. A copy of it runs with its own home folder
@@ -29,6 +29,7 @@ const { spawn, spawnSync } = require('child_process');
 const { convertAgent, emptyRecord, recordText, serverHash, textHash } = require('../lib/openCode');
 const { matches } = require('../opencode/agents');
 const { makeTestRepo } = require('./make-test-repo');
+const { currentScenario } = require('./opencode-live-current');
 const { presetScenario } = require('./opencode-live-presets');
 const { setupScenario } = require('./opencode-live-setup');
 const { temporaryScenario } = require('./opencode-live-temporary');
@@ -36,7 +37,7 @@ const { name: PACKAGE } = require('../opencode/package.json');
 const { buildTarball } = require('./package-opencode');
 const { gitConfigText, testEnv } = require('./test');
 
-const SCENARIOS = ['main', 'presets', 'setup', 'temporary'];
+const SCENARIOS = ['main', 'presets', 'setup', 'temporary', 'current'];
 const CALL_MS = 10000;
 const WAIT_MS = 12000;
 
@@ -1576,7 +1577,7 @@ async function main(argv) {
     process.exitCode = await runAll(names.length ? names : SCENARIOS, argv.filter((arg) => arg.startsWith('--'))) ? 0 : 1;
     return;
   }
-  const more = { presets: presetScenario, setup: setupScenario, temporary: temporaryScenario }[names[0]]; // those with a file of their own
+  const more = { presets: presetScenario, setup: setupScenario, temporary: temporaryScenario, current: currentScenario }[names[0]]; // those with a file of their own
   const keep = argv.includes('--keep');
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'team-plugins-')));
   const home = path.join(root, 'home');
@@ -1654,7 +1655,7 @@ async function main(argv) {
       }
       return { output: () => output, ended: () => child.exitCode !== null, kill: () => child.kill('SIGKILL') };
     };
-    if (names[0] === 'temporary') {
+    if (['temporary', 'current'].includes(names[0])) {
       model = await fakeModel();
       useModel(configDir, model);
     }
@@ -1688,7 +1689,7 @@ async function main(argv) {
     const data = path.join(home, '.local', 'share', 'opencode', 'team-plugins');
     if (more) {
       await more({
-        step, drive, root, data, team, other, work, service, project, secondProject, secret: SECRET, serverText: SERVER_TEXT,
+        step, drive, root, configFile, data, team, other, work, service, project, secondProject, secret: SECRET, serverText: SERVER_TEXT,
         commitAndPush, convertedRecord, serversFile, serversOf, startsIn, until, delay, run,
         launch, quit, start, model, client, freePort, reloadsNoted: () => reloadsNoted(root), killServer: () => killServer(root),
       });

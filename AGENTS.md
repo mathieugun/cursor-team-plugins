@@ -103,7 +103,7 @@ and installation only. Internals, platform limits and releases are in `docs/deve
   `GIT_*` variable, takes test file names or paths and Node's `--flag=value` flags; first removes `team-plugins-*` temp folders over an hour old), `zip.js` + `package.js` (VSIX writer), `make-test-repo.js` (bare test team
   repository for live tests, from `test/fixtures/team-repo`; `--name` gives a copy another repository name, `--presets` gives it sample `teamPresets`),
   `make-demo.js` (seeds `acme` repo with presets plus `acme-web` and `acme-api` workspaces; `push-update` pushes a commit by Alice),
-  `live-test.js` (isolated-Cursor scenario runner, each worker's Cursor runs scenarios one after another, parallel workers with `--jobs`, root `%TEMP%\tp-live`), `win_desktop_run.py` (stdlib Python, hidden Win32 desktop launcher for `live-test.js`, not packaged), `mac-background-app.js` (its macOS counterpart: `findMacCursor`, `appOf`, `backgroundCopy`, a copy of Cursor that can't take the focus), `opencode-live-test.js` with `opencode-live-{presets,setup,temporary}.js` (the OpenCode plugin in the real OpenCode Desktop and its command-line program, with a fake model; macOS, sandboxed copy with no window),
+  `live-test.js` (isolated-Cursor scenario runner, parallel workers with `--jobs`, root `%TEMP%\tp-live`), `win_desktop_run.py` (stdlib Python, hidden Win32 desktop launcher for `live-test.js`, not packaged), `mac-background-app.js` (its macOS counterpart: `findMacCursor`, `appOf`, `backgroundCopy`, a copy of Cursor that can't take the focus), `opencode-live-test.js` with `opencode-live-{presets,setup,temporary,current}.js` (the plugin in the real OpenCode Desktop and its command line, with a fake model; macOS, no window),
   `live_check.py`
   (hand live tests in the user's Cursor: logs since an install or reload, installed files against the working tree,
   install, settings backup and restore; local or over SSH; `test`: the suite here and on a Linux host at once, before
@@ -140,9 +140,9 @@ and installation only. Internals, platform limits and releases are in `docs/deve
 - `opencode/`: standalone OpenCode plugin (`@mathieugun/opencode-team-plugins`, plain CommonJS, zero dependencies, shares
   `../lib/` directly): `package.json`, `index.js`, `paths.js`, `config.js` (and `setup.json`), `convert.js`, `collisions.js`, `agents.js`,
   `effective.js` (what is active, for the publication and `getState`), `servers.js` (MCP variables), `connection.js` (server states), `snapshots.js`, `resolved.js`, `localClones.js` (the user's local clones, read in place by each session, never given to
-  git), `manager.js`, `marks.js` (update marks), `presets.js` (what each answer shows and each action writes), `additions.js` (temporary additions, in the server's memory), `setupView.js` (My setup of a project), `rpc.js`,
+  git), `manager.js`, `marks.js` (update marks), `presets.js` (what each answer shows and each action writes), `additions.js` (temporary additions, in memory), `cost.js` (the estimate), `setupView.js` (My setup of a project), `rpc.js`,
   `README.md`, and self-contained Desktop GUI `gui/` (`plugin.toml`, `app.js`, `init.js`, `tree.js` and
-  `setupRows.js`: the rows, `presets.js`, `presetDialog.js`, `temporaryDialog.js`).
+  `setupRows.js`: the rows, `presets.js`, `presetDialog.js`, `temporaryDialog.js`, `currentSetup.js`).
 - `scripts/package-opencode.js`: zero-dependency POSIX tar + gzip builder/verifier for
   `dist/opencode-team-plugins-<version>.tgz` (`package/opencode/` and `package/lib/` side by side).
 - `.github/workflows/release-opencode.yml`: called by `checks.yml` for `Release: opencode-v<version>` commits on `main`;
@@ -180,7 +180,7 @@ node scripts/package.js
 node scripts/package-opencode.js [--verify <tgz>]
 node scripts/make-test-repo.js <target.git> [--name <marketplace name>] [--presets]
 node scripts/live-test.js [scenario ...] [--jobs <n>] [--timeout <seconds>] [--visible]
-node scripts/opencode-live-test.js [main | presets | setup | temporary] [--npm] [--keep]
+node scripts/opencode-live-test.js [main | presets | setup | temporary | current] [--npm] [--keep]
 python scripts/live_check_test.py
 python scripts/check_vsix_test.py
 python scripts/release_test.py

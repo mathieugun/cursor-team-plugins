@@ -1,6 +1,6 @@
 # 103. Current setup above the OpenCode composer
 
-**Status.** Draft, after 102-opencode-temporary-additions.md. Bring the shortcut and reminder of
+**Status.** Done on 2026-12-30, with results in 103-opencode-current-setup.plan.md. Agreed after 102-opencode-temporary-additions.md. "Decided before the plan" below wins over the rest. Bring the shortcut and reminder of
 96-setup-status-bar.md to the place where I write a message.
 
 ## With the panel closed
@@ -79,3 +79,46 @@ model's total context usage, chat history and tokens already spent. Measured wit
    target and cost after every step. Repeat with a refused registration and a disconnected server.
 3. Exercise the real composer control, keyboard command, focus after dismissal, narrow windows,
    long names, server restart and an unsupported control in a fake host. No repeated RPC per redraw.
+
+## Tested before the plan (2026-12-30, OpenCode 2.7.0, macOS, isolated copy)
+
+| Question | Result |
+| --- | --- |
+| What does a skill add to each request? | More than its description: `  <skill>\n    <id>…</id>\n    <name>…</name>\n    <description>…</description>\n  </skill>\n`, 85 characters, its name twice and the description, unescaped. Six short skills: 43 tokens of descriptions, 199 in fact. One without a description costs 93 characters and more |
+| What else of the team is in each request? | The text of the rules, and one line `- <name>: <description>` for each agent whose mode is `subagent` or `all`, in the description of the `subagent` tool. Not a `primary` or hidden agent, a hidden skill, a rule with globs, a command, nor any skill's text. The request for the title has none of it |
+| How much room has the control? | At most 300 points, also in a window of 420. The end is cut with "…": a long name hides the clock and the cost |
+| Does its menu close by itself? | On Escape and on a click outside: the focus is then on the control. Not after a press in it: it is drawn again in place after `Refresh()`. A dialog opened from it closes it. `Layout.OpenPanel` and `Composer.Focus` don't, and nothing in the API does. Opening a dialog of ours and closing it at once does, and `Composer.Focus()` then works |
+| Can a command open the menu? | No. A dialog of ours opens from a shortcut. Tab goes to its rows, the arrows move in them |
+| Where is the focus after a dialog of ours is closed? | Nowhere, until `Composer.Focus()` is called |
+| Does `show` loop when it starts a question? | No, when it asks only for what is stale: one question (2 to 22 ms) and one more drawing |
+| And when the server is killed? | The control keeps what it said, and has the new server's answer after 0.8 s |
+| A chat that wasn't sent, without a project | `directory` is the home folder and `sessionId` is empty |
+
+## Decided before the plan
+
+Agreed with the user on 2026-12-30. Reviewer: agy.
+
+**The control**
+
+- It is above every composer, as Cursor's entry is in every window: preset, clock with the number of additions, estimate. As there, a single personal preset shows as
+  "Team plugins", and a cost of zero or not known yet is left out. The name is shortened at 18 characters, so that the clock and the cost fit. One function in `lib/statusBar.js` decides the state and the parts for both hosts.
+- The icon says the state, the first that applies: unavailable, not configured, syncing, needs attention, offline. The rest of the text stays.
+- Earlier information stays when it can't be read again, with a warning, the reason and **Try again** in the menu. Without any, the menu says `Loading…` or why it is unavailable.
+- An unsent chat in the home folder has no project: "Team plugins", and a menu that says to choose a project or open a chat of one, with **Team Plugins settings**. A chat that was
+  sent there is one of a project like any other.
+
+**The menu**
+
+- Rows as drawn above. A removal has the source and what it saves on a second line. After a removal the menu stays open and shows the new state. A row that leads elsewhere closes it.
+- **Current setup…** in the command palette shows the same rows in a dialog, for the chat in front, without a default shortcut: OpenCode's settings can give it one.
+- After a dialog that was opened from here is closed, the focus is in the composer.
+
+**The estimate**
+
+- It counts all that is sent, as measured, so it is higher than Cursor's for the same skills: the text of the rules, the whole entry of each skill that the model is offered, and the line of each agent that the model can start.
+- Not counted, and said in the breakdown: MCP servers and their tools, commands, the text of skills and agents, and a chat whose agent may not use some of them.
+- It is worked out from what the project gave to OpenCode, so a previous version counts as it is. Unknown until OpenCode took everything once: `loading…`, never 0. A known zero is said in words.
+- My setup: on **Active items** with the breakdown in its help, on each item, and what each addition saves. A removal counts what then takes a freed name.
+- The confirmation of a preset or an addition in a project says `~180 → ~240 tokens in each request of a new chat`, and its first number is the control's. The picker of additions says the difference in each row.
+- Lists of presets show the preset's own estimate. In Settings its help says that a project's own files, names and loaded versions can change it.
+- Beside a saving: an open chat keeps the skills it started with.

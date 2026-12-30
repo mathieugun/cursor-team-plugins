@@ -11,6 +11,7 @@ const path = require('path');
 const additionsLib = require('./additions');
 const configLib = require('./config');
 const convert = require('./convert');
+const { contextOf } = require('./cost');
 const managerLib = require('./manager');
 const pathsLib = require('./paths');
 const resolved = require('./resolved');
@@ -244,8 +245,12 @@ async function setup(ctx, options = {}) {
   let givenServers = []; // the team servers of the last run of the transform, to tell which of them run
   const leftOut = new Set(); // the names of the servers that the next run of the transform passes over, to start them again
   const refOf = ({ repoKey, id }) => ({ repoKey, id });
-  // With what names it: the catalog may not have it any more while it still runs.
-  const loadedOf = ({ repoKey, id, kind, name, repoName, pluginId, pluginName }) => ({ repoKey, id, kind, name, repoName, pluginId, pluginName });
+  // With what names it: the catalog may not have it any more while it still runs. `context`: what this version adds to each
+  // request.
+  const loadedOf = (item) => {
+    const { repoKey, id, kind, name, repoName, pluginId, pluginName } = item;
+    return { repoKey, id, kind, name, repoName, pluginId, pluginName, context: contextOf(item) };
+  };
 
   // The path counts: a skill moved with the same text would lose its other files. So does the order. A server is as it is
   // written, without the values of its variables.

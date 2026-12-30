@@ -27,6 +27,7 @@ function effectivePlugins({ plugins, selection }) {
           description: info.description,
           warnings: info.warnings,
           file: convert.itemFile(child),
+          ...(info.context ? { context: info.context } : {}),
           ...(info.state ? { state: info.state } : {}),
           supported: true,
         })),

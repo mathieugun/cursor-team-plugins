@@ -3,9 +3,12 @@
 // What the panel of a project shows above and beside Catalog: what runs (Active items), the project's own choices, what needs
 // attention and the counts of repositories and plugins. From the answer of getState and what the project gave to OpenCode.
 
+const { costOf } = require('../lib/context');
 const { redactUrls } = require('../lib/remoteErrors');
 const { buildCustomizationsNode, groupItems, scriptLine } = require('../lib/setupTree');
+const statusBar = require('../lib/statusBar');
 const { onlyFrom, temporaryMembers } = require('../lib/temporary');
+const costLib = require('./cost');
 const { ACCEPT_SCOPE, connectionNote, difference, wanted } = require('./gui/tree');
 
 const GONE = 'It is no longer in the repository. It stops when the repository can be published again.';
@@ -47,7 +50,8 @@ function activeItem(key, { found, ref }, { preset, choices, pausedScripts, suppl
     return {
       key, id: ref.id, kind: ref.kind, name: ref.name || ref.id, repo: ref.repoName || '', plugin: ref.pluginName || '',
       note: '', checked: false, openable: false, gone: true,
-      help: lines(ref.pluginName && `Plugin: ${ref.pluginName}`, ref.repoName && `Repository: ${ref.repoName}`, GONE),
+      help: lines(ref.pluginName && `Plugin: ${ref.pluginName}`, ref.repoName && `Repository: ${ref.repoName}`, GONE,
+        costLib.itemHelp(ref.kind, ref.context)),
     };
   }
   const { item, plugin, unusable } = found;
@@ -77,6 +81,7 @@ function activeItem(key, { found, ref }, { preset, choices, pausedScripts, suppl
       !wanted(item) && STILL,
       before && (item.paused ? BEFORE : `The new version can't be loaded: ${item.reason}`),
       ...scripts.map((s) => scriptLine(s)),
+      costLib.itemHelp(ref.kind, ref.context),
     ),
   };
 }
@@ -233,7 +238,7 @@ function customizationsOf({ merged, preset, choices }) {
 // The Temporary group: each addition with its items. temporary: what temporary.overlay gave, with `scope`, `paused` (item id ->
 // its pause) and `loaded`, the ids that the project gave to OpenCode.
 function temporaryOf({ merged, index, temporary }) {
-  const { entries, scope, paused, loaded } = temporary;
+  const { entries, scope, paused, loaded, saves } = temporary;
   const removes = onlyFrom(merged, temporary, loaded);
   return {
     scope,
@@ -264,9 +269,33 @@ function temporaryOf({ merged, index, temporary }) {
         single: entry.kind === 'item',
         count: items.length,
         removes: removes.get(entry.id).length,
+        saves: saves?.get(entry.id) || '',
         items,
       };
     }),
+  };
+}
+
+const CONTROL_NAME_MAX = 18; // the control has at most 300 points: the clock and the cost must still show
+
+// What the control above the message box says (lib/statusBar.js decides the state and the parts, as for Cursor).
+function controlOf({ preset, onlyPreset, additions, cost, repositories, attention }) {
+  const state = statusBar.entryState({
+    api: true,
+    configured: repositories.length > 0 || additions > 0,
+    syncing: repositories.some((r) => r.kind === 'syncing'),
+    attention,
+    offline: repositories.some((r) => r.kind === 'offline'),
+  });
+  if (state === 'unconfigured') {
+    const label = statusBar.spoken({ state, preset: {}, additions: 0, cost: null });
+    return { state, label, title: label };
+  }
+  const shown = statusBar.parts({ preset, onlyPreset, additions, cost, nameMax: CONTROL_NAME_MAX });
+  return {
+    state,
+    label: [shown.name, shown.additions && `◷ ${shown.additions}`, shown.cost].filter(Boolean).join(' · '),
+    title: statusBar.spoken({ state, preset, additions, cost, unit: costLib.UNIT }),
   };
 }
 
@@ -276,7 +305,7 @@ function temporaryOf({ merged, index, temporary }) {
 // failedRepos, waiting: as getState has them. undo: { id, label } or null.
 // Returns { setup, counts }, counts: null until everything was given.
 function setupView({
-  state, merged, preset, choices, loadedItems, currentIds, delivered, failedRepos, waiting, undo,
+  state, merged, preset, choices, loadedItems, currentIds, delivered, failedRepos, waiting, undo, onlyPreset,
   temporary = { entries: [], suppliers: new Map(), lasting: new Map(), scope: '', paused: new Map(), loaded: new Set() },
 }) {
   const { plugins, repositories, pausedScripts } = state;
@@ -284,20 +313,26 @@ function setupView({
   const entries = loadedEntries({ index, loadedItems, currentIds });
   const failed = failures(repositories, failedRepos);
   const unused = plugins.flatMap((p) => p.unsupported.map((i) => i.id));
+  const additions = temporaryOf({ merged, index, temporary });
+  const problems = [
+    ...reviews({ plugins, pausedScripts, entries }),
+    ...failed.rows,
+    ...itemProblems({ plugins, repositories, pausedScripts, failed: failed.keys, waiting, delivered }),
+  ];
+  // unknown until everything was given: never 0
+  const total = delivered ? costOf([...costLib.loadedContexts(entries).values()]) : null;
   return {
     setup: {
+      cost: total && costLib.costView(total),
+      entry: controlOf({ preset, onlyPreset, additions: additions.entries.length, cost: total, repositories, attention: problems.length }),
       active: delivered ? activeOf(entries, { preset, choices, pausedScripts, suppliers: temporary.suppliers }) : null,
-      temporary: temporaryOf({ merged, index, temporary }),
+      temporary: additions,
       customizations: customizationsOf({ merged, preset: { ...preset, unused }, choices }),
-      problems: [
-        ...reviews({ plugins, pausedScripts, entries }),
-        ...failed.rows,
-        ...itemProblems({ plugins, repositories, pausedScripts, failed: failed.keys, waiting, delivered }),
-      ],
+      problems,
       undo,
     },
     counts: delivered ? countsOf({ plugins, repositories, entries }) : null,
   };
 }
 
-module.exports = { setupView };
+module.exports = { setupView, loadedEntries };

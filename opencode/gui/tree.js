@@ -328,6 +328,8 @@ const countText = (counts) => (counts ? `${counts.active}/${counts.available}` :
 const countHelp = (counts) => counts && `${counts.active} loaded, of ${counts.available} that OpenCode can load.${
   counts.other > 0 ? ` ${counts.other} other${counts.other === 1 ? '' : 's'} can't be loaded in OpenCode.` : ''}`;
 
+const ESTIMATE_HELP = 'Estimate for a new chat, from the repositories as they are now. A project\'s own files, names and loaded versions can change it.';
+
 // The library of presets, above the repositories of the settings page. A click on a preset opens it.
 function libraryRows({ mine, team }, isOpen) {
   const section = (key, name, actions) => ({
@@ -344,11 +346,12 @@ function libraryRows({ mine, team }, isOpen) {
       detail: joined(
         preset.isDefault && 'default',
         `${itemsText(preset.items)}${preset.unused ? `, ${preset.unused} not used in OpenCode` : ''}`,
+        preset.cost,
         preset.projects > 0 && `${preset.projects} project${preset.projects === 1 ? '' : 's'}`,
         preset.unavailable > 0 && `${preset.unavailable} unavailable`,
       ),
       tone: '',
-      help: '',
+      help: preset.cost ? ESTIMATE_HELP : '',
       press: 'preset-edit',
       actions: [
         action('preset-edit', 'Edit…', 'edit', preset),
@@ -370,9 +373,9 @@ function libraryRows({ mine, team }, isOpen) {
       depth: 1,
       icon: 'checklist',
       name: preset.name,
-      detail: joined(preset.repoName, itemsText(preset.items)),
+      detail: joined(preset.repoName, itemsText(preset.items), preset.cost),
       tone: '',
-      help: preset.description,
+      help: lines(preset.description, preset.cost && ESTIMATE_HELP),
       press: 'team-open',
       actions: [action('team-open', 'Open', 'eye', preset)],
     })));

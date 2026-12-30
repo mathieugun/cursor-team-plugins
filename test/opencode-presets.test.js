@@ -109,12 +109,12 @@ test('getState counts what OpenCode loads in my presets and the team\'s, and say
   chooses(m, B, 'back');
   const { presets } = await m.mgr.getState({ settings: true });
   assert.deepEqual(presets.mine, [
-    { id: 'default', name: 'Default', isDefault: true, projects: 0, items: 0, unused: 0, unavailable: 0 },
-    { id: 'back', name: 'Backend', isDefault: false, projects: 2, items: USABLE.length, unused: UNUSABLE.length, unavailable: 2 },
+    { id: 'default', name: 'Default', isDefault: true, projects: 0, items: 0, unused: 0, unavailable: 0, cost: '' },
+    { id: 'back', name: 'Backend', isDefault: false, projects: 2, items: USABLE.length, unused: UNUSABLE.length, unavailable: 2, cost: '~90 tokens' },
   ]);
   assert.deepEqual(presets.team, [
-    { repoKey: m.key, repoName: 'team-test', name: 'backend', description: 'Server work', items: 6, unused: 4 },
-    { repoKey: m.key, repoName: 'team-test', name: 'odd', description: '', items: 2, unused: 2 },
+    { repoKey: m.key, repoName: 'team-test', name: 'backend', description: 'Server work', items: 6, unused: 4, cost: '~90 tokens' },
+    { repoKey: m.key, repoName: 'team-test', name: 'odd', description: '', items: 2, unused: 2, cost: '~81 tokens' },
   ]);
 });
 

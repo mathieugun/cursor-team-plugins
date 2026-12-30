@@ -5,10 +5,11 @@
 // folder, as the catalog read it (lib/openCode.js).
 
 const fs = require('fs');
-const { isHiddenSkill } = require('../lib/context');
+const { isHiddenSkill, itemContext } = require('../lib/context');
 const { frontmatterFieldFromLines, splitFrontmatter } = require('../lib/frontmatter');
 const { STATES, parseAgent, parseServer, serverIn } = require('../lib/openCode');
 const { noteReadError } = require('../lib/strictRead');
+const { contextOf } = require('./cost');
 
 // The state shown for an item that has no OpenCode version.
 const NOT_CONVERTED = STATES.notConverted;
@@ -140,7 +141,12 @@ function classifyServer(base, version) {
 
 function classifyAgent(base, version) {
   const { off, usable } = classifyVersion(base, version, 'Cursor agents need an OpenCode version, and this one has none');
-  return off || { ...usable, openCodeName: version.agent.name, description: version.agent.description };
+  if (off) {
+    return off;
+  }
+  const loaded = agentContent(usable, version.agent);
+  const { openCodeName, description } = loaded;
+  return { ...usable, openCodeName, description, context: contextOf(loaded) };
 }
 
 function classifyChild(_plugin, child) {
@@ -194,19 +200,21 @@ function classifyChild(_plugin, child) {
 
   if (child.kind === 'skill') {
     const fmName = lines ? frontmatterFieldFromLines(lines, 'name').trim() : '';
-    return {
+    const info = {
       ...base,
       supported: true,
       openCodeName: fmName || child.name,
       description,
     };
+    // never child.context, which is what Cursor sends: that of the item as a session gives it
+    return { ...info, context: contextOf(withContent(info, raw)) };
   }
 
   if (child.kind === 'rule') {
     if (body.trim() === '') {
       return { ...base, supported: false, reason: 'Empty rule body' };
     }
-    return { ...base, supported: true, description };
+    return { ...base, supported: true, description, context: contextOf(withContent({ ...base, description }, raw)) };
   }
 
   if (child.kind === 'command') {
@@ -282,6 +290,16 @@ function agentContent(item, agent) {
   };
 }
 
+// What classifyChild would say of an item with another text of its file (itemFile): that of the version accepted before.
+function classifyText(child, raw) {
+  if (child.kind !== 'agent') {
+    // nothing that the catalog read in the new text
+    return classifyChild(null, { ...child, description: '', context: itemContext(child.kind, raw), problems: [], text: raw });
+  }
+  const loaded = withContent({ id: child.id, kind: child.kind, name: child.name }, raw);
+  return loaded ? { supported: true, openCodeName: loaded.openCodeName, context: contextOf(loaded) } : { supported: false };
+}
+
 // A published item with its text: what a session gives to OpenCode. raw: the content of its file. null for an agent or a
 // server whose file can't be used: it must not load with other permissions, or run something else, than what is written.
 function withContent(item, raw) {
@@ -313,6 +331,7 @@ module.exports = {
   expandCommandTemplate,
   classifyChild,
   classifyPlugin,
+  classifyText,
   itemFile,
   agentContent,
   withContent,

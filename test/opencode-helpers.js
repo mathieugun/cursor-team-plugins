@@ -188,14 +188,14 @@ async function openPlugin(given, options) {
 }
 
 // The plugin in a project of an OpenCode whose reload of commands fails while `fake.failing` is true.
-// item: what getState says of an item: [selected, published, loaded].
-async function openProject(t, directory, options) {
+// item: what getState says of an item: [selected, published, loaded]. agents: whether this OpenCode takes agents too.
+async function openProject(t, directory, options, { agents = false } = {}) {
   const fake = { failing: false };
   const transforms = {};
   const part = (name) => ({
     list: async () => [],
     transform: async (fn) => {
-      transforms[name] = () => fn({ add: () => {}, list: () => [] });
+      transforms[name] = () => fn({ add: () => {}, list: () => [], get: () => undefined, update: (_name, change) => change({ permissions: [] }), remove: () => {} });
       await transforms[name]();
     },
     reload: async () => {
@@ -208,7 +208,7 @@ async function openProject(t, directory, options) {
   let handlers = null;
   const handle = await openPlugin(
     {
-      location: { directory }, skill: part('skill'), command: part('command'),
+      location: { directory }, skill: part('skill'), command: part('command'), ...(agents ? { agent: part('agent') } : {}),
       rpc: { register: async (_def, h) => { handlers = h; return { dispose: () => {}, events: { emit: async () => {} } }; } },
     },
     { ...options, managedDir: path.join(options.dataDir, '..', 'managed') },

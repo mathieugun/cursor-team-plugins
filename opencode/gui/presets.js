@@ -9,14 +9,16 @@ const { drawTemporary } = require('./temporaryDialog');
 const DIALOG_ID = 'presets';
 
 const items = (n) => `${n} item${n === 1 ? '' : 's'}`;
+const sized = (preset) => [items(preset.items), preset.cost].filter(Boolean).join(' · ');
 const folderName = (directory) => String(directory).split(/[\\/]/).filter(Boolean).pop() || directory;
 const messageOf = (err) => (err && err.message ? err.message : String(err));
 // The actions that change this project's setup, and so name it.
 const forProject = (action) => ['use', 'save', 'absorb'].includes(action.type) || (action.type === 'copy' && action.use);
 
-// deps: rpc(method, input, options), notifyError, notifySuccess, invalidate, languageOf(file).
-// A flow is { location, project, directory }: where it started and whose setup it changes. It keeps them whatever is in
-// front later. One of the settings page has no project.
+// deps: rpc(method, input, options), notifyError, notifySuccess, invalidate, languageOf(file), focusComposer().
+// A flow is { location, project, directory, composer? }: where it started and whose setup it changes. It keeps them whatever
+// is in front later. One of the settings page has no project. composer: it started at the control above the message box or
+// its command, and ends with the focus there.
 function createPresetFlows(ctx, ui, deps) {
   const Dialog = ctx.GetService('Dialog');
   const { rpc, notifyError, notifySuccess, invalidate } = deps;
@@ -44,15 +46,25 @@ function createPresetFlows(ctx, ui, deps) {
     redraw();
   }
 
+  // Never at a refresh, nor for a flow of the panel or the settings: it would take the keyboard from where the user is.
+  const ended = (flow) => {
+    if (flow?.composer) {
+      deps.focusComposer();
+    }
+  };
+
   function close() {
+    const flow = stack[0]?.flow;
     stack.length = 0;
     Dialog.Close();
+    ended(flow);
   }
 
   function back() {
-    stack.pop();
+    const left = stack.pop();
     if (stack.length === 0) {
       Dialog.Close();
+      ended(left?.flow);
     }
     redraw();
   }
@@ -320,7 +332,7 @@ function createPresetFlows(ctx, ui, deps) {
   async function pickReplacement(preset, mine) {
     return Dialog.SelectAsync({
       title: `Replace ${preset.name} wherever it is used`,
-      options: mine.filter((p) => p.id !== preset.id).map((p) => ({ value: p.id, label: p.name, description: items(p.items) })),
+      options: mine.filter((p) => p.id !== preset.id).map((p) => ({ value: p.id, label: p.name, description: sized(p) })),
     });
   }
 
@@ -377,17 +389,18 @@ function createPresetFlows(ctx, ui, deps) {
         ...presets.mine.map((p) => ({
           value: `mine:${p.id}`,
           label: p.name,
-          description: [p.id === inUse && 'in use', p.isDefault && 'default', items(p.items)].filter(Boolean).join(' · '),
+          description: [p.id === inUse && 'in use', p.isDefault && 'default', sized(p)].filter(Boolean).join(' · '),
           group: 'My presets',
         })),
         { value: 'default', label: 'Use default', description: `Follow ${fallback?.name}`, group: 'My presets' },
         ...presets.team.map((p, index) => ({
-          value: `team:${index}`, label: p.name, description: `${p.repoName} · ${items(p.items)}`, group: 'Team presets',
+          value: `team:${index}`, label: p.name, description: `${p.repoName} · ${sized(p)}`, group: 'Team presets',
         })),
         { value: 'temporary', label: 'Add temporarily…', description: 'Keep this setup and add tools to it', group: 'This setup' },
       ],
     });
     if (!picked) {
+      ended(flow);
       return;
     }
     if (picked === 'default') {
@@ -446,7 +459,9 @@ function createPresetFlows(ctx, ui, deps) {
     title: 'Team plugin presets',
     size: 'large',
     onDismiss: () => {
+      const flow = stack[0]?.flow;
       stack.length = 0;
+      ended(flow);
     },
     render() {
       const view = stack.at(-1);

@@ -101,8 +101,10 @@ function createRpcHandlers({ getManager, reload, getContextInfo, retryServer, pr
     return { project, context: await projectContext() };
   };
   const projectContext = async () => {
-    const { projectDir = '', builtins = {}, directory = '' } = typeof getContextInfo === 'function' ? await getContextInfo() : {};
-    return { projectDir, builtins, directory };
+    const { projectDir = '', builtins = {}, directory = '', loadedItems = [], delivered = false } =
+      typeof getContextInfo === 'function' ? await getContextInfo() : {};
+    // what the project loaded is where the estimate of a change starts
+    return { projectDir, builtins, directory, loadedItems, delivered };
   };
   // one of the temporary additions of a project, which each request names
   const temporaryRequest = async (input) => ({ project: target(input), context: await projectContext() });

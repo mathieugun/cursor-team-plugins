@@ -131,6 +131,21 @@ function buildHeldLookup(held, keyOf) {
   return (rel) => byKey.get(keyOf(rel)) ?? null;
 }
 
+// The last accepted version of a held file, which a project gets in place of the clone's, or null (pausing.acceptedVersion).
+// heldKey: its path in the plugin as git spells it. current: the file that the current snapshot has, if there is one.
+function acceptedFile({ run, repoDir, plugin, record, cloneKey, heldKey, current = '' }) {
+  const agentFile = plugin.heldAgents?.get(heldKey); // as git spells it, which its key counts
+  return pausing.acceptedVersion({
+    run,
+    repoDir,
+    record,
+    cloneKey,
+    repoRel: agentFile || (plugin.path ? `${plugin.path}/${heldKey}` : heldKey),
+    agent: Boolean(agentFile),
+    current,
+  });
+}
+
 // The files a plugin gets, as { rel, bytes, exec }. An uncommitted edit in the clone is the user's own work and is copied
 // like the rest, as in Cursor (lib/materialize.js); a held script or agent takes nothing from the clone, edited or not: it
 // gets the accepted version of `currentDir` (the plugin in the current snapshot), else the last accepted one in git, else it
@@ -138,22 +153,10 @@ function buildHeldLookup(held, keyOf) {
 async function* wantedFiles({ gitPath, repoDir, plugin, currentDir, record, cloneKey }) {
   const run = makeGit(gitPath);
   const heldLookup = buildHeldLookup(plugin.held, keyOfDisk(plugin.dir));
-  const heldVersion = (rel, heldKey) => {
-    const agentFile = plugin.heldAgents?.get(heldKey); // as git spells it, which its key counts
-    return pausing.acceptedVersion({
-      run,
-      repoDir,
-      record,
-      cloneKey,
-      repoRel: agentFile || (plugin.path ? `${plugin.path}/${heldKey}` : heldKey),
-      agent: Boolean(agentFile),
-      current: currentDir ? path.join(currentDir, ...rel.split('/')) : '',
-    });
-  };
   for (const [rel, src] of listSourceFiles(plugin.dir, repoDir)) {
     const heldKey = heldLookup ? heldLookup(rel) : null;
     const wanted = heldKey
-      ? await heldVersion(rel, heldKey)
+      ? await acceptedFile({ run, repoDir, plugin, record, cloneKey, heldKey, current: currentDir ? path.join(currentDir, ...rel.split('/')) : '' })
       : { bytes: fs.readFileSync(src.full), exec: (src.mode & 0o111) !== 0 };
     if (wanted) {
       yield { rel, ...wanted };
@@ -297,6 +300,7 @@ module.exports = {
   gitBlobOid,
   listSourceFiles,
   buildHeldLookup,
+  acceptedFile,
   prepareSnapshot,
   retiredSnapshots,
   allAsRetired,

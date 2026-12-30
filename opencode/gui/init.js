@@ -3,6 +3,7 @@
 // OpenCode Desktop per-window UI half (contract 1.23).
 // Self-contained: never requires files outside opencode/gui/ so it runs cleanly inside Desktop's sandbox.
 
+const { drawMenu, menuOf, pillOf } = require('./currentSetup');
 const { createPresetFlows } = require('./presets');
 const { ACCEPT_SCOPE, countsText, treeRows } = require('./tree');
 const { panelRows } = require('./setupRows');
@@ -11,6 +12,7 @@ const RPC_ID = 'team-plugins';
 const PANEL_ID = 'tree';
 const SETTINGS_PAGE_ID = 'team-plugins';
 const VIEWER_DIALOG_ID = 'viewer';
+const CURRENT_SETUP_ID = 'current-setup'; // of the control, the command and its dialog
 const START_RETRY_MS = 500;
 const START_RETRIES = 20;
 const FRONT_WAIT_MS = 300; // the head start of the window that had the focus last
@@ -54,12 +56,15 @@ function createWindowController(ctx, ui) {
   const Toast = ctx.GetService('Toast');
   const Menu = ctx.GetService('Menu');
   const workspace = () => ctx.GetService('Workspace'); // asked only for the folder picker
-  let Tabs = null;
-  try {
-    Tabs = ctx.GetService('Tabs');
-  } catch {
-    Tabs = null;
-  }
+  const optional = (name) => {
+    try {
+      return ctx.GetService(name);
+    } catch {
+      return null;
+    }
+  };
+  const Tabs = optional('Tabs');
+  const Composer = optional('Composer');
 
   // What each location says: '' is the app's own (the settings page), else a project's folder (the panel of its session). They
   // differ in what the project loaded. A stale one is asked again when it is next drawn, so one that isn't on screen costs nothing.
@@ -68,6 +73,10 @@ function createWindowController(ctx, ui) {
   const syncing = new Set(); // keys of the repositories that this window syncs, '*' for all
   let settingsPage = null;
   let panel = null;
+  let control = null; // above every message box; null when the host has no such thing
+  let currentDialog = null;
+  let currentChat = null; // the chat that the dialog of Current setup shows: { directory, sessionId }
+  let removing = false; // a removal from the control's menu is under way
   let drawings = 0; // the rows of a list are drawn again only when this differs
   // The row that the user asked to see: { location, key, expiry, focusing }. Its drawing scrolls to it, then it takes the
   // focus: only for what the user just did, never at a refresh, which would take the keyboard from the chat.
@@ -214,7 +223,7 @@ function createWindowController(ctx, ui) {
   }
 
   function refreshViews() {
-    for (const place of [settingsPage, panel]) {
+    for (const place of [settingsPage, panel, control, currentDialog]) {
       if (place && typeof place.Refresh === 'function') {
         place.Refresh();
       }
@@ -574,6 +583,129 @@ function createWindowController(ctx, ui) {
     }
   }
 
+  // ---- the control above the message box, and its command (request 103) --------------------------------------------
+
+  // What is known of a chat's folder, asked again when it is stale. Drawing never waits, and never asks twice.
+  function chatView(directory) {
+    if (!directory) {
+      return { state: null, error: '' };
+    }
+    const view = viewOf(directory);
+    if (view.stale && !view.loading) {
+      load(directory);
+    }
+    return view;
+  }
+
+  // After the dialogs of a flow that started at the control or its command: OpenCode leaves the focus nowhere. Once the
+  // dialog is gone, so not now.
+  function focusComposer() {
+    setTimeout(() => {
+      if (!disposed) {
+        Composer?.Focus?.();
+      }
+    }, 0);
+  }
+
+  function openPanelOf(sessionId) {
+    const tab = (Tabs?.List() || []).find((t) => t.sessionId === sessionId);
+    if (tab) {
+      Tabs.Focus(tab.id); // leaves the settings
+    }
+    Layout.OpenPanel(PANEL_ID, { sessionId });
+  }
+
+  function closeCurrentSetup() {
+    currentChat = null;
+    Dialog.Close();
+  }
+
+  // Before a row leads elsewhere. Nothing in the API closes the control's menu, but a dialog does: ours is opened empty
+  // and closed at once (measured in 2.7.0: the menu closes, and the panel then opens).
+  function leaveMenu(from) {
+    if (from === 'menu') {
+      currentChat = null;
+      Dialog.Open(CURRENT_SETUP_ID, {});
+    }
+    closeCurrentSetup();
+  }
+
+  // The menu stays open, and draws the new state in place.
+  async function removeFromMenu(ids, target) {
+    if (removing) {
+      return;
+    }
+    removing = true;
+    try {
+      await handleTemporary('removeTemporary', { ids }, target);
+    } finally {
+      removing = false;
+    }
+  }
+
+  // target: the chat and the project of the menu that was drawn, whatever is in front by now. state: what it was drawn from.
+  async function actCurrent(action, target, state, from) {
+    const flow = () => ({ ...flowOf(target, state), composer: true });
+    // a dialog that the flow opens closes the control's menu by itself
+    const replace = () => (from === 'dialog' ? closeCurrentSetup() : undefined);
+    switch (action.id) {
+      case 'retry':
+        return loadState(target.directory);
+      case 'remove':
+        return removeFromMenu([action.entry], target);
+      case 'clear':
+        return removeFromMenu(null, target);
+      case 'add':
+        replace();
+        return presets.openTemporary(flow());
+      case 'switch':
+        replace();
+        return presets.pick(flow(), state);
+      case 'panel':
+        leaveMenu(from);
+        return openPanelOf(target.sessionId);
+      default:
+        leaveMenu(from);
+        return Layout.OpenSettings(SETTINGS_PAGE_ID);
+    }
+  }
+
+  // from: 'menu' (the control's) or 'dialog'.
+  function drawCurrentSetup(chat, from) {
+    const view = chatView(chat.directory);
+    const { state } = view;
+    const target = { directory: chat.directory, sessionId: chat.sessionId, project: state?.project?.key };
+    return drawMenu(ui, menuOf(view, chat), (action) => {
+      userActed();
+      return actCurrent(action, target, state, from);
+    });
+  }
+
+  function openCurrentSetup() {
+    const tab = (Tabs?.List() || []).find((t) => t.active);
+    if (!tab) {
+      notifyError('Open a chat first: Current setup is that of a chat\'s project.');
+      return;
+    }
+    currentChat = { directory: tab.directory, sessionId: tab.sessionId || '' };
+    Dialog.Open(CURRENT_SETUP_ID, {});
+  }
+
+  if (ctx.AddComposerPill) {
+    control = ctx.AddComposerPill({
+      id: CURRENT_SETUP_ID,
+      show: (chat) => pillOf(chatView(chat.directory), chat, { syncing: syncing.size > 0 }),
+      renderMenu: (_view, chat) => drawCurrentSetup(chat, 'menu'),
+    });
+  }
+
+  ctx.AddCommand({
+    id: CURRENT_SETUP_ID,
+    title: 'Team Plugins: Current setup…',
+    description: 'What team plugins add to the chat in front, and its temporary additions',
+    run: openCurrentSetup,
+  });
+
   ctx.AddCommand({
     id: 'open-settings',
     title: 'Open Team Plugins settings',
@@ -588,8 +720,21 @@ function createWindowController(ctx, ui) {
     run: openPanel,
   });
 
+  currentDialog = ctx.AddDialog({
+    id: CURRENT_SETUP_ID,
+    title: 'Current setup',
+    size: 'small',
+    onDismiss: () => {
+      currentChat = null;
+      focusComposer();
+    },
+    render: () => (currentChat
+      ? ui.col({ w: 'full', pad: 12, scrollY: true }, [drawCurrentSetup(currentChat, 'dialog')])
+      : ui.col({}, [])),
+  });
+
   const presets = createPresetFlows(ctx, ui, {
-    rpc, notifyError, notifySuccess, invalidate, languageOf,
+    rpc, notifyError, notifySuccess, invalidate, languageOf, focusComposer,
   });
 
   ctx.AddDialog({

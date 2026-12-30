@@ -37,7 +37,8 @@ const marksLib = require('./marks');
 const pathsLib = require('./paths');
 const presetsLib = require('./presets');
 const resolved = require('./resolved');
-const { setupView } = require('./setupView');
+const { setupView, loadedEntries } = require('./setupView');
+const costLib = require('./cost');
 const mcpServers = require('./servers');
 const snapshots = require('./snapshots');
 
@@ -130,6 +131,37 @@ function questionText(repoName, names) {
 
 // The selection with what the temporary additions of `records` (additions.js) supply too.
 const withAdditions = (merged, eff, records) => temporary.overlay(merged, eff, records.map((record) => record.entry)).raw;
+
+// The ids that items published or loaded earlier have now. An id starts with the name of its repository, which can change
+// or go to another repository: only `repoKey` says whose item it is. Renames are followed for the unknown ids alone, as
+// each one goes through the whole catalog. Returns (items) => the ids of those of an active repository.
+function idsNow({ activeEntries, merged, effectives }) {
+  const nameOf = new Map(activeEntries.map(({ desc }) => [desc.key, desc.name]));
+  const known = new Set(effectives.flatMap(({ items }) => items.map((item) => item.id)));
+  return (items) => {
+    const ids = items.filter((item) => typeof item?.id === 'string' && nameOf.has(item.repoKey))
+      .map(({ id, repoKey }) => `${nameOf.get(repoKey)}${id.slice(id.indexOf(':'))}`);
+    return new Set([...ids.filter((id) => known.has(id)), ...repos.normalizeIds(merged, ids.filter((id) => !known.has(id)))]);
+  };
+}
+
+// Whether two paths are one folder, through links too.
+function sameFolder(a, b) {
+  const real = (folder) => {
+    try {
+      return fs.realpathSync(folder);
+    } catch {
+      return path.resolve(folder);
+    }
+  };
+  return real(a) === real(b);
+}
+
+// What the project loaded, with the context of the loaded version of each item (cost.js).
+function loadedContextsOf({ effectives, loadedItems, currentIds }) {
+  const index = new Map(effectives.flatMap(({ items }) => items.map((item) => [item.id, { item }])));
+  return costLib.loadedContexts(loadedEntries({ index, loadedItems, currentIds }));
+}
 
 // Match the publication's order: local clones first, then the configured managed repositories.
 function effectiveInRepositoryOrder(activeEntries, merged, selection) {
@@ -378,6 +410,55 @@ function createManager({
       }
     }
     return pauseByRepo;
+  }
+
+  // The items as a publication would have them with every plugin of `plugins` on, for the estimate of a change: one whose file
+  // is held has its last accepted version, else it can't be loaded, nor can a paused server. effectives: those of the clones.
+  async function asPublished({ activeEntries, effectives, pauseByRepo, plugins }) {
+    const versions = new Map(); // item id -> what classifyText says of the version that would be loaded
+    const run = makeGit(gitPath);
+    await Promise.all(activeEntries.map(async ({ desc }) => {
+      const pause = pauseByRepo.get(desc.key);
+      if (!pause?.code || !pause.record) {
+        return;
+      }
+      const own = plugins.filter((p) => p.repoKey === desc.key);
+      const { paused, held, agents } = pausing.pausedItems({
+        code: pause.code,
+        record: pause.record,
+        eff: new Map(own.map((p) => [p.name, { active: true, included: new Set(p.children.map((c) => c.id)) }])),
+        prefix: `${desc.name}:`,
+        kinds: OPENCODE_PAUSING_KINDS,
+      });
+      await Promise.all(own.flatMap((plugin) => {
+        const heldKeyOf = snapshots.buildHeldLookup(held.get(plugin.name), keyOfDisk(plugin.dir));
+        return plugin.children.map(async (child) => {
+          if (child.kind === 'mcp') {
+            if (paused.has(child.id)) {
+              versions.set(child.id, { supported: false });
+            }
+            return;
+          }
+          const file = convert.itemFile(child);
+          const heldKey = file && heldKeyOf?.(path.relative(plugin.dir, file).split(path.sep).join('/'));
+          if (heldKey) {
+            const found = await snapshots.acceptedFile({
+              run,
+              repoDir: desc.dir,
+              plugin: { path: updates.pluginPath(plugin, desc.dir), heldAgents: agents.get(plugin.name) },
+              record: pause.record,
+              cloneKey: desc.key,
+              heldKey,
+            });
+            versions.set(child.id, found ? convert.classifyText(child, found.bytes.toString('utf8')) : { supported: false });
+          }
+        });
+      }));
+    }));
+    return effectives.map(({ plugin, items }) => ({
+      plugin,
+      items: items.map((item) => (versions.has(item.id) ? { ...item, context: null, ...versions.get(item.id) } : item)),
+    }));
   }
 
   // A plugin as its folder in a snapshot has it: a paused file is missing there, or is the version accepted before.
@@ -767,16 +848,7 @@ function createManager({
     // a name is taken in a project, by what it has and by its own files
     const collisionMap = settings ? new Map()
       : collisions.resolveCollisions({ items: effective.namingOrder(effectives, view.eff, layer.entries), builtins, local }).collisions;
-    // The ids that items published or loaded earlier have now. An id starts with the name of its repository, which can change
-    // or go to another repository: only `repoKey` says whose item it is. Renames are followed for the unknown ids alone, as
-    // each one goes through the whole catalog.
-    const nameOf = new Map(activeEntries.map(({ desc }) => [desc.key, desc.name]));
-    const known = new Set(effectives.flatMap(({ items }) => items.map((item) => item.id)));
-    const currentIds = (items) => {
-      const ids = items.filter((item) => typeof item?.id === 'string' && nameOf.has(item.repoKey))
-        .map(({ id, repoKey }) => `${nameOf.get(repoKey)}${id.slice(id.indexOf(':'))}`);
-      return new Set([...ids.filter((id) => known.has(id)), ...repos.normalizeIds(merged, ids.filter((id) => !known.has(id)))]);
-    };
+    const currentIds = idsNow({ activeEntries, merged, effectives });
     const used = resolved.usedBy(manifest, settings
       ? [manifest.default, ...Object.values(manifest.projects)]
       : [resolved.setupInList(manifest, projectKey)]);
@@ -1001,6 +1073,7 @@ function createManager({
         directory,
         preset: { id: chosen.preset.id, name: chosen.preset.name },
         followsDefault: !data.projects[projectKey]?.presetId,
+        home: Boolean(directory) && sameFolder(directory, home), // OpenCode opens an unsent chat there by itself
         choices: { enabled: [...chosen.project.enabled], excluded: [...chosen.project.excluded] }, // as written
       },
       updateIntervalMinutes: polling.normalizeIntervalMinutes(cfgRes.config.updateIntervalMinutes), // the one in use
@@ -1010,17 +1083,25 @@ function createManager({
       repositories,
       plugins,
       pausedScripts,
-      presets: presetsLib.library({ data, merged, entries: activeEntries, usable: presetsLib.usableIn(effectives) }),
+      presets: presetsLib.library({
+        data, merged, entries: activeEntries, usable: presetsLib.usableIn(effectives), contexts: costLib.contextsOf(effectives),
+      }),
     };
     if (!settings) {
       const offered = setup.offeredUndo(lastUndo, { key: projectKey, setup: chosen, catalog: merged });
       if (lastUndo && !offered && undos.get(projectKey) === lastUndo) {
         undos.delete(projectKey);
       }
+      const saves = delivered && layer.entries.length > 0 ? presetsLib.savings({
+        published: await asPublished({ activeEntries, effectives, pauseByRepo, plugins: merged.plugins.filter((p) => layer.raw.get(p.name)?.active) }),
+        loaded: loadedContextsOf({ effectives, loadedItems, currentIds }),
+        own: { builtins, local },
+      }, layer) : new Map();
       const panel = setupView({
+        onlyPreset: data.presets.length === 1,
         state,
         merged,
-        preset: { name: chosen.preset.name, ...view.user },
+        preset: { id: chosen.preset.id, name: chosen.preset.name, ...view.user },
         choices: view.project,
         loadedItems,
         currentIds,
@@ -1028,7 +1109,7 @@ function createManager({
         failedRepos,
         waiting: state.waiting,
         undo: offered ? { id: offered.currentId, label: offered.label } : null,
-        temporary: { ...layer, scope: additionsLib.scopeText(directory), paused: pausedRows, loaded },
+        temporary: { ...layer, scope: additionsLib.scopeText(directory), paused: pausedRows, loaded, saves },
       });
       state.setup = panel.setup;
       state.repositories = state.repositories.map((r) => ({ ...r, counts: panel.counts?.repos.get(r.key) || null }));
@@ -1603,14 +1684,24 @@ function createManager({
   }
 
   // What presets.js works out an answer from. data: that of a fresh read of setup.json, else what the file says now.
-  // project: the key of the project of the request, or null. context: { projectDir, builtins } of that project.
-  async function presetContext({ project, context = {}, data = null }) {
+  // project: the key of the project of the request, or null. context: { projectDir, builtins } of that project, with
+  // { loadedItems, delivered } for an answer that says what a change costs there (estimate).
+  async function presetContext({ project, context = {}, data = null, estimate = false }) {
     const cfgRes = validConfig(project || undefined);
     const loaded = await loadCatalogsAndSelection(data ? { ...cfgRes, setup: data } : cfgRes);
     const pauseByRepo = await evaluatePauses(loaded);
     // what can't be read is an error: it would leave an item out of a copy
     const effectives = readStrictly(() => effectiveInRepositoryOrder(loaded.activeEntries, loaded.merged, loaded.rawEff));
+    // only a project that was given everything once has a number to start from
+    const given = estimate && context.delivered === true ? loadedContextsOf({
+      effectives,
+      loadedItems: context.loadedItems || [],
+      currentIds: idsNow({ activeEntries: loaded.activeEntries, merged: loaded.merged, effectives }),
+    }) : null;
     return {
+      loaded: given,
+      published: given && await asPublished({ activeEntries: loaded.activeEntries, effectives, pauseByRepo, plugins: loaded.merged.plugins }),
+      contexts: costLib.contextsOf(effectives),
       data: loaded.setup,
       merged: loaded.merged,
       entries: loaded.activeEntries,
@@ -1631,12 +1722,12 @@ function createManager({
 
   // The rows of the picker.
   async function listTemporary({ project, context } = {}) {
-    return presetsLib.temporaryList(await presetContext({ project, context }));
+    return presetsLib.temporaryList(await presetContext({ project, context, estimate: true }));
   }
 
   // What adding `source` would do, and the token that adding it takes.
   async function previewTemporary({ project, source, context } = {}) {
-    const { view, token, runsCode } = presetsLib.temporaryAddition(await presetContext({ project, context }), source);
+    const { view, token, runsCode } = presetsLib.temporaryAddition(await presetContext({ project, context, estimate: true }), source);
     return { view, token, runsCode };
   }
 
@@ -1693,7 +1784,7 @@ function createManager({
 
   // What an action on the presets would do, and the token that saving it takes.
   async function previewPreset({ project = null, action, context } = {}) {
-    const { view, token } = presetsLib.workOut(await presetContext({ project, context }), action);
+    const { view, token } = presetsLib.workOut(await presetContext({ project, context, estimate: true }), action);
     return { view, token };
   }
 

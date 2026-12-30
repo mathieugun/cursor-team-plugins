@@ -11,7 +11,7 @@ const keyOf = ({ kind, repoKey, id, name }) => [kind, repoKey, id, name].filter(
 function drawRow(ui, view, on, row) {
   const { note } = helpers(ui);
   const unused = row.skipped.filter((one) => !one.taken).length;
-  const second = `${row.added ? 'Already added' : `+${counted(row.items, 'item')}`} · ${row.detail}`;
+  const second = [...(row.added ? ['Already added'] : [`+${counted(row.items, 'item')}`, row.tokens]), row.detail].filter(Boolean).join(' · ');
   const left = [unused > 0 && `${unused} not used in OpenCode`, row.skipped.length > unused && `${row.skipped.length - unused} name already used`]
     .filter(Boolean).join(' · ');
   return ui.frame({

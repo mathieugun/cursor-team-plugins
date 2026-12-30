@@ -6,6 +6,7 @@
 const crypto = require('crypto');
 const { isScript } = require('../lib/codeVersions');
 const { selectionOf } = require('../lib/configured');
+const { costDifference, formatTokens } = require('../lib/context');
 const pausing = require('../lib/pausing');
 const personal = require('../lib/personal');
 const presetActions = require('../lib/presetActions');
@@ -14,6 +15,7 @@ const temporary = require('../lib/temporary');
 const { scopeText } = require('./additions');
 const agents = require('./agents');
 const collisions = require('./collisions');
+const costLib = require('./cost');
 const { namingOrder } = require('./effective');
 
 const KINDS = { mcp: 'MCP server' };
@@ -63,20 +65,31 @@ function followedIn(merged, value) {
 }
 const written = ({ enabled, excluded }) => ({ enabled: [...enabled], excluded: [...excluded] });
 
+// What a preset alone costs, whatever a project has. contexts: costLib.contextsOf.
+const presetCost = (merged, contexts, value) => costLib.sumOf(contexts, includedIn(merged, selectionOf({ catalog: merged, user: value }).eff));
+
 // What getState says of the presets. entries: { desc, catalog } of the repositories in use.
-function library({ data, merged, entries, usable }) {
+function library({ data, merged, entries, usable, contexts }) {
   const count = (value) => personal.counts(merged, value, { usable });
+  const costText = (value) => {
+    const cost = presetCost(merged, contexts, value);
+    return cost.total > 0 ? `${costLib.short(cost)} tokens` : '';
+  };
   return {
     mine: data.presets.map((preset) => {
       const { items, others, selections, exclusions } = count(preset);
       return {
         id: preset.id, name: preset.name, isDefault: preset.id === data.defaultId,
         projects: presetActions.usage(data, preset.id).count, items, unused: others, unavailable: selections + exclusions,
+        cost: costText(preset),
       };
     }),
     team: entries.flatMap(({ desc, catalog }) => (catalog.presets || []).map((preset) => {
       const { items, others } = count(teamValue(desc, preset));
-      return { repoKey: desc.key, repoName: desc.name, name: preset.name, description: preset.description, items, unused: others };
+      return {
+        repoKey: desc.key, repoName: desc.name, name: preset.name, description: preset.description, items, unused: others,
+        cost: costText(teamValue(desc, preset)),
+      };
     })),
   };
 }
@@ -238,6 +251,52 @@ function newlyPaused(ctx, index, from, to) {
   });
 }
 
+// The ids that get their name with a lasting selection and additions. own: { builtins, local } of the project.
+function namedIn(effectives, eff, entries, own) {
+  const { active } = collisions.resolveCollisions({ items: namingOrder(effectives, eff, entries), ...own });
+  return new Set(Object.values(active).flat().map((item) => item.id));
+}
+
+// What a change of a project's setup costs, from what it loaded; null when that isn't known. ctx.published: the items as a
+// publication would have them (manager.js asPublished). before, after: of temporary.overlay.
+function projectChange(ctx, before, after) {
+  if (!ctx.loaded) {
+    return null;
+  }
+  const own = ownNames(ctx);
+  return costLib.change({
+    loaded: ctx.loaded,
+    contexts: costLib.contextsOf(ctx.published),
+    before: namedIn(ctx.published, before.lasting, before.entries, own),
+    after: namedIn(ctx.published, after.lasting, after.entries, own),
+  });
+}
+
+// data: what previewData gave of a change in this project, whose additions stay.
+function projectText(ctx, data) {
+  const [before, after] = [data.from, data.to].map((eff) => temporary.overlay(ctx.merged, eff, entriesOf(ctx)));
+  const change = projectChange(ctx, before, after);
+  return change && costLib.changeText(change);
+}
+
+// The same of the presets alone, from the repositories as they are.
+function presetsText(ctx, data) {
+  const sum = (eff) => costLib.sumOf(ctx.contexts, includedIn(ctx.merged, eff));
+  return costLib.changeText({ from: sum(data.from), to: sum(data.to) }, { prospective: true });
+}
+
+const estimateOf = (ctx, value) => costLib.estimateText(presetCost(ctx.merged, ctx.contexts, value));
+
+// What each addition saves: entry id -> its text. layer: temporary.overlay.
+function savings({ published, loaded, own }, layer) {
+  const contexts = costLib.contextsOf(published);
+  const before = namedIn(published, layer.lasting, layer.entries, own);
+  return new Map(layer.entries.map((entry) => {
+    const after = namedIn(published, layer.lasting, layer.entries.filter((one) => one !== entry), own);
+    return [entry.id, costLib.savesText(costLib.change({ loaded, contexts, before, after }))];
+  }));
+}
+
 const section = (title, items, tone) => (items.length > 0 ? [{ title, items, ...(tone ? { tone } : {}) }] : []);
 const notUsed = (ids, index) => section('Not used in OpenCode', ids.map((id) => index.get(id)).filter((one) => !one.usable)
   .map((one) => `${label(one)} — ${one.reason}`));
@@ -386,13 +445,20 @@ const ACTIONS = {
     const change = { type: 'create', name, value, use: Boolean(action.use) };
     const source = includedIn(ctx.merged, selectionOf({ catalog: ctx.merged, user: team }).eff);
     if (action.use) {
-      const shown = comparison(ctx, index, presetActions.previewData(ctx.merged, current.preset, value, current.project, { usable: ctx.usable }), { here: true, source });
+      const data = presetActions.previewData(ctx.merged, current.preset, value, current.project, { usable: ctx.usable });
+      const shown = comparison(ctx, index, data, { here: true, source });
       shown.about.unshift(`This replaces ${current.preset.name} in this project and keeps all project customizations.`);
-      return { write, change, view: view(`Copy ${declared.name} from ${desc.name} and use ${name}?`, 'Copy and use', { ...shown, follow }) };
+      return {
+        write,
+        change,
+        cost: projectText(ctx, data),
+        view: view(`Copy ${declared.name} from ${desc.name} and use ${name}?`, 'Copy and use', { ...shown, follow }),
+      };
     }
     return {
       write,
       change,
+      cost: estimateOf(ctx, value),
       view: view(`Copy ${declared.name} from ${desc.name} as ${name}`, 'Save', {
         about: ['Nothing is turned on by the copy.', ...(desc.kind === 'local' ? [localNote(desc)] : [])],
         sections: contents(ctx, index, value, source),
@@ -410,6 +476,7 @@ const ACTIONS = {
     return {
       write: { name, value, project: ctx.project },
       change: { type: 'create', name, value },
+      cost: estimateOf(ctx, value),
       view: view(`Save the current setup as ${name}`, 'Save', {
         about: [`This project stays on ${preset.name}.`],
         sections: contents(ctx, indexOf(ctx.effectives), value, source),
@@ -425,11 +492,13 @@ const ACTIONS = {
     }
     const value = edited(ctx, preset, action);
     // the presets themselves are compared: this project's exclusions hide nothing
-    const shown = comparison(ctx, indexOf(ctx.effectives), presetActions.previewData(ctx.merged, preset, value, null, { usable: ctx.usable }));
+    const data = presetActions.previewData(ctx.merged, preset, value, null, { usable: ctx.usable });
+    const shown = comparison(ctx, indexOf(ctx.effectives), data);
     shown.about.unshift(...followers(ctx.data, preset.id), 'Each project keeps its customizations.');
     return {
       write: { id: preset.id, value },
       change: { type: 'edit', id: preset.id, value },
+      cost: presetsText(ctx, data),
       view: view(`Save changes to ${preset.name}?`, 'Save', shown),
     };
   },
@@ -440,7 +509,8 @@ const ACTIONS = {
       throw invalid('There are no project customizations to save.');
     }
     const value = personal.snapshot(ctx.merged, preset, project, true, { usable: ctx.usable });
-    const shown = comparison(ctx, indexOf(ctx.effectives), presetActions.previewData(ctx.merged, preset, value, null, { usable: ctx.usable }));
+    const data = presetActions.previewData(ctx.merged, preset, value, null, { usable: ctx.usable });
+    const shown = comparison(ctx, indexOf(ctx.effectives), data);
     shown.about.unshift(
       ...followers(ctx.data, preset.id),
       'The customizations of this project are saved into the preset and cleared here, redundant ones included. Other projects keep theirs.',
@@ -448,6 +518,7 @@ const ACTIONS = {
     return {
       write: { id: preset.id, value, project: ctx.project, cleared: written(project) },
       change: { type: 'edit', id: preset.id, value, absorb: true },
+      cost: presetsText(ctx, data),
       view: view(`Save customizations to ${preset.name}?`, 'Save', shown),
     };
   },
@@ -455,7 +526,8 @@ const ACTIONS = {
   default(ctx, action) {
     const preset = presetById(ctx.data, action.id);
     const old = presetById(ctx.data, ctx.data.defaultId);
-    const shown = comparison(ctx, indexOf(ctx.effectives), presetActions.previewData(ctx.merged, old, preset, null, { usable: ctx.usable }));
+    const data = presetActions.previewData(ctx.merged, old, preset, null, { usable: ctx.usable });
+    const shown = comparison(ctx, indexOf(ctx.effectives), data);
     const kept = Object.values(ctx.data.projects).filter((p) => p.presetId).length;
     shown.about.unshift(
       `Every project that didn't choose a preset switches from ${old.name} to ${preset.name}.`,
@@ -464,6 +536,7 @@ const ACTIONS = {
     return {
       write: { from: old.id, id: preset.id },
       change: { type: 'default', id: preset.id },
+      cost: presetsText(ctx, data),
       view: view(`Make ${preset.name} your default preset?`, 'Make default', shown),
     };
   },
@@ -475,6 +548,7 @@ const ACTIONS = {
     }
     const used = presetActions.usage(ctx.data, preset.id);
     let replacement = null;
+    let cost = null;
     let shown = { about: ['No project uses this preset.'], sections: [] };
     if (used.inUse) {
       if (!action.replacement) {
@@ -485,7 +559,9 @@ const ACTIONS = {
       if (replacement.id === preset.id) {
         throw invalid('Choose a different preset to replace this one.');
       }
-      shown = comparison(ctx, indexOf(ctx.effectives), presetActions.previewData(ctx.merged, preset, replacement, null, { usable: ctx.usable }));
+      const data = presetActions.previewData(ctx.merged, preset, replacement, null, { usable: ctx.usable });
+      shown = comparison(ctx, indexOf(ctx.effectives), data);
+      cost = presetsText(ctx, data);
       shown.about.unshift(
         ...(used.isDefault ? [`${replacement.name} becomes the default, for every project that follows it.`] : []),
         ...(used.count > 0 ? [`${plural(used.count, 'project')} that chose ${preset.name} will use ${replacement.name}.`] : []),
@@ -495,6 +571,7 @@ const ACTIONS = {
     return {
       write: { id: preset.id, replacement: replacement?.id || null, used },
       change: { type: 'delete', id: preset.id, replacement: replacement?.id },
+      cost,
       view: view(`Delete ${preset.name}?`, 'Delete', shown),
     };
   },
@@ -505,14 +582,15 @@ const ACTIONS = {
       throw invalid('The id of a preset is a text, or null for the default');
     }
     const target = presetById(ctx.data, action.id ?? ctx.data.defaultId);
-    const shown = comparison(ctx, indexOf(ctx.effectives),
-      presetActions.previewData(ctx.merged, current.preset, target, current.project, { usable: ctx.usable }), { here: true });
+    const data = presetActions.previewData(ctx.merged, current.preset, target, current.project, { usable: ctx.usable });
+    const shown = comparison(ctx, indexOf(ctx.effectives), data, { here: true });
     shown.about.unshift(action.id === null
       ? 'This project follows your default preset again. Its customizations stay in place.'
       : 'Your project customizations stay in place.');
     return {
       write: { project: ctx.project, id: action.id, from: current.project.presetId || null, default: ctx.data.defaultId },
       change: { type: 'use', id: action.id ?? undefined },
+      cost: projectText(ctx, data),
       view: view(action.id === null ? `Use your default (${target.name}) in this project?` : `Use ${target.name} in this project?`,
         'Use in this project', shown),
     };
@@ -568,6 +646,11 @@ function temporaryList(ctx) {
   const holders = new Map(Object.values(active).flat().filter((item) => item.kind !== 'rule').map((item) => [nameKey(item), item]));
   const position = new Map(ctx.effectives.flatMap(({ items }) => items).map((item, i) => [item.id, i]));
   const extra = temporary.extraItems(merged, layer, (_plugin, child) => usable(child));
+  // once over what is loaded, so that hundreds of rows stay fast
+  const difference = ctx.loaded && costDifference([...ctx.loaded.values()]);
+  const contexts = ctx.loaded && costLib.contextsOf(ctx.published);
+  const tokensOf = (items) => (difference ? `~+${formatTokens(difference(items
+    .filter((item) => !ctx.loaded.has(item.id)).map((item) => contexts.get(item.id))))} tokens` : '');
 
   const row = (source, entry, full) => {
     const items = extra(entry).sort((a, b) => position.get(a.id) - position.get(b.id)).map((c) => index.get(c.id).item);
@@ -581,6 +664,7 @@ function temporaryList(ctx) {
       detail: entry.source,
       added: temporary.isAdded(layer.entries, entry),
       items: loading.length,
+      tokens: tokensOf(loading),
       names: loading.map((item) => item.name),
       skipped: [
         ...unused.map((one) => ({ name: label(one), reason: one.reason })),
@@ -656,7 +740,10 @@ function temporaryAddition(ctx, source) {
   const added = view(`Add ${entry.label} temporarily?`, 'Add temporarily', shown);
   // an update of a repository that it takes from is another thing to add
   const commits = [...new Set(comesOn.map((one) => one.plugin.repoKey))].map((key) => ctx.pauseByRepo.get(key)?.commit || '');
-  return { entry, view: added, runsCode, token: hash([entry.id, [...entry.repositories], commits, added, runsCode]) };
+  const token = hash([entry.id, [...entry.repositories], commits, added, runsCode]);
+  // after the token: what is loaded can change between the look and the addition
+  const change = projectChange(ctx, layer, after);
+  return { entry, view: change ? { ...added, cost: costLib.changeText(change) } : added, runsCode, token };
 }
 
 const FIELDS = ['type', 'id', 'name', 'team', 'follow', 'use', 'changes', 'version', 'replacement'];
@@ -666,8 +753,9 @@ function workOut(ctx, action, { token } = {}) {
   if (!Object.hasOwn(ACTIONS, action?.type)) {
     throw invalid('Unknown preset action.');
   }
-  const { write, view: shown, change } = ACTIONS[action.type](ctx, action, { token });
-  return { view: shown, change, token: hash([FIELDS.map((field) => action[field] ?? null), write, shown]) };
+  const { write, view: shown, change, cost } = ACTIONS[action.type](ctx, action, { token });
+  // the cost is added after the token: what is loaded can change between the look and the save
+  return { view: cost ? { ...shown, cost } : shown, change, token: hash([FIELDS.map((field) => action[field] ?? null), write, shown]) };
 }
 
 // Refuses an action that isn't what was shown.
@@ -677,4 +765,4 @@ function checkShown(action, token, now) {
   }
 }
 
-module.exports = { usableIn, library, answer, workOut, checkShown, temporaryList, temporaryAddition };
+module.exports = { usableIn, library, answer, workOut, checkShown, temporaryList, temporaryAddition, savings };
