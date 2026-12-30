@@ -2,7 +2,7 @@
 
 // Runs the OpenCode plugin in the real OpenCode Desktop, on macOS, without a window.
 //
-//   node scripts/opencode-live-test.js [main | presets | setup] [--npm] [--keep]
+//   node scripts/opencode-live-test.js [main | presets | setup | temporary] [--npm] [--keep]
 //
 // Without a name, all scenarios run at the same time, each in an app of its own.
 // The app is OPENCODE_APP, else /Applications/OpenCode.app; it is only read. A copy of it runs with its own home folder
@@ -31,11 +31,12 @@ const { matches } = require('../opencode/agents');
 const { makeTestRepo } = require('./make-test-repo');
 const { presetScenario } = require('./opencode-live-presets');
 const { setupScenario } = require('./opencode-live-setup');
+const { temporaryScenario } = require('./opencode-live-temporary');
 const { name: PACKAGE } = require('../opencode/package.json');
 const { buildTarball } = require('./package-opencode');
 const { gitConfigText, testEnv } = require('./test');
 
-const SCENARIOS = ['main', 'presets', 'setup'];
+const SCENARIOS = ['main', 'presets', 'setup', 'temporary'];
 const CALL_MS = 10000;
 const WAIT_MS = 12000;
 
@@ -376,6 +377,7 @@ function changeInstalled(dir, root) {
 }
 
 const reloadsFile = (root) => path.join(root, 'reloads.log');
+const reloadsNoted = (root) => (fs.existsSync(reloadsFile(root)) ? fs.readFileSync(reloadsFile(root), 'utf8').trim().split('\n') : []);
 
 function commitAndPush(work, files, message) {
   for (const [rel, text] of Object.entries(files)) {
@@ -424,8 +426,10 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
   // Most steps tick the same in both projects, which then say and load the same; nothing here reloads one.
   const look = async (dir) => {
     // two projects can have the same items through different choices
-    const { project: _project, setup: { customizations: _customizations, ...shown }, ...state } = await service().rpc('getState', dir);
-    return { state: { ...state, setup: shown }, loaded: await teamItems(dir) };
+    const {
+      project: _project, setup: { customizations: _customizations, temporary: { scope: _scope, entries }, ...shown }, ...state
+    } = await service().rpc('getState', dir);
+    return { state: { ...state, setup: { ...shown, temporary: entries } }, loaded: await teamItems(dir) };
   };
   const setupFile = path.join(data, 'setup.json');
   const projectOf = async (dir) => (await service().rpc('getState', dir)).project;
@@ -440,7 +444,6 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     const { enabled, excluded } = (await projectOf(dir)).choices;
     return [enabled, excluded];
   };
-  const reloadsNoted = () => (fs.existsSync(reloadsFile(root)) ? fs.readFileSync(reloadsFile(root), 'utf8').trim().split('\n') : []);
   // For `timed`: whether a location has loaded a snapshot newer than the one published now. Its state can't tell: the
   // generation is read from the shared list, and a script is accepted before it is published.
   const newSnapshot = () => {
@@ -599,7 +602,7 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
   fs.symlinkSync(linked, configFile);
   await step('a plugin ticked in the panel loads its skill, command and agent in this project only', async () => {
     const settings = fs.readFileSync(linked, 'utf8');
-    const reloads = reloadsNoted().length;
+    const reloads = reloadsNoted(root).length;
     const from = Date.now();
     await drive.click('Review (test)', { role: 'checkbox' });
     await until('it is loaded', async () => {
@@ -608,7 +611,7 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     });
     note(`ticked in the panel: loaded after ${Date.now() - from} ms`);
     await delay(700);
-    assert.deepEqual([...new Set(reloadsNoted().slice(reloads))], [first], 'no other project reloads');
+    assert.deepEqual([...new Set(reloadsNoted(root).slice(reloads))], [first], 'no other project reloads');
     assert.deepEqual((await teamItems(second)).skills, []);
     assert.deepEqual([await choices(first), await choices(second)], [[['team:review'], []], [[], []]]);
     assert.equal(fs.readFileSync(linked, 'utf8'), settings, 'a tick writes nothing in team-plugins.json');
@@ -746,11 +749,11 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     }
     for (const dir of projects) {
       for (const checked of [true, false]) {
-        const before = reloadsNoted().length;
+        const before = reloadsNoted(root).length;
         await tickIn(dir, 'other:docs', checked);
         await until('it is loaded or gone', async () => (await teamItems(dir)).skills.includes('write-readme') === checked);
         await delay(700);
-        assert.deepEqual(reloadsNoted().slice(before), [dir]);
+        assert.deepEqual(reloadsNoted(root).slice(before), [dir]);
       }
     }
     await allAgree();
@@ -1379,14 +1382,19 @@ async function fakeModel() {
   return { requests, readFile, url: `http://127.0.0.1:${server.address().port}/v1`, close: () => server.close() };
 }
 
-// The app is stopped: its command-line program loads what it published. start(args, env): runs that program.
-async function commandLineScenario({ step, start, root, data, configDir, project, secondProject, localDir }) {
-  const model = await fakeModel();
+// Names the model in OpenCode's settings.
+function useModel(configDir, model) {
   const settings = path.join(configDir, 'opencode.json');
   fs.writeFileSync(settings, JSON.stringify({
     ...JSON.parse(fs.readFileSync(settings, 'utf8')),
     provider: { fake: { name: 'Fake', npm: '@ai-sdk/openai-compatible', options: { baseURL: model.url, apiKey: 'x' }, models: { fake: { name: 'Fake', limit: { context: 100000, output: 1000 } } } } },
   }));
+}
+
+// The app is stopped: its command-line program loads what it published. start(args, env): runs that program.
+async function commandLineScenario({ step, start, root, data, configDir, project, secondProject, localDir }) {
+  const model = await fakeModel();
+  useModel(configDir, model);
   // The server that every command-line session has, on a port of ours so that the test can ask it too.
   const serve = async (use) => {
     const child = start(['serve', '--port', String(await freePort())]);
@@ -1522,13 +1530,25 @@ async function commandLineScenario({ step, start, root, data, configDir, project
 }
 
 // Every process whose command names this run's folder is ours: the app's background service outlives it.
-function stopAll(root) {
-  for (const line of run('/bin/ps', ['-axo', 'pid=,command=']).split('\n')) {
+function processesOf(root) {
+  return run('/bin/ps', ['-axo', 'pid=,command=']).split('\n').flatMap((line) => {
     const [, pid, command] = /^\s*(\d+) (.*)$/.exec(line) || [];
-    if (command?.startsWith(root)) {
-      process.kill(Number(pid), 'SIGKILL');
-    }
+    return command?.startsWith(root) ? [{ pid: Number(pid), command }] : [];
+  });
+}
+
+function stopAll(root) {
+  for (const { pid } of processesOf(root)) {
+    process.kill(pid, 'SIGKILL');
   }
+}
+
+// The server of the app, which starts another by itself when it runs. Returns the id of its process.
+function killServer(root) {
+  const [server, ...more] = processesOf(root).filter(({ command }) => / serve --service/.test(command));
+  assert.ok(server && more.length === 0, 'the app has one server');
+  process.kill(server.pid, 'SIGKILL');
+  return server.pid;
 }
 
 // Every scenario in a process of its own. Resolves to whether all passed.
@@ -1556,7 +1576,7 @@ async function main(argv) {
     process.exitCode = await runAll(names.length ? names : SCENARIOS, argv.filter((arg) => arg.startsWith('--'))) ? 0 : 1;
     return;
   }
-  const more = { presets: presetScenario, setup: setupScenario }[names[0]]; // those with a file of their own
+  const more = { presets: presetScenario, setup: setupScenario, temporary: temporaryScenario }[names[0]]; // those with a file of their own
   const keep = argv.includes('--keep');
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'team-plugins-')));
   const home = path.join(root, 'home');
@@ -1579,6 +1599,7 @@ async function main(argv) {
   process.env = testEnv(process.env, gitConfig, path.join(root, 'xdg'));
   let app;
   let drive;
+  let model;
   let failed = null;
   const started = Date.now();
   try {
@@ -1619,11 +1640,41 @@ async function main(argv) {
       unpackPlugin(root, configDir);
     }
 
+    // Runs the command-line program.
+    const start = (args, extra = {}, cwd = project) => {
+      const child = spawn(cli[0], [...cli.slice(1), ...args], {
+        cwd, env: { ...cliEnv, ...extra }, stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let output = '';
+      for (const stream of [child.stdout, child.stderr]) {
+        stream.on('data', (chunk) => {
+          output += chunk;
+          fs.appendFileSync(logFile, chunk);
+        });
+      }
+      return { output: () => output, ended: () => child.exitCode !== null, kill: () => child.kill('SIGKILL') };
+    };
+    if (names[0] === 'temporary') {
+      model = await fakeModel();
+      useModel(configDir, model);
+    }
+
     const log = fs.openSync(logFile, 'w');
-    app = spawn('/usr/bin/sandbox-exec', ['-f', profile, path.join(bundle, 'Contents', 'MacOS', 'OpenCode')], {
-      cwd: project, env, stdio: ['ignore', log, log],
-    });
-    drive = await Drive.open(port);
+    // Also a second time, after the offscreen Desktop process is stopped.
+    const launch = async () => {
+      app = spawn('/usr/bin/sandbox-exec', ['-f', profile, path.join(bundle, 'Contents', 'MacOS', 'OpenCode')], {
+        cwd: project, env, stdio: ['ignore', log, log],
+      });
+      drive = await Drive.open(port);
+      return drive;
+    };
+    await launch();
+    const quit = async () => {
+      // The app runs without a window server, so stop Desktop directly and leave its background service up.
+      app.kill('SIGTERM');
+      await until('the app ends', () => app.exitCode !== null || app.signalCode !== null);
+      drive.socket.close();
+    };
     const service = () => {
       const { url, password } = JSON.parse(fs.readFileSync(path.join(stateDir, 'opencode', 'service.json'), 'utf8'));
       return client(url, password);
@@ -1639,6 +1690,7 @@ async function main(argv) {
       await more({
         step, drive, root, data, team, other, work, service, project, secondProject, secret: SECRET, serverText: SERVER_TEXT,
         commitAndPush, convertedRecord, serversFile, serversOf, startsIn, until, delay, run,
+        launch, quit, start, model, client, freePort, reloadsNoted: () => reloadsNoted(root), killServer: () => killServer(root),
       });
     } else {
       await scenario({ step, note, drive, root, configFile, data, team, other, work, localDir, service, projects: [project, secondProject] });
@@ -1648,19 +1700,6 @@ async function main(argv) {
       drive = null;
       app.kill('SIGKILL');
       stopAll(root);
-      const start = (args, more = {}) => {
-        const child = spawn(cli[0], [...cli.slice(1), ...args], {
-          cwd: project, env: { ...cliEnv, ...more }, stdio: ['ignore', 'pipe', 'pipe'],
-        });
-        let output = '';
-        for (const stream of [child.stdout, child.stderr]) {
-          stream.on('data', (chunk) => {
-            output += chunk;
-            fs.appendFileSync(logFile, chunk);
-          });
-        }
-        return { output: () => output, ended: () => child.exitCode !== null, kill: () => child.kill('SIGKILL') };
-      };
       await commandLineScenario({ step, start, root, data, configDir, project, secondProject, localDir });
     }
   } catch (err) {
@@ -1675,6 +1714,7 @@ async function main(argv) {
   }
   app?.kill('SIGKILL');
   stopAll(root);
+  model?.close();
   if (failed) {
     console.error(`FAIL ${failed.stack}\nThe app's log, a screenshot (end.png) and its data are in ${root}`);
     process.exitCode = 1;

@@ -4,13 +4,17 @@
 // worked out from one fresh read. Nothing here takes a lock or writes: opencode/manager.js does.
 
 const crypto = require('crypto');
+const { isScript } = require('../lib/codeVersions');
 const { selectionOf } = require('../lib/configured');
 const pausing = require('../lib/pausing');
 const personal = require('../lib/personal');
 const presetActions = require('../lib/presetActions');
 const setup = require('../lib/setup');
+const temporary = require('../lib/temporary');
+const { scopeText } = require('./additions');
 const agents = require('./agents');
 const collisions = require('./collisions');
+const { namingOrder } = require('./effective');
 
 const KINDS = { mcp: 'MCP server' };
 // The actions that are shown before they are saved: saving one takes the token of what was shown.
@@ -102,13 +106,19 @@ function editorOf(ctx, preset) {
 
 const NEW_PRESET = Object.freeze({ enabled: [], excluded: [] });
 
-// The names, in this project, that are taken: item id -> { winner }. eff: the selection that would load.
-function collisionsOf(ctx, eff) {
-  const items = ctx.effectives.flatMap(({ plugin, items: all }) =>
-    all.filter((item) => item.supported && eff.get(plugin.name).included.has(item.id)));
+const entriesOf = (ctx) => ctx.records.map((record) => record.entry);
+
+// What takes names in this project besides the team's items: its own files and what OpenCode has.
+function ownNames(ctx) {
   const { projectDir = '', builtins = {} } = ctx.context;
   const local = collisions.discoverLocalItems({ projectDir, env: ctx.env, home: ctx.home, platform: ctx.platform });
-  return collisions.resolveCollisions({ items, builtins, local }).collisions;
+  return { builtins, local };
+}
+
+// The names, in this project, that are taken: item id -> { winner }. eff: the lasting selection that would load; entries: the
+// temporary additions with it, as temporary.overlay gives them.
+function collisionsOf(ctx, eff, entries = []) {
+  return collisions.resolveCollisions({ items: namingOrder(ctx.effectives, eff, entries), ...ownNames(ctx) }).collisions;
 }
 
 const localNote = (desc) => `Changes in ${desc.source} take effect without a review.`;
@@ -234,9 +244,16 @@ const notUsed = (ids, index) => section('Not used in OpenCode', ids.map((id) => 
 
 // What a change of the selection shows, as { about, sections }. here: the change is of this project's setup, where a name
 // can be taken. source: the ids that a copy was made from, whose unusable items it may have left out.
-function comparison(ctx, index, data, { here = false, source = null } = {}) {
-  const { from, to, added, removed, follows, stops, unavailable } = data;
-  const taken = here ? collisionsOf(ctx, to) : new Map();
+function comparison(ctx, index, data, { here = false, source = null, taken: given = null } = {}) {
+  let shown = data;
+  let taken = given || new Map();
+  if (here) {
+    // the additions stay whatever the lasting choices become: what they supply isn't turned off
+    const [before, after] = [data.from, data.to].map((eff) => temporary.overlay(ctx.merged, eff, entriesOf(ctx)));
+    shown = { ...data, from: before.raw, to: after.raw, ...presetActions.selectionData(ctx.merged, before.raw, after.raw, { usable: ctx.usable }) };
+    taken = collisionsOf(ctx, data.to, after.entries);
+  }
+  const { from, to, added, removed, follows, stops, unavailable } = shown;
   const loads = added.items.filter((c) => !taken.has(c.id)).map((c) => index.get(c.id));
   const agentLines = loads.filter((one) => one.kind === 'agent').map((one) => {
     const rights = agentRights(one, ctx.platform);
@@ -502,6 +519,146 @@ const ACTIONS = {
   },
 };
 
+// ---- temporary additions (request 102) ---------------------------------------------------------------------------------
+
+// The lasting selection of the project of the request, and what its additions make of it.
+function projectLayer(ctx) {
+  const { preset, project } = projectSetup(ctx);
+  const { eff } = selectionOf({ catalog: ctx.merged, user: preset, project });
+  return { lasting: eff, layer: temporary.overlay(ctx.merged, eff, entriesOf(ctx)) };
+}
+
+const teamAs = (desc, declared) => ({ value: teamValue(desc, declared), source: { key: desc.key, name: desc.name } });
+const versionOf = (entry) => hash([...entry.repositories]);
+
+// What a source of a request names: { entry, full }. entry: of the items that OpenCode can load. full: the ids of everything
+// that was chosen, to say what is left out.
+function chosen(ctx, source) {
+  const { merged, usable } = ctx;
+  const both = (make) => ({ entry: make({ usable }), full: make({}).ids });
+  if (source?.kind === 'personal') {
+    const preset = presetById(ctx.data, source.id);
+    return both((options) => temporary.presetEntry(merged, preset, undefined, options));
+  }
+  if (source?.kind === 'team') {
+    const { desc, declared } = teamPreset(ctx, source);
+    return both((options) => temporary.presetEntry(merged, declared, teamAs(desc, declared), options));
+  }
+  if (source?.kind !== 'plugin' && source?.kind !== 'item') {
+    throw invalid('Unknown addition.');
+  }
+  const plugin = merged.plugins.find((p) => p.repoKey === source.repoKey
+    && (source.kind === 'plugin' ? p.name === source.id : p.children.some((c) => c.id === source.id)));
+  if (!plugin) {
+    throw failed('not_found', 'This plugin or item doesn\'t exist any more.');
+  }
+  const item = source.kind === 'item' ? plugin.children.find((c) => c.id === source.id) : undefined;
+  return both((options) => temporary.catalogEntry(plugin, item, options));
+}
+
+// What the picker lists, in Cursor's order: my presets, the team's, plugins, items. The names that are taken are worked out
+// once, and each row asks for its own items alone, so that hundreds of rows stay fast.
+function temporaryList(ctx) {
+  const { merged, usable } = ctx;
+  const index = indexOf(ctx.effectives);
+  const { lasting, layer } = projectLayer(ctx);
+  const own = ownNames(ctx);
+  const nameKey = (item) => `${item.kind} ${item.openCodeName || item.name}`;
+  const { active } = collisions.resolveCollisions({ items: namingOrder(ctx.effectives, lasting, layer.entries), ...own });
+  const holders = new Map(Object.values(active).flat().filter((item) => item.kind !== 'rule').map((item) => [nameKey(item), item]));
+  const position = new Map(ctx.effectives.flatMap(({ items }) => items).map((item, i) => [item.id, i]));
+  const extra = temporary.extraItems(merged, layer, (_plugin, child) => usable(child));
+
+  const row = (source, entry, full) => {
+    const items = extra(entry).sort((a, b) => position.get(a.id) - position.get(b.id)).map((c) => index.get(c.id).item);
+    const present = [...new Set(items.map((item) => holders.get(nameKey(item))).filter(Boolean))];
+    const taken = collisions.resolveCollisions({ items: [...present, ...items], ...own }).collisions;
+    const unused = full.map((id) => index.get(id)).filter((one) => one && !one.usable);
+    const loading = items.filter((item) => !taken.has(item.id));
+    return {
+      source: { ...source, version: versionOf(entry) },
+      label: entry.label,
+      detail: entry.source,
+      added: temporary.isAdded(layer.entries, entry),
+      items: loading.length,
+      names: loading.map((item) => item.name),
+      skipped: [
+        ...unused.map((one) => ({ name: label(one), reason: one.reason })),
+        ...items.filter((item) => taken.has(item.id))
+          .map((item) => ({ name: label(index.get(item.id)), reason: `${taken.get(item.id).winner} has the same name`, taken: true })),
+      ],
+    };
+  };
+  const preset = (source) => {
+    const { entry, full } = chosen(ctx, source);
+    return row(source, entry, full);
+  };
+  // a plugin or an item without anything that can be loaded has no row; a preset says what it skips
+  const listed = (source, entry, full) => (entry.ids.length > 0 ? [row(source, entry, full)] : []);
+  return {
+    scope: scopeText(ctx.context.directory),
+    rows: [
+      ...ctx.data.presets.map((p) => preset({ kind: 'personal', id: p.id })),
+      ...ctx.entries.flatMap(({ desc, catalog }) =>
+        (catalog.presets || []).map((p) => preset({ kind: 'team', repoKey: desc.key, name: p.name }))),
+      ...merged.plugins.flatMap((p) => listed(
+        { kind: 'plugin', repoKey: p.repoKey, id: p.name },
+        temporary.catalogEntry(p, undefined, { usable }),
+        p.children.map((c) => c.id),
+      )),
+      ...merged.plugins.flatMap((p) => p.children.flatMap((c) =>
+        listed({ kind: 'item', repoKey: p.repoKey, id: c.id }, temporary.catalogEntry(p, c, { usable }), []))),
+    ],
+  };
+}
+
+// Skill files on disk can include scripts that the committed code scan didn't see.
+const hasScript = (child) => child.kind === 'skill' && Boolean(child.moreFiles || (child.files || []).some((f) => isScript(f.name)));
+
+// What adding `source` would do: { entry, view, token, runsCode }. runsCode: it brings an agent, a server or a script, or
+// that can't be told, and the user sees it first. An item whose name is taken counts: it comes on once the other is unticked.
+function temporaryAddition(ctx, source) {
+  const { merged, usable } = ctx;
+  const { entry, full } = chosen(ctx, source);
+  if (source.version !== undefined && source.version !== versionOf(entry)) {
+    throw stale('What it holds changed since the list was shown. Choose it again.');
+  }
+  const { lasting, layer } = projectLayer(ctx);
+  if (temporary.isAdded(layer.entries, entry)) {
+    throw invalid(`${entry.label} is already added. Remove it first to choose its current contents.`);
+  }
+  if (entry.ids.length === 0) {
+    throw invalid(`${entry.label} has no item that OpenCode can load.`);
+  }
+  const index = indexOf(ctx.effectives);
+  const after = temporary.overlay(merged, lasting, [...entriesOf(ctx), entry]);
+  const none = { added: [], removed: [] };
+  const data = {
+    from: layer.raw,
+    to: after.raw,
+    ...presetActions.selectionData(merged, layer.raw, after.raw, { usable }),
+    follows: [],
+    stops: [],
+    unavailable: { enabled: none, excluded: none },
+  };
+  const shown = comparison(ctx, index, data, { taken: collisionsOf(ctx, lasting, after.entries), source: full.filter((id) => index.has(id)) });
+  shown.about.unshift(scopeText(ctx.context.directory));
+
+  const comesOn = data.added.items.map((c) => index.get(c.id));
+  const repoOf = (one) => ctx.entries.find(({ desc }) => desc.key === one.plugin.repoKey).desc;
+  const skillScripts = comesOn.filter((one) => hasScript(one.child));
+  if (skillScripts.length > 0) {
+    shown.sections.push(...section('Skills with scripts or additional files', skillScripts.map(label), 'warning'));
+  }
+  const runsCode = comesOn.some((one) => one.kind === 'agent' || one.kind === 'mcp'
+    || (repoOf(one).kind !== 'local' && !pauseOf(ctx, repoOf(one)))) || skillScripts.length > 0
+    || scriptsTurnedOn(ctx, data.from, data.to).length > 0;
+  const added = view(`Add ${entry.label} temporarily?`, 'Add temporarily', shown);
+  // an update of a repository that it takes from is another thing to add
+  const commits = [...new Set(comesOn.map((one) => one.plugin.repoKey))].map((key) => ctx.pauseByRepo.get(key)?.commit || '');
+  return { entry, view: added, runsCode, token: hash([entry.id, [...entry.repositories], commits, added, runsCode]) };
+}
+
 const FIELDS = ['type', 'id', 'name', 'team', 'follow', 'use', 'changes', 'version', 'replacement'];
 
 // { view, token, change }: what an action would show and write now. token: what the caller was shown, when saving.
@@ -520,4 +677,4 @@ function checkShown(action, token, now) {
   }
 }
 
-module.exports = { usableIn, library, answer, workOut, checkShown };
+module.exports = { usableIn, library, answer, workOut, checkShown, temporaryList, temporaryAddition };

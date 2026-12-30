@@ -3328,15 +3328,7 @@ function keepInProject(node) {
   if (!node?.key) {
     return;
   }
-  // Already selected, possibly paused. Making it permanent must never count as a review.
-  return editSetup((data, key) => {
-    const now = setup.setupOf(data, key);
-    const layer = windowSelection(catalog, now);
-    const owner = selection.findOwner(catalog, node.key);
-    if (owner?.child && layer.suppliers.has(node.key) && !layer.lasting.get(owner.plugin.name).included.has(node.key)) {
-      setup.setProjectChoices(data, key, catalog, selection.customize(catalog, normalizedSetup(now).project, node.key, true));
-    }
-  });
+  return editSetup((data, key) => temporary.keepItem(data, key, catalog, additions, node.key));
 }
 
 const temporaryAction = {

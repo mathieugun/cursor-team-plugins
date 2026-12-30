@@ -1155,6 +1155,14 @@
   - A window narrower than 768 points offers only panels with a `mobile` view (a tab, or an entry of **More…** with `kind: 'menu'`).
   - Undo lives in the server part's memory, one per project, with the raw project entry from before. It is offered only while the project's
     setup is what the untick left, so every other change ends it without being told.
+- Temporary additions (request 102, OpenCode 2.7.0): a location reload ended all instances within 20 ms, then recreated them about 130 ms
+  later. They share the server's `globalThis`, so a store keyed by data folder survives this gap. Cmd+Q left the server running, and an
+  open project stayed loaded through four idle minutes. The store is scoped to the process and each entry owns its publication result, so
+  a result written after removal belongs to a detached record. That lets Clear unload while a sync is still in progress.
+  - The native picker showed four rows. The plugin's virtual list held 600 choices, opened in 25 ms and filtered in 10 ms, with 11 rows
+    visible at 1,100 points. Tab moves from the filter to the rows and Enter chooses.
+  - OpenCode reads the project's lasting items before the additions, which gives them priority when names collide. A separate server
+    sharing the data folder has only its own in-memory additions, so ticks there guard only the temporary uses known to that process.
 - Convert to OpenCode (request 73, `lib/openCode.js`, `lib/openCodeConvert.js`):
   - The frontmatter of an OpenCode agent is read by a strict parser of our own, and what isn't surely read is an error. OpenCode reads a file with an
     unknown key and none of its new ones in its old format: the agent then has every tool (probe, OpenCode 2.6.7: `readonly: true` restricted nothing).

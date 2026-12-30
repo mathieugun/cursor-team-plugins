@@ -4,6 +4,7 @@
 // stack of views. The server part works everything out (opencode/presets.js). Self-contained: see init.js.
 
 const { drawPreset, boxesOf } = require('./presetDialog');
+const { drawTemporary } = require('./temporaryDialog');
 
 const DIALOG_ID = 'presets';
 
@@ -24,6 +25,8 @@ function createPresetFlows(ctx, ui, deps) {
   const filter = ctx.CreateEditor ? ctx.CreateEditor('') : null;
 
   const redraw = () => dialog?.Refresh?.();
+  let drawings = 0; // the rows of the picker are drawn again only when this differs
+  let adding = false; // a temporary addition that was chosen is under way
   filter?.Changed?.Connect(redraw);
 
   const call = (flow, method, input) => rpc(method, input, flow.location ? { directory: flow.location } : undefined);
@@ -58,6 +61,12 @@ function createPresetFlows(ctx, ui, deps) {
 
   async function ask(view) {
     const { flow, kind } = view;
+    if (kind === 'temporary') {
+      return call(flow, 'listTemporary', { project: flow.project });
+    }
+    if (kind === 'look' && view.source) {
+      return call(flow, 'previewTemporary', { project: flow.project, source: view.source });
+    }
     if (kind === 'file') {
       return call(flow, 'getItemFile', { id: view.id });
     }
@@ -87,7 +96,7 @@ function createPresetFlows(ctx, ui, deps) {
       view.message = messageOf(err);
       // what was ticked no longer fits the preset: the editor is asked again, and then keeps the ticks that still have a box
       const under = stack[stack.indexOf(view) - 1];
-      if (view.kind === 'look' && view.action.type === 'edit' && under?.kind === 'editor') {
+      if (view.kind === 'look' && view.action?.type === 'edit' && under?.kind === 'editor') {
         stack.splice(stack.indexOf(view), 1);
         under.message = view.message;
         await load(under);
@@ -162,6 +171,84 @@ function createPresetFlows(ctx, ui, deps) {
       await load(view);
     }
   }
+
+  // ---- temporary additions ----------------------------------------------------------------------------------------
+
+  // shown: the preview that was added, whose first line is the scope.
+  function added(label, shown, from) {
+    notifySuccess(`Added ${label} temporarily. ${shown.view.about[0]}`);
+    if (stack.at(-1) === from && from) {
+      close();
+    }
+    invalidate();
+  }
+
+  const addOf = (flow, source, { token }) => call(flow, 'addTemporary', { project: flow.project, source, token });
+
+  // What was chosen is added at once when it runs no code, else it is shown first. from: the view that it was chosen in.
+  async function choose(flow, source, label, from = null) {
+    if (adding) {
+      return;
+    }
+    adding = true;
+    if (from) {
+      from.message = '';
+    }
+    try {
+      const shown = await call(flow, 'previewTemporary', { project: flow.project, source });
+      if (from && !alive(from)) {
+        return; // cancelled meanwhile
+      }
+      if (shown.runsCode) {
+        // The picker version has been checked. The token now guards the confirmation and the preview can be refreshed.
+        const { version: _version, ...choice } = source;
+        open({ kind: 'look', flow, source: choice, label, message: '', data: shown });
+        return;
+      }
+      await addOf(flow, source, shown);
+      added(label, shown, from);
+    } catch (err) {
+      if (from && alive(from)) {
+        from.message = messageOf(err);
+        await load(from); // what it lists may be out of date
+      } else {
+        notifyError(messageOf(err));
+      }
+      invalidate();
+    } finally {
+      adding = false;
+    }
+  }
+
+  // view: the look at an addition that runs code, whose button adds it. A refusal shows it again.
+  async function confirmAddition(view) {
+    if (view.busy) {
+      return;
+    }
+    view.busy = true;
+    view.message = '';
+    redraw();
+    try {
+      await addOf(view.flow, view.source, view.data);
+    } catch (err) {
+      view.busy = false;
+      if (!alive(view)) {
+        notifyError(messageOf(err));
+      } else {
+        view.message = messageOf(err);
+        await again(view);
+      }
+      invalidate();
+      return;
+    }
+    view.busy = false;
+    added(view.label, view.data, view);
+  }
+
+  const openTemporary = (flow) => {
+    filter?.SetText('');
+    return show({ kind: 'temporary', flow });
+  };
 
   // ---- names --------------------------------------------------------------------------------------------------------
 
@@ -256,7 +343,7 @@ function createPresetFlows(ctx, ui, deps) {
 
   // ---- team presets ----------------------------------------------------------------------------------------------
 
-  const openTeam = (flow, { repoKey, name }) => show({ kind: 'team', flow, team: { repoKey, name } });
+  const openTeam = (flow, { repoKey, name }, scope) => show({ kind: 'team', flow, team: { repoKey, name }, scope });
   const openFile = (flow, id) => show({ kind: 'file', flow, id });
 
   // view: the team preset's. use: also use the copy in the flow's project.
@@ -297,6 +384,7 @@ function createPresetFlows(ctx, ui, deps) {
         ...presets.team.map((p, index) => ({
           value: `team:${index}`, label: p.name, description: `${p.repoName} · ${items(p.items)}`, group: 'Team presets',
         })),
+        { value: 'temporary', label: 'Add temporarily…', description: 'Keep this setup and add tools to it', group: 'This setup' },
       ],
     });
     if (!picked) {
@@ -307,7 +395,9 @@ function createPresetFlows(ctx, ui, deps) {
     } else if (picked.startsWith('mine:')) {
       await look(flow, { type: 'use', id: picked.slice('mine:'.length) });
     } else if (picked.startsWith('team:')) {
-      await openTeam(flow, presets.team[Number(picked.slice('team:'.length))]);
+      await openTeam(flow, presets.team[Number(picked.slice('team:'.length))], state.setup?.temporary?.scope);
+    } else if (picked === 'temporary') {
+      await openTemporary(flow);
     }
   });
 
@@ -337,7 +427,9 @@ function createPresetFlows(ctx, ui, deps) {
       view.message = '';
       return load(view);
     },
-    confirm: (view) => save(view, view.action, view.data.token),
+    confirm: (view) => (view.source ? confirmAddition(view) : save(view, view.action, view.data.token)),
+    choose: (view, row) => choose(view.flow, row.source, row.label, view),
+    addTeam: (view) => choose(view.flow, { kind: 'team', ...view.team }, view.data.name, view),
     saveEditor: (view) => {
       const changes = [...view.changes.values()];
       const { version } = view.data;
@@ -358,11 +450,15 @@ function createPresetFlows(ctx, ui, deps) {
     },
     render() {
       const view = stack.at(-1);
-      return view ? drawPreset(ui, view, { ...handlers, depth: stack.length, filter, languageOf: deps.languageOf }) : ui.col({}, []);
+      if (!view) {
+        return ui.col({}, []);
+      }
+      const on = { ...handlers, depth: stack.length, filter, languageOf: deps.languageOf, version: () => ++drawings };
+      return view.kind === 'temporary' ? drawTemporary(ui, view, on) : drawPreset(ui, view, on);
     },
   });
 
-  return { pick, saveSetup, saveCustomizations, offer, create, edit, duplicate, rename, makeDefault, remove, openTeam };
+  return { pick, saveSetup, saveCustomizations, offer, create, edit, duplicate, rename, makeDefault, remove, openTeam, openTemporary, choose };
 }
 
 module.exports = { createPresetFlows, DIALOG_ID };

@@ -82,6 +82,7 @@ function drawTeam(ui, view, on) {
   ] : [];
   return frame(ui, view, data ? [heading(data.name), note([data.repoName, data.description].filter(Boolean).join(' · '))] : [], body, [
     button('preset-copy', 'Make a personal copy…', () => on.copy(view, false), { disabled: !data }),
+    ...(view.flow.project ? [button('preset-temporary', 'Add temporarily', () => on.addTeam(view), { disabled: !data, help: view.scope })] : []),
     ...(view.flow.project ? [button('preset-copy-use', 'Copy and use in this project…', () => on.copy(view, true), { disabled: !data })] : []),
     ...(on.depth > 1 ? [button('preset-back', 'Back', on.back)] : []),
     button('preset-close', 'Close', on.close),
@@ -196,4 +197,4 @@ function drawPreset(ui, view, on) {
   return VIEWS[view.kind](ui, view, on);
 }
 
-module.exports = { drawPreset, boxesOf };
+module.exports = { drawPreset, boxesOf, frame, helpers };

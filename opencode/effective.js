@@ -41,6 +41,28 @@ function itemsToLoad(items) {
   return items.filter((item) => item.supported && item.selected);
 }
 
+// The items that a project loads, in the order in which they get their names (collisions.js): those of its lasting
+// selection, then those that each temporary entry adds, so that an addition never takes a name from what the project had.
+// effectives: of the whole catalog, or of the plugins that matter. lasting: the selection. entries: those of
+// temporary.overlay.
+function namingOrder(effectives, lasting, entries = []) {
+  const all = effectives.flatMap(({ plugin, items }) => items.filter((item) => item.supported).map((item) => ({ plugin, item })));
+  const taken = new Set();
+  const out = [];
+  const add = (one) => {
+    if (!taken.has(one.item.id)) {
+      taken.add(one.item.id);
+      out.push(one.item);
+    }
+  };
+  all.filter(({ plugin, item }) => lasting.get(plugin.name)?.included.has(item.id)).forEach(add);
+  for (const entry of entries) {
+    const ids = new Set(entry.ids);
+    all.filter(({ plugin, item }) => ids.has(item.id) && entry.repositories.get(item.id) === plugin.repoKey).forEach(add);
+  }
+  return out;
+}
+
 // Those items as the published list has them. one: an entry of `effectivePlugins`.
 function publishedItems({ plugin, items }) {
   return itemsToLoad(items).map((item) => ({
@@ -61,5 +83,6 @@ function publishedItems({ plugin, items }) {
 module.exports = {
   effectivePlugins,
   itemsToLoad,
+  namingOrder,
   publishedItems,
 };

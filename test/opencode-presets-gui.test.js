@@ -191,6 +191,7 @@ test('the picker of a panel offers its presets and the team\'s, and its row the 
     ['My presets', 'Backend', '1 item'],
     ['My presets', 'Use default', 'Follow Default'],
     ['Team presets', 'backend', 'team · 3 items'],
+    ['This setup', 'Add temporarily…', 'Keep this setup and add tools to it'],
   ]);
   await win.click('/work/app', 'preset', 'preset-manage');
   assert.deepEqual([win.opened, win.methods()], [['settings:team-plugins'], []]);
@@ -201,6 +202,116 @@ test('the picker of a panel offers its presets and the team\'s, and its row the 
 });
 
 const looking = (more) => ({ previewPreset: () => ({ view: VIEW, token: 't1' }), ...more });
+
+const SCOPE = 'Every chat in a on this OpenCode server, command line included.';
+const LINT = { kind: 'item', repoKey: 'r1', id: 'team:p/mcp/lint', version: 'v1' };
+const temporaryState = (location, entries = []) => stateFor(location, location ? {
+  setup: { temporary: { scope: SCOPE, entries }, problems: [], active: { total: 0, groups: [] } },
+} : {});
+
+test('the temporary picker filters virtual rows and adds once to the project it opened in', async () => {
+  let release;
+  const win = openWindow({
+    state: temporaryState,
+    answers: {
+      listTemporary: () => ({ scope: SCOPE, rows: Array.from({ length: 600 }, (_, i) => ({
+        source: { ...LINT, id: `skill-${i}` }, label: `Choice ${i}`, detail: 'Source', items: 1, names: [`Skill ${i}`], skipped: [], added: false,
+      })) }),
+      previewTemporary: () => new Promise((resolve) => { release = resolve; }),
+    },
+  });
+  const settings = await win.draw('');
+  assert.equal(byKey(settings, 'add-temporary'), undefined);
+  await win.click('/a', 'add-temporary');
+  assert.equal(byKey(win.shown(), 'temporary-list').props.count, 600);
+  win.editors[0].SetText('Skill 599');
+  const picker = win.shown();
+  assert.equal(byKey(picker, 'temporary-list').props.count, 1);
+  assert.ok(texts(picker).includes(SCOPE));
+  const row = byKey(picker, 'temporary-row:item:r1:skill-599');
+  const pending = row.props.onPress();
+  await row.props.onPress();
+  await win.draw('/b');
+  release({ view: { about: [SCOPE] }, token: 'token', runsCode: false });
+  await pending;
+  const source = { ...LINT, id: 'skill-599' };
+  assert.deepEqual(win.calls.filter((c) => c.method.endsWith('Temporary')), [
+    { method: 'listTemporary', location: '/a', input: { project: 'key-of-/a' } },
+    { method: 'previewTemporary', location: '/a', input: { project: 'key-of-/a', source } },
+    { method: 'addTemporary', location: '/a', input: { project: 'key-of-/a', source, token: 'token' } },
+  ]);
+  assert.deepEqual(texts(win.shown()), []);
+});
+
+test('temporary code waits for confirmation, and dismissing the preview adds nothing', async () => {
+  const win = openWindow({
+    state: temporaryState,
+    answers: {
+      listTemporary: () => ({ scope: SCOPE, rows: [
+        { source: LINT, label: 'lint', detail: 'Source', items: 1, names: ['lint'], skipped: [], added: false },
+      ] }),
+      previewTemporary: () => ({ view: { ...VIEW, about: [SCOPE], confirm: 'Add temporarily' }, token: 'token', runsCode: true }),
+    },
+  });
+  await win.click('/a', 'add-temporary');
+  await win.press(`temporary-row:item:r1:${LINT.id}`);
+  assert.equal(byKey(win.shown(), 'preset-confirm').props.text, 'Add temporarily');
+  assert.ok(texts(win.shown()).includes(SCOPE));
+  win.presets().onDismiss();
+  assert.deepEqual(win.sent('addTemporary'), []);
+  await win.click('/a', 'add-temporary');
+  await win.press(`temporary-row:item:r1:${LINT.id}`);
+  await win.press('preset-confirm');
+  const { version: _version, ...source } = LINT;
+  assert.deepEqual(win.sent('addTemporary'), [{ project: 'key-of-/a', source, token: 'token' }]);
+});
+
+test('a stale temporary confirmation loads the new contents and waits for another confirmation', async () => {
+  const { version: _version, ...source } = LINT;
+  let changed = false;
+  const win = openWindow({
+    state: temporaryState,
+    answers: {
+      listTemporary: () => ({ scope: SCOPE, rows: [
+        { source: LINT, label: 'lint', detail: 'Source', items: 1, names: ['lint'], skipped: [], added: false },
+      ] }),
+      previewTemporary: (input) => {
+        if (changed && input.source.version) {
+          throw new Error('What it holds changed since the list was shown.');
+        }
+        return { view: { ...VIEW, title: changed ? 'Add updated tools?' : 'Add lint?', about: [SCOPE] },
+          token: changed ? 'new' : 'old', runsCode: true };
+      },
+      addTemporary: ({ token }) => {
+        if (token === 'old') {
+          changed = true;
+          throw new Error('What this would add changed since it was shown.');
+        }
+        return {};
+      },
+    },
+  });
+  await win.click('/a', 'add-temporary');
+  await win.press(`temporary-row:item:r1:${LINT.id}`);
+  await win.press('preset-confirm');
+  assert.ok(texts(win.shown()).includes('Add updated tools?'));
+  assert.equal(byKey(win.shown(), 'preset-confirm').props.disabled, false);
+  assert.deepEqual(win.sent('previewTemporary').map((input) => input.source), [LINT, source]);
+  assert.equal(win.sent('addTemporary').length, 1);
+  await win.press('preset-confirm');
+  assert.deepEqual(win.sent('addTemporary'), ['old', 'new'].map((token) => ({ project: 'key-of-/a', source, token })));
+});
+
+test('a team preset offers a temporary addition from the project picker', async () => {
+  const win = openWindow({
+    state: temporaryState, selects: ['team:0'],
+    answers: { getPreset: () => TEAM_PRESET, previewTemporary: () => ({ view: { about: [SCOPE] }, token: 'team', runsCode: false }) },
+  });
+  await win.click('/a', 'preset');
+  assert.equal(byKey(win.shown(), 'preset-temporary').props.help, SCOPE);
+  await win.press('preset-temporary');
+  assert.deepEqual(win.sent('addTemporary'), [{ project: 'key-of-/a', source: { kind: 'team', repoKey: 'r1', name: 'backend' }, token: 'team' }]);
+});
 
 test('a switch keeps the project it started in, and is saved with what was shown', async () => {
   const win = openWindow({ answers: looking(), selects: ['mine:back'] });

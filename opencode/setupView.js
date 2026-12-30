@@ -5,10 +5,11 @@
 
 const { redactUrls } = require('../lib/remoteErrors');
 const { buildCustomizationsNode, groupItems, scriptLine } = require('../lib/setupTree');
-const { ACCEPT_SCOPE, connectionNote, difference } = require('./gui/tree');
+const { onlyFrom, temporaryMembers } = require('../lib/temporary');
+const { ACCEPT_SCOPE, connectionNote, difference, wanted } = require('./gui/tree');
 
 const GONE = 'It is no longer in the repository. It stops when the repository can be published again.';
-const STILL = 'Unticked, but still loaded until the plugins are published again.';
+const STILL = 'Not chosen any more, but still loaded. Sync now tries again.';
 const BEFORE = 'An update changed it: the version you accepted before is used until you accept the new one.';
 
 const lines = (...parts) => parts.filter(Boolean).join('\n');
@@ -38,7 +39,10 @@ function loadedEntries({ index, loadedItems, currentIds }) {
   return entries;
 }
 
-function activeItem(key, { found, ref }, { preset, choices, pausedScripts }) {
+const suppliersText = (suppliers) =>
+  `Temporary in this project from ${suppliers.map(({ label, source }) => `${label} (${source})`).join(', ')}`;
+
+function activeItem(key, { found, ref }, { preset, choices, pausedScripts, suppliers }) {
   if (!found) {
     return {
       key, id: ref.id, kind: ref.kind, name: ref.name || ref.id, repo: ref.repoName || '', plugin: ref.pluginName || '',
@@ -49,14 +53,19 @@ function activeItem(key, { found, ref }, { preset, choices, pausedScripts }) {
   const { item, plugin, unusable } = found;
   const scripts = pausedScripts.filter((s) => s.skill === item.id);
   const added = choices.enabled.includes(item.id) || choices.enabled.includes(plugin.id);
-  const before = item.selected && (item.paused || unusable);
+  const before = wanted(item) && (item.paused || unusable);
+  const from = suppliers.get(item.id) || [];
+  const temporarily = from.length > 0 && `${item.selected ? 'also temporary' : 'temporary'}${from.length > 1 ? ` (${from.length})` : ''}`;
+  const warnings = [
+    !wanted(item) && 'still loaded',
+    before && 'previous version in use',
+    scripts.length > 0 && `${count(scripts.length, 'script')} paused`,
+  ].filter(Boolean);
   return {
     key, id: item.id, kind: item.kind, name: item.name, repo: plugin.repoName, plugin: plugin.displayName,
-    note: [
-      !item.selected && 'still loaded',
-      before && 'previous version in use',
-      scripts.length > 0 && `${count(scripts.length, 'script')} paused`,
-    ].filter(Boolean).join(' · '),
+    note: [temporarily, ...warnings].filter(Boolean).join(' · '),
+    // being temporary is nothing to warn about
+    ...(temporarily ? { temporary: from.map((entry) => entry.id), quiet: warnings.length === 0, unusable } : {}),
     checked: item.selected,
     openable: Boolean(item.openable),
     gone: false,
@@ -64,7 +73,8 @@ function activeItem(key, { found, ref }, { preset, choices, pausedScripts }) {
       `Plugin: ${plugin.displayName}`,
       `Repository: ${plugin.repoName}`,
       item.selected && (added ? 'Added in this project' : `On in ${preset.name}`),
-      !item.selected && STILL,
+      from.length > 0 && suppliersText(from),
+      !wanted(item) && STILL,
       before && (item.paused ? BEFORE : `The new version can't be loaded: ${item.reason}`),
       ...scripts.map((s) => scriptLine(s)),
     ),
@@ -78,8 +88,8 @@ function activeOf(entries, about) {
     groups: groupItems(items).map((group) => ({
       kind: group.kind,
       label: group.label,
-      items: group.items.map(({ key, id, name, source, note, help, checked, openable, gone }) =>
-        ({ key, id, name, source, note, help, checked, openable, gone })),
+      items: group.items.map(({ key, id, name, source, note, help, checked, openable, gone, temporary, quiet, unusable }) =>
+        ({ key, id, name, source, note, help, checked, openable, gone, ...(temporary ? { temporary, quiet, unusable } : {}) })),
     })),
   };
 }
@@ -165,11 +175,11 @@ function itemProblems({ plugins, repositories, pausedScripts, failed, waiting, d
     for (const item of [...plugin.items, ...plugin.unsupported]) {
       const unusable = plugin.unsupported.includes(item);
       const differs = unusable ? null : difference(item, repo);
-      const note = !differs && item.selected && item.loaded ? connectionNote(item) : null;
+      const note = !differs && wanted(item) && item.loaded ? connectionNote(item) : null;
       if (note?.retry) {
         servers.push(problem(`server:${item.id}`, item.name, note.text, note.why, placeOf(plugin, item), item.connection.ref));
       }
-      if (!item.selected) {
+      if (!wanted(item)) {
         continue;
       }
       if (item.collision) {
@@ -220,12 +230,55 @@ function customizationsOf({ merged, preset, choices }) {
   };
 }
 
+// The Temporary group: each addition with its items. temporary: what temporary.overlay gave, with `scope`, `paused` (item id ->
+// its pause) and `loaded`, the ids that the project gave to OpenCode.
+function temporaryOf({ merged, index, temporary }) {
+  const { entries, scope, paused, loaded } = temporary;
+  const removes = onlyFrom(merged, temporary, loaded);
+  return {
+    scope,
+    entries: entries.map((entry) => {
+      const items = temporaryMembers({ catalog: merged, paused, temporary }, entry).map(({ key, plugin, item, pause, kept }) => {
+        const found = item && index.get(key);
+        const usable = Boolean(found && !found.unusable);
+        const state = (!usable && 'unavailable') || (pause && 'paused') || (found.item.collision && 'name already used')
+          || (kept && 'also in this project') || '';
+        const location = [item && (KIND_NAMES[item.kind] || item.kind), plugin?.displayName].filter(Boolean).join(' · ');
+        return {
+          id: key,
+          name: item?.name || key,
+          kind: item?.kind || '',
+          state,
+          detail: [state, location].filter(Boolean).join(' · '),
+          help: lines(state === 'name already used' && `${found.item.collision.winner} has the same name.`,
+            plugin && `Plugin: ${plugin.displayName}`, plugin && `Repository: ${plugin.repo}`),
+          temporaryOnly: usable && !kept,
+          openable: Boolean(item?.file),
+        };
+      });
+      return {
+        id: entry.id,
+        label: entry.label,
+        source: entry.source,
+        kind: entry.kind,
+        single: entry.kind === 'item',
+        count: items.length,
+        removes: removes.get(entry.id).length,
+        items,
+      };
+    }),
+  };
+}
+
 // state: the plugins, repositories and pausedScripts of getState's answer. merged: the catalog. preset: the project's, with
 // its ids as they are now; choices: what the project added to it, { enabled, disabled }. loadedItems: what the project gave
 // to OpenCode, { repoKey, id, kind, name, repoName, pluginId, pluginName }; delivered: whether it gave every kind once.
 // failedRepos, waiting: as getState has them. undo: { id, label } or null.
 // Returns { setup, counts }, counts: null until everything was given.
-function setupView({ state, merged, preset, choices, loadedItems, currentIds, delivered, failedRepos, waiting, undo }) {
+function setupView({
+  state, merged, preset, choices, loadedItems, currentIds, delivered, failedRepos, waiting, undo,
+  temporary = { entries: [], suppliers: new Map(), lasting: new Map(), scope: '', paused: new Map(), loaded: new Set() },
+}) {
   const { plugins, repositories, pausedScripts } = state;
   const index = indexOf(plugins);
   const entries = loadedEntries({ index, loadedItems, currentIds });
@@ -233,7 +286,8 @@ function setupView({ state, merged, preset, choices, loadedItems, currentIds, de
   const unused = plugins.flatMap((p) => p.unsupported.map((i) => i.id));
   return {
     setup: {
-      active: delivered ? activeOf(entries, { preset, choices, pausedScripts }) : null,
+      active: delivered ? activeOf(entries, { preset, choices, pausedScripts, suppliers: temporary.suppliers }) : null,
+      temporary: temporaryOf({ merged, index, temporary }),
       customizations: customizationsOf({ merged, preset: { ...preset, unused }, choices }),
       problems: [
         ...reviews({ plugins, pausedScripts, entries }),

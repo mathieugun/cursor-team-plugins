@@ -85,7 +85,7 @@ The two extensions read the same repositories, and keep their own settings: what
 | **Choosing** | Plugins or single items | The same |
 | **Per project** | Private additions and exclusions over a personal preset | Private choices for each project, ticked in its panel |
 | **Presets** | Personal presets and shared team presets | [Personal presets](#presets), and copies of the team's |
-| **Temporary additions** | Window-only presets, plugins or items with **Keep in this project** | Not available |
+| **Temporary additions** | Window-only presets, plugins or items with **Keep in this project** | [Project-wide on the running server](#temporary-additions), including command-line chats on that server |
 | **Status bar** | Current preset, temporary count, context cost and quick picker | Not available |
 | **Context cost** | Per-chat token estimate in the view, pickers and status bar | Not shown |
 | **Writing plugins** | Drafts, new items, rename, share, commit and push | Read only. Edit in a [local clone](#local-clones) and push with Git |
@@ -224,6 +224,8 @@ The panel has the project's folder at the top, with a button that opens the sett
 - **Project customizations**, only when there are some: `+3 −2` says how many additions and exclusions this project has over its preset.
   Each can be removed (**Remove customization**), or all at once (**Reset project customizations…**), and the project then follows its
   preset again.
+- **Temporary** lists the project's temporary additions and what removing each one would turn off. **Add temporarily…** is available even when
+  the list is empty. See [Temporary additions](#temporary-additions).
 - **Active items**: what this project was given by the plugin, by kind, with the repository and plugin of each. It shows `loading…` until
   OpenCode has taken everything. A click on an item opens its file, **Reveal in Catalog** goes to its row, and its box unticks it in this
   project. After that untick, **Undo** puts the project back exactly as it was, until the next change of its choices or preset. Undo
@@ -269,6 +271,23 @@ the team's changes to the list. A copy takes the items that OpenCode can load to
 and so also get what the team adds to them later. The same choice is offered when you save a setup.
 
 Projects are counted and not named, because no name or path of a project is stored. A folder that no longer exists still counts.
+
+## Temporary additions
+
+Choose **Add temporarily…** in **My setup**, the preset picker or **Catalog**. Search personal presets, team presets, plugins and individual items.
+The picker shows the source, how many items the choice adds and why any are skipped. A choice that would turn on an agent, an MCP server or a
+script asks for confirmation. Pending code still waits for **Accept**.
+
+An addition applies to every chat in the project on the running OpenCode server, including command-line clients connected to that server. It survives
+closing Desktop and reloading the location. It ends when you remove it or restart the server. An independent server uses the saved setup.
+
+The addition captures the supported items available when you choose it. Later preset edits and new plugin items leave that list as it was. A direct
+addition can bring back a project exclusion temporarily. If a name is taken, the tool already in the project keeps it and **Temporary** shows why
+the added tool was skipped.
+
+A clock marks a temporary-only item. **Keep in this project** saves that one choice. **Remove temporary addition** removes one supplier, and
+**Clear all** removes every temporary supplier in this project. A tool stays if a lasting choice or another addition supplies it. Removing a tool
+doesn't take back what a chat has already been told. If a tool still shows `still loaded`, **Sync now** retries the unload.
 
 ## Configuration
 

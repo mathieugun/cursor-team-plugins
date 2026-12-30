@@ -20,11 +20,14 @@ const polling = require('../lib/polling');
 const presetActions = require('../lib/presetActions');
 const { hasCredentials, openCodeResult, redactUrls, withoutCredentials } = require('../lib/remoteErrors');
 const repos = require('../lib/repos');
+const { findOwner } = require('../lib/selection');
 const setup = require('../lib/setup');
 const sync = require('../lib/sync');
+const temporary = require('../lib/temporary');
 const { repoStatus } = require('../lib/treeModel');
 const updates = require('../lib/updates');
 const { readStrictly } = require('../lib/strictRead');
+const additionsLib = require('./additions');
 const collisions = require('./collisions');
 const config = require('./config');
 const convert = require('./convert');
@@ -125,6 +128,15 @@ function questionText(repoName, names) {
     `which stops what ${several ? 'they are' : 'it is'} doing.`;
 }
 
+// The selection with what the temporary additions of `records` (additions.js) supply too.
+const withAdditions = (merged, eff, records) => temporary.overlay(merged, eff, records.map((record) => record.entry)).raw;
+
+// Match the publication's order: local clones first, then the configured managed repositories.
+function effectiveInRepositoryOrder(activeEntries, merged, selection) {
+  return activeEntries.flatMap(({ desc }) =>
+    effective.effectivePlugins({ plugins: merged.plugins.filter((p) => p.repoKey === desc.key), selection }));
+}
+
 // What to say under the row of a repository, '' for nothing. status: its repoStatus.
 function errorText(status, lastResult) {
   if (status.kind === 'error') {
@@ -149,6 +161,7 @@ function createManager({
   log = () => {},
   onStateChanged = () => {},
   runningServers = async () => [], // the team servers connected in the open projects: { repoKey, id, name, usesPluginRoot }
+  additions = additionsLib.open(dataDir), // the temporary additions of this server
 } = {}) {
   const paths = pathsLib.storagePaths(dataDir);
   const store = config.openConfig({ file: configFile, paths });
@@ -260,11 +273,14 @@ function createManager({
         file: paths.repoNamesFile, named, readable: (d) => catalogs.has(d.key) && !catalogs.get(d.key).missing, log: safeLog,
       }),
     });
-    // What at least one project ticks: pauses and snapshots are decided on it. It is never what one project gets.
+    // What at least one project ticks (`lasting`), or has added temporarily: pauses and snapshots are decided on it. It is
+    // never what one project gets.
     const setups = setup.allSetups(cfgRes.setup);
-    const rawEff = configured.selectionOfAll({ catalog: merged, setups });
+    const lasting = configured.selectionOfAll({ catalog: merged, setups });
+    const records = additions.all();
+    const rawEff = withAdditions(merged, lasting, records);
     const activeEntries = active.map((desc) => ({ desc, catalog: catalogs.get(desc.key) }));
-    return { descs, activeEntries, merged, setups, setup: cfgRes.setup, rawEff, readErrors, checkouts };
+    return { descs, activeEntries, merged, setups, setup: cfgRes.setup, rawEff, lasting, records, readErrors, checkouts };
   }
 
   // The pauses of one repository. Throws when git or a file of the clone can't be read.
@@ -323,6 +339,7 @@ function createManager({
     activeEntries,
     merged,
     rawEff,
+    records = [],
     readErrors,
     checkouts,
     manifest = resolved.readResolved(paths.resolvedFile),
@@ -346,7 +363,7 @@ function createManager({
         let error = '';
         if (fs.existsSync(desc.dir)) {
           error = "This repository's clone is not a readable Git checkout";
-        } else if (manifest.items.some((item) => item?.repoKey === desc.key)) {
+        } else if ([manifest, ...records].some(({ items }) => items.some((item) => item?.repoKey === desc.key))) {
           error = "This repository's clone is missing";
         } // else not cloned yet, and the last sync says why
         pauseByRepo.set(desc.key, await unread(error));
@@ -415,10 +432,13 @@ function createManager({
           throw codedError('busy', `Nothing was published: cannot list the snapshots: ${err.message}`);
         }
       }
-      const { descs, activeEntries, merged, setups, setup: data, rawEff, readErrors, checkouts } = await loadCatalogsAndSelection(cfgRes);
-      const pauseByRepo = await evaluatePauses({ activeEntries, merged, rawEff, readErrors, checkouts, manifest: prevManifest });
+      const {
+        descs, activeEntries, merged, setups, setup: data, rawEff, lasting, records, readErrors, checkouts,
+      } = await loadCatalogsAndSelection(cfgRes);
+      const pauseByRepo = await evaluatePauses({ activeEntries, merged, rawEff, records, readErrors, checkouts, manifest: prevManifest });
       const itemsByRepo = new Map(); // repository key -> its items to publish, in order
       const current = {}; // '<repository key>/<plugin folder>' -> the id of its snapshot
+      const preservedSnapshots = new Set(); // exact directories still used by kept items
       const unverifiableRepos = new Set();
       const locked = new Set(); // those whose checkout another process holds
       const seen = new Set(); // those whose lock was free
@@ -448,7 +468,8 @@ function createManager({
         }
         const plugins = merged.plugins.filter((p) => p.repoKey === desc.key && rawEff.get(p.name)?.active);
         if (plugins.length === 0) {
-          if (prevManifest.items.some((item) => item?.repoKey === desc.key)) {
+          const ofRepo = (item) => item?.repoKey === desc.key;
+          if (prevManifest.items.some(ofRepo) || records.some((record) => record.items.some(ofRepo))) {
             const empty = await confirmEmpty(desc, cat);
             if (empty === 'changed') {
               stale = true;
@@ -550,41 +571,84 @@ function createManager({
       }
 
       // A repository that keeps what it had: an item unticked since then goes, one that the catalog no longer lists stays.
-      // Each project's selection is worked out on a catalog of those items alone, by the same rules as for the others.
+      // Each project's selection is worked out on a catalog of those items alone, by the same rules as for the others. An
+      // addition keeps what it had there too, which resolved.json doesn't list.
       const keptCatalogs = new Map(); // repository key -> that catalog
+      const keptLasting = new Map(); // repository key -> what the lasting selections have of it
       const nowIds = new Map(); // a kept item -> its ids as they are now
+      const supplied = records.map(() => new Set()); // the items of the list that each addition supplies
       for (const key of unverifiableRepos) {
-        const previous = prevManifest.items.filter((item) => item?.repoKey === key);
+        const previous = new Map(); // id -> its item: of the list, or of an addition
+        for (const item of [...prevManifest.items, ...records.flatMap((record) => record.items)]) {
+          if (item?.repoKey === key && !previous.has(item.id)) {
+            previous.set(item.id, item);
+          }
+        }
         const now = (id) => repos.normalizeIds(merged, [id])[0];
         const plugins = new Map();
-        for (const item of previous) {
+        for (const item of previous.values()) {
           const ids = { pluginId: now(item.pluginId), id: now(item.id) };
           nowIds.set(item, ids);
           if (!plugins.has(ids.pluginId)) {
-            plugins.set(ids.pluginId, { name: ids.pluginId, children: [] });
+            plugins.set(ids.pluginId, { name: ids.pluginId, repoKey: key, children: [] });
           }
           plugins.get(ids.pluginId).children.push({ id: ids.id });
         }
         const kept = { ...merged, plugins: [...plugins.values()] };
         const wanted = configured.selectionOfAll({ catalog: kept, setups });
-        const preserved = previous.filter((item) => wanted.get(nowIds.get(item).pluginId)?.included.has(nowIds.get(item).id));
+        const temporarily = records.map((record) => {
+          const had = new Set(record.items.filter((item) => item.repoKey === key).map((item) => item.id));
+          const { suppliers } = temporary.overlay(kept, wanted, [record.entry]); // one just added has nothing yet
+          return (item) => had.has(item.id) || suppliers.has(nowIds.get(item).id);
+        });
+        const preserved = [...previous.values()].filter((item) => wanted.get(nowIds.get(item).pluginId)?.included.has(nowIds.get(item).id)
+          || temporarily.some((has) => has(item)));
         if (preserved.length === 0) {
           continue;
         }
         keptCatalogs.set(key, kept);
+        keptLasting.set(key, wanted);
         itemsByRepo.set(key, preserved);
         for (const item of preserved) {
-          const folder = `${key}/${snapshots.pluginFolder(item.pluginName)}`;
-          current[folder] = prevManifest.snapshots?.[folder];
+          // A temporary item's snapshot can be missing from the last manifest or differ from its current snapshot.
+          const relative = typeof item.file === 'string' ? path.relative(paths.snapshotsDir, item.file) : '';
+          const [repoKey, plugin, id, file] = relative.split(path.sep);
+          if (repoKey === key && plugin === snapshots.pluginFolder(item.pluginName) && id && file) {
+            const folder = `${repoKey}/${plugin}`;
+            current[folder] ??= id;
+            preservedSnapshots.add(`${folder}/${id}`);
+          }
+          temporarily.forEach((has, i) => has(item) && supplied[i].add(item));
         }
       }
-      const items = activeEntries.flatMap(({ desc }) => itemsByRepo.get(desc.key) || []);
+      const inUse = activeEntries.flatMap(({ desc }) => itemsByRepo.get(desc.key) || []);
+      const temporaryNow = temporary.overlay(merged, lasting, records.map((record) => record.entry)).entries;
+      temporaryNow.forEach((entry, i) => {
+        const ids = new Set(entry.ids);
+        for (const item of inUse) {
+          if (!keptCatalogs.has(item.repoKey) && ids.has(item.id) && entry.repositories.get(item.id) === item.repoKey) {
+            supplied[i].add(item);
+          }
+        }
+      });
+      // The list names only what a lasting choice has: a later process must not take an addition for one.
+      const items = inUse.filter((item) => {
+        const { pluginId, id } = nowIds.get(item) || item;
+        return (keptLasting.get(item.repoKey) || lasting).get(pluginId)?.included.has(id);
+      });
 
       // What the default and each project use of the list.
       const projectKeys = Object.keys(data.projects).sort();
       const allClones = localClonesOf({ activeEntries, readErrors, previous: prevManifest.local });
       const choices = ['', ...projectKeys].map((projectKey) => localChoices(setupFor(data, projectKey), allClones, merged));
       const clones = allClones.filter(({ entry }) => choices.some((one) => localClones.ticksIn(one, entry.repoName)));
+      // The clones that an addition uses, with its ids there: kept with it, never in the list.
+      const clonesOf = (entry) => allClones.flatMap((clone) => {
+        const enabled = entry.ids.filter((id) => entry.repositories.get(id) === clone.entry.repoKey);
+        const none = { enabled: [], excluded: [] };
+        const { preset } = localChoices({ preset: { enabled, excluded: [] }, project: none }, [clone], merged);
+        return preset.enabled.length > 0 ? [{ ...clone.entry, setups: [{ preset, project: none }] }] : [];
+      });
       const usedByProject = (projectKey) => {
         const { preset, project } = setupFor(data, projectKey);
         const effIn = (cat) => configured.selectionOf({ catalog: cat, user: preset, project }).eff;
@@ -617,10 +681,15 @@ function createManager({
         retired,
         errors,
       });
+      // a record that was removed meanwhile is in no store any more: what is written into it reaches nobody
+      records.forEach((record, i) => {
+        record.items = inUse.filter((item) => supplied[i].has(item));
+        record.local = clonesOf(temporaryNow[i]);
+      });
       const kept = Object.entries(current).map(([key, id]) => `${key}/${id}`);
       // Read again: that write can wait, and a clone of the user's may be configured inside the storage by now.
       if (store.read().ok) {
-        snapshots.removeOtherSnapshots(paths.snapshotsDir, new Set([...kept, ...Object.keys(retired)]), safeLog);
+        snapshots.removeOtherSnapshots(paths.snapshotsDir, new Set([...kept, ...preservedSnapshots, ...Object.keys(retired)]), safeLog);
       }
       for (const { desc } of activeEntries) {
         // one whose lock this publication didn't need may be free again
@@ -680,19 +749,24 @@ function createManager({
       };
     }
 
-    const { descs, activeEntries, merged, setup: data, rawEff, readErrors, checkouts } = await loadCatalogsAndSelection(cfgRes);
-    const pauseByRepo = await evaluatePauses({ activeEntries, merged, rawEff, readErrors, checkouts });
+    const catalogs = await loadCatalogsAndSelection(cfgRes);
+    const { descs, activeEntries, merged, setup: data, readErrors, checkouts } = catalogs;
+    const pauseByRepo = await evaluatePauses({ ...catalogs, manifest });
     const chosen = setupFor(data, settings ? '' : projectKey);
     const view = configured.selectionOf({ catalog: merged, user: chosen.preset, project: chosen.project });
     const local = settings ? [] : collisions.discoverLocalItems({ projectDir, env, home, platform });
     const summaries = await readMarks({ activeEntries, pauseByRepo, readErrors, checkouts });
+    // read after the last wait: an addition that was removed meanwhile isn't shown
+    const records = settings ? [] : additions.of(projectKey);
+    const layer = temporary.overlay(merged, view.eff, records.map((record) => record.entry));
+    const suppliedBy = (id) => (layer.suppliers.has(id) ? { temporary: layer.suppliers.get(id).map((entry) => entry.id) } : {});
+    // whether an item should run here: ticked, or added temporarily
+    const wanted = (item) => item.selected || layer.suppliers.has(item.id);
 
-    const effectives = activeEntries.flatMap(({ desc }) =>
-      effective.effectivePlugins({ plugins: merged.plugins.filter((p) => p.repoKey === desc.key), selection: view.eff }),
-    );
+    const effectives = effectiveInRepositoryOrder(activeEntries, merged, view.eff);
     // a name is taken in a project, by what it has and by its own files
     const collisionMap = settings ? new Map()
-      : collisions.resolveCollisions({ items: effectives.flatMap(({ items }) => effective.itemsToLoad(items)), builtins, local }).collisions;
+      : collisions.resolveCollisions({ items: effective.namingOrder(effectives, view.eff, layer.entries), builtins, local }).collisions;
     // The ids that items published or loaded earlier have now. An id starts with the name of its repository, which can change
     // or go to another repository: only `repoKey` says whose item it is. Renames are followed for the unknown ids alone, as
     // each one goes through the whole catalog.
@@ -706,7 +780,7 @@ function createManager({
     const used = resolved.usedBy(manifest, settings
       ? [manifest.default, ...Object.values(manifest.projects)]
       : [resolved.setupInList(manifest, projectKey)]);
-    const published = currentIds([...used.items, ...localClones.readAll(used.local, paths.root).items]);
+    const published = currentIds([used, ...records].flatMap((one) => [...one.items, ...localClones.readAll(one.local, paths.root).items]));
     const loaded = currentIds(settings ? [] : loadedItems);
     const refused = currentIds(settings ? [] : refusedItems);
     const shadowedHere = settings ? null : shadowedItems;
@@ -716,8 +790,9 @@ function createManager({
       [...currentIds([{ repoKey, id }])].map((now) => [now, { ...connection, ref: { repoKey, id } }])));
     // Why a published item isn't loaded is what the project found in the snapshots: the winner can be gone from the clones, or
     // not be published yet. For the others, what is ticked in the clones tells what is coming.
-    const collisionOf = ({ id, selected }) => {
-      const left = shadowedHere && selected && published.has(id) && !loaded.has(id);
+    const collisionOf = (item) => {
+      const { id } = item;
+      const left = shadowedHere && wanted(item) && published.has(id) && !loaded.has(id);
       return (left ? shadowed : collisionMap).get(id) || null;
     };
     // also for an item that can't be loaded any more: its previous version may still be published and loaded
@@ -780,7 +855,7 @@ function createManager({
       }
       // every one in the settings page, where all can be reviewed; those of the project beside its chat
       const paused = settings || !repoPause.code || !repoPause.record ? repoPause.paused : pausing.pausedItems({
-        code: repoPause.code, record: repoPause.record, eff: view.eff, prefix: `${desc.name}:`, kinds: OPENCODE_PAUSING_KINDS,
+        code: repoPause.code, record: repoPause.record, eff: layer.raw, prefix: `${desc.name}:`, kinds: OPENCODE_PAUSING_KINDS,
       }).paused;
       for (const entry of paused.values()) {
         if (entry.kind === 'agent' || entry.kind === 'mcp') {
@@ -838,12 +913,12 @@ function createManager({
       const withFile = new Set(plugin.children.filter((c) => c.file).map((c) => c.id));
       const pausedOf = (id) => (pausedRows.has(id) ? { paused: pausedRows.get(id) } : {});
       // a ticked agent that is held and doesn't wait: what is wrong is only seen in git, not in the files on this disk
-      const unusableInGit = (item) => item.kind === 'agent' && !pausedRows.has(item.id) && statesOf(item).selected &&
+      const unusableInGit = (item) => item.kind === 'agent' && !pausedRows.has(item.id) && wanted(item) &&
         repoPause?.agents.get(plugin.name)?.has(heldLookup(relIn(plugin.dir, item.file)));
       // The variables that a ticked server names and that aren't set here: their names, never a value. An unticked one says
       // nothing, as a warning opens its rows.
       const unset = (item) => {
-        if (item.kind !== 'mcp' || !item.selected) {
+        if (item.kind !== 'mcp' || !wanted(item)) {
           return [];
         }
         const { server } = plugin.children.find((c) => c.id === item.id).openCode;
@@ -863,6 +938,7 @@ function createManager({
         openCodeName: item.openCodeName,
         description: item.description,
         ...statesOf(item),
+        ...suppliedBy(item.id),
         ...(loaded.has(item.id) && connected.has(item.id) ? { connection: connected.get(item.id) } : {}),
         ...heldOf(item),
         collision: collisionOf(item),
@@ -880,6 +956,7 @@ function createManager({
         kind: item.kind,
         name: item.name,
         ...statesOf(item),
+        ...suppliedBy(item.id),
         ...(item.state ? { state: item.state } : {}),
         reason: item.reason,
         openable: withFile.has(item.id),
@@ -951,6 +1028,7 @@ function createManager({
         failedRepos,
         waiting: state.waiting,
         undo: offered ? { id: offered.currentId, label: offered.label } : null,
+        temporary: { ...layer, scope: additionsLib.scopeText(directory), paused: pausedRows, loaded },
       });
       state.setup = panel.setup;
       state.repositories = state.repositories.map((r) => ({ ...r, counts: panel.counts?.repos.get(r.key) || null }));
@@ -1146,7 +1224,7 @@ function createManager({
     // Each server is asked of the project it runs in.
     const restarts = running.filter((server) => {
       const { preset, project } = setupFor(before.setup, server.project);
-      const { eff } = configured.selectionOf({ catalog: next, user: preset, project });
+      const eff = withAdditions(next, configured.selectionOf({ catalog: next, user: preset, project }).eff, additions.of(server.project));
       const ticked = keysOf(incoming.code, (plugin, id) => eff.get(prefix + plugin)?.included.has(prefix + id));
       const local = server.id.slice(server.id.indexOf(':') + 1);
       if (!ticked.has(local) || ticked.get(local) !== now.get(local)) {
@@ -1473,7 +1551,8 @@ function createManager({
             cloneKey: ownerPlugin.repoKey,
             commit: repoPause.commit,
             code: repoPause.code,
-            rawEff: configured.selectionOfAll({ catalog: merged, setups: setup.allSetups(data) }),
+            // with the additions, or ticking its plugin would accept an agent that only an addition has and that waits
+            rawEff: withAdditions(merged, configured.selectionOfAll({ catalog: merged, setups: setup.allSetups(data) }), additions.all()),
             prefix: `${ownerPlugin.repo}:`,
             ids,
             kinds: OPENCODE_PAUSING_KINDS,
@@ -1530,7 +1609,7 @@ function createManager({
     const loaded = await loadCatalogsAndSelection(data ? { ...cfgRes, setup: data } : cfgRes);
     const pauseByRepo = await evaluatePauses(loaded);
     // what can't be read is an error: it would leave an item out of a copy
-    const effectives = readStrictly(() => effective.effectivePlugins({ plugins: loaded.merged.plugins, selection: loaded.rawEff }));
+    const effectives = readStrictly(() => effectiveInRepositoryOrder(loaded.activeEntries, loaded.merged, loaded.rawEff));
     return {
       data: loaded.setup,
       merged: loaded.merged,
@@ -1541,10 +1620,70 @@ function createManager({
       kinds: OPENCODE_PAUSING_KINDS,
       project,
       context,
+      records: project ? additions.of(project) : [], // after the last wait
       env,
       home,
       platform,
     };
+  }
+
+  // ---- temporary additions ----------------------------------------------------------------------------------------
+
+  // The rows of the picker.
+  async function listTemporary({ project, context } = {}) {
+    return presetsLib.temporaryList(await presetContext({ project, context }));
+  }
+
+  // What adding `source` would do, and the token that adding it takes.
+  async function previewTemporary({ project, source, context } = {}) {
+    const { view, token, runsCode } = presetsLib.temporaryAddition(await presetContext({ project, context }), source);
+    return { view, token, runsCode };
+  }
+
+  // It is worked out again in the queue, and refused when that isn't what was shown. Nothing of it is saved or accepted.
+  function addTemporary({ project, source, token, context } = {}) {
+    return enqueue(async () => {
+      validConfig(project);
+      const now = presetsLib.temporaryAddition(await presetContext({ project, context }), source);
+      if (token !== now.token) {
+        throw codedError('stale', 'What this would add changed since it was shown. Read it again.');
+      }
+      additions.add(project, now.entry); // nothing is awaited since it was worked out
+      const published = await rebuildAndPublish();
+      if (!published.ok) {
+        const { file, message } = published.configError;
+        throw new config.ConfigInvalidError(`Invalid configuration in ${file}: ${message}`, file);
+      }
+      return { generation: published.generation, waiting: published.waiting };
+    });
+  }
+
+  // ids: the entries that go, null for all. Not queued, as a sync can hold the queue for minutes: the store says it at once,
+  // and the publication that tidies up follows.
+  async function removeTemporary({ project, ids = null } = {}) {
+    if (ids !== null && !(Array.isArray(ids) && ids.every((id) => typeof id === 'string'))) {
+      throw codedError('validation', 'The additions to remove are a list, or null for all');
+    }
+    additions.remove(project, ids);
+    const { generation } = resolved.readResolved(paths.resolvedFile);
+    await onStateChanged(generation, { changed: false });
+    enqueue(() => rebuildAndPublish()).catch(() => {}); // logged by the queue; the items are gone already
+    return { generation };
+  }
+
+  // Writes the lasting choice of one item that an addition supplies. It accepts no code, and the addition stays.
+  function keepTemporary({ project, id } = {}) {
+    if (typeof id !== 'string' || !id) {
+      throw codedError('validation', 'Item ID is required');
+    }
+    return changeChoices(project, ({ merged }) => (data) => {
+      const owner = findOwner(merged, id);
+      const child = owner?.plugin.children.find((one) => one.id === owner.child);
+      if (child && !readStrictly(() => convert.classifyChild(owner.plugin, child).supported)) {
+        throw codedError('stale', 'This item can no longer be loaded in OpenCode.');
+      }
+      temporary.keepItem(data, project, merged, additions.of(project).map((record) => record.entry), id);
+    });
   }
 
   // A preset for the editor ({ id }, {} for a new one) or a team's ({ team: { repoKey, name } }).
@@ -1700,6 +1839,11 @@ function createManager({
     toggleItem,
     resetChoices,
     undoUntick,
+    listTemporary,
+    previewTemporary,
+    addTemporary,
+    removeTemporary,
+    keepTemporary,
     getPreset,
     previewPreset,
     savePreset,

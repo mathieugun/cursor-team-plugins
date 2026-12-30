@@ -157,7 +157,7 @@ test('a paused script of a loaded skill marks it, and an unticked item says stil
   const stale = await state(m, loaded);
   const check = activeItems(stale).find((i) => i.id === CHECK);
   assert.deepEqual([check.note, check.checked], ['still loaded', false]);
-  assert.match(check.help, /Unticked, but still loaded/);
+  assert.match(check.help, /Not chosen any more, but still loaded/);
   assert.doesNotMatch(check.help, /On in|Added in/);
 });
 

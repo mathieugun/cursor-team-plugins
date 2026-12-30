@@ -5,6 +5,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const initMod = require('../opencode/gui/init');
+const { COVERED_HELP } = require('../opencode/gui/tree');
 const { rowsOfList } = require('./opencode-helpers');
 
 const settled = () => new Promise((resolve) => setTimeout(resolve, 10));
@@ -61,8 +62,8 @@ function makeEvent() {
   return { Connect: (fn) => { listeners.add(fn); return { Disconnect: () => listeners.delete(fn) }; }, emit: (p) => listeners.forEach((fn) => fn(p)) };
 }
 
-function openWindow(t, { state = stateFor, answers = {}, confirm = true } = {}) {
-  const win = { calls: [], focused: [], opened: [], confirms: [], toasts: [], confirm, stateChanged: makeEvent() };
+function openWindow(t, { state = stateFor, answers = {}, confirm = true, selects = [] } = {}) {
+  const win = { calls: [], focused: [], opened: [], confirms: [], selected: [], toasts: [], confirm, stateChanged: makeEvent() };
   const services = {
     Server: {
       OnEvent: () => win.stateChanged,
@@ -77,7 +78,11 @@ function openWindow(t, { state = stateFor, answers = {}, confirm = true } = {}) 
         }
       },
     },
-    Dialog: { ConfirmAsync: async (spec) => { win.confirms.push(spec); return win.confirm; }, Open: () => {}, Close: () => {} },
+    Dialog: {
+      ConfirmAsync: async (spec) => { win.confirms.push(spec); return win.confirm; },
+      SelectAsync: async (spec) => { win.selected.push(spec); return selects.shift() ?? null; },
+      Open: () => {}, Close: () => {},
+    },
     Layout: { OpenSettings: (id) => win.opened.push(id), Focus: (key) => win.focused.push(key) },
     Toast: { Error: (text) => win.toasts.push(text), Success: () => {}, Show: () => ({ Dismiss: () => {} }) },
     Menu: {}, Diff: { FromFiles: () => ({ Close: () => {} }) },
@@ -105,6 +110,88 @@ function openWindow(t, { state = stateFor, answers = {}, confirm = true } = {}) 
   win.sent = (method) => win.calls.filter((c) => c.method === method);
   return win;
 }
+
+const TEMP_SCOPE = 'Every chat in a on this OpenCode server, command line included.';
+const TEMP_SOURCE = 'team · P · skill';
+const TEMP_ITEM = { id: CODE, name: 'code', kind: 'skill', state: '', detail: 'skill · P', help: '', temporaryOnly: true, openable: true };
+const TEMP_ENTRIES = [
+  { id: 'one', label: 'code', source: TEMP_SOURCE, kind: 'item', single: true, count: 1, removes: 0, items: [TEMP_ITEM] },
+  { id: 'two', label: 'Debug', source: 'Personal preset', kind: 'personal', single: false, count: 1, removes: 0, items: [TEMP_ITEM] },
+];
+
+function temporaryState(location) {
+  const state = stateFor(location);
+  if (!location) {
+    return state;
+  }
+  const selected = location === '/kept';
+  const unusable = location === '/unsupported';
+  const temporary = ['one', 'two'];
+  const [plugin] = state.plugins;
+  const skill = item(CODE, { selected, temporary });
+  plugin.items[0] = skill;
+  plugin.items[1].selected = false;
+  if (unusable) {
+    plugin.unsupported = [{ ...plugin.items.shift(), reason: 'Item file could not be read' }];
+  }
+  state.setup.active.groups[0].items[0] = activeItem(CODE, { checked: selected, temporary, unusable });
+  const status = unusable ? 'unavailable' : selected ? 'also in this project' : '';
+  const entries = TEMP_ENTRIES.map((entry) => ({
+    ...entry, items: [{ ...TEMP_ITEM, state: status, temporaryOnly: !unusable && !selected }],
+  }));
+  state.setup.temporary = { scope: TEMP_SCOPE, entries };
+  return state;
+}
+
+test('the Temporary group shows sources once and sends Keep, removal and Clear to its project', async (t) => {
+  const win = openWindow(t, { state: temporaryState, selects: ['two'] });
+  const tree = await win.draw();
+  for (const key of ['temporary', 'temporary-scope', 'temporary:one', 'temporary:two', 'add-temporary']) {
+    assert.ok(keys(tree).includes(key), key);
+  }
+  assert.equal(byKey(tree, 'temporary-scope').props.content, TEMP_SCOPE);
+  assert.equal(byKey(tree, 'temporary:one').props.label, `code, ${TEMP_SOURCE}`);
+  await win.press('temporary:two');
+  await win.press(`temporary-item:two:${CODE}`, 'temporary-keep');
+  await win.press('temporary:one', 'temporary-remove');
+  assert.deepEqual(win.selected, [], 'a single supplier needs no choice');
+  await win.press('active');
+  await win.press('active-group:skill');
+  await win.press(`active:${CODE}`, 'temporary-remove');
+  assert.deepEqual(win.selected, [{ title: 'Remove which temporary addition?', options: [
+    { value: 'one', label: 'code', description: TEMP_SOURCE }, { value: 'two', label: 'Debug', description: 'Personal preset' },
+  ] }]);
+  await win.press('temporary', 'temporary-clear');
+  assert.deepEqual(win.sent('keepTemporary'), [{ method: 'keepTemporary', input: { id: CODE, project: 'key-of-/a' }, location: '/a' }]);
+  assert.deepEqual(win.sent('removeTemporary').map(({ input, location }) => [input, location]),
+    [['one'], ['two'], null].map((ids) => [{ ids, project: 'key-of-/a' }, '/a']));
+});
+
+test('Catalog and Active items use clocks, explain covered ticks, and only offer Keep for usable items', async (t) => {
+  const win = openWindow(t, { state: temporaryState });
+  await win.draw();
+  for (const row of ['repo:r1', 'plugin:team:p', 'active', 'active-group:skill']) {
+    await win.press(row);
+  }
+  const rows = [`item:${CODE}`, `active:${CODE}`];
+  for (const row of rows) {
+    const tree = win.side();
+    assert.ok(all(byKey(tree, row)).some((node) => node.type === 'icon' && node.props.name === 'clock'));
+    assert.equal(byKey(tree, `${row}:box`), undefined);
+    assert.ok(byKey(tree, `${row}:temporary-keep`));
+  }
+  const kept = await win.draw('/kept');
+  const unsupported = await win.draw('/unsupported');
+  for (const row of rows) {
+    assert.ok(byKey(kept, `${row}:box`).props.help.includes(COVERED_HELP));
+    assert.equal(byKey(kept, `${row}:temporary-keep`), undefined);
+    assert.equal(byKey(unsupported, `${row}:temporary-keep`), undefined);
+    assert.ok(byKey(unsupported, `${row}:temporary-remove`));
+  }
+  assert.equal(byKey(unsupported, 'temporary:one').props.label, `code, unavailable · ${TEMP_SOURCE}`);
+  await win.press('item:team:p/mcp/s', 'temporary-add');
+  assert.deepEqual(win.sent('previewTemporary')[0].input, { project: 'key-of-/a', source: { kind: 'item', repoKey: 'r1', id: 'team:p/mcp/s' } });
+});
 
 test('the panel: header, My setup, Catalog, and what a narrow window offers', async (t) => {
   const win = openWindow(t);

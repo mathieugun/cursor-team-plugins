@@ -45,6 +45,11 @@ const RPC_DEFINITION = {
     toggleItem: METHOD_DEF,
     resetChoices: METHOD_DEF,
     undoUntick: METHOD_DEF,
+    listTemporary: METHOD_DEF,
+    previewTemporary: METHOD_DEF,
+    addTemporary: METHOD_DEF,
+    removeTemporary: METHOD_DEF,
+    keepTemporary: METHOD_DEF,
     getPreset: METHOD_DEF,
     previewPreset: METHOD_DEF,
     savePreset: METHOD_DEF,
@@ -93,9 +98,14 @@ function createRpcHandlers({ getManager, reload, getContextInfo, retryServer, pr
       return { project: null, context: {} };
     }
     const project = target(input);
-    const { projectDir = '', builtins = {} } = typeof getContextInfo === 'function' ? await getContextInfo() : {};
-    return { project, context: { projectDir, builtins } };
+    return { project, context: await projectContext() };
   };
+  const projectContext = async () => {
+    const { projectDir = '', builtins = {}, directory = '' } = typeof getContextInfo === 'function' ? await getContextInfo() : {};
+    return { projectDir, builtins, directory };
+  };
+  // one of the temporary additions of a project, which each request names
+  const temporaryRequest = async (input) => ({ project: target(input), context: await projectContext() });
   return {
     getState: wrapHandler(async (input) => {
       const mgr = getManager();
@@ -131,6 +141,26 @@ function createRpcHandlers({ getManager, reload, getContextInfo, retryServer, pr
     undoUntick: wrapHandler(async (input) => {
       const project = target(input);
       return getManager().undoUntick({ project, id: input.id });
+    }),
+    listTemporary: wrapHandler(async (input) => {
+      const request = await temporaryRequest(input);
+      return getManager().listTemporary(request);
+    }),
+    previewTemporary: wrapHandler(async (input) => {
+      const request = await temporaryRequest(input);
+      return getManager().previewTemporary({ source: input.source, ...request });
+    }),
+    addTemporary: wrapHandler(async (input) => {
+      const request = await temporaryRequest(input);
+      return getManager().addTemporary({ source: input.source, token: input.token, ...request });
+    }),
+    removeTemporary: wrapHandler(async (input) => {
+      const project = target(input);
+      return getManager().removeTemporary({ project, ids: input.ids });
+    }),
+    keepTemporary: wrapHandler(async (input) => {
+      const project = target(input);
+      return getManager().keepTemporary({ project, id: input.id });
     }),
     getPreset: wrapHandler(async (input) => {
       const request = await presetRequest(input);

@@ -1481,11 +1481,12 @@ blobs with `git cat-file --batch` into an in-memory `fs` passed to `readCatalog`
 
 - Lives under `opencode/` with its own `opencode/package.json` (`@mathieugun/opencode-team-plugins`, version `0.1.1`,
   plain CommonJS, zero dependencies). Requires shared modules via `../lib/...` directly (`lib/` is never duplicated).
-- `node scripts/opencode-live-test.js [main | presets | setup] [--npm] [--keep]` (macOS, about 2.5 min: without a name, all scenarios at the
+- `node scripts/opencode-live-test.js [main | presets | setup | temporary] [--npm] [--keep]` (macOS, about 2.5 min: without a name, all scenarios at the
   same time, each in an app of its own; `presets` alone takes 20 s) runs the packed plugin in the real OpenCode Desktop
   (`OPENCODE_APP`, else `/Applications/OpenCode.app`, only read) with no window: a copy with its own home folder, in a
   sandbox without the window server, the Keychain, the internet or the user's OpenCode files. `presets`
-  (`scripts/opencode-live-presets.js`) covers personal and team presets, `setup` (`scripts/opencode-live-setup.js`) My setup and Catalog in the panel. `main` covers an invalid
+  (`scripts/opencode-live-presets.js`) covers personal and team presets, `setup` (`scripts/opencode-live-setup.js`) My setup and Catalog in the panel,
+  and `temporary` (`scripts/opencode-live-temporary.js`) addition lifetime, overlap, confirmation and project isolation. `main` covers an invalid
   `team-plugins.json` and its recovery, adding and removing a repository, the tree (dash, folding, keyboard, hover buttons,
   right-click menu, the panel in a session), loading, pausing and accepting a script and an agent (also with an update that arrives meanwhile), an unreadable clone, two projects open
   at once with other choices (a change meant for the other one refused, a damaged `setup.json`, a tick that leaves the servers of the other one running, a
@@ -1497,7 +1498,7 @@ blobs with `git cat-file --batch` into an in-memory `fs` passed to `readCatalog`
   after the app is closed, and beside another run: on the same port, the second server waits without a word.
   With `--npm` (needs `npm`), the plugin is installed as a user would: `npm publish` to a registry that the test runs on this
   machine, then `opencode plugin add`. Run it before a release, and after a change to `scripts/package-opencode.js`.
-- `opencode/gui/` (`plugin.toml`, `app.js`, `init.js`, `tree.js`, `setupRows.js`, `presets.js`, `presetDialog.js`) is self-contained for OpenCode Desktop's sandbox (no `../../lib/`
+- `opencode/gui/` (`plugin.toml`, `app.js`, `init.js`, `tree.js`, `setupRows.js`, `presets.js`, `presetDialog.js`, `temporaryDialog.js`) is self-contained for OpenCode Desktop's sandbox (no `../../lib/`
   requires: they fail there). `app.js` runs once per Desktop process for startup and periodic syncs; `init.js` runs per window for
   the settings page, the side panel, diff dialogs, and live reloads via `rpc.team-plugins.stateChanged`. `tree.js` turns the answer
   of `getState` into rows, as plain data; `setupRows.js` puts My setup above them in a project's panel; `init.js` draws them all in one
@@ -1514,6 +1515,14 @@ blobs with `git cat-file --batch` into an in-memory `fs` passed to `readCatalog`
   from `getContextInfo`). The grouping, the list of customizations and the Undo rules are those of Cursor (`lib/setupTree.js`,
   `lib/setup.js`). RPC: `toggleItem` takes `undo: true`, `undoUntick` takes back that untick, `resetChoices` removes customizations. Tests:
   `test/opencode-setup-view.test.js` (server) and `test/opencode-setup-gui.test.js` (window).
+- Temporary additions (request 102): `opencode/additions.js` holds records by project in server memory. `lib/temporary.js` captures membership,
+  follows renames within the supplying repository, and computes overlap. The manager publishes snapshots for the union of lasting and temporary
+  choices; individual temporary items and local clone entries stay in their records, outside `resolved.json`. The session reads that project's
+  records after its lasting items. RPC methods are `listTemporary`, `previewTemporary`, `addTemporary`, `removeTemporary` and `keepTemporary`.
+  The add token covers the choice and its preview, and removal drops the in-memory record before waiting for a publication. Tests are in
+  `test/opencode-additions.test.js`, `test/opencode-temporary.test.js` and `test/opencode-presets-gui.test.js`.
+- Two OpenCode servers with a Desktop window each can share the same data folder. Each guards approvals for its own additions, so a tick on one
+  server can accept changed code that is temporarily active only on the other server. A single Desktop instance shares one server.
 - MCP servers (request 75): the manager publishes a server with its entry of `opencode/mcp.json` as written; `opencode/index.js`
   expands the variables (`opencode/servers.js`) and gives it to OpenCode through `ctx.mcp.transform`. Pausing and marks use
   the kind `openCodeServer`; the catalog item and its row stay `mcp`. An automatic sync that would restart a connected server

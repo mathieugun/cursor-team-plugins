@@ -2,7 +2,7 @@
 
 // The rows of the panel, as plain data: My setup, then Catalog with the rows of tree.js. init.js draws them.
 
-const { KIND_ICONS, RETRY_HELP, presetRow, treeRows } = require('./tree');
+const { COVERED_HELP, KIND_ICONS, RETRY_HELP, presetRow, temporaryActions, treeRows } = require('./tree');
 
 // A row of My setup: depth only indents it, and it keeps no room for a box.
 const row = (one) => ({ detail: '', tone: '', help: '', actions: [], noBox: true, ...one });
@@ -42,29 +42,112 @@ function customizationRows(customizations, preset, isOpen) {
   })) : [])];
 }
 
+const addRow = (scope, depth) => row({
+  key: 'add-temporary', depth, icon: 'plus', name: 'Add temporarily…', help: scope, press: 'temporary-add',
+  actions: [{ id: 'temporary-add', title: 'Add temporarily…', icon: 'plus', help: scope }],
+});
+
+// A choice that was added: its row, and those of its items unless it is a single item, whose state the row then has.
+function entryRows(entry, isOpen, placeOf) {
+  const key = `temporary:${entry.id}`;
+  const single = entry.single ? entry.items[0] : null;
+  const keep = (item) => (item?.temporaryOnly ? [{ id: 'temporary-keep', title: 'Keep in this project', icon: 'check', item: item.id }] : []);
+  const head = row({
+    key,
+    depth: 2,
+    ...(single ? {} : { open: isOpen(key, false) }),
+    icon: 'clock',
+    name: entry.label,
+    detail: [single ? single.state : `${entry.count} item${entry.count === 1 ? '' : 's'}`, entry.source].filter(Boolean).join(' · '),
+    help: [`Removing it turns off ${entry.removes} item${entry.removes === 1 ? '' : 's'} now.`, single?.help].filter(Boolean).join('\n'),
+    ...(single?.openable ? { press: 'file' } : {}),
+    actions: [
+      ...keep(single),
+      { id: 'temporary-remove', title: 'Remove temporary addition', icon: 'trash', suppliers: [entry] },
+      ...(single?.openable ? [{ id: 'file', title: 'Open file', icon: 'file-document', item: { id: single.id } }] : []),
+    ],
+  });
+  if (single || !head.open) {
+    return [head];
+  }
+  return [head, ...entry.items.map((item) => {
+    const place = placeOf.get(item.id);
+    return row({
+      key: `temporary-item:${entry.id}:${item.id}`,
+      depth: 3,
+      icon: KIND_ICONS[item.kind] || 'file-document',
+      name: item.name,
+      detail: item.detail,
+      help: item.help,
+      ...(item.openable ? { press: 'file' } : {}),
+      actions: [
+        ...keep(item),
+        ...(place ? [{ id: 'reveal', title: 'Reveal in Catalog', icon: 'folder', to: place }] : []),
+        ...(item.openable ? [{ id: 'file', title: 'Open file', icon: 'file-document', item: { id: item.id } }] : []),
+      ],
+    });
+  })];
+}
+
+// The temporary additions of the project, between its customizations and what runs.
+function temporaryRows({ scope, entries }, isOpen, placeOf) {
+  if (entries.length === 0) {
+    return [addRow(scope, 1)];
+  }
+  const head = row({
+    key: 'temporary',
+    depth: 1,
+    open: isOpen('temporary', true),
+    name: 'Temporary',
+    detail: String(entries.length),
+    help: scope,
+    alwaysShowActions: true,
+    actions: [
+      { id: 'temporary-add', title: 'Add temporarily…', icon: 'plus', help: scope },
+      { id: 'temporary-clear', title: 'Clear all', icon: 'trash' },
+    ],
+  });
+  if (!head.open) {
+    return [head];
+  }
+  return [
+    head,
+    row({ key: 'temporary-scope', depth: 2, name: scope, wrapped: true }),
+    ...entries.flatMap((entry) => entryRows(entry, isOpen, placeOf)),
+    addRow(scope, 2),
+  ];
+}
+
 // placeOf: item id -> where its row is in Catalog.
-function activeItemRow(item, kind, placeOf) {
+function activeItemRow(item, kind, placeOf, additions) {
   const place = item.gone ? null : placeOf.get(item.id);
   const reveal = place ? [{ id: 'reveal', title: 'Reveal in Catalog', icon: 'folder', to: place }] : [];
   const file = item.openable ? [{ id: 'file', title: 'Open file', icon: 'file-document', item: { id: item.id } }] : [];
+  const temporary = temporaryActions({ ...item, selected: item.checked }, additions);
+  const only = temporary.length > 0 && !item.checked; // only an addition has it: a clock, and no box
+  const help = temporary.length > 0 ? COVERED_HELP : '';
   return row({
     key: `active:${item.key}`,
     depth: 3,
     noBox: false,
-    ...(item.gone ? {} : {
-      box: { id: item.id, checked: item.checked, indeterminate: false, undo: true, help: item.checked ? '' : 'Tick to add it to this project.' },
+    ...(item.gone || only ? {} : {
+      box: { id: item.id, checked: item.checked, indeterminate: false, undo: true, help: item.checked ? help : 'Tick to add it to this project.' },
     }),
+    ...(only ? { clock: true } : {}),
     icon: KIND_ICONS[kind],
     name: item.name,
     detail: [item.source, item.note].filter(Boolean).join(' · '),
-    tone: item.gone ? 'faint' : item.note ? 'warning' : '',
+    tone: item.gone ? 'faint' : item.note && !item.quiet ? 'warning' : '',
     help: item.help,
     ...(file.length > 0 ? { press: 'file' } : {}),
-    actions: [...reveal, ...file],
+    actions: [...reveal, ...file, ...temporary],
   });
 }
 
-function activeRows(setup, plugins, isOpen) {
+const placesOf = (plugins) => new Map(plugins.flatMap((plugin) => [...(plugin.items || []), ...(plugin.unsupported || [])]
+  .map((item) => [item.id, { repo: plugin.repoKey, plugin: plugin.id, item: `item:${item.id}` }])));
+
+function activeRows(setup, placeOf, isOpen) {
   const { active, undo } = setup;
   const head = row({
     key: 'active',
@@ -89,14 +172,13 @@ function activeRows(setup, plugins, isOpen) {
       actions: [{ id: 'undo', title: 'Undo', icon: 'refresh', item: undo.id }],
     }));
   }
-  const placeOf = new Map(plugins.flatMap((plugin) => [...(plugin.items || []), ...(plugin.unsupported || [])]
-    .map((item) => [item.id, { repo: plugin.repoKey, plugin: plugin.id, item: `item:${item.id}` }])));
+  const additions = new Map((setup.temporary?.entries || []).map((entry) => [entry.id, entry]));
   for (const group of active?.groups || []) {
     const key = `active-group:${group.kind}`;
     const open = isOpen(key, false);
     rows.push(row({ key, depth: 2, open, name: group.label, detail: String(group.items.length) }));
     if (open) {
-      rows.push(...group.items.map((item) => activeItemRow(item, group.kind, placeOf)));
+      rows.push(...group.items.map((item) => activeItemRow(item, group.kind, placeOf, additions)));
     }
   }
   return rows;
@@ -125,7 +207,11 @@ function panelRows(state, { isOpen, isSyncing, now, syncing = false, banner = nu
       rows.push(...customizationRows(setup.customizations, state.project.preset.name, isOpen));
     }
     if (setup) {
-      rows.push(...activeRows(setup, state.plugins || [], isOpen));
+      const placeOf = placesOf(state.plugins || []);
+      if (setup.temporary) {
+        rows.push(...temporaryRows(setup.temporary, isOpen, placeOf));
+      }
+      rows.push(...activeRows(setup, placeOf, isOpen));
     }
   }
   const catalog = heading('section:catalog', 'Catalog', [{ id: 'sync-all', title: 'Sync now', icon: 'refresh', disabled: syncing }]);

@@ -496,6 +496,28 @@ function createWindowController(ctx, ui) {
     invalidate();
   }
 
+  // Temporary additions: every change names the project of the drawing that it was made from.
+  async function handleTemporary(method, input, { directory = '', project = '' }) {
+    userActed();
+    try {
+      await rpc(method, { ...input, project }, directory ? { directory } : undefined);
+    } catch (err) {
+      notifyError(err && err.message ? err.message : err);
+    }
+    invalidate();
+  }
+
+  // suppliers: the additions that supply the row, as { id, label, source }.
+  async function handleRemoveTemporary(suppliers, target) {
+    const id = suppliers.length === 1 ? suppliers[0].id : await Dialog.SelectAsync({
+      title: 'Remove which temporary addition?',
+      options: suppliers.map((one) => ({ value: one.id, label: one.label, description: one.source })),
+    });
+    if (id) {
+      await handleTemporary('removeTemporary', { ids: [id] }, target);
+    }
+  }
+
   async function handleAcceptPaused(ids, expectedKeys) {
     try {
       const payload = { ids: Array.isArray(ids) ? ids : [ids] };
@@ -641,6 +663,10 @@ function createWindowController(ctx, ui) {
     'preset-default': ({ preset }, target) => presets.makeDefault(flowOf(target), preset),
     'preset-delete': ({ preset }, target) => presets.remove(flowOf(target), preset),
     'team-open': ({ preset }, target) => presets.openTeam(flowOf(target), preset),
+    'temporary-add': ({ source, label }, target) => (source ? presets.choose(flowOf(target), source, label) : presets.openTemporary(flowOf(target))),
+    'temporary-remove': ({ suppliers }, target) => handleRemoveTemporary(suppliers, target),
+    'temporary-clear': (_action, target) => handleTemporary('removeTemporary', { ids: null }, target),
+    'temporary-keep': ({ item }, target) => handleTemporary('keepTemporary', { id: item }, target),
   };
 
   function act(action, target) {
@@ -673,12 +699,15 @@ function createWindowController(ctx, ui) {
 
   // target: where the row's box sends its change (handleToggleItem).
   function drawRow(row, target) {
+    if (row.wrapped) {
+      return longText(row.name, { key: row.key, pl: 24 + row.depth * 18, pr: 6, pb: 4, size: 12, color: 'text-weak' });
+    }
     const foldable = row.open !== undefined;
     const press = row.actions.find((a) => a.id === row.press);
     const slot = (child) => ui.row({ w: 16, h: 16, center: true, shrink: false }, child ? [child] : []);
     const children = [slot(foldable && ui.icon(row.open ? 'chevron-down' : 'chevron-right', { size: 14, color: 'icon-weak' }))];
     if (row.depth > 0 && !row.noBox) {
-      children.push(slot(row.box && ui.checkbox({
+      children.push(slot(row.clock ? ui.icon('clock', { size: 14, color: 'icon-weak' }) : row.box && ui.checkbox({
         key: `${row.key}:box`,
         text: '',
         label: row.name,

@@ -8,6 +8,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const additionsLib = require('./additions');
 const configLib = require('./config');
 const convert = require('./convert');
 const managerLib = require('./manager');
@@ -97,9 +98,11 @@ function headsMoved(watching) {
   return moved;
 }
 
-const localDirs = (resolvedFile) => {
+// The local clones in use: those of the published list, and those of the temporary additions of every project.
+const localDirs = (resolvedFile, additions) => {
   const { local } = resolved.readResolved(resolvedFile);
-  return new Set((Array.isArray(local) ? local : []).map((entry) => entry?.dir).filter((dir) => typeof dir === 'string'));
+  const entries = [...(Array.isArray(local) ? local : []), ...additions.all().flatMap((record) => record.local)];
+  return new Set(entries.map((entry) => entry?.dir).filter((dir) => typeof dir === 'string'));
 };
 
 // Stops watching the folders that the published list no longer names, whoever published it.
@@ -185,6 +188,7 @@ async function setup(ctx, options = {}) {
   const projectFolder = String(ctx?.location?.project?.directory || projectDir);
   const projectKey = pathsLib.projectKey(projectFolder);
   const managedDir = options.managedDir;
+  const additions = options.additions || additionsLib.open(dataDir); // the temporary additions of this server
 
   // Capture built-in commands outside ctx.command.transform because OpenCode passes { add } only inside transform.
   const builtinCommands = ctx?.command?.list ? namesFromList(await ctx.command.list()) : new Set();
@@ -207,6 +211,7 @@ async function setup(ctx, options = {}) {
       home,
       platform,
       managedDir,
+      additions: additions.of(projectKey), // read anew: a late transform finds what is there now
     });
     // where team files are read from, which a team agent may open without a question
     state.folders = [paths.snapshotsDir, ...state.dirs];
@@ -370,7 +375,7 @@ async function setup(ctx, options = {}) {
       watchingMap().set(instanceEntry.dataDir, watching);
     }
     watching.users.add(instanceEntry);
-    const dirs = localDirs(paths.resolvedFile);
+    const dirs = localDirs(paths.resolvedFile, additions);
     closeLeft(watching, dirs);
     for (const dir of dirs) {
       try {
@@ -396,7 +401,7 @@ async function setup(ctx, options = {}) {
   function closeLeftClones() {
     const watching = watchingMap().get(instanceEntry.dataDir);
     if (watching) {
-      closeLeft(watching, localDirs(paths.resolvedFile));
+      closeLeft(watching, localDirs(paths.resolvedFile, additions));
     }
   }
 
@@ -562,6 +567,7 @@ async function setup(ctx, options = {}) {
         platform,
         log: options.log || (() => {}),
         runningServers: allRunningServers,
+        additions,
         onStateChanged: async (generation) => {
           // each project reloads only what differs for it
           await inAllInstances((entry) => entry.check());

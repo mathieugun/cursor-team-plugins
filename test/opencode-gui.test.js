@@ -807,7 +807,7 @@ test('a row says when what is ticked is not what runs', () => {
     [{ loaded: false, description: 'What it does.' }, 'skill · not loaded in this project', /tries again\.\nWhat it does\.$/],
     [{ held: true }, 'skill', /^$/],
     [{ loaded: false }, 'skill · not loaded in this project', /reload failed/],
-    [{ selected: false }, 'skill · still loaded', /Unticked/],
+    [{ selected: false }, 'skill · still loaded', /Not chosen any more/],
     [{ selected: false, loaded: false }, 'skill', /^$/],
     [{ selected: false, published: false, loaded: false }, 'skill', /^$/],
     [{ warnings: ['Shell syntax'] }, 'skill · warning', /^Shell syntax$/],

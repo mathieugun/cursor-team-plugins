@@ -39,11 +39,31 @@ function shortReason(item) {
   return item.kind === 'rule' && /alwaysApply/.test(item.reason) ? 'not always applied' : 'not loaded';
 }
 
-// What differs between the tick and what runs, as { text, why }; null when nothing does.
+// Whether an item should run in this project: ticked, or supplied by a temporary addition.
+const wanted = (item) => Boolean(item.selected || item.temporary);
+
+const COVERED_HELP = 'Unticking changes this project only. A temporary addition still supplies it.';
+
+// The actions of an item that additions supply. additions: id -> { id, label, source } of those of the project.
+function temporaryActions(item, additions) {
+  if (!item.temporary) {
+    return [];
+  }
+  const suppliers = item.temporary.map((id) => additions.get(id) || { id, label: id, source: '' });
+  return [
+    ...(item.selected || item.unusable ? [] : [{ id: 'temporary-keep', title: 'Keep in this project', icon: 'check', item: item.id }]),
+    { id: 'temporary-remove', title: 'Remove temporary addition', icon: 'trash', suppliers },
+  ];
+}
+
+// Whether the panel offers to add a plugin or an item: one that OpenCode can load and that isn't on.
+const addAction = (source, label, scope) => ({ id: 'temporary-add', title: 'Add temporarily…', icon: 'plus', source, label, help: scope });
+
+// What differs between what should run and what does, as { text, why }; null when nothing does.
 function difference(item, repo) {
-  if (!item.selected) {
+  if (!wanted(item)) {
     return item.loaded
-      ? { text: 'still loaded', why: 'Unticked, but still loaded until the plugins are published again.' }
+      ? { text: 'still loaded', why: 'Not chosen any more, but still loaded. Sync now tries again.' }
       : null;
   }
   if (!item.published && item.held) {
@@ -205,11 +225,29 @@ function pausedRow(item) {
   };
 }
 
+// The row of an item that additions supply: a clock in place of the box when only they do, and what can be done about them.
+function temporaryRow(row, item, additions) {
+  if (!item.temporary) {
+    return row;
+  }
+  const actions = temporaryActions(item, additions);
+  const { suppliers } = actions.at(-1);
+  const note = `${item.selected ? 'also temporary' : 'temporary'}${suppliers.length > 1 ? ` (${suppliers.length})` : ''}`;
+  const { box, ...rest } = row;
+  return {
+    ...rest,
+    ...(item.selected ? { box: box && { ...box, help: lines(box.help, COVERED_HELP) } } : { clock: true }),
+    detail: joined(row.detail, note),
+    help: lines(row.help, `Temporary in this project from ${suppliers.map((s) => (s.source ? `${s.label} (${s.source})` : s.label)).join(', ')}`),
+    actions: [...row.actions, ...actions],
+  };
+}
+
 function itemRow(item, repo, now) {
   const differs = difference(item, repo);
   const warnings = item.warnings || [];
   const state = item.state?.toLowerCase(); // 'outdated', which its warning says more about
-  const server = item.kind === 'mcp' && item.selected && item.loaded && !differs ? connectionNote(item) : null;
+  const server = item.kind === 'mcp' && wanted(item) && item.loaded && !differs ? connectionNote(item) : null;
   const open = openActions(item);
   const row = {
     key: `item:${item.id}`,
@@ -376,6 +414,8 @@ function presetRow(state) {
 function treeRows(state, { isOpen, isSyncing = () => false, now = new Date() }) {
   const rows = [];
   const panel = Boolean(state.project); // beside a chat: how much of each is loaded, and no action that Settings has
+  const temporary = panel ? state.setup?.temporary : null;
+  const additions = new Map((temporary?.entries || []).map((entry) => [entry.id, entry]));
   // the settings page stands beside no project, and has the library
   if (state.project === null && state.presets) {
     rows.push(...libraryRows(state.presets, isOpen));
@@ -432,11 +472,19 @@ function treeRows(state, { isOpen, isSyncing = () => false, now = new Date() }) 
         mark: plugin.mark || '',
         ...letterOf(waits ? 'P' : MARK_LETTERS[plugin.mark]),
         help: lines(plugin.id, panel && countHelp(plugin.counts), plugin.description, counted(scripts.length, 'script'), counted(pausedItems(plugin, 'agent'), 'agent'), counted(pausedItems(plugin, 'mcp'), 'MCP server'), markHelp(plugin, now)),
-        actions: [],
+        actions: temporary && items.some((i) => !wanted(i))
+          ? [addAction({ kind: 'plugin', repoKey: plugin.repoKey, id: plugin.id }, nameOf(plugin), temporary.scope)] : [],
       };
       rows.push(row);
       if (row.open) {
-        rows.push(...scripts.map(scriptRow), ...items.map((i) => itemRow(i, repo, now)), ...(plugin.unsupported || []).map(unloadedRow));
+        const itemOf = (item) => {
+          const one = itemRow(item, repo, now);
+          const add = temporary && !wanted(item)
+            ? [addAction({ kind: 'item', repoKey: plugin.repoKey, id: item.id }, item.name, temporary.scope)] : [];
+          return temporaryRow({ ...one, actions: [...one.actions, ...add] }, item, additions);
+        };
+        rows.push(...scripts.map(scriptRow), ...items.map(itemOf),
+          ...(plugin.unsupported || []).map((item) => temporaryRow(unloadedRow(item), { ...item, unusable: true }, additions)));
       }
     }
   }
@@ -444,4 +492,6 @@ function treeRows(state, { isOpen, isSyncing = () => false, now = new Date() }) 
   return state.project === null ? rows.map(({ box: _box, ...row }) => row) : rows;
 }
 
-module.exports = { ACCEPT_SCOPE, KIND_ICONS, RETRY_HELP, treeRows, presetRow, countsText, difference, connectionNote };
+module.exports = {
+  ACCEPT_SCOPE, COVERED_HELP, KIND_ICONS, RETRY_HELP, treeRows, presetRow, countsText, difference, connectionNote, wanted, temporaryActions,
+};
