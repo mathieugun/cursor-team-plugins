@@ -2,9 +2,9 @@
 
 // Runs the OpenCode plugin in the real OpenCode Desktop, on macOS, without a window.
 //
-//   node scripts/opencode-live-test.js [main | presets] [--npm] [--keep]
+//   node scripts/opencode-live-test.js [main | presets | setup] [--npm] [--keep]
 //
-// Without a name, both scenarios run at the same time, each in an app of its own.
+// Without a name, all scenarios run at the same time, each in an app of its own.
 // The app is OPENCODE_APP, else /Applications/OpenCode.app; it is only read. A copy of it runs with its own home folder
 // in a sandbox that can't reach the window server: nothing can appear or take the focus, whatever the app does. The
 // background-only copy made for Cursor (mac-background-app.js) isn't enough here, as a native app can leave that mode
@@ -30,11 +30,12 @@ const { convertAgent, emptyRecord, recordText, serverHash, textHash } = require(
 const { matches } = require('../opencode/agents');
 const { makeTestRepo } = require('./make-test-repo');
 const { presetScenario } = require('./opencode-live-presets');
+const { setupScenario } = require('./opencode-live-setup');
 const { name: PACKAGE } = require('../opencode/package.json');
 const { buildTarball } = require('./package-opencode');
 const { gitConfigText, testEnv } = require('./test');
 
-const SCENARIOS = ['main', 'presets'];
+const SCENARIOS = ['main', 'presets', 'setup'];
 const CALL_MS = 10000;
 const WAIT_MS = 12000;
 
@@ -422,8 +423,9 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
   };
   // Most steps tick the same in both projects, which then say and load the same; nothing here reloads one.
   const look = async (dir) => {
-    const { project: _project, ...state } = await service().rpc('getState', dir);
-    return { state, loaded: await teamItems(dir) };
+    // two projects can have the same items through different choices
+    const { project: _project, setup: { customizations: _customizations, ...shown }, ...state } = await service().rpc('getState', dir);
+    return { state: { ...state, setup: shown }, loaded: await teamItems(dir) };
   };
   const setupFile = path.join(data, 'setup.json');
   const projectOf = async (dir) => (await service().rpc('getState', dir)).project;
@@ -530,9 +532,9 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
   await step('sync starts and the open page updates as soon as the file is fixed, without a click', async () => {
     fs.writeFileSync(configFile, JSON.stringify({ repositories: [team], updateIntervalMinutes: 60 }));
     await until('the repository is cloned', () => fs.existsSync(path.join(data, 'resolved.json')));
-    await drive.see('team, up to date, open');
+    await drive.see('team, up to date, folded');
     const shown = (await drive.call('ui.snapshot')).nodes.map((n) => n.label || '');
-    assert.ok(shown.some((label) => /^team, up to date · synced \d\d:\d\d, open$/.test(label)), 'the row says when it was synced');
+    assert.ok(shown.some((label) => /^team, up to date · synced \d\d:\d\d, folded$/.test(label)), 'the row says when it was synced');
     await drive.see('Update interval');
   });
 
@@ -554,7 +556,7 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     await drive.click('Add repository');
     await drive.answer('Add team repository', other);
     await drive.answer('Branch (optional)', '');
-    await drive.see('other, up to date, open');
+    await drive.see('other, up to date, folded');
     assert.deepEqual(configured().repositories, [team, other]);
   });
 
@@ -569,6 +571,7 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
 
   await step('the settings page has no checkbox; the panel needs a session, opens beside it and names its project', async () => {
     const boxes = async () => (await drive.nodes()).filter((n) => n.role === 'checkbox').length;
+    await drive.click('team, up to date, folded');
     await drive.see('Review (test), folded');
     assert.equal(await boxes(), 0);
     assert.equal((await service().rpc('getState', first, { settings: true })).project, null);
@@ -616,7 +619,8 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     assert.ok((await api('/api/command')).some((c) => c.name === 'review-pr'));
     const { permissions } = await until('the agent is listed', reviewer);
     assert.deepEqual([effectOf(permissions, 'edit'), effectOf(permissions, 'read'), effectOf(permissions, 'webfetch')], ['deny', 'allow', 'allow']);
-    await drive.click('Review (test), folded');
+    await drive.see('team, 6/7, open');
+    await drive.click('Review (test), 6/6, folded');
     await drive.see('reviewer, agent');
     assert.ok(!(await drive.nodes()).some((n) => (n.label || '').startsWith('reviewer, agent ·')), 'converted: nothing to say about it');
   });
@@ -626,24 +630,24 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     await drive.see('Review (test), 5/6, open');
     assert.deepEqual(await choices(), [['team:review'], ['team:review/skills/security-check']]);
     await drive.click('Review (test)', { role: 'checkbox' });
-    await drive.see('Review (test), open');
+    await drive.see('Review (test), 6/6, open');
     assert.deepEqual(await choices(), [['team:review'], []]);
   });
 
   await step('rows fold with the pointer and the keyboard, and stay so in the settings and back', async () => {
     const focused = (key) => until(`the focus on ${key}`, async () => (await drive.element(key)).focused);
     await drive.pointer('repo:team', 'left');
-    await drive.see('team, up to date, folded');
+    await drive.see('team, 6/7, folded');
     await openSettings();
     await drive.see('team, up to date, folded');
     await closeSettings();
-    await drive.see('team, up to date, folded');
+    await drive.see('team, 6/7, folded');
     await drive.pointer('repo:team', 'left');
     await focused('repo:team');
     await drive.press('left');
-    await drive.see('team, up to date, folded');
+    await drive.see('team, 6/7, folded');
     await drive.press('right');
-    await drive.see('team, up to date, open');
+    await drive.see('team, 6/7, open');
     await drive.press('down');
     await focused('plugin:team:docs');
     await drive.press('tab');
@@ -656,26 +660,33 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     await until('Docs is unticked', async () => !(await choices())[0].includes('team:docs'));
   });
 
-  await step('a repository is removed from its right-click menu, and synced with its button', async () => {
+  await step('a repository is removed from its right-click menu in the settings, and synced with its button in the panel', async () => {
     const menuItems = async () => (await drive.nodes()).filter((n) => n.role === 'menuitem').map((n) => [n.label, n.element]);
-    await drive.pointer('repo:other', 'right');
-    // Its elements are replaced once it is in place: a click on the first ones only closes it.
-    let last = [];
-    await until('the menu', async () => {
-      const before = last;
-      last = await menuItems();
-      return last.length > 0 && isDeepStrictEqual(last, before);
-    });
-    assert.deepEqual(last.map(([label]) => label), ['Sync', 'Remove']);
+    const openMenu = async () => {
+      await drive.pointer('repo:other', 'right');
+      // Its elements are replaced once it is in place: a click on the first ones only closes it.
+      let last = [];
+      await until('the menu', async () => {
+        const before = last;
+        last = await menuItems();
+        return last.length > 0 && isDeepStrictEqual(last, before);
+      });
+      return last.map(([label]) => label);
+    };
+    assert.deepEqual(await openMenu(), ['Sync']);
+    await drive.press('escape');
+    await openSettings();
+    assert.deepEqual(await openMenu(), ['Sync', 'Remove']);
     await drive.click('Remove', { role: 'menuitem' });
     await drive.see('Remove other?');
     await drive.click('Remove');
-    await gone('other, up to date, open');
+    await gone('other, up to date, folded');
     assert.deepEqual(configured().repositories, [team]);
     await drive.click('Add repository');
     await drive.answer('Add team repository', other);
     await drive.answer('Branch (optional)', '');
-    await drive.see('other, up to date, open');
+    await drive.see('other, up to date, folded');
+    await closeSettings();
     const synced = () => JSON.parse(fs.readFileSync(path.join(data, 'state', fs.readdirSync(path.join(data, 'state')).find((n) => n.startsWith('other') && n.endsWith('.json'))), 'utf8')).at;
     const before = synced();
     await drive.pointer('repo:other');
@@ -824,7 +835,7 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
       syncNow,
     )}`);
     await drive.see('scripts/check.sh, script · paused');
-    await drive.see('team, up to date · 1 paused · 1 updated, open');
+    await until('the row of the repository', async () => (await labels()).some((l) => /^team, \d+\/\d+ · 1 paused · 1 updated, open$/.test(l)));
     assert.equal(script(), 'echo 1\n');
     await markAllSeen(); // accepts nothing
     await drive.see('scripts/check.sh, script · paused');
@@ -988,9 +999,11 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
   await step('a local clone is added, ticked and edited: both projects have the new text, without a sync', async () => {
     fs.mkdirSync(path.dirname(localSkill), { recursive: true });
     fs.writeFileSync(localSkill, noteSkill('LOCAL FIRST TEXT'));
+    await openSettings();
     await drive.see('Add local clone');
+    await closeSettings();
     await service().rpc('addLocalRepository', first, { path: localDir });
-    await drive.see('mine, local clone, open');
+    await until('its row', async () => (await labels()).some((l) => /^mine, 0\/\d+ · local clone, folded$/.test(l)));
     note(`ticked: ${await timed(
       ({ state }) => state.plugins.some((p) => p.items.some((i) => i.name === 'local-note' && i.loaded)),
       () => tick('mine:docs/skills/local-note', true),
@@ -1543,7 +1556,7 @@ async function main(argv) {
     process.exitCode = await runAll(names.length ? names : SCENARIOS, argv.filter((arg) => arg.startsWith('--'))) ? 0 : 1;
     return;
   }
-  const presets = names[0] === 'presets';
+  const more = { presets: presetScenario, setup: setupScenario }[names[0]]; // those with a file of their own
   const keep = argv.includes('--keep');
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'team-plugins-')));
   const home = path.join(root, 'home');
@@ -1580,7 +1593,7 @@ async function main(argv) {
     fs.writeFileSync(profile, sandboxProfile(os.homedir()));
     // Its own port: the user's background server outlives their app, and a second one on the same port waits without a word.
     fs.writeFileSync(path.join(configDir, 'service.json'), JSON.stringify({ port: await freePort() }));
-    fs.writeFileSync(configFile, presets ? '{}' : '{ "repositories": [');
+    fs.writeFileSync(configFile, more ? '{}' : '{ "repositories": [');
     const team = makeTestRepo(path.join(root, 'team.git'), { name: 'team' });
     const other = makeTestRepo(path.join(root, 'other.git'), { name: 'other' });
     const work = path.join(root, 'work');
@@ -1622,8 +1635,8 @@ async function main(argv) {
     };
     const note = (text) => console.log(`     ${text}`);
     const data = path.join(home, '.local', 'share', 'opencode', 'team-plugins');
-    if (presets) {
-      await presetScenario({
+    if (more) {
+      await more({
         step, drive, root, data, team, other, work, service, project, secondProject, secret: SECRET, serverText: SERVER_TEXT,
         commitAndPush, convertedRecord, serversFile, serversOf, startsIn, until, delay, run,
       });

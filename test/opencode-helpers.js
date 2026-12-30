@@ -317,7 +317,17 @@ const publishedIds = (mgr) => resolvedLib.readResolved(mgr.paths.resolvedFile).i
 const skillOf = (loaded, name) => loaded.active.skills.find((s) => s.name === name);
 const rows = async (mgr) => (await mgr.getState()).repositories;
 
+// The rows of a ui.virtualList. OpenCode asks for a row again whenever it wants, and refuses a node that it was given before.
+function rowsOfList({ count, renderRow }) {
+  return Array.from({ length: count }, (_, i) => {
+    const [before, now] = [renderRow(i), renderRow(i)];
+    assert.notEqual(now, before, `row ${i} is built anew each time`);
+    return now;
+  });
+}
+
 module.exports = {
+  rowsOfList,
   PROJECT_DIR,
   PROJECT,
   writeDefault,

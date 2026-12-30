@@ -1,0 +1,412 @@
+'use strict';
+
+// My setup and Catalog in a panel of OpenCode's window (request 101), with a server that answers as asked.
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const initMod = require('../opencode/gui/init');
+const { rowsOfList } = require('./opencode-helpers');
+
+const settled = () => new Promise((resolve) => setTimeout(resolve, 10));
+const later = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const node = (type, props, children) => ({ type, props: props || {}, children: (children || []).filter(Boolean) });
+const ui = {
+  col: (props, children) => node('col', props, children),
+  row: (props, children) => node('row', props, children),
+  frame: (props, children) => node('frame', props, children),
+  text: (content, props) => node('text', { ...props, content }),
+  icon: (name, props) => node('icon', { ...props, name }),
+  virtualList: (props) => node('virtualList', props, rowsOfList(props)),
+  ...Object.fromEntries(['iconButton', 'button', 'checkbox', 'select', 'code', 'diffView'].map((type) => [type, (props) => node(type, props)])),
+};
+const all = (tree) => [tree, ...tree.children.flatMap(all)];
+const byKey = (tree, key) => all(tree).find((n) => n.props.key === key);
+const listOf = (tree) => byKey(tree, 'list');
+const labels = (tree) => listOf(tree).children.map((n) => (n.type === 'frame' ? n : n.children[0])?.props.label).filter(Boolean);
+const keys = (tree) => Array.from({ length: listOf(tree).props.count }, (_, i) => listOf(tree).props.rowKey(i));
+
+const CODE = 'team:p/skills/code';
+const item = (id, more) => ({
+  id, kind: 'skill', name: id.split('/').pop(), selected: true, published: true, loaded: true, collision: null, warnings: [], openable: true, ...more,
+});
+const activeItem = (id, more) => ({
+  key: id, id, name: id.split('/').pop(), source: 'team', note: '', help: 'h', checked: true, openable: true, gone: false, ...more,
+});
+const PROBLEM = {
+  key: 'server:team:p/mcp/s', name: 's', text: 'not connected', source: 'team', help: 'why', reveal: { repo: 'r1', plugin: 'team:p', item: 'item:team:p/mcp/s' },
+  retry: { repoKey: 'r1', id: 'team:p/mcp/s' },
+};
+const stateFor = (location) => ({
+  configError: null,
+  project: location ? { key: `key-of-${location}`, directory: location, preset: { id: 'default', name: 'Backend' }, followsDefault: true, choices: { enabled: [], excluded: [] } } : null,
+  presets: { mine: [], team: [] },
+  repositories: [{ key: 'r1', name: 'team', url: 'u', branch: '', local: false, kind: 'ok', text: 'up to date', error: '', ...(location ? { counts: { active: 8, available: 74, other: 5 } } : {}) }],
+  plugins: [{
+    id: 'team:p', name: 'p', displayName: 'P', repoKey: 'r1', checked: true, indeterminate: false, whole: true, pausedScripts: [], unsupported: [],
+    ...(location ? { counts: { active: 8, available: 12, other: 1 } } : {}),
+    items: [item(CODE), item('team:p/mcp/s', { kind: 'mcp', connection: { status: 'failed', reason: 'other', ref: PROBLEM.retry } })],
+  }],
+  ...(location ? {
+    setup: {
+      active: { total: 2, groups: [{ kind: 'skill', label: 'Skills', items: [activeItem(CODE), activeItem('team:p/skills/old', { key: 'r1|old', checked: false, openable: false, gone: true })] }] },
+      customizations: { added: 3, excluded: 2, help: 'h', items: [{ id: CODE, label: '+ P / code', detail: 'team', help: 'x' }] },
+      problems: [PROBLEM],
+      undo: null,
+    },
+  } : {}),
+});
+
+function makeEvent() {
+  const listeners = new Set();
+  return { Connect: (fn) => { listeners.add(fn); return { Disconnect: () => listeners.delete(fn) }; }, emit: (p) => listeners.forEach((fn) => fn(p)) };
+}
+
+function openWindow(t, { state = stateFor, answers = {}, confirm = true } = {}) {
+  const win = { calls: [], focused: [], opened: [], confirms: [], toasts: [], confirm, stateChanged: makeEvent() };
+  const services = {
+    Server: {
+      OnEvent: () => win.stateChanged,
+      RpcAsync: async (_id, method, input, options) => {
+        const location = options?.directory || '';
+        win.calls.push({ method, input, location });
+        const answer = answers[method] || (method === 'getState' ? () => state(input.settings ? '' : location) : () => ({}));
+        try {
+          return { json: { output: await answer(input, location) } };
+        } catch (err) {
+          return { json: { error: { message: err.message } } };
+        }
+      },
+    },
+    Dialog: { ConfirmAsync: async (spec) => { win.confirms.push(spec); return win.confirm; }, Open: () => {}, Close: () => {} },
+    Layout: { OpenSettings: (id) => win.opened.push(id), Focus: (key) => win.focused.push(key) },
+    Toast: { Error: (text) => win.toasts.push(text), Success: () => {}, Show: () => ({ Dismiss: () => {} }) },
+    Menu: {}, Diff: { FromFiles: () => ({ Close: () => {} }) },
+  };
+  win.ctrl = initMod.createWindowController({
+    GetService: (name) => services[name],
+    AddCommand: () => {},
+    AddDialog: () => ({ Refresh: () => {} }),
+    AddSettingsPage: (spec) => { win.page = spec; return { Refresh: () => {} }; },
+    AddPanel: (spec) => { win.panel = spec; return { Refresh: () => {} }; },
+  }, ui);
+  t.after(() => win.ctrl.dispose());
+  win.side = (directory = '/a') => win.panel.render({}, { directory });
+  win.draw = async (directory = '/a') => {
+    win.side(directory);
+    await settled();
+    return win.side(directory);
+  };
+  win.press = async (key, action, directory) => {
+    const target = byKey(win.side(directory), action ? `${key}:${action}` : key);
+    assert.ok(target, `no ${key} ${action || ''} in ${keys(win.side(directory))}`);
+    target.props.onPress();
+    await settled();
+  };
+  win.sent = (method) => win.calls.filter((c) => c.method === method);
+  return win;
+}
+
+test('the panel: header, My setup, Catalog, and what a narrow window offers', async (t) => {
+  const win = openWindow(t);
+  const tree = await win.draw();
+  assert.deepEqual(win.panel.mobile, { title: 'Team Plugins', order: 50, kind: 'menu', icon: 'cube' });
+  assert.deepEqual(labels(tree), [
+    'My setup, open', 'Backend, default preset', 'Needs attention, 1, open', 's, not connected · team', 'Project customizations, +3 −2, folded',
+    'Active items, 2, folded', 'Catalog, open', 'team, 8/74, folded', 'Manage repositories…',
+  ]);
+  assert.equal(byKey(tree, 'add-repository'), undefined);
+  assert.equal(byKey(tree, 'repo:r1:remove'), undefined);
+  assert.match(byKey(tree, 'repo:r1').props.help, /8 loaded, of 74 that OpenCode can load\. 5 others can't be loaded in OpenCode\./);
+  byKey(tree, 'settings').props.onPress();
+  await win.press('manage');
+  assert.deepEqual(win.opened, ['team-plugins', 'team-plugins']);
+  await win.press('section:catalog', 'sync-all');
+  assert.equal(win.sent('syncNow').length, 1);
+  await win.press('repo:r1');
+  await win.press('plugin:team:p');
+  assert.ok(labels(win.side()).includes('P, 8/12, open'));
+  assert.match(byKey(win.side(), 'plugin:team:p').props.help, /8 loaded, of 12 that OpenCode can load\. 1 other can't be loaded in OpenCode\./);
+  assert.equal(byKey(win.side(), 'problem:server:team:p/mcp/s:retry').props.help, 'Try again. Starts it in every open project where it isn\'t connected.');
+  assert.equal(byKey(win.side(), 'item:team:p/mcp/s:retry').props.help, byKey(win.side(), 'problem:server:team:p/mcp/s:retry').props.help);
+});
+
+test('the settings page has no My setup and no counts', async (t) => {
+  const win = openWindow(t);
+  win.page.render();
+  await settled();
+  byKey(win.page.render(), 'repo:r1').props.onPress();
+  const tree = win.page.render();
+  assert.ok(!keys(tree).some((k) => k.startsWith('section:') || k === 'manage'));
+  assert.ok(labels(tree).includes('P, open') || labels(tree).includes('P, folded'));
+  assert.ok(byKey(tree, 'repo:r1:remove'));
+});
+
+test('what is new and the line of an empty list are rows of Catalog too', async (t) => {
+  const win = openWindow(t, {
+    state: (location) => {
+      const answer = stateFor(location);
+      answer.repositories[0].updates = { new: 1, updated: 2, removed: 0, head: 'c1' };
+      return answer;
+    },
+  });
+  const tree = await win.draw();
+  assert.equal(keys(tree)[keys(tree).indexOf('section:catalog') + 1], 'updates');
+  byKey(tree, 'mark-seen').props.onPress();
+  await settled();
+  assert.equal(win.sent('markSeen').length, 1);
+  const bare = openWindow(t, { state: (location) => ({ ...stateFor(location), repositories: [], plugins: [] }) });
+  assert.deepEqual(keys(await bare.draw()).slice(-3), ['section:catalog', 'empty', 'manage']);
+});
+
+test('the count says loading while what was given is unknown', async (t) => {
+  const win = openWindow(t, { state: (l) => ({ ...stateFor(l), setup: { active: null, customizations: null, problems: [], undo: null } }) });
+  const tree = await win.draw();
+  assert.ok(labels(tree).includes('Active items, loading…, folded'));
+  assert.ok(!labels(tree).some((l) => /Needs attention|Project customizations/.test(l)));
+});
+
+test('rows are drawn again at each drawing, and folds stay over refreshes', async (t) => {
+  const win = openWindow(t);
+  const first = await win.draw();
+  assert.notEqual(listOf(win.side()).props.version, listOf(first).props.version);
+  await win.press('active');
+  await win.press('active-group:skill');
+  await win.press('customizations');
+  await win.press('section:setup');
+  assert.deepEqual(labels(win.side()).slice(0, 2), ['My setup, folded', 'Catalog, open']);
+  await win.press('section:setup');
+  win.stateChanged.emit({ generation: 2 });
+  await settled();
+  const tree = await win.draw();
+  assert.ok(labels(tree).includes('code, team'));
+  assert.ok(labels(tree).includes('+ P / code, team'));
+  assert.ok(byKey(tree, `active:${CODE}:box`));
+  assert.equal(byKey(tree, 'active:r1|old:box'), undefined, 'gone: no box');
+  assert.equal(byKey(tree, 'active:r1|old:reveal'), undefined);
+  assert.equal(win.focused.length, 0, 'a refresh never takes the keyboard');
+});
+
+test('Reveal unfolds, scrolls to the row and focuses it, also a second time, and never by itself', async (t) => {
+  const win = openWindow(t);
+  await win.draw();
+  await win.press('active');
+  await win.press('active-group:skill');
+  const reveal = async () => {
+    await win.press(`active:${CODE}`, 'reveal');
+    const list = listOf(win.side()).props;
+    assert.equal(list.rowKey(list.scrollToIndex), `item:${CODE}`);
+    await later(120);
+    assert.equal(listOf(win.side()).props.scrollToIndex, undefined);
+  };
+  await reveal();
+  assert.ok(labels(win.side()).includes('P, 8/12, open'));
+  await reveal();
+  assert.deepEqual(win.focused, [`item:${CODE}`, `item:${CODE}`]);
+  win.stateChanged.emit({ generation: 2 });
+  await settled();
+  await win.draw();
+  await later(120);
+  assert.equal(win.focused.length, 2);
+  // a problem goes to its row too
+  await win.press('problem:server:team:p/mcp/s');
+  win.side(); // OpenCode draws after a Refresh, and that drawing scrolls
+  await later(120);
+  assert.equal(win.focused.at(-1), 'item:team:p/mcp/s');
+});
+
+test('an untick in Active items is sent with the project of its drawing, and can be undone', async (t) => {
+  let undo = null;
+  let loaded = true;
+  const state = (location) => {
+    const answer = stateFor(location);
+    if (location) {
+      answer.setup.undo = undo;
+      answer.setup.active = { total: loaded ? 1 : 0, groups: loaded ? [{ kind: 'skill', label: 'Skills', items: [activeItem(CODE)] }] : [] };
+    }
+    return answer;
+  };
+  const win = openWindow(t, {
+    state,
+    answers: {
+      toggleItem: () => { undo = { id: CODE, label: 'code' }; loaded = false; return {}; },
+      undoUntick: (input) => { undo = null; return { generation: 2, id: input.id, kind: 'skill' }; },
+    },
+  });
+  await win.draw();
+  await win.press('active');
+  await win.press('active-group:skill');
+  const box = byKey(win.side(), `active:${CODE}:box`).props;
+  win.side('/b'); // another chat is in front when the box is pressed
+  await box.onChange({ checked: false });
+  assert.deepEqual([win.sent('toggleItem')[0].location, win.sent('toggleItem')[0].input], ['/a', { id: CODE, checked: false, project: 'key-of-/a', undo: true }]);
+  const tree = await win.draw();
+  assert.ok(labels(tree).includes('Active items, 0, open'), 'it unfolds though Undo is all there is');
+  assert.ok(labels(tree).includes('Undo: code removed'));
+  await win.press('undo');
+  assert.deepEqual([win.sent('undoUntick')[0].location, win.sent('undoUntick')[0].input], ['/a', { id: CODE, project: 'key-of-/a' }]);
+  await win.draw(); // not loaded yet
+  loaded = true;
+  win.stateChanged.emit({ generation: 3 });
+  await settled();
+  await win.draw();
+  await win.draw();
+  await later(120);
+  assert.deepEqual(win.focused, [`active:${CODE}`]);
+});
+
+test('the focus of an Undo is dropped with another project, another action, or after two seconds', async (t) => {
+  let loaded = false;
+  let release = null;
+  let generation = 1;
+  const state = (location) => {
+    const answer = stateFor(location);
+    if (location) {
+      answer.setup.undo = { id: CODE, label: 'code' };
+      answer.setup.active = { total: 0, groups: loaded ? [{ kind: 'skill', label: 'Skills', items: [activeItem(CODE)] }] : [] };
+    }
+    return answer;
+  };
+  let slow = false;
+  const win = openWindow(t, {
+    state,
+    answers: {
+      undoUntick: async (input) => {
+        if (slow) {
+          await new Promise((resolve) => { release = resolve; });
+        }
+        return { id: input.id, kind: 'skill' };
+      },
+    },
+  });
+  const expect = async (what, between) => {
+    loaded = false;
+    win.stateChanged.emit({ generation: ++generation });
+    await settled();
+    await win.draw();
+    await win.press('undo');
+    await between();
+    loaded = true;
+    win.stateChanged.emit({ generation: ++generation });
+    await settled();
+    await win.draw();
+    await win.draw();
+    await later(120);
+    assert.deepEqual(win.focused, [], what);
+  };
+  await win.draw();
+  await win.press('active');
+  loaded = true;
+  win.stateChanged.emit({ generation: ++generation });
+  await settled();
+  await win.draw();
+  await win.press('active-group:skill');
+  await expect('another project was drawn', async () => { await win.draw('/b'); });
+  await expect('another action', async () => { await win.press('customizations'); });
+  await expect('too late', async () => { await later(2100); });
+  slow = true;
+  await expect('a late answer after another action', async () => {
+    await win.press('customizations');
+    release();
+    await settled();
+  });
+});
+
+test('Undo unfolds the group of the item that comes back, unless the user went on meanwhile', async (t) => {
+  let release = null;
+  const win = openWindow(t, {
+    state: (location) => {
+      const answer = stateFor(location);
+      if (location) {
+        answer.setup.undo = { id: CODE, label: 'code' };
+      }
+      return answer;
+    },
+    answers: { undoUntick: async (input) => { await new Promise((resolve) => { release = resolve; }); return { id: input.id, kind: 'skill' }; } },
+  });
+  const isOpen = () => labels(win.side()).includes('Skills, 2, open');
+  await win.draw();
+  await win.press('active');
+  await win.press('undo');
+  await win.press('customizations');
+  release();
+  await settled();
+  await win.draw();
+  assert.equal(isOpen(), false);
+  await win.press('undo');
+  release();
+  await settled();
+  await win.draw();
+  assert.equal(isOpen(), true);
+  await later(120);
+  assert.deepEqual(win.focused, [`active:${CODE}`]);
+});
+
+test('a press on an active item opens its file', async (t) => {
+  const win = openWindow(t);
+  await win.draw();
+  await win.press('active');
+  await win.press('active-group:skill');
+  await win.press(`active:${CODE}`);
+  assert.deepEqual(win.sent('getItemFile').map((c) => c.input), [{ id: CODE }]);
+  assert.equal(byKey(win.side(), 'active:r1|old').props.onPress, undefined, 'gone: nothing to open');
+});
+
+test('Catalog unfolds when something new is marked, not again once folded', async (t) => {
+  let marked = {};
+  const win = openWindow(t, { state: (location) => ({ ...stateFor(location), marked, open: Object.fromEntries(Object.keys(marked).map((key) => [key, ['repo:r1', 'plugin:team:p']])) }) });
+  await win.draw();
+  await win.press('section:catalog');
+  const refreshed = async () => {
+    win.stateChanged.emit({ generation: Math.random() });
+    await settled();
+    return labels(await win.draw());
+  };
+  assert.ok((await refreshed()).includes('Catalog, folded'));
+  marked = { [`item:${CODE}`]: 'new' };
+  const shown = await refreshed();
+  assert.ok(shown.includes('Catalog, open') && shown.some((l) => l.startsWith('code, skill')));
+  await win.press('section:catalog');
+  marked = {}; // as rowsToOpen answers for what was shown already
+  assert.ok((await refreshed()).includes('Catalog, folded'));
+});
+
+test('a late answer of one project never shows in the other', async (t) => {
+  const release = {};
+  const win = openWindow(t, {
+    state: async (location) => {
+      if (location) {
+        await new Promise((resolve) => { release[location] = resolve; });
+      }
+      const answer = stateFor(location);
+      if (location === '/b') {
+        answer.setup.active.total = 7;
+      }
+      return answer;
+    },
+  });
+  const count = (directory) => {
+    const tree = win.side(directory);
+    return listOf(tree) ? labels(tree).find((l) => l.startsWith('Active items')) : 'nothing yet';
+  };
+  assert.deepEqual([count('/a'), count('/b')], ['nothing yet', 'nothing yet']);
+  await settled();
+  release['/a']();
+  await settled();
+  assert.deepEqual([count('/b'), count('/a')], ['nothing yet', 'Active items, 2, folded']);
+  release['/b']();
+  await settled();
+  assert.deepEqual([count('/b'), count('/a')], ['Active items, 7, folded', 'Active items, 2, folded']);
+});
+
+test('customizations: one is removed, all after a question', async (t) => {
+  const win = openWindow(t, { confirm: false });
+  await win.draw();
+  await win.press('customizations');
+  await win.press(`choice:${CODE}`, 'reset');
+  await win.press('customizations', 'reset-all');
+  assert.deepEqual(win.sent('resetChoices').map((c) => [c.location, c.input]), [['/a', { project: 'key-of-/a', id: CODE }]]);
+  assert.match(win.confirms[0].body, /Backend/);
+  win.confirm = true;
+  await win.press('customizations', 'reset-all');
+  assert.deepEqual(win.sent('resetChoices').at(-1).input, { project: 'key-of-/a' });
+});

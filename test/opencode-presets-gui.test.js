@@ -5,6 +5,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const initMod = require('../opencode/gui/init');
+const { rowsOfList } = require('./opencode-helpers');
 const { treeRows, presetRow } = require('../opencode/gui/tree');
 
 const settled = () => new Promise((resolve) => setTimeout(resolve, 10));
@@ -32,6 +33,7 @@ const ui = {
   icon: (name, props) => node('icon', { ...props, name }),
   ...Object.fromEntries(['iconButton', 'button', 'checkbox', 'radio', 'field', 'code', 'select', 'diffView']
     .map((type) => [type, (props) => node(type, props)])),
+  virtualList: (props) => node('virtualList', props, rowsOfList(props)),
 };
 
 const all = (tree) => [tree, ...tree.children.flatMap(all)];

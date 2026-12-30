@@ -4,7 +4,8 @@
 // Self-contained: never requires files outside opencode/gui/ so it runs cleanly inside Desktop's sandbox.
 
 const { createPresetFlows } = require('./presets');
-const { ACCEPT_SCOPE, countsText, presetRow, treeRows } = require('./tree');
+const { ACCEPT_SCOPE, countsText, treeRows } = require('./tree');
+const { panelRows } = require('./setupRows');
 
 const RPC_ID = 'team-plugins';
 const PANEL_ID = 'tree';
@@ -13,6 +14,8 @@ const VIEWER_DIALOG_ID = 'viewer';
 const START_RETRY_MS = 500;
 const START_RETRIES = 20;
 const FRONT_WAIT_MS = 300; // the head start of the window that had the focus last
+const FOCUS_WAIT_MS = 80; // from the drawing that scrolls to a row until that row can take the focus
+const SEEK_MS = 2000; // how long a row that is to be focused is waited for
 const INTERVALS = [
   [0, 'Off'], [5, '5 minutes'], [15, '15 minutes'], [30, '30 minutes'], [60, '1 hour'], [240, '4 hours'],
   [1440, '1 day'], [10080, '1 week'],
@@ -65,6 +68,11 @@ function createWindowController(ctx, ui) {
   const syncing = new Set(); // keys of the repositories that this window syncs, '*' for all
   let settingsPage = null;
   let panel = null;
+  let drawings = 0; // the rows of a list are drawn again only when this differs
+  // The row that the user asked to see: { location, key, expiry, focusing }. Its drawing scrolls to it, then it takes the
+  // focus: only for what the user just did, never at a refresh, which would take the keyboard from the chat.
+  let sought = null;
+  let acts = 0; // what the user did so far
   let viewer = null; // what the dialog shows: { title, about, note, doc, text, accept }
   let disposed = false;
   // Shared by the app half and every window (the host's Store). Without them there is no message.
@@ -172,6 +180,39 @@ function createWindowController(ctx, ui) {
     }
   }
 
+  function forgetSought() {
+    clearTimeout(sought?.expiry);
+    clearTimeout(sought?.focusing);
+    sought = null;
+  }
+
+  // Something else that the user does: the row that was to be focused isn't waited for any more.
+  function userActed() {
+    forgetSought();
+    return ++acts;
+  }
+
+  function seek(location, key) {
+    forgetSought();
+    sought = { location, key, expiry: setTimeout(() => {
+      forgetSought();
+      refreshViews();
+    }, SEEK_MS) };
+    refreshViews();
+  }
+
+  // to: { repo, plugin, item }, what is known of a row of Catalog.
+  function reveal({ repo, plugin, item }, location) {
+    folds.set('section:catalog', true);
+    if (repo) {
+      folds.set(`repo:${repo}`, true);
+    }
+    if (plugin) {
+      folds.set(`plugin:${plugin}`, true);
+    }
+    seek(location, item || (plugin ? `plugin:${plugin}` : `repo:${repo}`));
+  }
+
   function refreshViews() {
     for (const place of [settingsPage, panel]) {
       if (place && typeof place.Refresh === 'function') {
@@ -194,6 +235,7 @@ function createWindowController(ctx, ui) {
     const marked = view.state.marked || {};
     for (const [key, above] of Object.entries(view.state.open || {})) {
       if (![...views.values()].some((v) => v !== view && !v.stale && v.marked[key] === marked[key])) {
+        folds.set('section:catalog', true);
         for (const parent of above) {
           folds.set(parent, true);
         }
@@ -398,13 +440,50 @@ function createWindowController(ctx, ui) {
   }
 
   // directory, project: the location and the project of the state that the box was drawn from, whatever is in front by now.
-  async function handleToggleItem(id, checked, { directory = '', project = '' } = {}) {
+  // undo: an untick in Active items, which can be undone.
+  async function handleToggleItem(id, checked, { directory = '', project = '' } = {}, { undo = false } = {}) {
+    userActed();
     try {
-      await rpc('toggleItem', { id, checked: Boolean(checked), project }, directory ? { directory } : undefined);
+      await rpc('toggleItem', { id, checked: Boolean(checked), project, ...(undo && !checked ? { undo: true } : {}) },
+        directory ? { directory } : undefined);
     } catch (err) {
       notifyError(err && err.message ? err.message : err);
     }
     invalidate(); // also after a refusal: what is shown may be another project's
+  }
+
+  // The row comes back once OpenCode took the item again: it is waited for a moment, then focused.
+  async function handleUndo(id, { directory = '', project = '' }) {
+    const act = userActed();
+    try {
+      const undone = await rpc('undoUntick', { id, project }, directory ? { directory } : undefined);
+      if (act === acts) {
+        for (const parent of ['section:setup', 'active', `active-group:${undone.kind}`]) {
+          folds.set(parent, true);
+        }
+        seek(directory, `active:${undone.id}`);
+      }
+    } catch (err) {
+      notifyError(err && err.message ? err.message : err);
+    }
+    invalidate();
+  }
+
+  // choice: the id whose customization goes, null for all of them.
+  async function handleReset(choice, { directory = '', project = '' }, preset) {
+    if (!choice && !await Dialog.ConfirmAsync({
+      title: 'Reset project customizations?',
+      body: `Removes everything this project ticked and unticked. It then follows ${preset} again.`,
+      confirmLabel: 'Reset',
+    })) {
+      return;
+    }
+    try {
+      await rpc('resetChoices', { project, ...(choice ? { id: choice } : {}) }, directory ? { directory } : undefined);
+    } catch (err) {
+      notifyError(err && err.message ? err.message : err);
+    }
+    invalidate();
   }
 
   // A team server that didn't connect is started again, in every open project where it didn't.
@@ -544,6 +623,12 @@ function createWindowController(ctx, ui) {
     file: ({ item }) => handleOpenFile(item),
     diff: ({ script }) => handleShowDiff(script),
     retry: ({ ref }) => handleRetryServer(ref),
+    reveal: ({ to }, target) => reveal(to, target.directory),
+    undo: ({ item }, target) => handleUndo(item, target),
+    reset: ({ choice }, target) => handleReset(choice, target),
+    'reset-all': ({ preset }, target) => handleReset(null, target, preset),
+    'sync-all': () => handleSync(),
+    settings: () => Layout.OpenSettings(SETTINGS_PAGE_ID),
     accept: ({ script }) => handleAcceptPaused([script.id], script.componentKey ? { [script.id]: script.componentKey } : undefined),
     'preset-pick': ({ state }, target) => presets.pick(flowOf(target, state), state),
     'preset-save': ({ state }, target) => presets.saveSetup(flowOf(target, state)),
@@ -558,6 +643,11 @@ function createWindowController(ctx, ui) {
     'team-open': ({ preset }, target) => presets.openTeam(flowOf(target), preset),
   };
 
+  function act(action, target) {
+    userActed();
+    return ACTIONS[action.id](action, target);
+  }
+
   async function openMenu(row, { x, y }, target) {
     const picked = await Menu.OpenAsync({
       x,
@@ -567,11 +657,12 @@ function createWindowController(ctx, ui) {
     });
     const action = row.actions.find((a) => a.id === picked);
     if (action) {
-      await ACTIONS[action.id](action, target);
+      await act(action, target);
     }
   }
 
   function setOpen(key, open) {
+    userActed();
     folds.set(key, open);
     refreshViews();
   }
@@ -586,7 +677,7 @@ function createWindowController(ctx, ui) {
     const press = row.actions.find((a) => a.id === row.press);
     const slot = (child) => ui.row({ w: 16, h: 16, center: true, shrink: false }, child ? [child] : []);
     const children = [slot(foldable && ui.icon(row.open ? 'chevron-down' : 'chevron-right', { size: 14, color: 'icon-weak' }))];
-    if (row.depth > 0) {
+    if (row.depth > 0 && !row.noBox) {
       children.push(slot(row.box && ui.checkbox({
         key: `${row.key}:box`,
         text: '',
@@ -595,12 +686,16 @@ function createWindowController(ctx, ui) {
         checked: row.box.checked,
         indeterminate: row.box.indeterminate,
         help: row.box.help || undefined,
-        onChange: () => handleToggleItem(row.box.id, !row.box.checked, target), // a dash chooses the whole plugin
+        // a dash chooses the whole plugin
+        onChange: () => handleToggleItem(row.box.id, !row.box.checked, target, { undo: Boolean(row.box.undo) }),
       })));
     }
     children.push(
-      slot(ui.icon(row.icon, { size: 16, color: ICON_COLORS[row.tone] || 'icon-base' })),
-      ui.text(row.name, { truncate: true, shrink: true, minW: 0, color: NAME_COLORS[row.tone] || row.letterColor || 'text-strong' }),
+      ...(row.heading ? [] : [slot(row.icon && ui.icon(row.icon, { size: 16, color: ICON_COLORS[row.tone] || 'icon-base' }))]),
+      ui.text(row.name, {
+        truncate: true, shrink: true, minW: 0, color: NAME_COLORS[row.tone] || row.letterColor || 'text-strong',
+        ...(row.heading ? { weight: 'semibold' } : {}),
+      }),
       ui.text(row.detail || '', { truncate: true, grow: 1, minW: row.detail ? 32 : 0, size: 12, color: DETAIL_COLORS[row.tone] || 'text-weak' }),
     );
     if (row.actions.length > 0) {
@@ -611,7 +706,7 @@ function createWindowController(ctx, ui) {
         help: action.help || action.title,
         size: 'small',
         disabled: Boolean(action.disabled),
-        onPress: () => ACTIONS[action.id](action, target),
+        onPress: () => act(action, target),
       }))));
     }
     if (row.letter) {
@@ -638,7 +733,7 @@ function createWindowController(ctx, ui) {
         keys: ['ArrowLeft', 'ArrowRight'],
         onKey: (event) => setOpen(row.key, event.keyName === 'ArrowRight'),
       } : {}),
-      ...(press ? { onPress: () => ACTIONS[press.id](press, target) } : {}),
+      ...(press ? { onPress: () => act(press, target) } : {}),
       ...(row.actions.length > 0 ? { onContextMenu: (event) => openMenu(row, event, target) } : {}),
     }, children);
     return row.error
@@ -692,11 +787,38 @@ function createWindowController(ctx, ui) {
     ]);
   }
 
-  // interval: with the list of update intervals, which the settings page alone has
-  function drawTree(location, { interval = false } = {}) {
+  // One list for all the rows, so that a row can be scrolled to. renderRow runs later than the drawing that made it, and
+  // again for the same row: it only uses the rows and the target of that drawing, and OpenCode refuses a node made before.
+  function drawList(rows, target) {
+    const at = sought?.location === target.directory ? rows.findIndex((row) => row.key === sought.key) : -1;
+    if (at >= 0 && !sought.focusing) {
+      const found = sought;
+      found.focusing = setTimeout(() => {
+        if (sought === found) {
+          Layout.Focus(found.key);
+          forgetSought(); // or the same row could not be scrolled to again
+          refreshViews();
+        }
+      }, FOCUS_WAIT_MS);
+    }
+    return ui.frame({ key: 'rows', direction: 'col', w: 'full', role: 'list', label: 'Team plugins', focusGroup: true }, [
+      ui.virtualList({
+        key: 'list', w: 'full', scrollY: false, count: rows.length, estimatedRowHeight: 28, version: ++drawings,
+        rowKey: (i) => rows[i].key,
+        renderRow: (i) => (rows[i].draw ? rows[i].draw() : drawRow(rows[i], target)),
+        ...(at < 0 ? {} : { scrollToIndex: at }),
+      }),
+    ]);
+  }
+
+  // The settings page shows the tree, and has the interval; a panel also has My setup, above Catalog.
+  function drawTree(location, { beside = false } = {}) {
     const view = viewOf(location);
     if (view.stale && !view.loading) {
       load(location);
+    }
+    if (beside && sought && sought.location !== location) {
+      forgetSought(); // another project is drawn
     }
     const { state, error } = view;
     const children = [];
@@ -713,32 +835,35 @@ function createWindowController(ctx, ui) {
         { color: 'status-danger' },
       ));
     } else if (state) {
-      const rows = treeRows(state, {
+      const options = {
         isOpen: (key, byDefault) => folds.get(key) ?? byDefault,
         isSyncing: (key) => syncing.has('*') || syncing.has(key),
-      });
-      if (interval) {
+      };
+      if (!beside) {
         children.push(drawInterval(state.updateIntervalMinutes));
       }
       // whose choices the boxes change
       if (state.project) {
-        // text wraps at a space or a hyphen only: the zero-width space lets a path wrap after each folder too
-        children.push(longText(state.project.directory.replace(/[\\/]/g, '$&\u200b'), { size: 12, color: 'text-weak' }));
+        children.push(ui.row({ w: 'full', gap: 8, align: 'center' }, [
+          // text wraps at a space or a hyphen only: the zero-width space lets a path wrap after each folder too
+          ui.col({ grow: 1, minW: 0 }, [longText(state.project.directory.replace(/[\\/]/g, '$&\u200b'), { size: 12, color: 'text-weak' })]),
+          ui.iconButton({
+            key: 'settings', icon: 'settings-gear', label: 'Team Plugins settings', help: 'Team Plugins settings', size: 'small',
+            onPress: () => act({ id: 'settings' }),
+          }),
+        ]));
       }
-      const target = { directory: location, project: state.project?.key };
-      const banner = drawBanner(state.repositories);
-      if (banner) {
-        children.push(banner);
-      }
-      const current = presetRow(state);
-      if (current) {
-        children.push(drawRow(current, target));
-      }
+      const extras = {
+        banner: drawBanner(state.repositories) ? { key: 'updates', draw: () => drawBanner(state.repositories) } : null,
+        empty: (state.repositories || []).length === 0
+          ? { key: 'empty', draw: () => ui.text('No repositories configured yet.', { color: 'text-weak' }) }
+          : null,
+      };
+      const rows = beside && state.project
+        ? panelRows(state, { ...options, ...extras, syncing: syncing.has('*') })
+        : [extras.banner, ...treeRows(state, options), extras.empty].filter(Boolean);
       if (rows.length > 0) {
-        children.push(ui.frame({ key: 'rows', direction: 'col', w: 'full', role: 'list', label: 'Team plugins', focusGroup: true }, rows.map((row) => drawRow(row, target))));
-      }
-      if ((state.repositories || []).length === 0) {
-        children.push(ui.text('No repositories configured yet.', { color: 'text-weak' }));
+        children.push(drawList(rows, { directory: location, project: state.project?.key }));
       }
     } else if (!error) {
       children.push(ui.text('Loading…', { color: 'text-weak' }));
@@ -751,7 +876,7 @@ function createWindowController(ctx, ui) {
     title: 'Team Plugins',
     description: 'Team plugin repositories. Choose what a project uses in the Team Plugins panel beside its chat.',
     icon: 'cube',
-    render: () => drawTree('', { interval: true }),
+    render: () => drawTree(''),
     renderActions: () => ui.row({ gap: 8 }, [...drawActions(''), button('open-panel', 'Open as panel', openPanel)]),
   });
 
@@ -760,9 +885,10 @@ function createWindowController(ctx, ui) {
     title: 'Team Plugins',
     description: 'Team plugin repositories and what is active',
     icon: 'cube',
+    // a window narrower than 768 points offers only the panels that say so: as an entry of its More… menu
+    mobile: { title: 'Team Plugins', order: 50, kind: 'menu', icon: 'cube' },
     render: (_view, { directory = '' }) => ui.col({ w: 'full', h: 'full', scrollY: true, pad: 12, gap: 12 }, [
-      ui.row({ gap: 8, wrap: true }, drawActions(directory)),
-      drawTree(directory),
+      drawTree(directory, { beside: true }),
     ]),
   });
 
@@ -812,6 +938,7 @@ function createWindowController(ctx, ui) {
       disposed = true;
       closeViewer();
       clearTimeout(messageTimer);
+      forgetSought();
       for (const connection of connections) {
         connection.Disconnect();
       }

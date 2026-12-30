@@ -44,6 +44,7 @@ const RPC_DEFINITION = {
     removeRepository: METHOD_DEF,
     toggleItem: METHOD_DEF,
     resetChoices: METHOD_DEF,
+    undoUntick: METHOD_DEF,
     getPreset: METHOD_DEF,
     previewPreset: METHOD_DEF,
     savePreset: METHOD_DEF,
@@ -121,11 +122,15 @@ function createRpcHandlers({ getManager, reload, getContextInfo, retryServer, pr
     }),
     toggleItem: wrapHandler(async (input) => {
       const project = target(input);
-      return getManager().toggleItem({ project, id: input.id, checked: input.checked });
+      return getManager().toggleItem({ project, id: input.id, checked: input.checked, undo: input.undo === true });
     }),
     resetChoices: wrapHandler(async (input) => {
       const project = target(input);
       return getManager().resetChoices({ project, id: input.id });
+    }),
+    undoUntick: wrapHandler(async (input) => {
+      const project = target(input);
+      return getManager().undoUntick({ project, id: input.id });
     }),
     getPreset: wrapHandler(async (input) => {
       const request = await presetRequest(input);

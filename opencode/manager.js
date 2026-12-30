@@ -34,6 +34,7 @@ const marksLib = require('./marks');
 const pathsLib = require('./paths');
 const presetsLib = require('./presets');
 const resolved = require('./resolved');
+const { setupView } = require('./setupView');
 const mcpServers = require('./servers');
 const snapshots = require('./snapshots');
 
@@ -158,6 +159,7 @@ function createManager({
   const lastResults = new Map(); // key -> the result of the last sync of this instance
   const waiting = new Set(); // keys of the repositories whose checkout another process holds: published once it is done
   const cachedCodes = new Map();
+  const undos = new Map(); // project key -> what an Undo of its last untick in Active items needs (lib/setup.js)
   const marks = marksLib.createMarks({ seenDir: paths.seenDir, run, log: safeLog });
   let queue = Promise.resolve();
 
@@ -656,10 +658,13 @@ function createManager({
   // `shadowedItems`: what that project found published but left out because of its name ({ repoKey, id, collision }).
   // connections: what OpenCode says of the team servers there ({ repoKey, id, status, reason?, code? }).
   // shown: what the window's views opened themselves at (marks.js rowsToOpen).
+  // delivered: whether OpenCode took every kind once. A project's answer also has `setup` and counts (setupView.js).
   async function getState({
     settings = false, project: projectKey = '', directory = '', projectDir = '', builtins = {}, failedRepos = [], loadedItems = [],
-    refusedItems = [], shadowedItems = null, connections = [], shown = [],
+    refusedItems = [], shadowedItems = null, connections = [], shown = [], delivered = true,
   } = {}) {
+    // taken before setup.json is read: a change made meanwhile must not be taken for one after it
+    const lastUndo = settings ? null : undos.get(projectKey);
     const manifest = resolved.readResolved(paths.resolvedFile);
     const cfgRes = store.read(settings ? '' : projectKey);
     if (!cfgRes.ok) {
@@ -930,6 +935,27 @@ function createManager({
       pausedScripts,
       presets: presetsLib.library({ data, merged, entries: activeEntries, usable: presetsLib.usableIn(effectives) }),
     };
+    if (!settings) {
+      const offered = setup.offeredUndo(lastUndo, { key: projectKey, setup: chosen, catalog: merged });
+      if (lastUndo && !offered && undos.get(projectKey) === lastUndo) {
+        undos.delete(projectKey);
+      }
+      const panel = setupView({
+        state,
+        merged,
+        preset: { name: chosen.preset.name, ...view.user },
+        choices: view.project,
+        loadedItems,
+        currentIds,
+        delivered,
+        failedRepos,
+        waiting: state.waiting,
+        undo: offered ? { id: offered.currentId, label: offered.label } : null,
+      });
+      state.setup = panel.setup;
+      state.repositories = state.repositories.map((r) => ({ ...r, counts: panel.counts?.repos.get(r.key) || null }));
+      state.plugins = state.plugins.map((p) => ({ ...p, counts: panel.counts?.plugins.get(p.id) || null }));
+    }
     return { ...state, ...marksLib.rowsToOpen(state, shown) };
   }
 
@@ -1393,27 +1419,41 @@ function createManager({
     });
   }
 
+  // data: setup.json as it was just saved. The next change of a project's setup ends its Undo for good, also when a later one
+  // brings the same setup back.
+  function endUndos(data) {
+    for (const [project, undo] of undos) {
+      if (undo.after !== JSON.stringify(setup.setupOf(data, project))) {
+        undos.delete(project);
+      }
+    }
+  }
+
   // One change of what a project chose, then a publication. projectKey: the project, which the caller checked. prepare(loaded)
-  // returns change(data), which runs on a fresh read of setup.json, under its lock.
-  function changeChoices(projectKey, prepare) {
+  // returns change(data), which runs on a fresh read of setup.json, under its lock. written(): once setup.json is saved, also
+  // when the publication then fails.
+  function changeChoices(projectKey, prepare, written = () => {}) {
     if (typeof projectKey !== 'string' || !projectKey) {
       throw codedError('validation', 'The project of the change is required');
     }
     return enqueue(async () => {
       const change = await prepare(await loadCatalogsAndSelection(validConfig(projectKey)));
       fs.mkdirSync(paths.root, { recursive: true });
-      await setup.updateSetup(paths.setupFile, change, () => ({}));
+      endUndos(await setup.updateSetup(paths.setupFile, change, () => ({})));
+      written();
       const published = await rebuildAndPublish();
       return { generation: published.generation, waiting: published.waiting };
     });
   }
 
-  function toggleItem({ project, id, checked } = {}) {
+  // undo: an untick in Active items, which undoUntick can take back.
+  function toggleItem({ project, id, checked, undo = false } = {}) {
     const itemId = typeof id === 'string' ? id.trim() : '';
     if (!itemId) {
       throw codedError('validation', 'Item ID is required');
     }
     const wantChecked = Boolean(checked);
+    let before = null;
     return changeChoices(project, async (loaded) => {
       const { merged } = loaded;
       const ownerPlugin = merged.plugins.find((p) => p.name === itemId || p.children.some((c) => c.id === itemId));
@@ -1426,7 +1466,7 @@ function createManager({
       // Accept newly turned-on items before the file is written, so paused scripts stay paused, but only once it is known to
       // be valid and its folder writable (it holds the lock): a tick that can't be saved accepts nothing. What another
       // project has on already, paused or not, isn't turned on here.
-      return (data) => setup.tickProject(data, project, merged, [{ id: itemId, checked: wantChecked }], async (ids) => {
+      const tick = (data) => setup.tickProject(data, project, merged, [{ id: itemId, checked: wantChecked }], async (ids) => {
         if (ids.length > 0 && repoPause?.commit && repoPause.code) {
           await pausing.acceptTurnedOn({
             recordFile: repoPause.recordFile,
@@ -1440,6 +1480,38 @@ function createManager({
           });
         }
       });
+      return async (data) => {
+        before = undo && !wantChecked ? setup.captureUndo(data, project, merged, itemId) : null;
+        await tick(data);
+        if (before) {
+          before.after = JSON.stringify(setup.setupOf(data, project));
+        }
+      };
+    }, () => {
+      if (before) {
+        undos.set(project, before);
+      }
+    });
+  }
+
+  // Takes back the last untick in Active items, when `id`, the item as it was shown, is still the one of that Undo. The
+  // setup goes back to exactly what it was, and no code is accepted: what an update changed meanwhile comes back paused.
+  function undoUntick({ project, id } = {}) {
+    if (typeof project !== 'string' || !project || typeof id !== 'string' || !id) {
+      throw codedError('validation', 'The project and the item of the Undo are required');
+    }
+    return enqueue(async () => {
+      const last = undos.get(project);
+      const { merged } = await loadCatalogsAndSelection(validConfig(project));
+      await setup.updateSetup(paths.setupFile, (data) => {
+        const offered = setup.offeredUndo(last, { key: project, setup: setup.setupOf(data, project), catalog: merged });
+        if (offered?.currentId !== id || !setup.restoreUndoProject(data, project, offered)) {
+          throw codedError('stale', 'This choice changed since it was removed: there is nothing to undo any more.');
+        }
+      }, () => ({}));
+      undos.delete(project);
+      const published = await rebuildAndPublish();
+      return { generation: published.generation, id, kind: last.kind };
     });
   }
 
@@ -1493,11 +1565,11 @@ function createManager({
       validConfig(project || undefined);
       fs.mkdirSync(paths.root, { recursive: true });
       let presetId;
-      await setup.updateSetup(paths.setupFile, async (data) => {
+      endUndos(await setup.updateSetup(paths.setupFile, async (data) => {
         const now = presetsLib.workOut(await presetContext({ project, context, data: structuredClone(data) }), action, { token });
         presetsLib.checkShown(action, token, now.token);
         presetId = presetActions.changeSetup(data, project, now.change);
-      }, () => ({}));
+      }, () => ({})));
       const published = await rebuildAndPublish();
       return { generation: published.generation, presetId: presetId ?? null }; // OpenCode can't send undefined
     });
@@ -1627,6 +1699,7 @@ function createManager({
     removeRepository,
     toggleItem,
     resetChoices,
+    undoUntick,
     getPreset,
     previewPreset,
     savePreset,

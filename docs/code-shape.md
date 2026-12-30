@@ -1139,6 +1139,22 @@
   - What is shown is what is saved: the preview gives a token of the change and of the view, and both are worked out again under
     the lock. A tick of another project changes neither.
   - A preset switch accepts no code, unlike a tick: the user chose a list of names, and read no file.
+- My setup in the panel (request 101, `opencode/setupView.js`, `opencode/gui/setupRows.js`; probes of 2.7.0):
+  - Active items come from what the project gave to OpenCode, not from the catalog: with a repository that keeps its previous version, a
+    skill deleted by its team still ran and had no row (3 items ran, 2 shown). Each given item is mapped to its id of now one by one, so a
+    renamed repository keeps its box.
+  - Until OpenCode took every kind once (`delivered`), the count is unknown, never 0. All four kinds were taken within 50 ms of the start and
+    the first question came after 400 ms, but nothing promises that order.
+  - `Layout.Focus` on a row out of sight gives it the focus and leaves the list where it is. `ui.virtualList` with `scrollToIndex` scrolls to
+    it, also inside the panel's own scroll (`scrollY: false`) and twice to the same row once `scrollToIndex` was dropped between. Focus works 80 ms
+    later. Rows are drawn again only when `version` differs. `renderRow` is
+    asked for a row at any time, and a node built outside it shows as "a node from an earlier render can't be reused". The keyboard reaches rows that weren't drawn.
+  - `Layout.Focus` is called only for what the user just did (Reveal, Undo): on a refresh it would take the keyboard from the chat.
+  - An untick keeps the focus by itself: OpenCode gives it to the next row. A change of chat draws the new folder's own state at once, so another
+    project's choices don't flash.
+  - A window narrower than 768 points offers only panels with a `mobile` view (a tab, or an entry of **More…** with `kind: 'menu'`).
+  - Undo lives in the server part's memory, one per project, with the raw project entry from before. It is offered only while the project's
+    setup is what the untick left, so every other change ends it without being told.
 - Convert to OpenCode (request 73, `lib/openCode.js`, `lib/openCodeConvert.js`):
   - The frontmatter of an OpenCode agent is read by a strict parser of our own, and what isn't surely read is an error. OpenCode reads a file with an
     unknown key and none of its new ones in its old format: the agent then has every tool (probe, OpenCode 2.6.7: `readonly: true` restricted nothing).

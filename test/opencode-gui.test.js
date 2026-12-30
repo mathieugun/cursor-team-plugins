@@ -10,7 +10,7 @@ const { treeRows } = require('../opencode/gui/tree');
 const { rowsToOpen } = require('../opencode/marks');
 const managerLib = require('../opencode/manager');
 const { makeTestRepo } = require('../scripts/make-test-repo');
-const { inProject, choose, choicesOf } = require('./opencode-helpers');
+const { inProject, choose, choicesOf, rowsOfList } = require('./opencode-helpers');
 const { tmpDir, rmDir } = require('./helpers');
 
 function makeEvent() {
@@ -45,6 +45,7 @@ function makeMockUi() {
     diffView: (props) => node('diffView', props),
     code: (props) => node('code', props),
     select: (props) => node('select', props),
+    virtualList: (props) => node('virtualList', props, rowsOfList(props)),
   };
 }
 
@@ -54,12 +55,17 @@ function allNodes(tree) {
 }
 
 const byKey = (tree, key) => allNodes(tree).find((n) => n.props.key === key);
-const rowLabels = (tree) => byKey(tree, 'rows').children.map((n) => (n.type === 'frame' ? n : n.children[0]).props.label);
+const rowLabels = (tree) => byKey(tree, 'list').children.map((n) => (n.type === 'frame' ? n : n.children[0])?.props.label).filter(Boolean);
 // The rows to open are the server's: it adds them to every state, as manager.js does.
 const served = (method, input, output) => (method === 'getState' && !output?.configError
   ? { ...output, ...rowsToOpen(output, input?.shown) }
   : output);
 const settled = () => new Promise((resolve) => setTimeout(resolve, 10));
+// Repositories start folded.
+function unfoldRepo(tree) {
+  const repo = allNodes(tree).find((n) => n.props.key?.startsWith('repo:') && n.props.label?.endsWith(', folded'));
+  repo?.props.onPress();
+}
 
 // What the app and every window of one OpenCode share: a set value is told to all who listen.
 function makeStore() {
@@ -436,7 +442,7 @@ test('init.js registers settings page, command, dialog and drives RPC actions', 
   assert.equal(tree.type, 'col');
   // The script is under its plugin and its repository, open without a click; the dialog names all three.
   assert.deepEqual(rowLabels(tree).slice(0, 4), [
-    'team, up to date · main · 1 paused, open', 'Review, 1/1, open', 'scripts/a.sh, script · paused', 'code-review, skill · not published yet',
+    'team, up to date · main · 1 paused, open', 'Review, open', 'scripts/a.sh, script · paused', 'code-review, skill · not published yet',
   ]);
   assert.ok(rowLabels(tree).includes('reviewer, agent · not converted'));
 
@@ -636,6 +642,7 @@ test('init.js wraps long errors, and keeps a long reason in the tooltip', async 
   };
   const win = openWindow(async () => answer);
   await win.ctrl.loadState();
+  byKey(win.settings(), 'repo:r1').props.onPress(); // repositories start folded
   byKey(win.settings(), 'plugin:team:p').props.onPress();
   const wrapped = () => allNodes(win.settings()).filter((n) => n.type === 'text' && n.props.content.includes(long)).map((n) => n.props);
   assert.deepEqual(wrapped().map((p) => [p.wrap, p.w, p.color]), [[true, 'full', 'status-danger']], 'the error, under its row');
@@ -667,7 +674,7 @@ test('the rows: repository, plugin, paused scripts, items, then what is not load
       plugin({ id: 'other:q', displayName: 'Q', repoKey: 'r2' }),
     ],
   };
-  const rows = treeRows(state, { isOpen: (key, byDefault) => byDefault || key === 'plugin:team:p' });
+  const rows = treeRows(state, { isOpen: (key) => key.startsWith('repo:') || key === 'plugin:team:p' });
   assert.deepEqual(rows.map((r) => [r.depth, r.name, r.detail, r.tone, r.letter || '', Boolean(r.box)]), [
     [0, 'team', 'up to date · main · 1 paused', '', '', false],
     [1, 'P', '', 'paused', 'P', true],
@@ -829,16 +836,17 @@ test('the checkbox of a plugin says what was chosen, and a click on it', async (
   assert.equal(items.length, 3);
   const cases = [
     // chosen: enabled, excluded -> ticked, dash, detail, tooltip; then a click -> enabled, excluded
-    ['the whole plugin', [P], [], true, false, '', undefined, [], [P]], // unticked in the project: a choice
-    ['the whole plugin, one left out', [P], [items[0]], false, true, '2/3', /will come on by themselves/, [P], []],
-    ['some items', [items[0]], [], false, true, '1/3', /will not come on by themselves/, [P], []],
-    ['every item, one by one', items, [], false, true, '3/3', /will not come on by themselves/, [P], []],
-    ['nothing', [], [], false, false, '', undefined, [P], []],
+    ['the whole plugin', [P], [], true, false, '0/3', undefined, [], [P]], // unticked in the project: a choice
+    ['the whole plugin, one left out', [P], [items[0]], false, true, '0/3', /will come on by themselves/, [P], []],
+    ['some items', [items[0]], [], false, true, '0/3', /will not come on by themselves/, [P], []],
+    ['every item, one by one', items, [], false, true, '0/3', /will not come on by themselves/, [P], []],
+    ['nothing', [], [], false, false, '0/3', undefined, [P], []],
   ];
   for (const [what, enabled, excluded, checked, dash, detail, help, thenEnabled, thenExcluded] of cases) {
     write(enabled, excluded);
     const win = openWindow((method, input) => manager[method](input));
     await win.ctrl.loadState('/proj'); // only the panel of a project has boxes
+    unfoldRepo(win.side('/proj')); // repositories start folded: a mark unfolds them
     const box = byKey(win.side('/proj'), `plugin:${P}:box`).props;
     assert.deepEqual([box.checked, box.indeterminate], [checked, dash], what);
     assert.ok(help ? help.test(box.help) : box.help === undefined, `${what}: ${box.help}`);
@@ -861,6 +869,7 @@ test('a checkbox sends the location and the project of the state it was drawn fr
   await settled();
   const texts = (tree) => JSON.stringify(tree).replaceAll('\u200b', '');
   assert.ok(texts(win.side('/a')).includes('"/a"') && !texts(win.side('/a')).includes('"/b"'), 'the panel names its project');
+  unfoldRepo(win.side('/a'));
   const drawn = byKey(win.side('/a'), 'plugin:team:p:box').props;
   win.side('/b'); // another project is in front when the box is pressed
   await drawn.onChange({ checked: false });
@@ -877,6 +886,7 @@ test('a change that is refused is said, and the panel is read again', async (t) 
   });
   t.after(() => win.ctrl.dispose());
   await win.ctrl.loadState('/a');
+  unfoldRepo(win.side('/a'));
   const asked = () => win.calls.filter((c) => c.method === 'getState').length;
   const before = asked();
   await byKey(win.side('/a'), 'plugin:team:p:box').props.onChange({ checked: false });
@@ -898,6 +908,8 @@ test('the settings page and the panel share folding, and the panel asks for its 
   win.side('/proj');
   await settled();
   assert.deepEqual(win.calls.map((c) => [c.method, c.location]), [['getState', ''], ['getState', '/proj']]);
+  assert.deepEqual(rowLabels(win.settings()), ['team, up to date, folded']);
+  unfoldRepo(win.settings());
   assert.deepEqual(rowLabels(win.settings()), ['team, up to date, open', 'P, folded']);
   const row = () => byKey(win.settings(), 'plugin:team:p').props;
   row().onPress();
@@ -941,7 +953,7 @@ test('a change that comes while the state is read is read again', async () => {
   await settled();
   win.settings(); // OpenCode draws again after a Refresh
   await settled();
-  assert.deepEqual(rowLabels(win.settings()), ['team, up to date, open']);
+  assert.deepEqual(rowLabels(win.settings()), ['team, up to date, folded']);
   win.ctrl.dispose();
 });
 
@@ -956,9 +968,8 @@ test('the tree opens at what becomes marked, and a row that the user closed stay
   const press = (key) => byKey(win.settings(), key).props.onPress();
   const sync = () => win.ctrl.loadState();
   await sync();
-  assert.deepEqual([isOpen('team'), isOpen('P')], [true, false], 'nothing is marked');
+  assert.deepEqual([isOpen('team'), isOpen('P')], [false, false], 'nothing is marked');
 
-  press('repo:r1');
   items = [item('a'), held('b')];
   await sync();
   assert.deepEqual([isOpen('team'), isOpen('P')], [true, true], 'the repository too');
@@ -1053,14 +1064,14 @@ test('the panel of a project that was just opened waits for its plugin instead o
   await new Promise((resolve) => setTimeout(resolve, 600));
   win.side('/new');
   await settled();
-  assert.deepEqual(rowLabels(win.side('/new')), ['team, up to date, open']);
+  assert.deepEqual(rowLabels(win.side('/new')), ['team, up to date, folded']);
   win.ctrl.dispose();
 });
 
 test('two plugins shown with the same name can be told apart', () => {
   const two = [plugin(), plugin({ id: 'team:q', name: 'q', indeterminate: true, items: [item('one')] }), plugin({ id: 'team:z', name: 'z', displayName: 'Z' })];
-  const rows = treeRows({ repositories: [repository()], plugins: two }, { isOpen: (_key, byDefault) => byDefault }).slice(1);
-  assert.deepEqual(rows.map((r) => [r.name, r.detail, r.help]), [['P', 'p', 'team:p'], ['P', 'q · 1/1', 'team:q'], ['Z', '', 'team:z']]);
+  const rows = treeRows({ repositories: [repository()], plugins: two }, { isOpen: (key, byDefault) => byDefault || key.startsWith('repo:') }).slice(1);
+  assert.deepEqual(rows.map((r) => [r.name, r.detail, r.help]), [['P', 'p', 'team:p'], ['P', 'q', 'team:q'], ['Z', '', 'team:z']]);
 });
 
 test('a panel that cannot be read again does not block changes once team-plugins.json is fixed', async () => {
@@ -1086,13 +1097,14 @@ test('a panel that cannot be read again does not block changes once team-plugins
   win.settings();
   win.side('/proj');
   await settled();
+  unfoldRepo(win.settings());
   await byKey(win.settings(), 'plugin:team:p:box').props.onChange({ checked: false });
   await win.ctrl.handleRemoveRepository(repository());
   assert.deepEqual(win.calls.map((c) => c.method).filter((m) => /toggle|remove/.test(m)), ['toggleItem', 'removeRepository']);
   const side = win.side('/proj');
   assert.match(JSON.stringify(side), /no answer/);
   assert.doesNotMatch(JSON.stringify(side), /Invalid configuration/);
-  assert.equal(byKey(side, 'add-repository').props.disabled, false);
+  assert.equal(byKey(win.page.renderActions(), 'add-repository').props.disabled, false);
   win.ctrl.dispose();
 });
 

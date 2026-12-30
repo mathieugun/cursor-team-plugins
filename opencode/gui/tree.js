@@ -17,6 +17,8 @@ const KIND_ICONS = {
 const ACCEPT_SCOPE = 'Accepting it counts for every project that uses it.';
 const ACCEPT = { id: 'accept', title: 'Accept', icon: 'check', help: `Accept. ${ACCEPT_SCOPE}` };
 
+const RETRY_HELP = 'Try again. Starts it in every open project where it isn\'t connected.';
+
 const KIND_NAMES = {
   mcp: 'MCP server',
   mcpServers: 'MCP servers',
@@ -224,7 +226,7 @@ function itemRow(item, repo, now) {
     ...open,
     ...(server?.retry ? {
       alwaysShowActions: true,
-      actions: [{ id: 'retry', title: 'Try again', icon: 'refresh', ref: item.connection.ref }, ...open.actions],
+      actions: [{ id: 'retry', title: 'Try again', icon: 'refresh', help: RETRY_HELP, ref: item.connection.ref }, ...open.actions],
     } : {}),
   };
   return item.paused ? { ...row, ...pausedRow(item) } : row;
@@ -282,6 +284,11 @@ function scriptRow(script) {
 }
 
 const itemsText = (n) => `${n} item${n === 1 ? '' : 's'}`;
+
+// '8/74' of a repository or plugin in a panel, and what its tooltip says of it; '' while it isn't known.
+const countText = (counts) => (counts ? `${counts.active}/${counts.available}` : '');
+const countHelp = (counts) => counts && `${counts.active} loaded, of ${counts.available} that OpenCode can load.${
+  counts.other > 0 ? ` ${counts.other} other${counts.other === 1 ? '' : 's'} can't be loaded in OpenCode.` : ''}`;
 
 // The library of presets, above the repositories of the settings page. A click on a preset opens it.
 function libraryRows({ mine, team }, isOpen) {
@@ -368,6 +375,7 @@ function presetRow(state) {
 // that action; one with `error` has a line of text under it.
 function treeRows(state, { isOpen, isSyncing = () => false, now = new Date() }) {
   const rows = [];
+  const panel = Boolean(state.project); // beside a chat: how much of each is loaded, and no action that Settings has
   // the settings page stands beside no project, and has the library
   if (state.project === null && state.presets) {
     rows.push(...libraryRows(state.presets, isOpen));
@@ -379,22 +387,26 @@ function treeRows(state, { isOpen, isSyncing = () => false, now = new Date() }) 
     const repoRow = {
       key: `repo:${repo.key}`,
       depth: 0,
-      open: isOpen(`repo:${repo.key}`, true),
+      open: isOpen(`repo:${repo.key}`, false),
       icon: 'folder',
       name: repo.name,
       detail: joined(
-        syncing ? 'updating…' : repo.text,
+        panel && countText(repo.counts),
+        syncing ? 'updating…' : !(panel && repo.text === 'up to date') && repo.text,
         repo.onBranch ? `${repo.onBranch} (${repo.requestedBranch} requested)` : repo.branch,
-        !repo.local && !syncing && syncedText(repo.syncedAt, now),
+        !panel && !repo.local && !syncing && syncedText(repo.syncedAt, now),
         paused > 0 && `${paused} paused`,
         countsText(repo.updates),
       ),
       tone: !syncing && (repo.kind === 'error' || repo.kind === 'conflict') ? 'danger' : '',
-      help: repo.local ? repo.path : lines(repo.restarts && `Updating restarts ${repo.restarts.join(', ')}. Sync installs it.`, repo.url),
+      help: lines(
+        panel && countHelp(repo.counts),
+        ...(repo.local ? [repo.path] : [repo.restarts && `Updating restarts ${repo.restarts.join(', ')}. Sync installs it.`, repo.url]),
+      ),
       error: repo.error || '',
       actions: [
         ...(repo.local ? [] : [{ id: 'sync', title: 'Sync', icon: 'refresh', repo, disabled: syncing }]),
-        { id: 'remove', title: 'Remove', icon: 'trash', repo, danger: true },
+        ...(panel ? [] : [{ id: 'remove', title: 'Remove', icon: 'trash', repo, danger: true }]),
       ],
     };
     rows.push(repoRow);
@@ -415,11 +427,11 @@ function treeRows(state, { isOpen, isSyncing = () => false, now = new Date() }) 
         box: pluginBox(plugin),
         icon: 'cube',
         name: nameOf(plugin),
-        detail: joined(sameName && plugin.name, plugin.indeterminate && `${items.filter((i) => i.selected).length}/${items.length}`),
+        detail: joined(sameName && plugin.name, panel && countText(plugin.counts)),
         tone: waits ? 'paused' : '',
         mark: plugin.mark || '',
         ...letterOf(waits ? 'P' : MARK_LETTERS[plugin.mark]),
-        help: lines(plugin.id, plugin.description, counted(scripts.length, 'script'), counted(pausedItems(plugin, 'agent'), 'agent'), counted(pausedItems(plugin, 'mcp'), 'MCP server'), markHelp(plugin, now)),
+        help: lines(plugin.id, panel && countHelp(plugin.counts), plugin.description, counted(scripts.length, 'script'), counted(pausedItems(plugin, 'agent'), 'agent'), counted(pausedItems(plugin, 'mcp'), 'MCP server'), markHelp(plugin, now)),
         actions: [],
       };
       rows.push(row);
@@ -432,4 +444,4 @@ function treeRows(state, { isOpen, isSyncing = () => false, now = new Date() }) 
   return state.project === null ? rows.map(({ box: _box, ...row }) => row) : rows;
 }
 
-module.exports = { ACCEPT_SCOPE, treeRows, presetRow, countsText };
+module.exports = { ACCEPT_SCOPE, KIND_ICONS, RETRY_HELP, treeRows, presetRow, countsText, difference, connectionNote };

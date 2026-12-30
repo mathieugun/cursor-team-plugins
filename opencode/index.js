@@ -239,7 +239,8 @@ async function setup(ctx, options = {}) {
   let givenServers = []; // the team servers of the last run of the transform, to tell which of them run
   const leftOut = new Set(); // the names of the servers that the next run of the transform passes over, to start them again
   const refOf = ({ repoKey, id }) => ({ repoKey, id });
-  const refsOf = (items) => items.map(refOf);
+  // With what names it: the catalog may not have it any more while it still runs.
+  const loadedOf = ({ repoKey, id, kind, name, repoName, pluginId, pluginName }) => ({ repoKey, id, kind, name, repoName, pluginId, pluginName });
 
   // The path counts: a skill moved with the same text would lose its other files. So does the order. A server is as it is
   // written, without the values of its variables.
@@ -698,7 +699,7 @@ async function setup(ctx, options = {}) {
     for (const item of state.active[kind]) {
       try {
         if (give(item) !== false) {
-          next.items.push(refOf(item));
+          next.items.push(loadedOf(item));
         }
       } catch {
         next.refused.push(refOf(item));
@@ -909,7 +910,9 @@ async function setup(ctx, options = {}) {
         builtins,
         failedRepos: state.failed,
         // a rule is read at each message
-        loadedItems: [...Object.values(given).flatMap((one) => one.items), ...refsOf(state.active.rules)],
+        loadedItems: [...Object.values(given).flatMap((one) => one.items), ...state.active.rules.map(loadedOf)],
+        // whether OpenCode took every kind that it has a transform for once
+        delivered: Object.entries(KINDS).every(([kind, { part }]) => !ctx?.[part]?.transform || given[kind].key !== null),
         refusedItems: Object.values(given).flatMap((one) => one.refused),
         shadowedItems: state.shadowed,
       }),

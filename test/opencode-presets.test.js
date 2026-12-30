@@ -441,6 +441,12 @@ test('no answer has an undefined value, which OpenCode refuses to send', async (
   }
   answers.push(await m.mgr.savePreset({ action: { type: 'rename', id: 'p', name: 'P' } }));
   answers.push(await actOnPreset(m.mgr, { type: 'delete', id: 'p' }));
+  // the panel of a project (request 101): a loaded item that is gone, one with no name, a problem and an Undo
+  await m.mgr.toggleItem({ project: A, id: REVIEW, checked: true });
+  answers.push(await m.mgr.toggleItem({ project: A, id: CODE_REVIEW, checked: false, undo: true }));
+  const loadedItems = [{ repoKey: m.key, id: 'team-test:gone/skills/x' }, { repoKey: 'f'.repeat(64), id: 'team-test:gone/skills/x', kind: 'skill' }];
+  answers.push(await m.mgr.getState({ project: A, loadedItems }), await m.mgr.getState({ project: A, delivered: false }));
+  answers.push(await m.mgr.undoUntick({ project: A, id: CODE_REVIEW }));
   for (const answer of answers) {
     assert.deepStrictEqual(JSON.parse(JSON.stringify(answer)), answer);
   }

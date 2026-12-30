@@ -9,7 +9,7 @@ repositories. You don't need Cursor to use it. Writing plugins is done in Cursor
 
 [Requirements](#requirements) · [First use](#first-use) · [Compared with Cursor](#compared-with-cursor) ·
 [What runs, and what waits](#what-runs-and-what-waits) · [Desktop and the command line](#desktop-and-the-command-line) ·
-[The tree](#the-tree) · [Presets](#presets) · [Configuration](#configuration) · [Local clones](#local-clones) · [What loads](#what-loads) ·
+[The tree](#the-tree) · [The panel](#the-panel) · [Presets](#presets) · [Configuration](#configuration) · [Local clones](#local-clones) · [What loads](#what-loads) ·
 [Agents](#agents) · [MCP servers](#mcp-servers) · [Converting an agent and a server](#converting-an-agent-and-a-server) ·
 [Troubleshooting](#troubleshooting)
 
@@ -42,9 +42,9 @@ repositories. You don't need Cursor to use it. Writing plugins is done in Cursor
 3. **Add your team's repository**: **Settings → Team Plugins → Add repository**. Give its Git URL, then a branch, or nothing for the
    repository's default branch. If the repository has [team presets](#presets), they are offered next; **Skip** leaves them.
 4. **Open the panel of a project.** Open a session there and choose **Open as panel** on the Team Plugins page. The panel names the
-   project's folder above the tree.
-5. **Tick** a plugin, or unfold it and tick single items, in that panel. The choice is for this project only. Nothing is active before.
-   Or choose a [preset](#presets), in the panel's first row.
+   project's folder at the top, above **My setup** and **Catalog** (see [The panel](#the-panel)).
+5. **Tick** a plugin in the panel's **Catalog** (unfold its repository), or unfold the plugin and tick single items. The choice is for this project only. Nothing is active before.
+   Or choose a [preset](#presets), in the first row of **My setup**.
    Read [What runs, and what waits](#what-runs-and-what-waits) first: a tick lets scripts, agents and MCP servers run. A row that says only
    its kind, such as `skill`, is loaded in this project. More text, such as `not loaded in this project`, says what differs (see
    [Troubleshooting](#troubleshooting)). To run a ticked command, type `/` and its name.
@@ -81,7 +81,7 @@ The two extensions read the same repositories, and keep their own settings: what
 
 | | Cursor | OpenCode |
 | --- | --- | --- |
-| **Sidebar** | `My setup` active inventory, `Needs attention`, `Project customizations`, `Catalog` and `Outside team plugins` | Single view in OpenCode settings and side panel |
+| **Sidebar** | `My setup` active inventory, `Needs attention`, `Project customizations`, `Catalog` and `Outside team plugins` | The side panel has `My setup` and `Catalog`; the settings page has the repositories. No `Outside team plugins` |
 | **Choosing** | Plugins or single items | The same |
 | **Per project** | Private additions and exclusions over a personal preset | Private choices for each project, ticked in its panel |
 | **Presets** | Personal presets and shared team presets | [Personal presets](#presets), and copies of the team's |
@@ -175,9 +175,9 @@ team items of the same kind and name, the first wins: by repository order, then 
 ![Team Plugins beside a chat](https://raw.githubusercontent.com/mathieugun/cursor-team-plugins/main/docs/media/opencode-panel.png)
 
 **Settings → Team Plugins** (command **Open Team Plugins settings**) and a panel beside a chat (**Open as panel**, or the command
-**Open Team Plugins panel**) show the same tree: repositories, their plugins, and the items of each. Only the panel has checkboxes, as a
-choice belongs to a project. The panel needs an open session, and names the project's folder above the tree. The settings page stands
-beside no project: it says nothing of what is loaded.
+**Open Team Plugins panel**) show the same tree: repositories, their plugins, and the items of each. In both, repositories start folded.
+Only the panel has checkboxes, as a choice belongs to a project. The panel needs an open session. The settings page stands beside no
+project: it says nothing of what is loaded. In a window narrower than 768 points, the panel is in the **More…** menu.
 
 **What a project is.** Its folder, as OpenCode names it: the root of a Git repository (each worktree is a project of its own), or, outside
 Git, the folder that was opened, so that a subfolder of it is another project.
@@ -188,7 +188,7 @@ Git, the folder that was opened, so that a subfolder of it is another project.
 - **P**, in blue: an update changed a script, an agent or an MCP server, which is paused. **Show changes** and **Accept**
   are on its row. See [What runs, and what waits](#what-runs-and-what-waits).
 - **N** (new, green) and **M** (updated, yellow): what others added or changed since you last looked, ticked or not, their name in the color of the letter. The tooltip says who and when. The
-  line above the tree counts them, with what was removed, and **Mark all seen** clears them. It accepts nothing that is paused. When
+  line above the tree (in the panel, under **Catalog**) counts them, with what was removed, and **Mark all seen** clears them. It accepts nothing that is paused. When
   a plugin has something paused, its row shows **P** instead. Your own commits aren't marked, nor is what is there when you add a repository.
 - When an update comes by itself, a message says what changed, in the window you used last. It stays until you close it or the next one
   comes.
@@ -201,13 +201,39 @@ Git, the folder that was opened, so that a subfolder of it is another project.
   counts as seen. Its **Show last change** button keeps the last change within reach. Click any other item to read its file, also
   one that OpenCode can't load. Files open for reading only.
 - The tree opens by itself at an item that needs attention (paused, new, updated, or with a warning). Fold it, and it stays folded until another does.
-- **Sync** and **Remove** show when the pointer is on a repository, and in its right-click menu. A local clone has **Remove** only.
-- A repository's row says whether it is up to date, offline or in error, and when it was last synced. While its clone isn't on the
+- **Sync** and, on the settings page, **Remove** show when the pointer is on a repository, and in its right-click menu. A local clone has
+  **Remove** only. Repositories are added and removed on the settings page (**Manage repositories…** under the panel's tree opens it).
+- On the settings page a repository's row says whether it is up to date, offline or in error, and when it was last synced. In the panel it
+  starts with its count, such as `8/74`, and names a state only when it isn't up to date. While its clone isn't on the
   branch that you want (the one in the settings, else the server's default), it names both, as in `main (topic requested)`.
 - **Update interval**, above the tree in the settings page (the panel doesn't have it): how often repositories are synced while OpenCode Desktop runs, from 5 minutes to a week, or
   off. A shorter or longer interval takes effect within 5 minutes; off takes effect at once.
 - **Keyboard**: Up and Down move between rows, Left and Right fold them, Tab goes to the checkbox and the buttons of a row, and
   Space presses them.
+
+## The panel
+
+The panel has the project's folder at the top, with a button that opens the settings page, and two parts that fold.
+
+**My setup** is what this project has:
+
+- the preset (see [Presets](#presets)).
+- **Needs attention**, only when there is something: what waits for your review, repositories with an error, names already taken, items
+  that OpenCode refused or that couldn't be loaded, and servers that failed or need a sign-in. A click goes to the row in **Catalog**, where
+  **Show changes** and **Accept** are. **Accept** counts for every project that uses the item.
+- **Project customizations**, only when there are some: `+3 −2` says how many additions and exclusions this project has over its preset.
+  Each can be removed (**Remove customization**), or all at once (**Reset project customizations…**), and the project then follows its
+  preset again.
+- **Active items**: what this project was given by the plugin, by kind, with the repository and plugin of each. It shows `loading…` until
+  OpenCode has taken everything. A click on an item opens its file, **Reveal in Catalog** goes to its row, and its box unticks it in this
+  project. After that untick, **Undo** puts the project back exactly as it was, until the next change of its choices or preset. Undo
+  accepts no code: what an update changed meanwhile waits for **Accept** again. An item that was unticked but still runs says
+  `still loaded`. One that its repository no longer has has no box, and stops when the repository can be published again.
+
+**Catalog** is the tree of repositories, plugins and items, with **Sync now** on its heading. `8/74` on a repository or plugin means 8 items
+loaded in this project, out of 74 that OpenCode can load or still runs. The tooltip also says how many others can't be loaded in OpenCode.
+
+**Try again**, on a server that failed, starts it again in every open project where it isn't connected.
 
 ## Presets
 
@@ -225,7 +251,7 @@ deletion changes what the projects that use the preset have.
 | **Delete…** | If projects use it, you choose another preset for them. Your only preset can't be deleted |
 | **Make a personal copy…** (on a team preset) | A preset of yours with its items. Nothing is turned on |
 
-**In the panel**, the first row names the preset of this project (`default preset` when it follows your default). A click on it chooses another, and
+**In the panel**, the first row of **My setup** names the preset of this project (`default preset` when it follows your default). A click on it chooses another, and
 its buttons, also in its right-click menu, do the rest:
 
 - **Choose a preset**, or **Use default** to follow your default again. The project keeps its own ticks.

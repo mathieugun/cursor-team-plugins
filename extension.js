@@ -3092,19 +3092,11 @@ function currentActive(eff) {
 // The undo of the last untick in Active items: gone with the next change of the selection, the preset or the project,
 // or if the item disappeared or was replaced by an unrelated item.
 function offeredUndo() {
-  if (!undo) {
-    return null;
-  }
-  if (undo.projectKey !== projectKey || undo.after !== JSON.stringify(currentSetup)) {
+  const offered = setup.offeredUndo(undo, { key: projectKey, setup: currentSetup, catalog });
+  if (!offered) {
     undo = null;
-    return null;
   }
-  const target = setup.resolveUndoTarget(catalog, undo);
-  if (!target) {
-    undo = null;
-    return null;
-  }
-  return { ...undo, currentId: target.id, label: target.label };
+  return offered;
 }
 
 // Selects a row of My setup, but never in a section that is not on screen: `reveal` would bring it up.
@@ -3196,31 +3188,16 @@ function onCheckboxChange(e) {
 
 // A tick of Active items: the same as anywhere, and what the project said before is kept for Undo.
 function untickActive(node, ticks, review) {
-  let hadBefore = false;
-  let rawBefore;
+  let before;
   let next;
-  let plugin = '';
-  let repoKey = '';
-  let kind = '';
-  let renamedId = null;
-  let renamedPlugin = null;
   return applyTicks(ticks, review, {
     read: (data, key) => {
-      const owner = selection.findOwner(catalog, node.key);
-      plugin = owner?.child === node.key ? owner.plugin.name : '';
-      repoKey = owner?.child === node.key ? owner.plugin.repoKey : '';
-      kind = owner?.child === node.key ? owner.plugin.children.find((c) => c.id === node.key)?.kind || '' : '';
-      ({ renamedId, renamedPlugin } = setup.undoRenameSnapshot(catalog, node.key, plugin));
-      hadBefore = Object.hasOwn(data.projects, key);
-      rawBefore = hadBefore ? structuredClone(data.projects[key]) : undefined;
+      before = setup.captureUndo(data, key, catalog, node.key);
       next = setupTree.nextAfterUntick(setupProvider.getChildren(), node.id);
     },
     written: () => {
-      undo = ticks.length === 1 && review.length === 0 && plugin && repoKey && kind
-        ? {
-          projectKey, id: node.key, plugin, repoKey, kind, renamedId, renamedPlugin, label: node.label,
-          covered: !!node.temporarySuppliers, hadBefore, rawBefore, after: JSON.stringify(currentSetup),
-        }
+      undo = ticks.length === 1 && review.length === 0 && before
+        ? { ...before, label: node.label, covered: !!node.temporarySuppliers, after: JSON.stringify(currentSetup) }
         : null;
       // at once, not after the apply: a sync can hold that for minutes
       return () => selectInSetup(next).catch((err) => log(`cannot select ${next}: ${err.message}`));
