@@ -109,12 +109,17 @@ function closeLeft(watching, dirs) {
   }
 }
 
+// One of the open projects, any that can, tells the windows.
+async function tellWindows(dataDir) {
+  await instancesOf(dataDir).find((entry) => entry.canEmit())?.emit();
+}
+
 // Each open project reads the local clones again; then one of them, any that can, tells the windows. moved: tell them in
 // any case, as a clone's commit moved and its marks with it.
 async function checkAll(dataDir, moved = false) {
   const changed = await inInstances(dataDir, (entry) => entry.check());
   if (moved || changed.includes(true)) {
-    await instancesOf(dataDir).find((entry) => entry.canEmit())?.emit();
+    await tellWindows(dataDir);
   }
 }
 
@@ -234,7 +239,7 @@ async function setup(ctx, options = {}) {
   // The path counts: a skill moved with the same text would lose its other files. So does the order. A server is as it is
   // written, without the values of its variables.
   const textOf = (items) => items
-    .map((item) => [item.repoKey, item.id, item.kind, item.openCodeName, item.description, item.body, item.file, item.agent, item.server]);
+    .map((item) => [item.repoKey, item.id, item.kind, item.openCodeName, item.description, item.body, item.file, item.agent, item.server, item.autoinvoke]);
   // What a kind should have now. The rules of an agent also name the folders.
   const keyOf = (kind) => JSON.stringify([kind === 'agents' ? state.folders : null, textOf(state.active[kind])]);
   // What else the windows show of a project: also an item that isn't ticked, or a clone that can't be loaded any more.
@@ -252,7 +257,9 @@ async function setup(ctx, options = {}) {
 
   let rpcRegistration = null;
   let managerInstance = null;
-  let disposed = false;
+  // Set by the cleanup. Whatever was queued or under way then (a reload, a timer's work, a sync) can still go on: each step
+  // that asks something of OpenCode, tells the windows or starts to follow something looks at this first.
+  let ended = false;
   const registry = getInstanceRegistry();
   const instanceEntry = {
     dataDir: path.resolve(dataDir),
@@ -269,6 +276,9 @@ async function setup(ctx, options = {}) {
   const inAllInstances = (change) => inInstances(instanceEntry.dataDir, change);
 
   async function emitStateChanged(generation) {
+    if (ended) {
+      return;
+    }
     try {
       await rpcRegistration?.events?.emit('stateChanged', { generation });
     } catch {
@@ -282,7 +292,7 @@ async function setup(ctx, options = {}) {
   // a link into another folder, or be replaced on save.
   let configTimer = null;
   function followInvalidConfig(message) {
-    if (configTimer || disposed) {
+    if (configTimer || ended) {
       return;
     }
     let last = message;
@@ -306,7 +316,7 @@ async function setup(ctx, options = {}) {
   // Publishes again until no checkout is held by another process.
   let waitingTimer = null;
   function followWaiting() {
-    if (waitingTimer || disposed) {
+    if (waitingTimer || ended) {
       return;
     }
     waitingTimer = setTimeout(async () => {
@@ -345,7 +355,7 @@ async function setup(ctx, options = {}) {
   }
 
   function watchClones() {
-    if (disposed) {
+    if (ended) {
       return;
     }
     let watching = watchingMap().get(instanceEntry.dataDir);
@@ -420,13 +430,13 @@ async function setup(ctx, options = {}) {
   let statesTimer = null;
   let sentStates = ''; // what the windows were last told, as a text; null once a window was answered something else
   function followStates() {
-    if (disposed || statesTimer) {
+    if (ended || statesTimer) {
       return; // later events don't move the look back: a server that keeps changing would never have one
     }
     statesTimer = setTimeout(async () => {
       statesTimer = null;
       const states = JSON.stringify(await connections());
-      if (!disposed && states !== sentStates) {
+      if (!ended && states !== sentStates) {
         sentStates = states;
         emitStateChanged(state.generation);
       }
@@ -445,7 +455,7 @@ async function setup(ctx, options = {}) {
   }
 
   function watchServers() {
-    if (disposed || serverEvents || !ctx?.event?.subscribe) {
+    if (ended || serverEvents || !ctx?.event?.subscribe) {
       return;
     }
     const lost = () => options.log?.('cannot follow the states of the MCP servers');
@@ -551,7 +561,8 @@ async function setup(ctx, options = {}) {
           } else {
             await inAllInstances((entry) => entry.check());
           }
-          await emitStateChanged(generation);
+          // what a sync published is told also when its own project ended meanwhile, by another one
+          await (ended ? tellWindows(instanceEntry.dataDir) : emitStateChanged(generation));
         },
       });
     }
@@ -568,6 +579,9 @@ async function setup(ctx, options = {}) {
 
   function reload(force = false) {
     return inTurn(async () => {
+      if (ended) {
+        return { reloaded: false, generation: applied };
+      }
       closeLeftClones();
       const manifest = resolved.readResolved(paths.resolvedFile);
       if (!force && failed.size === 0 && manifest.generation === applied) {
@@ -607,6 +621,9 @@ async function setup(ctx, options = {}) {
       failed.add(kind); // one that fails stops here: those after it are tried again too
     }
     for (const kind of kinds.filter((k) => k !== 'servers')) {
+      if (ended) {
+        return;
+      }
       asked[kind] = keyOf(kind);
       await ctx?.[KINDS[kind].part]?.reload?.();
       failed.delete(kind);
@@ -620,6 +637,9 @@ async function setup(ctx, options = {}) {
   // Not awaited: it lasts until every new server has started or failed. OpenCode runs overlapping reloads in turn. Its error
   // is not logged: it can hold a server's command line, with the values of its variables.
   function reloadServers() {
+    if (ended) {
+      return;
+    }
     const onError = () => {
       failed.add('servers');
       options.log?.('cannot reload the MCP servers');
@@ -637,6 +657,9 @@ async function setup(ctx, options = {}) {
   // whether the settings page has something new to show.
   function check() {
     return inTurn(async () => {
+      if (ended) {
+        return false;
+      }
       closeLeftClones();
       refreshLocalState();
       const kinds = Object.keys(KINDS).filter(isBehind);
@@ -693,6 +716,7 @@ async function setup(ctx, options = {}) {
           description: skill.description,
           content: skill.body,
           path: path.resolve(skill.file),
+          ...(skill.autoinvoke === false ? { autoinvoke: false } : {}), // listed, but not offered to the model
         });
       });
     });
@@ -777,6 +801,9 @@ async function setup(ctx, options = {}) {
       return null;
     }
     again ||= (async () => {
+      if (ended) {
+        throw new Error('this project was loaded again'); // rather than answer without them
+      }
       await ctx.agent.transform(putRulesLast);
       return null;
     })().catch((err) => {
@@ -897,19 +924,22 @@ async function setup(ctx, options = {}) {
   }
   registry.add(instanceEntry); // last: a setup that failed leaves nothing behind
 
-  return {
-    reload,
-    dispose: () => {
-      disposed = true;
-      clearInterval(configTimer);
-      clearTimeout(waitingTimer);
-      unwatchServers();
-      registry.delete(instanceEntry);
-      stopWatching();
-      if (rpcRegistration && typeof rpcRegistration.dispose === 'function') {
-        rpcRegistration.dispose();
-      }
-    },
+  // OpenCode ends a project's plugin by calling the function that `setup` returned, and waits for it; it looks at nothing else.
+  return async () => {
+    if (ended) {
+      return;
+    }
+    ended = true;
+    clearInterval(configTimer);
+    clearTimeout(waitingTimer);
+    unwatchServers();
+    registry.delete(instanceEntry);
+    stopWatching();
+    try {
+      await rpcRegistration?.dispose?.();
+    } catch {
+      // OpenCode ended it first
+    }
   };
 }
 

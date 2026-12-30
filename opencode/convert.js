@@ -5,6 +5,7 @@
 // folder, as the catalog read it (lib/openCode.js).
 
 const fs = require('fs');
+const { isHiddenSkill } = require('../lib/context');
 const { frontmatterFieldFromLines, splitFrontmatter } = require('../lib/frontmatter');
 const { STATES, parseAgent, parseServer, serverIn } = require('../lib/openCode');
 const { noteReadError } = require('../lib/strictRead');
@@ -301,6 +302,7 @@ function withContent(item, raw) {
     description: description || item.description || '',
     body: fm.body.trim(),
     ...(item.kind === 'command' ? { hasShellBang: SHELL_BANG_RE.test(fm.body) } : {}),
+    ...(item.kind === 'skill' && isHiddenSkill(raw) ? { autoinvoke: false } : {}),
   };
 }
 

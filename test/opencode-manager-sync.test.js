@@ -10,9 +10,8 @@ const pausing = require('../lib/pausing');
 const managerLib = require('../opencode/manager');
 const resolvedLib = require('../opencode/resolved');
 const snapshotsLib = require('../opencode/snapshots');
-const opencodePlugin = require('../opencode/index');
 const { tmpDir, rmDir, writeFile, git } = require('./helpers');
-const { cachedTestRepo, commitAs, RULE, ruleText, rulesLoaded, idsOf, makeManager, openProject } = require('./opencode-helpers');
+const { cachedTestRepo, commitAs, RULE, ruleText, rulesLoaded, idsOf, makeManager, openProject, openPlugin } = require('./opencode-helpers');
 
 test('a rename that is not committed does not detach a plugin from its paused scripts', async (t) => {
   const { work, push, mgr, clone, read } = await makeManager(t);
@@ -118,7 +117,7 @@ test('an always-applied rule reaches the model as written, is updated and goes a
     'review/rules/always.mdc': '---\ndescription: Tone\nalwaysApply: true\n---\nAnswer in French.\n',
   });
   let hook = null;
-  const handle = await opencodePlugin.setup(
+  const handle = await openPlugin(
     { location: { directory: root }, session: { hook: async (name, fn) => { hook = name === 'context' ? fn : hook; } } },
     { ...options, managedDir: path.join(root, 'managed') },
   );
@@ -155,7 +154,7 @@ test('a reload that failed is tried again, by the instance itself and by the nex
     },
   });
   let handlers = null;
-  const handle = await opencodePlugin.setup(
+  const handle = await openPlugin(
     {
       location: { directory: root }, skill: part('skill'), command: part('command'),
       rpc: { register: async (_def, h) => { handlers = h; return { dispose: () => {}, events: { emit: async () => {} } }; } },
@@ -206,12 +205,12 @@ test('setup waits for OpenCode to register everything, and fails with it', async
     };
   };
   const good = make('');
-  (await opencodePlugin.setup(good.ctx, options)).dispose();
+  (await openPlugin(good.ctx, options)).dispose();
   assert.deepEqual(good.done, ['skill', 'command', 'hook']);
   const instances = globalThis[Symbol.for('opencode.teamPlugins.instances')];
   const count = instances.size;
   for (const name of good.done) {
-    await assert.rejects(opencodePlugin.setup(make(name).ctx, options), new RegExp(`no ${name}`));
+    await assert.rejects(openPlugin(make(name).ctx, options), new RegExp(`no ${name}`));
   }
   assert.equal(instances.size, count, 'a failed setup leaves no instance behind');
 });

@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const catalog = require('../lib/catalog');
+const { itemContext } = require('../lib/context');
 const convert = require('../opencode/convert');
 const { tmpDir, rmDir, writeFile } = require('./helpers');
 
@@ -154,4 +155,20 @@ test('a published server whose file says "disabled: true", or can\'t be used, gi
   const server = { type: 'remote', url: 'https://example.com' };
   assert.deepEqual(read(server).server, server);
   assert.deepEqual([read({ ...server, disabled: true }), read({ type: 'remote' }), convert.withContent(item, '{')], [null, null, null]);
+});
+
+test('disable-model-invocation hides a skill for the values that count in Cursor, and nothing else has it', () => {
+  const text = (line) => `---\nname: s\ndescription: d\n${line}\n---\nb\n`;
+  const read = (kind, raw) => convert.withContent({ kind, name: 's' }, raw).autoinvoke;
+  const values = { true: false, True: false, TRUE: false, 'true # why': false, false: undefined, '"true"': undefined, yes: undefined, tRUE: undefined, '': undefined };
+  for (const [value, expected] of Object.entries(values)) {
+    const raw = text(`disable-model-invocation: ${value}`);
+    assert.equal(read('skill', raw), expected, value);
+    assert.equal(itemContext('skill', raw).apply === 'hidden', expected === false, value);
+  }
+  assert.equal(read('skill', text('disable-model-invocation: true').replaceAll('\n', '\r\n')), false);
+  assert.equal(read('skill', 'disable-model-invocation: true\n'), undefined);
+  // always in Cursor's context; OpenCode has no such skill, so the other key counts
+  assert.equal(read('skill', text('disable-model-invocation: true\nalwaysApply: true')), false);
+  assert.equal(read('command', text('disable-model-invocation: true')), undefined);
 });

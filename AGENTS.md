@@ -88,7 +88,7 @@ and installation only. Internals, platform limits and releases are in `docs/deve
   `codeVersions` (`keyOfDisk`, `codeOf`, `refusedLink` (no commit with a link is installed or pushed), `keyAt`, `readCode`, `isScript`: the code a commit holds, keys from content only), `pausing` (`ALL_KINDS`, `recordFile`,
   `updateRecord`, `baselineRecord`, `pausedItems`, `applyPauses` (`raw`, `held`), `componentsToAccept`, `keysOn`, `unreviewed`, `trustOwn`, `pausedBeyondOwn`, `commitOf`, `selfOf`, `codeAt`, `acceptedCommit`, `acceptedVersion`, `heldScripts`, `claimQuestion`, `loadPauses`, `acceptKeys`, `acceptPaused`, `acceptTurnedOn`, `pauseStateMatches`, the message texts: what an
   update changed that runs code stays paused until accepted; optional `kinds` filter defaults to `ALL_KINDS`), `teamLinks` (`SKIPPED`, `gitBlobOid`, `linkError`, `linkOnPath`, `linkOnDisk`, `linksInTree`, `inFolders`, `repoLink`:
-  symbolic links in team plugins, an error in both hosts), `gitCheck` (`checkGit`, `gitCheckMessage`: the Check git command's check and message), `context` (`itemContext`,
+  symbolic links in team plugins, an error in both hosts), `gitCheck` (`checkGit`, `gitCheckMessage`: Check git's check and message), `context` (`itemContext`, `isHiddenSkill`,
   `splitGlobs`, `formatTokens`, `costOf`, `costLines`, `selectionCost`, `statusLines`, `perChat`, `itemLine`: the
   context cost estimate), `newRepo` (`scan`, `previewMarkdown`, `redactServer`, `stillSame`, `buildRepository`,
   `checkEmptyRemote`, `initAndCommit`, `pushNew`, `remoteBranchState`, `repositoryEntry`, `originalsOf`, `removeServers`,

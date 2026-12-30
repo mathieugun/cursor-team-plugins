@@ -7,8 +7,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const index = require('../opencode/index');
-const { SKILL, RULE, ruleText, makeBase, makeManager } = require('./opencode-helpers');
+const { SKILL, RULE, ruleText, makeBase, makeManager, openPlugin } = require('./opencode-helpers');
 const { writeFile } = require('./helpers');
 
 const SECRET = 'S3CRET-TOKEN';
@@ -23,7 +22,7 @@ const BOTH = serversText({ lint: server(['node', '${env:TICKETS_TOKEN}']), ticke
 // refuses(part, name): whether the editor throws for that item. mcpReload: what `ctx.mcp.reload` does.
 async function openProject(t, options, { name = 'project', personal = [], ...more } = {}) {
   const host = {
-    dead: false, runs: { mcp: 0, skill: 0, command: 0, agent: 0 }, has: {}, events: 0, log: [], transforms: {}, handlers: null,
+    dead: false, runs: { mcp: 0, skill: 0, command: 0, agent: 0 }, has: {}, events: 0, unregistered: 0, log: [], transforms: {}, handlers: null,
     personal, refuses: () => false, mcpReload: async () => host.run('mcp'), ...more,
   };
   const editorOf = (part) => {
@@ -72,23 +71,28 @@ async function openProject(t, options, { name = 'project', personal = [], ...mor
         host.run(which);
       }
     },
-    reload: which === 'mcp' ? () => host.mcpReload() : async () => host.run(which),
+    reload: which === 'mcp' ? () => host.mcpReload() : async () => {
+      host.run(which);
+      await host.gate; // a test can hold the reloads
+    },
   });
   const root = path.dirname(options.dataDir);
-  const handle = await index.setup({
+  const handle = await openPlugin({
     location: { directory: path.join(root, name) },
     ...Object.fromEntries(PARTS.map((which) => [which, part(which)])),
     session: { hook: async (_name, fn) => { host.message = (agent) => fn({ agent, system: [] }); } },
     rpc: { register: async (_def, h) => {
       host.handlers = h;
-      return { dispose: () => {}, events: { emit: async () => { host.events++; } } };
+      return { dispose: async () => { host.unregistered++; }, events: { emit: async () => { host.events++; } } };
     } },
   }, {
     ...options, env: { ...process.env, TICKETS_TOKEN: SECRET }, managedDir: path.join(root, 'managed'),
     editDelayMs: 600000, catchUpMs: 600000, log: (line) => host.log.push(line),
   });
+  host.end = handle.dispose;
   started = true;
   PARTS.forEach(host.run);
+  host.events = 0; // the first run of the servers' transform told the windows
   t.after(() => {
     handle.dispose();
     assert.equal(host.dead, false, 'no error left a transform');
@@ -385,4 +389,121 @@ test('unticking a disabled agent that waits takes it out of OpenCode, and nothin
   await host.handlers.toggleItem({ id: REVIEWER, checked: false }, {});
   assert.deepEqual(host.names('agent'), []);
   assert.deepEqual([host.names('skill'), host.names('command')], others);
+});
+
+// ---- the end of a project's instance: OpenCode ends it, and sets the plugin up again, at each reload of a location -----
+
+const instances = () => [...globalThis[Symbol.for('opencode.teamPlugins.instances')]];
+const usersOf = (options) => globalThis[Symbol.for('opencode.teamPlugins.watching')]?.get(path.resolve(options.dataDir))?.users.size ?? 0;
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test('an instance that ended is gone: one tick reloads only the one that took its place', async (t) => {
+  const { base } = await localClone(t);
+  const before = instances().length;
+  const old = await openProject(t, base.options);
+  await old.handlers.getState({}, {}); // it follows the clone
+  const now = await openProject(t, base.options);
+  await old.end();
+  await old.end();
+  assert.equal(old.unregistered, 1);
+  assert.equal(instances().length, before + 1);
+  assert.equal(usersOf(base.options), 0, 'the watchers are closed');
+
+  let runs;
+  const oldRuns = await old.during(async () => {
+    runs = await now.during(() => now.handlers.toggleItem({ id: 'team-test:docs', checked: true }, {}));
+  });
+  assert.deepEqual([oldRuns, runs.skill, old.events], [{}, 1, 0]);
+  await now.end();
+  assert.equal(usersOf(base.options), 0);
+});
+
+test('a reload under way when its instance ends stops there, and what was queued after it does nothing', async (t) => {
+  const { base, mine } = await localClone(t);
+  const host = await openProject(t, base.options);
+  const [instance] = instances().slice(-1);
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const reached = new Promise((resolve) => { host.transforms.skill.push(resolve); });
+  host.gate = gate;
+  const runs = await host.during(async () => {
+    const first = instance.reload(true);
+    await reached;
+    fs.appendFileSync(path.join(mine, SKILL), '\nNEW TEXT\n');
+    const queued = [instance.check(), instance.reload(true)];
+    await host.end();
+    release();
+    await first;
+    assert.deepEqual((await Promise.all(queued)).map((r) => r.reloaded ?? r), [false, false]);
+  });
+  assert.deepEqual(runs, { skill: 1 }, 'neither the commands, the agents nor the servers');
+});
+
+test('a change under way when its project ends reaches the other project, whose window is told', async (t) => {
+  const { base } = await localClone(t);
+  const one = await openProject(t, base.options);
+  const two = await openProject(t, base.options, { name: 'other' });
+  let runs;
+  const ended = await one.during(async () => {
+    runs = await two.during(async () => {
+      const ticking = one.handlers.toggleItem({ id: 'team-test:docs', checked: true }, {});
+      await one.end();
+      await ticking;
+    });
+  });
+  assert.deepEqual([ended, runs.skill], [{}, 1]);
+  assert.deepEqual([one.events, two.events], [0, 1]);
+  assert.equal(usersOf(base.options), 0, 'the ended one watches nothing');
+});
+
+test('an instance that ended no longer follows an invalid team-plugins.json, also when it was asked before', async (t) => {
+  const { base } = await localClone(t);
+  const text = fs.readFileSync(base.options.configFile, 'utf8');
+  const options = { ...base.options, configCheckMs: 10 };
+  const [asked, asking] = [await openProject(t, options), await openProject(t, options, { name: 'other' })];
+  fs.writeFileSync(base.options.configFile, '[');
+  assert.ok((await asked.handlers.getState({}, {})).configError);
+  await asked.end();
+  const answer = asking.handlers.getState({}, {});
+  await asking.end();
+  assert.ok((await answer).configError);
+  fs.writeFileSync(base.options.configFile, text);
+  await pause(100);
+  assert.deepEqual([asked.events, asking.events], [0, 0]);
+});
+
+test('an instance that ended registers nothing more: a message of a team agent fails instead of going without its rules', async (t) => {
+  const { base } = await localClone(t);
+  const host = await openProject(t, base.options);
+  await host.end();
+  await assert.rejects(() => host.message('reviewer'), /team agent reviewer can't be applied: this project was loaded again/);
+  await host.message('build');
+  assert.equal(host.transforms.agent.length, 1);
+});
+
+// ---- skills that the model isn't offered --------------------------------------------------------------------------------
+
+const hiding = (value) => `---\nname: code-review\ndescription: d\n${value ? `disable-model-invocation: ${value}\n` : ''}---\nText\n`;
+
+test('a skill with disable-model-invocation is given as one that the model is not offered', async (t) => {
+  const m = await makeManager(t, { [SKILL]: hiding('true') });
+  const host = await openProject(t, m.options);
+  const given = (name) => host.has.skill.get(name);
+  assert.equal(given('code-review').autoinvoke, false);
+  assert.equal(given('code-review').description, 'd');
+  assert.ok(!('autoinvoke' in given('security-check')));
+  m.push({ [SKILL]: hiding('') });
+  await host.sync();
+  assert.ok(!('autoinvoke' in given('code-review')));
+});
+
+test('a local clone: an edit of disable-model-invocation alone reloads the skills', async (t) => {
+  const { base, mine } = await localClone(t);
+  writeFile(mine, SKILL, hiding('false'));
+  const host = await openProject(t, base.options);
+  for (const [value, expected] of [['true', false], ['', undefined]]) {
+    writeFile(mine, SKILL, hiding(value));
+    assert.deepEqual(await host.during(() => host.check()), { skill: 1 });
+    assert.equal(host.has.skill.get('code-review').autoinvoke, expected);
+  }
 });

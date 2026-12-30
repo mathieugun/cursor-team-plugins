@@ -1486,9 +1486,9 @@ blobs with `git cat-file --batch` into an in-memory `fs` passed to `readCatalog`
   sandbox without the window server, the Keychain, the internet or the user's OpenCode files. It covers an invalid
   `team-plugins.json` and its recovery, adding and removing a repository, the tree (dash, folding, keyboard, hover buttons,
   right-click menu, the panel in a session), loading, pausing and accepting a script and an agent (also with an update that arrives meanwhile), an unreadable clone, two projects open
-  at once, a local clone (added through RPC, as the folder picker is a system dialog), update marks and their message, and a new update interval then turned
-  off. The installed copy has shorter limits in its `lib/polling.js`, so that this takes seconds. Then it stops the app and starts the app's command-line program: its skills and
-  commands, a rule and a command's arguments in the requests to a fake model on this machine, a read-only team agent under a
+  at once, one reload each for a tick after location reloads, a local clone (added through RPC, as the folder picker is a system dialog), update marks and their message, and a new update interval then turned
+  off. The installed copy has shorter limits in its `lib/polling.js`, so that this takes seconds, and notes each reload in `reloads.log`. Then it stops the app and starts the app's command-line program: its skills and
+  commands, a rule and a command's arguments in the requests to a fake model on this machine, the description of a hidden skill in none of them, a read-only team agent under a
   global `shell: allow`, and a repository that can't be read. A failure keeps the run's folder (log, screenshot, elements on screen). The run's
   `service.json` gives its background server a port of its own, so it can run beside the user's OpenCode, whose server stays up
   after the app is closed, and beside another run: on the same port, the second server waits without a word.

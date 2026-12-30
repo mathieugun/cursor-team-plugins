@@ -8,9 +8,8 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const collisions = require('../opencode/collisions');
-const index = require('../opencode/index');
 const servers = require('../opencode/servers');
-const { makeBase, makeManager } = require('./opencode-helpers');
+const { makeBase, makeManager, openPlugin } = require('./opencode-helpers');
 const { writeFile } = require('./helpers');
 
 const SECRET = 'S3CRET-TOKEN';
@@ -91,7 +90,7 @@ async function session(t, options, { env = {}, projectDir, fake: initial = {} } 
   let handlers = null;
   const skills = { transform: null };
   const project = projectDir || path.join(path.dirname(options.dataDir), 'project');
-  const handle = await index.setup({
+  const handle = await openPlugin({
     location: { directory: project },
     skill: {
       transform: async (fn) => {

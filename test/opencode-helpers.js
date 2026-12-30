@@ -2,6 +2,7 @@
 
 // Shared fixtures and helpers for the OpenCode manager and local-clone test suites.
 
+const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
@@ -131,6 +132,15 @@ async function makeManager(t, files = {}) {
   return { root, work, push, changes, options, mgr, key, clone, read };
 }
 
+// The plugin set up as OpenCode does: `setup`. dispose: the function that it returned, which is all that OpenCode calls at
+// the end of a project. reload: what the other projects of the process call.
+async function openPlugin(ctx, options) {
+  const dispose = await opencodePlugin.setup(ctx, options);
+  assert.equal(typeof dispose, 'function', 'OpenCode calls nothing else');
+  const instance = [...globalThis[Symbol.for('opencode.teamPlugins.instances')]].at(-1);
+  return { dispose, reload: (force) => instance.reload(force) };
+}
+
 // The plugin in a project of an OpenCode whose reload of commands fails while `fake.failing` is true.
 // item: what getState says of an item: [selected, published, loaded].
 async function openProject(t, directory, options) {
@@ -150,7 +160,7 @@ async function openProject(t, directory, options) {
     },
   });
   let handlers = null;
-  const handle = await opencodePlugin.setup(
+  const handle = await openPlugin(
     {
       location: { directory }, skill: part('skill'), command: part('command'),
       rpc: { register: async (_def, h) => { handlers = h; return { dispose: () => {}, events: { emit: async () => {} } }; } },
@@ -273,6 +283,7 @@ module.exports = {
   idsOf,
   loadAll,
   makeManager,
+  openPlugin,
   openProject,
   makeBase,
   linkFile,

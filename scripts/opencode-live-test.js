@@ -13,7 +13,8 @@
 // Then the app is stopped, and its command-line program loads what was published, with a fake model on this machine.
 // The plugin is unpacked into the plugins folder. With --npm it is installed as a user would from npm: `npm publish` to a
 // registry on this machine, then OpenCode's `plugin add`. Nothing goes to the real registry.
-// The copy of the plugin has shorter limits (lib/polling.js), so that a new update interval takes seconds, not minutes.
+// The copy of the plugin has shorter limits (lib/polling.js), so that a new update interval takes seconds, not minutes, and
+// notes its reloads in a file.
 
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -287,7 +288,7 @@ function unpackPlugin(root, configDir) {
   const dir = path.join(configDir, 'plugins', 'team-plugins');
   fs.mkdirSync(dir, { recursive: true });
   run('/usr/bin/tar', ['xzf', tarball, '-C', dir, '--strip-components', '1']);
-  shortenLimits(path.join(dir, 'lib', 'polling.js'));
+  changeInstalled(dir, root);
 }
 
 // An npm registry on this machine, for one version of one package. published(): its package, once `npm publish` sent it.
@@ -349,21 +350,26 @@ async function installFromNpm({ root, configDir, cli, env }) {
   assert.equal(fs.existsSync(path.join(configDir, 'plugins')), false, 'only the npm copy is there');
   const installed = fs.globSync(`**/node_modules/${PACKAGE}/lib/polling.js`, { cwd: env.XDG_CACHE_HOME });
   assert.equal(installed.length, 1, installed.join());
-  shortenLimits(path.join(env.XDG_CACHE_HOME, installed[0]));
+  changeInstalled(path.join(env.XDG_CACHE_HOME, installed[0], '..', '..'), root);
 }
 
-// The limits of the update interval in the installed copy: from 1.2 s, and the app asks for the state every 2 s.
-function shortenLimits(file) {
-  let text = fs.readFileSync(file, 'utf8');
-  for (const [from, to] of [
-    ['const MIN_INTERVAL_MINUTES = 5;', 'const MIN_INTERVAL_MINUTES = 0.02;'],
-    ['const OFFLINE_RETRY_MS = 5 * 60 * 1000;', 'const OFFLINE_RETRY_MS = 2000;'],
+// Changes the installed copy, in `dir`. The limits of the update interval: from 1.2 s, and the app asks for the state every
+// 2 s. And each instance notes its reloads in a file of the run: OpenCode sends no event for those of an ended one.
+function changeInstalled(dir, root) {
+  const reloading = '  async function giveToOpenCode(kinds) {\n';
+  for (const [rel, from, to] of [
+    ['lib/polling.js', 'const MIN_INTERVAL_MINUTES = 5;', 'const MIN_INTERVAL_MINUTES = 0.02;'],
+    ['lib/polling.js', 'const OFFLINE_RETRY_MS = 5 * 60 * 1000;', 'const OFFLINE_RETRY_MS = 2000;'],
+    ['opencode/index.js', reloading, `${reloading}    fs.appendFileSync(${JSON.stringify(reloadsFile(root))}, \`\${projectDir}\\n\`);\n`],
   ]) {
-    assert.ok(text.includes(from), `${from} is in lib/polling.js`);
-    text = text.replace(from, to);
+    const file = path.join(dir, rel);
+    const text = fs.readFileSync(file, 'utf8');
+    assert.ok(text.includes(from), `${from} is in ${rel}`);
+    fs.writeFileSync(file, text.replace(from, () => to));
   }
-  fs.writeFileSync(file, text);
 }
+
+const reloadsFile = (root) => path.join(root, 'reloads.log');
 
 function commitAndPush(work, files, message) {
   for (const [rel, text] of Object.entries(files)) {
@@ -643,6 +649,35 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
       () => drive.click('Docs (test)', { role: 'checkbox', index: 1 }),
     )}`);
     assert.ok(!JSON.parse(fs.readFileSync(configFile, 'utf8')).enabled.includes('other:docs'));
+  });
+
+  await step('after location reloads, which set the plugin up again, one tick reloads each open project once', async () => {
+    const ready = () => until('the plugin runs in every location', async () => {
+      const all = await Promise.all(locations.map((dir) => look(dir).catch(() => null)));
+      return all.every((one) => one?.loaded.skills.includes('code-review'));
+    });
+    for (let i = 0; i < 3; i++) {
+      await service().post('/api/location/reload', {}, first);
+      await delay(1000);
+      await ready();
+    }
+    const noted = () => fs.readFileSync(reloadsFile(root), 'utf8').trim().split('\n');
+    const tick = async (checked) => {
+      const before = noted().length;
+      await service().rpc('toggleItem', first, { id: 'other:docs', checked });
+      await until('it is in every location', async () => (
+        (await Promise.all(locations.map(teamItems))).every((one) => one.skills.includes('write-readme') === checked)
+      ));
+      await delay(700);
+      return noted().slice(before);
+    };
+    for (const checked of [true, false]) {
+      const reloaded = await tick(checked);
+      assert.equal(reloaded.length, locations.length, reloaded.join());
+      assert.equal(new Set(reloaded).size, locations.length, reloaded.join());
+      assert.ok(projects.every((dir) => reloaded.includes(dir)), reloaded.join());
+    }
+    await allAgree();
   });
 
   await step('a sync that brings nothing reloads nothing', async () => {
@@ -1209,7 +1244,10 @@ ${SERVER_TEXT}`);
     await service().rpc('toggleItem', first, { id: 'other:docs', checked: true });
     // and one server that runs and one that waits
     await service().rpc('toggleItem', first, { id: 'team:review/mcp/lint', checked: true });
-    commitAndPush(work, { 'review/opencode/mcp.json': teamServers('v2', `${remote.url}/changed`) }, 'change the other server');
+    commitAndPush(work, {
+      'review/opencode/mcp.json': teamServers('v2', `${remote.url}/changed`),
+      'review/skills/hidden-note/SKILL.md': '---\nname: hidden-note\ndescription: HIDDEN TEAM DESCRIPTION\ndisable-model-invocation: true\n---\nHIDDEN TEAM TEXT\n',
+    }, 'change the other server and add a skill that the model is not offered');
     await service().rpc('syncNow', first);
     await until('tickets waits', async () => (await reviewItems()).items.find((i) => i.name === 'tickets')?.paused);
     await allAgree();
@@ -1320,6 +1358,26 @@ async function commandLineScenario({ step, start, root, data, configDir, project
         assert.ok(textOf(command).includes('hello there'), 'it is the same session');
       });
       assert.equal(fs.existsSync(errorsFile), false);
+    });
+
+    await step('a skill with disable-model-invocation is listed, and the model never gets its description', async () => {
+      const text = fs.readFileSync(localSkill, 'utf8');
+      fs.writeFileSync(localSkill, text.replace(/^description: .*$/m, 'description: HIDDEN LOCAL DESCRIPTION\ndisable-model-invocation: true'));
+      await serve(async ({ server, address, password }) => {
+        const listed = await server.get('/api/skill', project);
+        const skill = (name) => listed.find((s) => s.name === name) || assert.fail(`${name} is not listed`);
+        const before = model.requests.length;
+        const session = start(['run', '--server', address, '--model', 'fake/fake', '--format', 'json', 'which skills'], { OPENCODE_PASSWORD: password });
+        await until('the session ends', () => session.ended());
+        const sent = model.requests.slice(before).map((request) => JSON.stringify(request)).join('\n');
+        assert.ok(sent.includes('which skills'), 'the message reached the model');
+        const { description } = skill('write-readme');
+        assert.ok(description && sent.includes(JSON.stringify(description).slice(1, -1)), 'an ordinary skill is offered');
+        assert.deepEqual(sent.match(/HIDDEN (TEAM|LOCAL) DESCRIPTION/g), null);
+        assert.deepEqual([skill('hidden-note').autoinvoke, skill('local-note').autoinvoke], [false, false]);
+        assert.match(skill('hidden-note').content, /HIDDEN TEAM TEXT/);
+      });
+      fs.writeFileSync(localSkill, text);
     });
 
     await step('a command-line session runs the accepted MCP server and not the paused one', async () => {

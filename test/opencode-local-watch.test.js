@@ -8,9 +8,8 @@ const fs = require('fs');
 const path = require('path');
 const sync = require('../lib/sync');
 const resolvedLib = require('../opencode/resolved');
-const opencodePlugin = require('../opencode/index');
 const { writeFile, git, commitAll } = require('./helpers');
-const { SKILL, RULE, ruleText, makeBase, publishedIds, rows } = require('./opencode-helpers');
+const { SKILL, RULE, ruleText, makeBase, publishedIds, rows, openPlugin } = require('./opencode-helpers');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -23,7 +22,7 @@ async function openProject(t, base, more = {}) {
     await transform({ add: (s) => skills.push(s), list: () => [] });
     project.skills = skills;
   };
-  const handle = await opencodePlugin.setup({
+  const handle = await openPlugin({
     location: { directory: path.join(base.root, 'project') },
     skill: { transform: async (fn) => { transform = fn; await give(); }, reload: give },
     command: { list: async () => [], transform: async () => {}, reload: async () => {} },
@@ -342,7 +341,7 @@ test('a reload that fails while an earlier one runs is tried again', async (t) =
   let release = null;
   const gate = new Promise((resolve) => { release = resolve; });
   let handlers = null;
-  const handle = await opencodePlugin.setup({
+  const handle = await openPlugin({
     location: { directory: path.join(base.root, 'project') },
     skill: {
       transform: async () => {},
@@ -379,7 +378,7 @@ test('an edit that OpenCode refused is given again by the reload that a window a
   let calls = 0;
   let refused = false;
   let handlers = null;
-  const handle = await opencodePlugin.setup({
+  const handle = await openPlugin({
     location: { directory: path.join(base.root, 'project') },
     skill: {
       transform: async (fn) => fn({ add: () => {}, list: () => [] }),

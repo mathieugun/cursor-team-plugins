@@ -1081,7 +1081,12 @@
     - `ctx.location.directory` keeps the spelling it was asked with: a link and another case each got an instance of their own.
       `ctx.location.project.directory` was the real folder for both, the root for a git subfolder, and each worktree's own
       folder (`canonical` is the main checkout). A subfolder outside git is its own project. `opencode run` in a link used the real folder's.
-    - OpenCode cleans up by calling the function that `setup` returned. An object with `dispose` is ignored.
+    - OpenCode cleans up by calling the function that `setup` returned, and waits for it. An object with `dispose` is ignored: up to 0.1.1
+      the plugin returned one, so an ended instance stayed in the registry with its timers, its subscription and its use of the watchers, and
+      reloaded at each tick (8 instances for 2 folders after three location reloads; OpenCode sends no `skill.updated` for those). `setup` now returns the function. A reload, a check or a
+      sync can be under way then: each looks at `ended` before it asks OpenCode for anything, tells the windows or follows something. A
+      sync still publishes, as that is for every project, and an open project tells the windows. A message of a team agent whose rules
+      can't be put last any more fails, rather than go without them.
     - `POST /api/location/reload` for one project set up those of all projects again. A changed `opencode.json` or project skill
       didn't. After the server was killed, Desktop started another and the plugin was set up again.
     - Replacing the files of an unpacked plugin set it up again with the new `index.js` and the old modules it requires, also after a
@@ -1091,7 +1096,9 @@
     - The text of the rules and the skill list is in every request to the model, also after a tool call, but not in the one for the title.
       In an open chat a rule goes at the next message, while the skill list stays and a `<system-update>` message names what changed.
       A description of 3,500 characters wasn't cut. `editor.add` takes `autoinvoke: false`, which keeps a skill out of that list;
-      OpenCode sets it itself for a skill file with `disable-model-invocation: true`.
+      OpenCode sets it itself for a skill file with `disable-model-invocation: true`. A team skill goes through `editor.add`, so the plugin
+      reads the key (`isHiddenSkill` in `lib/context.js`, the values that count in Cursor). With `alwaysApply: true` as well, Cursor puts the
+      skill in every chat; OpenCode has no such skill, and it is hidden there.
     - A composer pill's `show` is called on `Refresh()`, a change of chat, a reconnection and any activity of the plugin (a timer,
       an answer), and not in 5 idle seconds. In an unsent chat it gets a `directory` and an empty `sessionId`. OpenCode opens such
       a chat in the home folder. The pill shows in a window of 420 points; a panel without a `mobile` view goes below 768.

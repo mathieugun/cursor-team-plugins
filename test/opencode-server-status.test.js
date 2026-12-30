@@ -7,9 +7,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const index = require('../opencode/index');
 const { connectionOf } = require('../opencode/connection');
-const { makeBase } = require('./opencode-helpers');
+const { makeBase, openPlugin } = require('./opencode-helpers');
 const { writeFile } = require('./helpers');
 
 const SERVERS = 'review/opencode/mcp.json';
@@ -116,7 +115,7 @@ async function openProject(t, base, { name = 'project', states = { lint: ok, tic
     host.runs.push([...items.keys()].sort());
   };
   host.reload = async () => host.run();
-  const handle = await index.setup({
+  const handle = await openPlugin({
     location: { directory },
     mcp: {
       list: () => (host.listing
@@ -286,7 +285,7 @@ test('a command-line session, which receives only reload, never subscribes', asy
   const directory = path.join(base.root, 'cli');
   let subscriptions = 0;
   let handlers;
-  const handle = await index.setup({
+  const handle = await openPlugin({
     location: { directory },
     event: { subscribe: () => { subscriptions++; return eventSource().iterator; } },
     rpc: { register: async (_def, h) => { handlers = h; return { dispose: () => {}, events: { emit: async () => {} } }; } },

@@ -10,10 +10,9 @@ const configLib = require('../opencode/config');
 const managerLib = require('../opencode/manager');
 const resolvedLib = require('../opencode/resolved');
 const snapshotsLib = require('../opencode/snapshots');
-const opencodePlugin = require('../opencode/index');
 const pausing = require('../lib/pausing');
 const { writeFile, git } = require('./helpers');
-const { cachedTestRepo, commitAs, pluginDirOf, readLf, idsOf, linkFile, loadAll, makeManager, openProject } = require('./opencode-helpers');
+const { cachedTestRepo, commitAs, pluginDirOf, readLf, idsOf, linkFile, loadAll, makeManager, openProject, openPlugin } = require('./opencode-helpers');
 
 // Records a link in the team's repository as git does, on every platform, and pushes it.
 function pushLink(work, rel, target) {
@@ -276,7 +275,7 @@ test('a repository with a file that cannot be read is skipped as a whole, report
   const skills = [];
   const editor = { list: () => [], add: (skillInfo) => skills.push(skillInfo.name) };
   let transform = null;
-  const handle = await opencodePlugin.setup(
+  const handle = await openPlugin(
     {
       location: { directory: root },
       skill: {

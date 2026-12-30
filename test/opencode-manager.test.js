@@ -10,9 +10,8 @@ const configLib = require('../opencode/config');
 const managerLib = require('../opencode/manager');
 const resolvedLib = require('../opencode/resolved');
 const snapshotsLib = require('../opencode/snapshots');
-const opencodePlugin = require('../opencode/index');
 const { tmpDir, rmDir, writeFile, git } = require('./helpers');
-const { cachedTestRepo, commitAs, pluginDirOf, readLf, makeManager } = require('./opencode-helpers');
+const { cachedTestRepo, commitAs, pluginDirOf, readLf, makeManager, openPlugin } = require('./opencode-helpers');
 
 test('manager end-to-end: add, script-only baseline, selection, pause, diff, accept, invalid config, remove, CLI load', async (t) => {
   const root = tmpDir();
@@ -126,7 +125,7 @@ test('manager end-to-end: add, script-only baseline, selection, pause, diff, acc
   const addedCommands = [];
   const agentsAdded = [];
   const promptCalls = [];
-  const pluginHandle = await opencodePlugin.setup(
+  const pluginHandle = await openPlugin(
     {
       location: { directory: path.join(root, 'proj') },
       command: { list: async () => [], transform: (fn) => fn({ add: (c) => addedCommands.push(c) }), reload: async () => {} },
@@ -152,7 +151,7 @@ test('manager end-to-end: add, script-only baseline, selection, pause, diff, acc
   assert.equal(promptCalls[0].sessionID, 's1');
   assert.ok(promptCalls[0].text.includes('99'));
 
-  assert.equal(typeof pluginHandle.reload, 'function');
+  await pluginHandle.dispose();
 
   // 8. Invalid team-plugins.json keeps resolved.json active and blocks mutating actions.
   const goodConfig = fs.readFileSync(cfgFile, 'utf8');
@@ -274,8 +273,8 @@ test('opencode/index fans out reload across sibling project instances sharing da
 
   const instA = makeMockCtx(path.join(root, 'proj-a'));
   const instB = makeMockCtx(path.join(root, 'proj-b'));
-  const handleA = await opencodePlugin.setup(instA.ctx, { configFile: cfgFile, dataDir, home, managedDir });
-  const handleB = await opencodePlugin.setup(instB.ctx, { configFile: cfgFile, dataDir, home, managedDir });
+  const handleA = await openPlugin(instA.ctx, { configFile: cfgFile, dataDir, home, managedDir });
+  const handleB = await openPlugin(instB.ctx, { configFile: cfgFile, dataDir, home, managedDir });
   t.after(() => {
     handleA.dispose();
     handleB.dispose();
@@ -324,7 +323,7 @@ test('an invalid team-plugins.json is followed until it is fixed, then synced at
       },
     },
   };
-  const handle = await opencodePlugin.setup(ctx, {
+  const handle = await openPlugin(ctx, {
     configFile: cfgFile, dataDir: path.join(root, 'data'), home: root, managedDir: path.join(root, 'managed'), configCheckMs: 10,
   });
   t.after(() => {

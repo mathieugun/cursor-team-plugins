@@ -8,10 +8,9 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const agentsLib = require('../opencode/agents');
-const index = require('../opencode/index');
 const openCode = require('../lib/openCode');
 const { git } = require('./helpers');
-const { makeManager } = require('./opencode-helpers');
+const { makeManager, openPlugin } = require('./opencode-helpers');
 
 const rule = (action, resource, effect) => ({ action, resource, effect });
 const DEFAULTS = [rule('*', '*', 'allow'), rule('external_directory', '*', 'ask')];
@@ -75,7 +74,7 @@ async function session(t, { global = [rule('shell', '*', 'allow')], unlisted = [
   let refuse = 0; // how many of the next transforms fail to register
   const events = [];
   const rpc = {};
-  const dispose = await index.setup({
+  const handle = await openPlugin({
     location: { directory: project },
     agent: {
       transform: async (fn) => {
@@ -100,7 +99,7 @@ async function session(t, { global = [rule('shell', '*', 'allow')], unlisted = [
     platform: process.platform,
     managedDir: path.join(m.root, 'managed'),
   });
-  t.after(() => (typeof dispose === 'function' ? dispose() : dispose?.dispose?.()));
+  t.after(() => handle.dispose());
   const message = async (agent = 'build') => {
     await onContext({ system: [], agent });
   };

@@ -288,7 +288,7 @@ Nothing is translated from Cursor's syntax to OpenCode's, and nothing is written
 
 | Cursor item | Loaded? | Notes |
 | --- | --- | --- |
-| Skill (`skills/<name>/SKILL.md` or declared `skills`) | Yes | Registered from the snapshot with frontmatter-stripped body; supporting files preserved minus paused scripts. |
+| Skill (`skills/<name>/SKILL.md` or declared `skills`) | Yes | Registered from the snapshot with frontmatter-stripped body; supporting files preserved minus paused scripts. One with `disable-model-invocation: true` is registered too, but the model isn't offered it: its description stays out of the prompt. |
 | Rule with `alwaysApply: true` | Yes | Injected as `{ type: "text", text }` via the session context hook; updates apply on the next turn. |
 | Other rules (`globs`, `description`-only, manual) | No | Shown as a faint row. |
 | Command (`commands/*.md\|mdc\|markdown\|txt`) | Yes | Expands `$ARGUMENTS` and `$1..$N` (single-pass); appends args when no placeholder is present. Quotes group words; a backslash is kept, as in `C:\docs\a.md`, except before a quote or a space (`my\ file`). `` !`cmd` `` stays literal and is never executed. |
