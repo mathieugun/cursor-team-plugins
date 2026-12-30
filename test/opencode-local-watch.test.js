@@ -9,7 +9,7 @@ const path = require('path');
 const sync = require('../lib/sync');
 const resolvedLib = require('../opencode/resolved');
 const { writeFile, git, commitAll } = require('./helpers');
-const { SKILL, RULE, ruleText, makeBase, publishedIds, rows, openPlugin } = require('./opencode-helpers');
+const { SKILL, RULE, ruleText, makeBase, publishedIds, rows, openPlugin, PROJECT } = require('./opencode-helpers');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -189,7 +189,7 @@ test('the server part publishes again by itself while a checkout is held', async
   const { key } = await mgr.addRepository({ url: base.remote() });
   const project = await openProject(t, base);
   await holding(mgr, key, async () => {
-    await project.handlers.toggleItem({ id: 'team-test:review', checked: true }, {});
+    await project.handlers.toggleItem({ project: PROJECT, id: 'team-test:review', checked: true }, {});
     assert.equal(project.skill('code-review'), undefined);
     await sleep(60); // a retry meets the lock, and is made again
   });

@@ -14,6 +14,9 @@ const KIND_ICONS = {
   mcpServers: 'mcp',
 };
 
+const ACCEPT_SCOPE = 'Accepting it counts for every project that uses it.';
+const ACCEPT = { id: 'accept', title: 'Accept', icon: 'check', help: `Accept. ${ACCEPT_SCOPE}` };
+
 const KIND_NAMES = {
   mcp: 'MCP server',
   mcpServers: 'MCP servers',
@@ -194,7 +197,7 @@ function pausedRow(item) {
     press: 'diff',
     actions: [
       { id: 'diff', title: 'Show changes', icon: 'eye', script: item.paused },
-      { id: 'accept', title: 'Accept', icon: 'check', script: item.paused },
+      { ...ACCEPT, script: item.paused },
       ...(item.openable ? [{ id: 'file', title: 'Open file', icon: 'file-document', item }] : []),
     ],
   };
@@ -273,7 +276,7 @@ function scriptRow(script) {
     press: 'diff',
     actions: [
       { id: 'diff', title: 'Show changes', icon: 'eye', script },
-      { id: 'accept', title: 'Accept', icon: 'check', script },
+      { ...ACCEPT, script },
     ],
   };
 }
@@ -339,7 +342,8 @@ function treeRows(state, { isOpen, isSyncing = () => false, now = new Date() }) 
       }
     }
   }
-  return rows;
+  // The settings page stands beside no project: it has no box to tick.
+  return state.project === null ? rows.map(({ box: _box, ...row }) => row) : rows;
 }
 
-module.exports = { treeRows, countsText };
+module.exports = { ACCEPT_SCOPE, treeRows, countsText };

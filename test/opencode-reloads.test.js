@@ -7,8 +7,10 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { SKILL, RULE, ruleText, makeBase, makeManager, openPlugin } = require('./opencode-helpers');
+const { SKILL, RULE, ruleText, makeBase, makeManager, openPlugin, PROJECT, choose, pluginDirOf } = require('./opencode-helpers');
 const { writeFile } = require('./helpers');
+const pathsLib = require('../opencode/paths');
+const resolvedLib = require('../opencode/resolved');
 
 const SECRET = 'S3CRET-TOKEN';
 const SERVERS = 'review/opencode/mcp.json';
@@ -20,7 +22,7 @@ const serversText = (servers) => JSON.stringify({ servers });
 const BOTH = serversText({ lint: server(['node', '${env:TICKETS_TOKEN}']), tickets: server(['node', 'b.js']) });
 
 // refuses(part, name): whether the editor throws for that item. mcpReload: what `ctx.mcp.reload` does.
-async function openProject(t, options, { name = 'project', personal = [], ...more } = {}) {
+async function openProject(t, options, { name = 'project', project = null, personal = [], ...more } = {}) {
   const host = {
     dead: false, runs: { mcp: 0, skill: 0, command: 0, agent: 0 }, has: {}, events: 0, unregistered: 0, log: [], transforms: {}, handlers: null,
     personal, refuses: () => false, mcpReload: async () => host.run('mcp'), ...more,
@@ -78,7 +80,8 @@ async function openProject(t, options, { name = 'project', personal = [], ...mor
   });
   const root = path.dirname(options.dataDir);
   const handle = await openPlugin({
-    location: { directory: path.join(root, name) },
+    // project: the name of the project's folder, when it is not the tests' usual one
+    location: { directory: path.join(root, name), ...(project ? { project: { directory: path.join(root, project) } } : {}) },
     ...Object.fromEntries(PARTS.map((which) => [which, part(which)])),
     session: { hook: async (_name, fn) => { host.message = (agent) => fn({ agent, system: [] }); } },
     rpc: { register: async (_def, h) => {
@@ -251,8 +254,8 @@ test('a server refused each time has one try for each sync, and none once it is 
     assert.deepEqual(await host.during(() => host.check()), {});
   }
   m.push({ 'review/skills/code-review/SKILL.md': '---\nname: code-review\ndescription: d\n---\nchanged\n' });
-  assert.deepEqual(await host.during(() => host.sync()), { mcp: 1, skill: 1, command: 1, agent: 1 }, 'with the update');
-  await host.handlers.toggleItem({ id: LINT, checked: false }, {});
+  assert.deepEqual(await host.during(() => host.sync()), { mcp: 1, skill: 1, command: 1 }, 'with the update'); // no agent changed
+  await host.handlers.toggleItem({ project: PROJECT, id: LINT, checked: false }, {});
   assert.deepEqual([(await host.row(LINT)).refused, await host.during(() => host.sync())], [undefined, {}]);
 });
 
@@ -386,9 +389,67 @@ test('unticking a disabled agent that waits takes it out of OpenCode, and nothin
   await host.sync();
   assert.deepEqual(host.names('agent'), ['reviewer']);
   const others = [host.names('skill'), host.names('command')];
-  await host.handlers.toggleItem({ id: REVIEWER, checked: false }, {});
+  await host.handlers.toggleItem({ project: PROJECT, id: REVIEWER, checked: false }, {});
   assert.deepEqual(host.names('agent'), []);
   assert.deepEqual([host.names('skill'), host.names('command')], others);
+});
+
+// ---- two projects with their own choices ------------------------------------------------------------------------------
+
+const keyOf = (options, name) => pathsLib.projectKey(path.join(path.dirname(options.dataDir), name));
+const tickIn = (host, options, name, id, checked) => host.handlers.toggleItem({ project: keyOf(options, name), id, checked }, {});
+
+test('an item that moves from a project to another reloads those two, and a third one not', async (t) => {
+  const m = await makeManager(t);
+  choose(m.options.dataDir, {});
+  const open = (name) => openProject(t, m.options, { name, project: name });
+  const hosts = [await open('a'), await open('b'), await open('c')];
+  const [one, two, three] = hosts;
+  const skill = 'team-test:review/skills/code-review';
+  await tickIn(one, m.options, 'a', skill, true);
+  const list = () => resolvedLib.readResolved(m.mgr.paths.resolvedFile);
+  const before = list();
+  assert.deepEqual([one.names('skill'), two.names('skill'), three.names('skill')], [['code-review'], [], []]);
+
+  // B first, so that the union stays what it was; then A lets it go
+  let runs;
+  const others = await three.during(async () => {
+    runs = await two.during(() => tickIn(two, m.options, 'b', skill, true));
+  });
+  assert.deepEqual([others, runs, two.names('skill')], [{}, { skill: 1 }, ['code-review']]);
+  assert.deepEqual(list().items, before.items, 'the same union');
+  assert.ok(list().generation > before.generation);
+  const left = await three.during(async () => {
+    runs = await one.during(() => tickIn(one, m.options, 'a', skill, false));
+  });
+  assert.deepEqual([left, runs, one.names('skill'), two.names('skill')], [{}, { skill: 1 }, [], ['code-review']]);
+});
+
+test('a list published by another process reloads only what differs', async (t) => {
+  const m = await makeManager(t, { [SERVERS]: BOTH });
+  const host = await openProject(t, m.options);
+  await m.mgr.toggleItem({ id: 'team-test:docs', checked: true }); // tells no project of this one
+  assert.deepEqual(await host.during(() => host.handlers.reload({}, {})), { skill: 1 });
+  assert.deepEqual(await host.during(() => host.handlers.reload({}, {})), {});
+});
+
+test('a tick of another plugin leaves the server of the first as it was given', async (t) => {
+  const m = await makeManager(t, { [SERVERS]: BOTH });
+  const host = await openProject(t, m.options);
+  const dir = pluginDirOf(m.mgr, m.key, 'review');
+  const runs = await host.during(() => host.handlers.toggleItem({ project: PROJECT, id: 'team-test:docs', checked: true }, {}));
+  assert.deepEqual([runs, pluginDirOf(m.mgr, m.key, 'review')], [{ skill: 1 }, dir]);
+});
+
+test('two spellings of a project\'s folder share its choices, and both get a change', async (t) => {
+  const m = await makeManager(t);
+  choose(m.options.dataDir, {});
+  const real = await openProject(t, m.options, { name: 'real', project: 'real' });
+  const linked = await openProject(t, m.options, { name: 'linked', project: 'real' });
+  await tickIn(real, m.options, 'real', 'team-test:docs', true);
+  assert.deepEqual([real.names('skill'), linked.names('skill')], [['write-readme'], ['write-readme']]);
+  const data = JSON.parse(fs.readFileSync(path.join(m.options.dataDir, 'setup.json'), 'utf8'));
+  assert.deepEqual(Object.keys(data.projects).sort(), [PROJECT, keyOf(m.options, 'real')].sort());
 });
 
 // ---- the end of a project's instance: OpenCode ends it, and sets the plugin up again, at each reload of a location -----
@@ -411,7 +472,7 @@ test('an instance that ended is gone: one tick reloads only the one that took it
 
   let runs;
   const oldRuns = await old.during(async () => {
-    runs = await now.during(() => now.handlers.toggleItem({ id: 'team-test:docs', checked: true }, {}));
+    runs = await now.during(() => now.handlers.toggleItem({ project: PROJECT, id: 'team-test:docs', checked: true }, {}));
   });
   assert.deepEqual([oldRuns, runs.skill, old.events], [{}, 1, 0]);
   await now.end();
@@ -446,7 +507,7 @@ test('a change under way when its project ends reaches the other project, whose 
   let runs;
   const ended = await one.during(async () => {
     runs = await two.during(async () => {
-      const ticking = one.handlers.toggleItem({ id: 'team-test:docs', checked: true }, {});
+      const ticking = one.handlers.toggleItem({ project: PROJECT, id: 'team-test:docs', checked: true }, {});
       await one.end();
       await ticking;
     });

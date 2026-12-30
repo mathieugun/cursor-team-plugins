@@ -1481,14 +1481,15 @@ blobs with `git cat-file --batch` into an in-memory `fs` passed to `readCatalog`
 
 - Lives under `opencode/` with its own `opencode/package.json` (`@mathieugun/opencode-team-plugins`, version `0.1.1`,
   plain CommonJS, zero dependencies). Requires shared modules via `../lib/...` directly (`lib/` is never duplicated).
-- `node scripts/opencode-live-test.js [--npm] [--keep]` (macOS, about 1.5 min) runs the packed plugin in the real OpenCode Desktop
+- `node scripts/opencode-live-test.js [--npm] [--keep]` (macOS, about 2.5 min) runs the packed plugin in the real OpenCode Desktop
   (`OPENCODE_APP`, else `/Applications/OpenCode.app`, only read) with no window: a copy with its own home folder, in a
   sandbox without the window server, the Keychain, the internet or the user's OpenCode files. It covers an invalid
   `team-plugins.json` and its recovery, adding and removing a repository, the tree (dash, folding, keyboard, hover buttons,
   right-click menu, the panel in a session), loading, pausing and accepting a script and an agent (also with an update that arrives meanwhile), an unreadable clone, two projects open
-  at once, one reload each for a tick after location reloads, a local clone (added through RPC, as the folder picker is a system dialog), update marks and their message, and a new update interval then turned
-  off. The installed copy has shorter limits in its `lib/polling.js`, so that this takes seconds, and notes each reload in `reloads.log`. Then it stops the app and starts the app's command-line program: its skills and
-  commands, a rule and a command's arguments in the requests to a fake model on this machine, the description of a hidden skill in none of them, a read-only team agent under a
+  at once with other choices (a change meant for the other one refused, a damaged `setup.json`, a tick that leaves the servers of the other one running, a
+  project opened through a link), one reload for a tick, a local clone (added through RPC, as the folder picker is a system dialog), update marks and their message, and a new update interval then turned
+  off. The installed copy has shorter limits in its `lib/polling.js`, so that this takes seconds, and notes each reload in `reloads.log`. Then it stops the app and starts the app's command-line program: the skills and
+  commands of each project, a rule and a command's arguments in the requests to a fake model on this machine, the description of a hidden skill in none of them, a read-only team agent under a
   global `shell: allow`, and a repository that can't be read. A failure keeps the run's folder (log, screenshot, elements on screen). The run's
   `service.json` gives its background server a port of its own, so it can run beside the user's OpenCode, whose server stays up
   after the app is closed, and beside another run: on the same port, the second server waits without a word.
@@ -1505,6 +1506,10 @@ blobs with `git cat-file --batch` into an in-memory `fs` passed to `readCatalog`
   a repaired configuration doesn't ask, as no window reads its answer. This covers a change of the marketplace's plugins and
   of the server's default branch too, not a switch to a branch named in the settings. A startup or timed sync is left out for
   being recent only when the clone is on the wanted branch and the last result didn't wait.
+- What each project ticks (request 99) is in `setup.json` of the data folder, in the format of `lib/setup.js`, with the sha256 of the
+  project's folder as its key. `resolved.json` (version 2) holds the union of the items once, and for the default and each project which of
+  them it uses. A change from a window names the project it was drawn for, and another instance refuses it. There is no code for what 0.1.x
+  stored (`enabled` and `excluded` of `team-plugins.json` are unknown keys).
 - Local clones are read where they are by each session (`opencode/localClones.js`); the steps from the settings to the merged
   catalog and selection are shared with Cursor (`lib/configured.js`).
 - Update marks (`opencode/marks.js`): `readSummary` (`lib/updates.js`) gives both extensions the marks of a repository. OpenCode passes the

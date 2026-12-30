@@ -11,7 +11,7 @@ const managerLib = require('../opencode/manager');
 const resolvedLib = require('../opencode/resolved');
 const snapshotsLib = require('../opencode/snapshots');
 const { tmpDir, rmDir, writeFile, git } = require('./helpers');
-const { cachedTestRepo, commitAs, RULE, ruleText, rulesLoaded, idsOf, makeManager, openProject, openPlugin } = require('./opencode-helpers');
+const { cachedTestRepo, commitAs, RULE, ruleText, rulesLoaded, idsOf, makeManager, openProject, openPlugin, inProject, pluginDirOf } = require('./opencode-helpers');
 
 test('a rename that is not committed does not detach a plugin from its paused scripts', async (t) => {
   const { work, push, mgr, clone, read } = await makeManager(t);
@@ -67,7 +67,7 @@ test('a plugin that fails keeps the previous files of its whole repository, and 
     const fails = async (message) => {
     await mgr.rebuildAndPublish();
     assert.deepEqual(texts(), before);
-    const other = managerLib.createManager(options);
+    const other = inProject(managerLib.createManager(options));
     for (const instance of [mgr, other]) {
       const state = await instance.getState();
       assert.equal(state.repositories[0].kind, 'error');
@@ -101,7 +101,7 @@ test('an instance shows the later sync of another one', async (t) => {
   assert.equal((await row(mgr)).kind, 'error');
   fs.renameSync(`${remote}.away`, remote);
   await new Promise((resolve) => setTimeout(resolve, 5));
-  const other = managerLib.createManager(options);
+  const other = inProject(managerLib.createManager(options));
   await other.syncNow();
   assert.deepEqual(await row(mgr), await row(other));
   assert.equal((await row(mgr)).kind, 'ok');
@@ -143,14 +143,20 @@ test('a reload that failed is tried again, by the instance itself and by the nex
   const { root, mgr, clone, options } = await makeManager(t);
   let broken = false;
   const loads = { skill: 0, command: 0 };
+  const editor = { add: () => {}, list: () => [] };
+  const transforms = {};
   const part = (name) => ({
     list: async () => [],
-    transform: async () => {},
+    transform: async (fn) => {
+      transforms[name] = fn;
+      fn(editor);
+    },
     reload: async () => {
       if (broken && name === 'command') {
         throw new Error('not now');
       }
       loads[name]++;
+      transforms[name](editor);
     },
   });
   let handlers = null;
@@ -170,7 +176,7 @@ test('a reload that failed is tried again, by the instance itself and by the nex
   broken = false;
   assert.equal((await handle.reload()).reloaded, true);
   assert.equal((await handle.reload()).reloaded, false);
-  assert.deepEqual(loads, { skill: 2, command: 1 });
+  assert.deepEqual(loads, { skill: 1, command: 1 }, 'the skills were taken the first time');
 
   broken = true;
   edit();
@@ -228,7 +234,7 @@ test('a publication that fails changes nothing for a session, and what it built 
   };
   await assert.rejects(mgr.rebuildAndPublish(), /^Error: disk full$/);
   assert.deepEqual(rulesLoaded(mgr, root), ['OLD']);
-  const count = () => fs.readdirSync(path.join(mgr.paths.snapshotsDir, key)).length;
+  const count = () => fs.readdirSync(path.dirname(pluginDirOf(mgr, key, 'review'))).length;
   const built = count();
   resolvedLib.writeResolved = writeResolved;
   await mgr.rebuildAndPublish();
@@ -281,9 +287,9 @@ test('a sync by another project during a publication never mixes two versions', 
 test('the settings page ticks what the publication holds, in the same order', async (t) => {
   const root = tmpDir();
   t.after(() => rmDir(root));
-  const mgr = managerLib.createManager({
+  const mgr = inProject(managerLib.createManager({
     configFile: path.join(root, 'team-plugins.json'), dataDir: path.join(root, 'data'), home: path.join(root, 'home'),
-  });
+  }));
   // the order of the configuration, not of the names
   for (const name of ['zeta', 'alpha']) {
     const bare = cachedTestRepo(path.join(root, `${name}.git`), { name });

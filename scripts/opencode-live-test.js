@@ -215,10 +215,11 @@ class Drive {
     });
   }
 
-  // The elements on screen. When a repository was last synced changes with the clock: it is left out of the labels.
+  // The elements on screen. When a repository was last synced changes with the clock: it is left out of the labels, as are the
+  // places where a path may wrap.
   async nodes() {
     return (await this.call('ui.snapshot')).nodes.map((n) => (
-      n.label ? { ...n, label: n.label.replace(/ · synced (\d\d:\d\d|[A-Z][a-z]{2} \d\d?)/, '') } : n
+      n.label ? { ...n, label: n.label.replace(/ · synced (\d\d:\d\d|[A-Z][a-z]{2} \d\d?)/, '').replaceAll('\u200b', '') } : n
     ));
   }
 
@@ -360,7 +361,7 @@ function changeInstalled(dir, root) {
   for (const [rel, from, to] of [
     ['lib/polling.js', 'const MIN_INTERVAL_MINUTES = 5;', 'const MIN_INTERVAL_MINUTES = 0.02;'],
     ['lib/polling.js', 'const OFFLINE_RETRY_MS = 5 * 60 * 1000;', 'const OFFLINE_RETRY_MS = 2000;'],
-    ['opencode/index.js', reloading, `${reloading}    fs.appendFileSync(${JSON.stringify(reloadsFile(root))}, \`\${projectDir}\\n\`);\n`],
+    ['opencode/index.js', reloading, `${reloading}    if (kinds.length > 0) fs.appendFileSync(${JSON.stringify(reloadsFile(root))}, \`\${projectDir}\\n\`);\n`],
   ]) {
     const file = path.join(dir, rel);
     const text = fs.readFileSync(file, 'utf8');
@@ -400,15 +401,14 @@ function client(address, password) {
   return {
     get: async (route, directory) => (await send(route, { directory })).data,
     post: (route, body, directory) => send(route, { body, directory }),
-    events: (signal) => fetch(url('/api/event'), { headers: { authorization }, signal }),
     rpc: async (method, directory, input = {}) => (await send(`/api/rpc/team-plugins/${method}`, { directory, body: { input } })).output,
   };
 }
 
 // Everything the steps need. `drive` is set once the app runs.
 async function scenario({ step, note, drive, root, configFile, data, team, other, work, localDir, service, projects }) {
-  const api = (route) => service().get(route);
   const [first, second] = projects;
+  const api = (route) => service().get(route, first);
   const teamItems = async (directory) => {
     const names = async (route) => (await service().get(route, directory)).map((i) => i.name)
       .filter((n) => ['code-review', 'security-check', 'write-readme', 'review-pr', 'explain'].includes(n)).sort();
@@ -416,10 +416,25 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     return { skills: await names('/api/skill'), commands: await names('/api/command'),
       text: skill.map((s) => s.content), files: skill.map((s) => s.path) };
   };
-  // The settings page's own location (the home folder, as no project is on screen) and both projects say the same and loaded
-  // the same; nothing here reloads one.
-  const locations = [undefined, ...projects];
-  const look = async (dir) => ({ state: await service().rpc('getState', dir), loaded: await teamItems(dir) });
+  // Most steps tick the same in both projects, which then say and load the same; nothing here reloads one.
+  const look = async (dir) => {
+    const { project: _project, ...state } = await service().rpc('getState', dir);
+    return { state, loaded: await teamItems(dir) };
+  };
+  const setupFile = path.join(data, 'setup.json');
+  const projectOf = async (dir) => (await service().rpc('getState', dir)).project;
+  // Ticks as the panel of the project does.
+  const tickIn = async (dir, id, checked) => service().rpc('toggleItem', dir, { project: (await projectOf(dir)).key, id, checked });
+  const tick = async (id, checked) => {
+    for (const dir of projects) {
+      await tickIn(dir, id, checked);
+    }
+  };
+  const choices = async (dir = first) => {
+    const { enabled, excluded } = (await projectOf(dir)).choices;
+    return [enabled, excluded];
+  };
+  const reloadsNoted = () => (fs.existsSync(reloadsFile(root)) ? fs.readFileSync(reloadsFile(root), 'utf8').trim().split('\n') : []);
   // For `timed`: whether a location has loaded a snapshot newer than the one published now. Its state can't tell: the
   // generation is read from the shared list, and a script is accepted before it is published.
   const newSnapshot = () => {
@@ -433,7 +448,7 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
   const allAgree = async () => {
     const from = Date.now();
     for (;;) {
-      const all = await Promise.all(locations.map(look));
+      const all = await Promise.all(projects.map(look));
       const differs = all.find((one) => !isDeepStrictEqual(one, all[0]));
       if (!differs) {
         break;
@@ -444,14 +459,14 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
       await delay(50);
     }
   };
-  // Does `action` and looks at the three locations from its very start, until each one shows its result and all agree.
+  // Does `action` and looks at both projects from its very start, until each one shows its result and they agree.
   // shows(what `look` gives): whether the result is there. Returns the times since the start of the action.
   const timed = async (shows, action) => {
     const from = Date.now();
     const acting = action();
-    const seen = Promise.all(locations.map(async (dir) => {
+    const seen = Promise.all(projects.map(async (dir) => {
       while (!shows(await look(dir))) {
-        assert.ok(Date.now() - from < WAIT_MS, `the result never came in ${dir || 'the page\'s location'}`);
+        assert.ok(Date.now() - from < WAIT_MS, `the result never came in ${dir}`);
         await delay(20);
       }
       return Date.now() - from;
@@ -460,7 +475,7 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
       return { times, agreed: Date.now() - from };
     });
     const [{ times, agreed }] = await Promise.all([seen, acting]);
-    return `first location after ${Math.min(...times)} ms, last after ${Math.max(...times)} ms, all agree after ${agreed} ms`;
+    return `first project after ${Math.min(...times)} ms, last after ${Math.max(...times)} ms, both agree after ${agreed} ms`;
   };
   const resolved = () => JSON.parse(fs.readFileSync(path.join(data, 'resolved.json'), 'utf8'));
   const clone = (name) => path.join(data, 'repos', fs.readdirSync(path.join(data, 'repos')).find((n) => n.includes(name)));
@@ -484,6 +499,10 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     });
     await drive.click('Team Plugins', { role: 'tab' });
   };
+  const closeSettings = async () => {
+    await drive.press('escape');
+    await gone('Update interval');
+  };
   const configured = () => JSON.parse(fs.readFileSync(configFile, 'utf8'));
   const labels = async () => (await drive.nodes()).map((n) => n.label || '');
   const gone = (label) => until(`"${label}" is gone`, async () => !(await labels()).includes(label));
@@ -496,8 +515,8 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
   });
 
   await step('a setting of a wrong type and a password in a URL are reported the same way, without quoting them', async () => {
-    fs.writeFileSync(configFile, JSON.stringify({ repositories: [team], excluded: 'team:review' }));
-    await drive.see('"excluded" must be a list');
+    fs.writeFileSync(configFile, JSON.stringify({ repositories: [team], localRepositories: 'mine' }));
+    await drive.see('"localRepositories" must be a list');
     fs.writeFileSync(configFile, JSON.stringify({ repositories: [team, `https://someone:${SECRET}@host.invalid/team.git`] }));
     await drive.see('repositories[1] has a user name or a password');
     assert.ok(!(await labels()).some((label) => label.includes(SECRET)));
@@ -505,7 +524,7 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
   });
 
   await step('sync starts and the open page updates as soon as the file is fixed, without a click', async () => {
-    fs.writeFileSync(configFile, JSON.stringify({ repositories: [team], updateIntervalMinutes: 60, enabled: [], excluded: [] }));
+    fs.writeFileSync(configFile, JSON.stringify({ repositories: [team], updateIntervalMinutes: 60 }));
     await until('the repository is cloned', () => fs.existsSync(path.join(data, 'resolved.json')));
     await drive.see('team, up to date, open');
     const shown = (await drive.call('ui.snapshot')).nodes.map((n) => n.label || '');
@@ -544,18 +563,51 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     assert.deepEqual(configured().repositories, [team, other]);
   });
 
+  await step('the settings page has no checkbox; the panel needs a session, opens beside it and names its project', async () => {
+    const boxes = async () => (await drive.nodes()).filter((n) => n.role === 'checkbox').length;
+    await drive.see('Review (test), folded');
+    assert.equal(await boxes(), 0);
+    assert.equal((await service().rpc('getState', first, { settings: true })).project, null);
+    await drive.click('Open as panel');
+    await drive.see('Open a session first');
+    await service().post('/api/session', { title: 'Panel test', location: { directory: first } });
+    await closeSettings();
+    await drive.click('Home');
+    await drive.click('Panel test');
+    await openSettings();
+    await drive.click('Open as panel');
+    await until('the panel', async () => (await drive.nodes()).some((n) => n.role === 'complementary') && (await drive.element('repo:team')));
+    await until('its checkboxes', async () => (await boxes()) > 0);
+    await drive.see(first);
+    await drive.call('ui.resize', { cols: 800, rows: 1400 });
+    await until('a narrow panel', async () => (await drive.element('repo:team')).width < 400);
+    await drive.screenshot(path.join(root, 'panel.png'));
+    await drive.call('ui.resize', { cols: 1280, rows: 1400 });
+  });
+
   // from here on the settings are a link, as for someone who keeps them in another folder
   const linked = path.join(root, 'dotfiles', 'mine.json');
   fs.mkdirSync(path.dirname(linked));
   fs.renameSync(configFile, linked);
   fs.symlinkSync(linked, configFile);
-  await step('a ticked plugin loads its skill, command and agent, the agent with the permissions of its OpenCode file', async () => {
-    note(`ticked in the page: ${await timed(
-      ({ loaded }) => loaded.skills.includes('code-review') && loaded.commands.includes('review-pr'),
-      () => drive.click('Review (test)', { role: 'checkbox' }),
-    )}`);
-    assert.ok(fs.lstatSync(configFile).isSymbolicLink(), 'the tick is saved through the link');
-    assert.deepEqual(JSON.parse(fs.readFileSync(linked, 'utf8')).enabled, configured().enabled);
+  await step('a plugin ticked in the panel loads its skill, command and agent in this project only', async () => {
+    const settings = fs.readFileSync(linked, 'utf8');
+    const reloads = reloadsNoted().length;
+    const from = Date.now();
+    await drive.click('Review (test)', { role: 'checkbox' });
+    await until('it is loaded', async () => {
+      const { skills, commands } = await teamItems(first);
+      return skills.includes('code-review') && commands.includes('review-pr');
+    });
+    note(`ticked in the panel: loaded after ${Date.now() - from} ms`);
+    await delay(700);
+    assert.deepEqual([...new Set(reloadsNoted().slice(reloads))], [first], 'no other project reloads');
+    assert.deepEqual((await teamItems(second)).skills, []);
+    assert.deepEqual([await choices(first), await choices(second)], [[['team:review'], []], [[], []]]);
+    assert.equal(fs.readFileSync(linked, 'utf8'), settings, 'a tick writes nothing in team-plugins.json');
+    await service().rpc('setUpdateInterval', first, { minutes: 240 });
+    await service().rpc('setUpdateInterval', first, { minutes: 60 });
+    assert.ok(fs.lstatSync(configFile).isSymbolicLink(), 'a setting is saved through the link');
     assert.ok((await api('/api/skill')).some((s) => s.name === 'code-review'));
     assert.ok((await api('/api/command')).some((c) => c.name === 'review-pr'));
     const { permissions } = await until('the agent is listed', reviewer);
@@ -568,19 +620,19 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
   await step('a plugin with an item left out has a dash, and a click on it chooses the whole plugin', async () => {
     await drive.click('security-check', { role: 'checkbox' });
     await drive.see('Review (test), 5/6, open');
-    assert.deepEqual([configured().enabled, configured().excluded], [['team:review'], ['team:review/skills/security-check']]);
+    assert.deepEqual(await choices(), [['team:review'], ['team:review/skills/security-check']]);
     await drive.click('Review (test)', { role: 'checkbox' });
     await drive.see('Review (test), open');
-    assert.deepEqual([configured().enabled, configured().excluded], [['team:review'], []]);
+    assert.deepEqual(await choices(), [['team:review'], []]);
   });
 
-  await step('rows fold with the pointer and the keyboard, and stay so when the settings are closed and opened again', async () => {
+  await step('rows fold with the pointer and the keyboard, and stay so in the settings and back', async () => {
     const focused = (key) => until(`the focus on ${key}`, async () => (await drive.element(key)).focused);
     await drive.pointer('repo:team', 'left');
     await drive.see('team, up to date, folded');
-    await drive.press('escape');
-    await gone('team, up to date, folded');
     await openSettings();
+    await drive.see('team, up to date, folded');
+    await closeSettings();
     await drive.see('team, up to date, folded');
     await drive.pointer('repo:team', 'left');
     await focused('repo:team');
@@ -593,11 +645,11 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     await drive.press('tab');
     await focused('plugin:team:docs:box');
     await drive.press('space');
-    await until('Docs is ticked', () => configured().enabled.includes('team:docs'));
+    await until('Docs is ticked', async () => (await choices())[0].includes('team:docs'));
     await delay(300); // drawn again: a second press unticks only what shows as ticked
     await focused('plugin:team:docs:box');
     await drive.press('space');
-    await until('Docs is unticked', () => !configured().enabled.includes('team:docs'));
+    await until('Docs is unticked', async () => !(await choices())[0].includes('team:docs'));
   });
 
   await step('a repository is removed from its right-click menu, and synced with its button', async () => {
@@ -627,33 +679,49 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     await until('other is synced', () => synced() !== before);
   });
 
-  await step('what is ticked in one place is ticked and loaded in every project', async () => {
+  await step('two projects use different items of one plugin, and a change meant for another project is refused', async () => {
+    const selected = async (dir) => (await service().rpc('getState', dir)).plugins.flatMap((p) => p.items).filter((i) => i.selected).map((i) => i.name).sort();
+    await tickIn(second, 'team:review/skills/security-check', true);
+    await until('it is in the second', async () => (await teamItems(second)).skills.includes('security-check'));
+    assert.deepEqual([(await teamItems(second)).skills, (await teamItems(second)).commands], [['security-check'], []]);
+    assert.deepEqual(await selected(second), ['security-check']);
+    assert.deepEqual([(await teamItems(first)).skills, (await teamItems(first)).commands], [['code-review', 'security-check'], ['explain', 'review-pr']]);
+    assert.equal((await selected(first)).length, 6);
+    const before = fs.readFileSync(setupFile, 'utf8');
+    const { key } = await projectOf(first);
+    for (const input of [{ project: key }, {}]) {
+      await assert.rejects(service().rpc('toggleItem', second, { ...input, id: 'team:docs', checked: true }));
+    }
+    assert.equal(fs.readFileSync(setupFile, 'utf8'), before, 'nothing is saved');
+    await tickIn(second, 'team:review', true);
+    await until('the whole plugin is in the second', async () => isDeepStrictEqual(await teamItems(second), await teamItems(first)));
     await allAgree();
-    assert.deepEqual((await teamItems(second)).skills, ['code-review', 'security-check']);
-    assert.deepEqual((await teamItems(second)).commands, ['explain', 'review-pr']);
     const items = (await service().rpc('getState', second)).plugins.flatMap((p) => p.items);
-    assert.equal(items.filter((i) => i.selected).length, 6);
     assert.ok(items.every((i) => i.published === i.selected && i.loaded === i.selected), JSON.stringify(items));
-    const reloads = await countReloads(service(), async () => {
-      note(`ticked in the second: ${await timed(
-        ({ loaded }) => loaded.skills.includes('write-readme'),
-        () => service().rpc('toggleItem', second, { id: 'other:docs', checked: true }),
-      )}`);
-    });
-    note(`one tick: skills reloaded ${reloads} times, with three locations open`);
-    assert.deepEqual((await teamItems(first)).skills, ['code-review', 'security-check', 'write-readme']);
-    // The app doesn't say which boxes are ticked, but the page can only untick what it shows as ticked.
-    await delay(700);
-    note(`unticked in the page: ${await timed(
-      ({ loaded }) => !loaded.skills.includes('write-readme'),
-      () => drive.click('Docs (test)', { role: 'checkbox', index: 1 }),
-    )}`);
-    assert.ok(!JSON.parse(fs.readFileSync(configFile, 'utf8')).enabled.includes('other:docs'));
   });
 
-  await step('after location reloads, which set the plugin up again, one tick reloads each open project once', async () => {
+  await step('a damaged setup.json stops changes and keeps what is loaded, until it is corrected', async () => {
+    const text = fs.readFileSync(setupFile, 'utf8');
+    const { generation } = resolved();
+    const { key } = await projectOf(first);
+    fs.writeFileSync(setupFile, text.slice(0, -5));
+    await openSettings(); // a place drawn anew reads it
+    await service().rpc('syncNow', first).catch(() => {});
+    await drive.see(`Invalid configuration in ${setupFile}`);
+    await drive.screenshot(path.join(root, 'setup-damaged.png'));
+    await assert.rejects(service().rpc('toggleItem', first, { project: key, id: 'team:docs', checked: true }));
+    assert.equal(fs.readFileSync(setupFile, 'utf8'), text.slice(0, -5), 'it is never written over');
+    assert.equal(resolved().generation, generation);
+    assert.deepEqual((await teamItems(first)).skills, ['code-review', 'security-check']);
+    fs.writeFileSync(setupFile, text);
+    await drive.see('team, up to date, open'); // without a click
+    await closeSettings();
+    await allAgree();
+  });
+
+  await step('after location reloads, which set the plugin up again, one tick reloads its own project once', async () => {
     const ready = () => until('the plugin runs in every location', async () => {
-      const all = await Promise.all(locations.map((dir) => look(dir).catch(() => null)));
+      const all = await Promise.all(projects.map((dir) => look(dir).catch(() => null)));
       return all.every((one) => one?.loaded.skills.includes('code-review'));
     });
     for (let i = 0; i < 3; i++) {
@@ -661,21 +729,14 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
       await delay(1000);
       await ready();
     }
-    const noted = () => fs.readFileSync(reloadsFile(root), 'utf8').trim().split('\n');
-    const tick = async (checked) => {
-      const before = noted().length;
-      await service().rpc('toggleItem', first, { id: 'other:docs', checked });
-      await until('it is in every location', async () => (
-        (await Promise.all(locations.map(teamItems))).every((one) => one.skills.includes('write-readme') === checked)
-      ));
-      await delay(700);
-      return noted().slice(before);
-    };
-    for (const checked of [true, false]) {
-      const reloaded = await tick(checked);
-      assert.equal(reloaded.length, locations.length, reloaded.join());
-      assert.equal(new Set(reloaded).size, locations.length, reloaded.join());
-      assert.ok(projects.every((dir) => reloaded.includes(dir)), reloaded.join());
+    for (const dir of projects) {
+      for (const checked of [true, false]) {
+        const before = reloadsNoted().length;
+        await tickIn(dir, 'other:docs', checked);
+        await until('it is loaded or gone', async () => (await teamItems(dir)).skills.includes('write-readme') === checked);
+        await delay(700);
+        assert.deepEqual(reloadsNoted().slice(before), [dir]);
+      }
     }
     await allAgree();
   });
@@ -731,10 +792,10 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     await closeViewer();
     // A real pointer on the box ticks it and opens nothing; on the name, it opens the file.
     const box = 'item:team:docs/skills/triage:box';
-    const ticked = () => (configured().enabled || []).some((id) => id.includes('triage'));
+    const ticked = async () => (await choices())[0].some((id) => id.includes('triage'));
     for (const wanted of [true, false]) {
       await drive.pointer(box, 'left');
-      await until(`triage ${wanted ? 'ticked' : 'unticked'}`, () => ticked() === wanted);
+      await until(`triage ${wanted ? 'ticked' : 'unticked'}`, async () => (await ticked()) === wanted);
       await delay(700);
       assert.ok((await labels()).includes('Sync now'), 'the viewer did not open');
     }
@@ -817,9 +878,12 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     await drive.see('reviewer, agent · paused');
     assert.ok((await reviewer()).system.includes('UNSEEN PROMPT'), 'its old version runs');
     await drive.click('reviewer', { role: 'checkbox' });
-    for (const dir of projects) {
-      await until('the agent is gone', async () => !(await service().get('/api/agent', dir)).some((a) => (a.id || a.name) === 'reviewer'));
-    }
+    const runsIn = async (dir) => (await service().get('/api/agent', dir)).some((a) => (a.id || a.name) === 'reviewer');
+    const id = 'team:review/agents/reviewer.md';
+    await until('the agent is gone', async () => !(await runsIn(first)));
+    assert.ok(await runsIn(second), 'it still runs in the other project');
+    await tickIn(second, id, false);
+    await until('the agent is gone there too', async () => !(await runsIn(second)));
     await drive.see('reviewer, agent · disabled');
     assert.equal(await boxes(), 0, 'nothing to turn on');
     assert.deepEqual((await teamItems(first)).skills, skills, 'its siblings stay');
@@ -829,29 +893,8 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     assert.equal(await reviewer(), undefined, 'not by itself');
     await drive.click('reviewer', { role: 'checkbox' });
     await until('the agent is back', reviewer);
-  });
-
-  await step('the panel needs a session, opens beside it, and shows what is changed in the settings', async () => {
-    await drive.click('Open as panel');
-    await drive.see('Open a session first');
-    await service().post('/api/session', { title: 'Panel test', location: { directory: first } });
-    await drive.press('escape');
-    await drive.click('Home');
-    await drive.click('Panel test');
-    await openSettings();
-    await drive.click('Open as panel');
-    await until('the panel', async () => (await drive.nodes()).some((n) => n.role === 'complementary') && (await drive.element('repo:team')));
-    await drive.see('Review (test), open'); // unfolded in the settings
-    await drive.click('security-check', { role: 'checkbox' });
-    await drive.see('Review (test), 5/6, open');
-    await drive.call('ui.resize', { cols: 800, rows: 1400 });
-    await until('a narrow panel', async () => (await drive.element('repo:team')).width < 400);
-    await drive.screenshot(path.join(root, 'panel.png'));
-    await drive.call('ui.resize', { cols: 1280, rows: 1400 });
-    await openSettings();
-    await drive.see('Review (test), 5/6, open');
-    await drive.click('Review (test)', { role: 'checkbox' });
-    await drive.see('Review (test), open');
+    await tickIn(second, id, true);
+    await until('in both', () => runsIn(second));
   });
 
   await step('the panel of a project that has its own command says so, and the settings page does not', async () => {
@@ -865,18 +908,22 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
       return [loaded, collision?.kind];
     };
     await until('the plugin runs in it', () => commandIn(own).catch(() => null));
+    await tickIn(own, 'team:review/commands/review-pr.md', true);
     assert.deepEqual(await commandIn(own), [false, 'local']);
-    assert.deepEqual(await commandIn(), [true, undefined]);
+    assert.deepEqual(await commandIn(first), [true, undefined]);
     assert.equal((await service().get('/api/command', own)).find((c) => c.name === 'review-pr').description, 'The project\'s own');
-    await drive.press('escape');
     await drive.click('Home');
     await drive.click('Own command');
     await openSettings();
     await drive.see('review-pr, command');
+    assert.ok(!(await labels()).includes('review-pr, command · name already used'));
     await drive.click('Open as panel');
     await drive.see('review-pr, command · name already used');
+    await drive.see(own);
     await drive.screenshot(path.join(root, 'own.png'));
-    await openSettings();
+    await drive.click('Home');
+    await drive.click('Panel test');
+    await drive.see(first);
   });
 
   await step('what a project says while another one syncs', async () => {
@@ -905,6 +952,7 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     await until('the skill of the good repository', async () => (await api('/api/skill')).some((s) => s.name === 'write-readme'));
     await drive.see('Cannot read this repository\'s clone');
     fs.writeFileSync(headFile, head);
+    await tickIn(second, 'team:docs', true); // as in the first
   });
 
   await step('a pushed link keeps the text the skill had, and the repair brings the new one', async () => {
@@ -941,7 +989,7 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     await drive.see('mine, local clone, open');
     note(`ticked: ${await timed(
       ({ state }) => state.plugins.some((p) => p.items.some((i) => i.name === 'local-note' && i.loaded)),
-      () => service().rpc('toggleItem', first, { id: 'mine:docs/skills/local-note', checked: true }),
+      () => tick('mine:docs/skills/local-note', true),
     )}`);
     await until('both projects have it', () => inBoth('local-note', 'LOCAL FIRST TEXT'));
     const from = Date.now();
@@ -1013,6 +1061,27 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     await drive.screenshot(path.join(root, 'servers.png'));
   });
 
+  await step('a tick in one project leaves the MCP servers of the other one running', async () => {
+    const before = starts();
+    const running = before.filter(isAlive);
+    assert.ok(running.length >= projects.length, 'one in each project');
+    const asked = remote.tokens.length;
+    for (const checked of [false, true]) { // another plugin of the same repository
+      await tickIn(second, 'team:docs', checked);
+      await until('the skill follows', async () => (await teamItems(second)).skills.includes('write-readme') === checked);
+      await delay(700);
+    }
+    assert.deepEqual([starts().length, remote.tokens.length], [before.length, asked], 'no server was started again');
+    assert.ok(running.every(isAlive));
+    await tickIn(second, 'team:review/mcp/lint', false);
+    await until('lint is gone from the second', async () => !('lint' in await serversOf(service(), second)));
+    await until('its process ends', () => running.filter(isAlive).length === running.length - 1);
+    assert.equal((await serversOf(service(), first)).lint, 'connected');
+    await tickIn(second, 'team:review/mcp/lint', true);
+    await connected(['lint', 'tickets']);
+    assert.equal(starts().length, before.length + 1, 'only that of the second');
+  });
+
   await step('a changed MCP server stops until accepted, and the other one keeps running', async () => {
     const before = starts();
     const asked = remote.tokens.length;
@@ -1069,11 +1138,11 @@ ${SERVER_TEXT}`);
       return said;
     };
     const all = (expected) => until(`every project says ${JSON.stringify(expected)}`, async () => (
-      (await Promise.all(locations.map(connectionIn))).every((said) => isDeepStrictEqual(said, expected))
+      (await Promise.all(projects.map(connectionIn))).every((said) => isDeepStrictEqual(said, expected))
     ));
     const noSecret = async () => {
       assert.ok(!(await labels()).some((l) => l.includes(SECRET)), 'not on screen');
-      for (const dir of locations) {
+      for (const dir of [undefined, ...projects]) {
         assert.ok(!JSON.stringify(await service().rpc('getState', dir)).includes(SECRET), 'in no answer');
       }
       assert.equal(spawnSync('/usr/bin/grep', ['-rl', SECRET, data], { encoding: 'utf8' }).stdout, '', 'in no file of the plugin');
@@ -1121,6 +1190,9 @@ ${SERVER_TEXT}`);
       mcp: { servers: { lint: { type: 'local', command: [process.execPath, path.join(own, 'mine.js'), path.join(root, 'own.log'), 'mine'] } } },
     }));
     await service().post('/api/session', { title: 'Own server', location: { directory: own } });
+    await until('the plugin runs in it', () => projectOf(own).catch(() => null));
+    await tickIn(own, 'team:review/mcp/lint', true);
+    await tickIn(own, 'team:review/mcp/tickets', true);
     const all = await until('its servers', async () => {
       const found = await serversOf(service(), own).catch(() => ({}));
       return found.lint === 'connected' && found.tickets === 'connected' && found;
@@ -1148,52 +1220,43 @@ ${SERVER_TEXT}`);
     await connected(['lint', 'tickets']);
     assert.equal((await service().rpc('getState', first)).repositories.find((r) => r.name === 'team').kind, 'ok');
     // for the next step: nothing that an update would stop
-    await service().rpc('toggleItem', first, { id: 'team:review/mcp/lint', checked: false });
+    await tick('team:review/mcp/lint', false);
     await until('lint is gone', async () => !('lint' in await serversOf(service(), first)));
     await service().rpc('setUpdateInterval', first, { minutes: 60 });
-    await openSettings();
     await markAllSeen();
   });
 
-  await step('a plugin that leaves the marketplace waits too, while the running server stays up', async () => {
+  await step('a plugin that leaves the marketplace goes without a question, and the server of another plugin stays up', async () => {
     const list = '.cursor-plugin/marketplace.json';
     const text = fs.readFileSync(path.join(work, list), 'utf8');
     const marketplace = JSON.parse(text);
     const docs = (await service().rpc('getState', first)).plugins.find((p) => p.id === 'team:docs');
     const had = docs.items.some((i) => i.selected);
     if (!had) {
-      await service().rpc('toggleItem', first, { id: 'team:docs', checked: true });
+      await tick('team:docs', true);
     }
-    await service().rpc('toggleItem', first, { id: 'team:review/mcp/lint', checked: true });
+    await tick('team:review/mcp/lint', true);
     await connected(['lint', 'tickets']);
-    // the step before asked today, and a repository is asked about once a day
-    const accepted = path.join(data, 'accepted');
-    for (const name of fs.readdirSync(accepted).filter((n) => n.endsWith('.json'))) {
-      const { asked: _asked, ...record } = JSON.parse(fs.readFileSync(path.join(accepted, name), 'utf8'));
-      fs.writeFileSync(path.join(accepted, name), JSON.stringify(record));
-    }
     const before = starts();
     const running = before.filter(isAlive);
     assert.ok(running.length > 0, 'lint runs');
     await service().rpc('setUpdateInterval', first, { minutes: 0.1 }); // 6 s
     commitAndPush(work, { [list]: JSON.stringify({ ...marketplace, plugins: marketplace.plugins.filter((p) => p.name !== 'docs') }) }, 'leave docs out');
-    await until('the question', async () => (await labels()).some((l) => l.includes('Team plugins: update available')), 30000);
-    await delay(8000); // another timed sync
+    await until('its skill is gone', async () => !(await teamItems(first)).skills.includes('write-readme'), 30000);
+    await delay(1500);
+    assert.ok(!(await labels()).some((l) => l.includes('Team plugins: update available')));
     assert.ok(running.every(isAlive), 'the process that ran is still the one running');
     assert.equal(starts().length, before.length, 'and no other one started');
-    await drive.click('Update now');
-    await until('the server runs from another folder', () => starts().length > before.length && starts().at(-1).file !== running[0].file);
-    await connected(['lint', 'tickets']);
     // as the next step expects: lint unticked, the interval at an hour and the settings open
-    await service().rpc('toggleItem', first, { id: 'team:review/mcp/lint', checked: false });
+    await tick('team:review/mcp/lint', false);
     await until('lint is gone', async () => !('lint' in await serversOf(service(), first)));
     await service().rpc('setUpdateInterval', first, { minutes: 60 });
-    await openSettings();
     commitAndPush(work, { [list]: text }, 'bring docs back');
     await syncNow();
     if (!had) {
-      await service().rpc('toggleItem', first, { id: 'team:docs', checked: false });
+      await tick('team:docs', false);
     }
+    await openSettings();
   });
 
   await step('a new update interval takes effect without waiting for the old one, and off stops the timed syncs', async () => {
@@ -1240,10 +1303,10 @@ ${SERVER_TEXT}`);
     await syncNow();
     await until('the edit is in the copy', () => script() === 'echo mine\n');
     // for the command-line sessions: something from each repository
-    await service().rpc('toggleItem', first, { id: 'team:docs', checked: false });
-    await service().rpc('toggleItem', first, { id: 'other:docs', checked: true });
+    await tick('team:docs', false);
+    await tick('other:docs', true);
     // and one server that runs and one that waits
-    await service().rpc('toggleItem', first, { id: 'team:review/mcp/lint', checked: true });
+    await tick('team:review/mcp/lint', true);
     commitAndPush(work, {
       'review/opencode/mcp.json': teamServers('v2', `${remote.url}/changed`),
       'review/skills/hidden-note/SKILL.md': '---\nname: hidden-note\ndescription: HIDDEN TEAM DESCRIPTION\ndisable-model-invocation: true\n---\nHIDDEN TEAM TEXT\n',
@@ -1252,29 +1315,23 @@ ${SERVER_TEXT}`);
     await until('tickets waits', async () => (await reviewItems()).items.find((i) => i.name === 'tickets')?.paused);
     await allAgree();
   });
-}
 
-// How often OpenCode said that a project's skills changed while `change` ran.
-async function countReloads(server, change) {
-  let count = 0;
-  const stop = new AbortController();
-  const res = await server.events(stop.signal);
-  const reading = (async () => {
-    let text = '';
-    for await (const chunk of res.body.pipeThrough(new TextDecoderStream())) {
-      text += chunk;
-      const lines = text.split('\n');
-      text = lines.pop();
-      for (const line of lines.filter((l) => l.startsWith('data:'))) {
-        count += JSON.parse(line.slice(5)).type === 'skill.updated' ? 1 : 0;
-      }
-    }
-  })().catch(() => {}); // stopped below
-  await change();
-  await delay(700);
-  stop.abort();
-  await reading;
-  return count;
+  await step('a project opened through a link is the same project', async () => {
+    const link = path.join(root, 'link-to-project');
+    fs.symlinkSync(first, link);
+    await until('the plugin runs in it', () => projectOf(link).catch(() => null));
+    const [there, here] = [await projectOf(link), await projectOf(first)];
+    assert.deepEqual([there.key, there.directory], [here.key, first]);
+    await tickIn(link, 'team:docs/skills/triage', true);
+    const names = async (dir) => (await service().get('/api/skill', dir)).map((s) => s.name);
+    await until('both have it', async () => (await names(first)).includes('triage') && (await names(link)).includes('triage'));
+    assert.ok(!(await names(second)).includes('triage'));
+    await tickIn(first, 'team:docs/skills/triage', false);
+    // the second project keeps something else, for its command-line session
+    await tickIn(second, 'team:review', false);
+    await until('the second has less', async () => !(await teamItems(second)).skills.includes('code-review'));
+    assert.ok((await teamItems(first)).skills.includes('code-review'));
+  });
 }
 
 // A model on this machine: it answers "OK" and keeps every request.
@@ -1306,7 +1363,7 @@ async function fakeModel() {
 }
 
 // The app is stopped: its command-line program loads what it published. start(args, env): runs that program.
-async function commandLineScenario({ step, start, root, data, configDir, project, localDir }) {
+async function commandLineScenario({ step, start, root, data, configDir, project, secondProject, localDir }) {
   const model = await fakeModel();
   const settings = path.join(configDir, 'opencode.json');
   fs.writeFileSync(settings, JSON.stringify({
@@ -1334,6 +1391,22 @@ async function commandLineScenario({ step, start, root, data, configDir, project
   const localSkill = path.join(localDir, 'docs', 'skills', 'local-note', 'SKILL.md');
   fs.appendFileSync(localSkill, 'EDITED WITH THE APP STOPPED\n');
   try {
+    await step('a command-line session has what its own project uses, and a folder never opened has the empty default', async () => {
+      const never = path.join(root, 'never-opened');
+      fs.mkdirSync(never);
+      await serve(async ({ server, skills }) => {
+        const team = ['code-review', 'security-check', 'write-readme', 'local-note'];
+        const has = async (dir) => (await server.get('/api/skill', dir)).map((s) => s.name).filter((name) => team.includes(name)).sort();
+        assert.deepEqual(team.filter((name) => skills.includes(name)), team);
+        for (const [dir, expected] of [[secondProject, ['local-note', 'write-readme']], [never, []]]) {
+          await until('the plugin runs in it', () => server.rpc('reload', dir).catch(() => null));
+          assert.deepEqual(await has(dir), expected);
+        }
+        assert.deepEqual(await serversOf(server, secondProject), {});
+      });
+      assert.equal(listed(), published, 'a command-line session publishes nothing');
+    });
+
     await step('a command-line session has the published skills and commands; the model gets the rule and a command\'s arguments', async () => {
       await serve(async ({ server, address, password, skills, commands }) => {
         for (const name of ['code-review', 'security-check', 'write-readme']) {
@@ -1547,7 +1620,7 @@ async function main(argv) {
       }
       return { output: () => output, ended: () => child.exitCode !== null, kill: () => child.kill('SIGKILL') };
     };
-    await commandLineScenario({ step, start, root, data, configDir, project, localDir });
+    await commandLineScenario({ step, start, root, data, configDir, project, secondProject, localDir });
   } catch (err) {
     failed = err;
   }

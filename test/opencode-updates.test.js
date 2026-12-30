@@ -13,7 +13,7 @@ const rpcLib = require('../opencode/rpc');
 const sync = require('../lib/sync');
 const updatesLib = require('../lib/updates');
 const { writeFile, git } = require('./helpers');
-const { commitAs, makeBase, makeManager, openProject, ruleText, idsOf } = require('./opencode-helpers');
+const { commitAs, makeBase, makeManager, openProject, ruleText, idsOf, inProject } = require('./opencode-helpers');
 
 const SKILL = 'review/skills/code-review/SKILL.md';
 const skillText = (name, body) => `---\nname: ${name}\ndescription: ${name}\n---\n${body}\n`;
@@ -168,7 +168,7 @@ test('a clone that moved since its catalog was read gives no marks, and nothing 
     git(['reset', '-q', '--hard', 'origin/main'], clone);
     return discoverLocalItems(input);
   };
-  assert.equal(countsOf(await managerLib.createManager(options).getState(), key), null);
+  assert.equal(countsOf(await inProject(managerLib.createManager(options)).getState(), key), null);
   assert.ok(!fs.existsSync(seenFile(mgr, key)));
 });
 
@@ -205,7 +205,7 @@ test('Mark all seen clears what was shown, accepts no script, and leaves a repos
   const accepted = contentOf(mgr.paths.acceptedDir);
   assert.ok(accepted.length > 0);
   changes.length = 0;
-  const second = managerLib.createManager(options);
+  const second = inProject(managerLib.createManager(options));
   await mgr.markSeen({ seen: shown(await mgr.getState()) });
   assert.deepEqual(changes, [false], 'the windows are told, without a reload');
   let state = await mgr.getState();
@@ -309,7 +309,7 @@ test('a local folder without its own git, or whose git fails, loads without mark
   fs.writeFileSync(path.join(broken, '.git'), 'gitdir: /nowhere\n');
 
   for (const folder of [sub, plain, broken]) {
-    const mgr = managerLib.createManager({ ...base.options, configFile: `${folder}.json`, dataDir: `${folder}-data` });
+    const mgr = inProject(managerLib.createManager({ ...base.options, configFile: `${folder}.json`, dataDir: `${folder}-data` }));
     const { key } = await mgr.addLocalRepository({ path: folder });
     const [plugin] = (await mgr.getState()).plugins.filter((p) => p.name === 'review');
     await mgr.toggleItem({ id: plugin.id, checked: true });
@@ -344,7 +344,7 @@ test('the calls of the window reach the manager', async () => {
   await handlers.getItemFile({ id: 'team:p/x' });
   await handlers.getItemChanges({ id: 'team:p/x' });
   assert.deepEqual(calls, [
-    ['getState', { projectDir: '/p', shown: [{ 'item:x': 'new' }] }], ['markSeen', { seen: { r: 'abc' }, id: 'team:p/x' }],
+    ['getState', { projectDir: '/p', settings: false, shown: [{ 'item:x': 'new' }] }], ['markSeen', { seen: { r: 'abc' }, id: 'team:p/x' }],
     ['getItemFile', { id: 'team:p/x' }], ['getItemChanges', { id: 'team:p/x' }],
   ]);
   assert.ok(methods.every((m) => rpcLib.RPC_DEFINITION.methods[m]));
@@ -446,7 +446,7 @@ test('a version that git has lost is said, and a change of permissions too', asy
   const entry = record.items[command.id.slice(command.id.indexOf(':') + 1)];
   Object.assign(entry, { oid: 'b'.repeat(40), commit: 'c'.repeat(40) });
   fs.writeFileSync(seenFile(mgr, key), JSON.stringify(record));
-  const lost = await managerLib.createManager(options).getItemChanges({ id: command.id });
+  const lost = await inProject(managerLib.createManager(options)).getItemChanges({ id: command.id });
   assert.equal(lost.note, "review-pr.md: the version before can't be read.");
 });
 
@@ -478,7 +478,7 @@ test('a lock left behind neither delays the page nor hides the marks', async (t)
   git(['push', '-q', 'origin', 'main'], work);
   git(['pull', '-q', 'origin', 'main'], clone);
   const file = leftLock(mgr, key);
-  const fresh = managerLib.createManager(options); // the OpenCode started afterwards
+  const fresh = inProject(managerLib.createManager(options)); // the OpenCode started afterwards
   const start = Date.now();
   const state = await fresh.getState();
   assert.ok(Date.now() - start < 3000, 'the full wait is 5 s');
@@ -568,7 +568,7 @@ test('git runs no program and downloads nothing in a local clone', async (t) => 
   const version = sync.gitVersionOf(git(['version'], base.root));
   const canRefuse = version[0] > 2 || version[1] >= 45; // an older git doesn't know GIT_NO_LAZY_FETCH
   for (const folder of canRefuse ? [partial, signed] : [signed]) {
-    const mgr = managerLib.createManager({ ...base.options, configFile: `${folder}.json`, dataDir: `${folder}-data` });
+    const mgr = inProject(managerLib.createManager({ ...base.options, configFile: `${folder}.json`, dataDir: `${folder}-data` }));
     const { key } = await mgr.addLocalRepository({ path: folder });
     const before = contentOf(folder);
     const state = await mgr.getState();

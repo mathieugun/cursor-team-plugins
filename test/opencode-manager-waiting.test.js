@@ -10,7 +10,7 @@ const path = require('path');
 const { headOf } = require('../lib/checkout');
 const mcpServers = require('../opencode/servers');
 const { git, writeFile, commitAll } = require('./helpers');
-const { idsOf, pluginDirOf, SKILL, skillChange, watching, pinBranch, loadAll } = require('./opencode-helpers');
+const { idsOf, pluginDirOf, SKILL, skillChange, watching, pinBranch, loadAll, PROJECT, choose } = require('./opencode-helpers');
 
 const LIST = '.cursor-plugin/marketplace.json';
 const MANIFEST = 'review/.cursor-plugin/plugin.json';
@@ -35,11 +35,11 @@ const command = (mgr, root) => {
   return mcpServers.expandServer(item.server, { pluginDir: mcpServers.pluginDirOf(item.file) }).server.command;
 };
 
-test('a ticked plugin that leaves the marketplace moves the server: startup and timed syncs wait, and ask once', async (t) => {
+test('a change in the plugin of a connected server: startup and timed syncs wait, and ask once', async (t) => {
   const { m, mgr, automatic } = await ticked(t);
   const before = () => [headOfClone(m), pluginDirOf(mgr, m.key, 'review'), command(mgr, m.root)];
   const [head, dir, ran] = before();
-  m.push(listOf([REVIEW]));
+  m.push({ 'review/notes.md': 'new\n' });
   const [kind, questions] = await automatic({ startup: true });
   assert.deepEqual([kind, questions.map((q) => q.text)], ['waiting', [
     'Team plugins: an update of team-test restarts the MCP server lint, which stops what it is doing.',
@@ -53,46 +53,52 @@ test('a ticked plugin that leaves the marketplace moves the server: startup and 
   assert.notDeepEqual(command(mgr, m.root), ran);
 });
 
-test('a ticked plugin that comes back moves the server too', async (t) => {
+// Each plugin has its own snapshot: what happens to another one leaves the server's folder where it is.
+test('another plugin that leaves the marketplace, comes back or is renamed leaves the server as it is', async (t) => {
   const { m, mgr, automatic } = await ticked(t);
-  m.push(listOf([REVIEW]));
-  await mgr.syncNow();
-  m.push(listOf([REVIEW, DOCS]));
-  assert.equal((await automatic())[0], 'waiting');
-});
-
-test('a plugin without a manifest that is renamed with a record moves the server', async (t) => {
-  const { m, mgr, automatic } = await ticked(t);
+  const dir = pluginDirOf(mgr, m.key, 'review');
+  const ran = command(mgr, m.root);
+  const installs = async (files, why) => {
+    m.push(files);
+    assert.deepEqual(await automatic(), ['updated', []], why);
+    assert.deepEqual([pluginDirOf(mgr, m.key, 'review'), command(mgr, m.root)], [dir, ran], why);
+  };
+  await installs(listOf([REVIEW]), 'it leaves');
+  await installs(listOf([REVIEW, DOCS]), 'and comes back');
   fs.rmSync(path.join(m.work, 'docs', '.cursor-plugin'), { recursive: true });
-  m.push({});
-  await mgr.syncNow();
-  m.push(listOf([REVIEW, { name: 'guides', source: './docs' }], { renamed: { docs: 'guides' } }));
-  assert.equal((await automatic())[0], 'waiting');
+  await installs({}, 'its manifest goes');
+  await installs(listOf([REVIEW, { name: 'guides', source: './docs' }], { renamed: { docs: 'guides' } }), 'it is renamed');
 });
 
-test('a ticked plugin that the marketplace takes from another folder moves the server', async (t) => {
+test('another plugin that the marketplace takes from another folder does not move the server', async (t) => {
   const { m, mgr, automatic } = await ticked(t);
   const skill = (body) => `---\nname: write-readme\ndescription: d\n---\n${body}\n`;
   m.push({ 'guides/skills/write-readme/SKILL.md': skill('GUIDES') });
   await mgr.syncNow();
   const dir = pluginDirOf(mgr, m.key, 'review');
   m.push(listOf([REVIEW, { name: 'docs', source: './guides' }]));
-  assert.equal((await automatic())[0], 'waiting');
+  assert.equal((await automatic())[0], 'updated');
   assert.equal(pluginDirOf(mgr, m.key, 'review'), dir);
-  await mgr.syncNow();
   assert.match(m.read('docs', 'skills/write-readme/SKILL.md'), /GUIDES/);
 });
 
-test('a rename record that brings an old tick back to a plugin moves the server', async (t) => {
-  const { m, mgr, automatic } = await ticked(t, { docs: false });
-  const config = JSON.parse(fs.readFileSync(m.options.configFile, 'utf8'));
-  fs.writeFileSync(m.options.configFile, JSON.stringify({ ...config, enabled: [...config.enabled, 'team-test:guides'] }));
+test('the server\'s own plugin that the marketplace takes from another folder moves the server', async (t) => {
+  const { m, mgr, automatic } = await ticked(t);
+  fs.cpSync(path.join(m.work, 'review'), path.join(m.work, 'checks'), { recursive: true });
+  m.push({});
+  await mgr.syncNow();
+  m.push(listOf([{ ...REVIEW, source: './checks' }, DOCS]));
+  assert.equal((await automatic())[0], 'waiting');
+});
+
+test('a rename record that brings an old tick back to a plugin ticks it', async (t) => {
+  const { m, mgr, automatic } = await ticked(t, { docs: false, running: [] });
+  choose(m.options.dataDir, { enabled: ['team-test:review', 'team-test:guides'] });
   await mgr.rebuildAndPublish();
   const docs = () => idsOf(mgr).filter((id) => id.startsWith('team-test:docs/')).length;
   assert.equal(docs(), 0);
   m.push(listOf([REVIEW, DOCS], { renamed: { guides: 'docs' } }));
-  assert.equal((await automatic())[0], 'waiting');
-  await mgr.syncNow();
+  assert.equal((await automatic())[0], 'updated'); // no server is connected
   assert.ok(docs() > 0);
 });
 
@@ -103,9 +109,22 @@ test('a plugin with a slash in its name keeps its server through an update of so
   await mgr.syncNow();
   await mgr.toggleItem({ id: 'team-test:@team/review', checked: true });
   const id = idsOf(mgr).find((one) => one.endsWith('/mcp/tickets'));
-  running.push({ repoKey: m.key, id, name: 'tickets', usesPluginRoot: false });
+  running.push({ repoKey: m.key, id, name: 'tickets', usesPluginRoot: false, project: PROJECT });
   m.push({ 'README.md': 'new\n' });
   assert.deepEqual(await automatic(), ['updated', []]);
+});
+
+test('a server that runs in a project that is not the default\'s waits for a change in its plugin, not in another', async (t) => {
+  const { m, mgr, running, server, automatic } = await ticked(t, { docs: false, running: [] });
+  const OTHER = 'o'.repeat(64);
+  await mgr.toggleItem({ project: OTHER, id: 'team-test:review', checked: true });
+  choose(m.options.dataDir, { enabled: ['team-test:docs'] }); // the project of the other tests has the other plugin
+  await mgr.rebuildAndPublish();
+  running.push(server('lint', true, OTHER));
+  m.push({ 'docs/notes.md': 'new\n' });
+  assert.deepEqual(await automatic(), ['updated', []]);
+  m.push({ 'review/notes.md': 'new\n' });
+  assert.equal((await automatic())[0], 'waiting');
 });
 
 test('what leaves the plugins and the server as they are does not wait', async (t) => {
@@ -148,9 +167,7 @@ test('a server that the ticks do not reach any more after the update waits', asy
   // the settings still name the plugin as it was before: only the record says which one that is
   m.push(listOf([REVIEW, DOCS], { renamed: { checks: 'review' } }));
   await mgr.syncNow();
-  const config = JSON.parse(fs.readFileSync(m.options.configFile, 'utf8'));
-  config.enabled = ['team-test:checks'];
-  fs.writeFileSync(m.options.configFile, JSON.stringify(config));
+  choose(m.options.dataDir, { enabled: ['team-test:checks'] });
   await mgr.rebuildAndPublish();
   m.push(listOf([REVIEW, DOCS]));
   assert.equal((await automatic())[0], 'waiting');
@@ -165,7 +182,7 @@ test('a server that is not ticked any more waits, also when an item of another p
   await mgr.syncNow();
   const id = 'team-test:docs/mcp/custom/mcp/tickets';
   assert.ok(idsOf(mgr).includes(id));
-  running.push({ repoKey: m.key, id, name: 'tickets', usesPluginRoot: false });
+  running.push({ repoKey: m.key, id, name: 'tickets', usesPluginRoot: false, project: PROJECT });
   m.push({ ...listOf(plugins), 'docs/mcp.json': JSON.stringify({ mcpServers: { 'custom/mcp/tickets': { command: 'npx' } } }) });
   assert.equal((await automatic())[0], 'waiting');
 });

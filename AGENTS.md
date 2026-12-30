@@ -141,7 +141,7 @@ and installation only. Internals, platform limits and releases are in `docs/deve
   credential manager, a protected branch on a real server).
 - `biome.json`: read-only JavaScript correctness checks for `extension.js`, `lib/`, `opencode/`, `scripts/` and `test/`.
 - `opencode/`: standalone OpenCode plugin (`@mathieugun/opencode-team-plugins`, plain CommonJS, zero dependencies, shares
-  `../lib/` directly): `package.json`, `index.js`, `paths.js`, `config.js`, `convert.js`, `collisions.js`, `agents.js` (permission rules),
+  `../lib/` directly): `package.json`, `index.js`, `paths.js`, `config.js` (and `setup.json`), `convert.js`, `collisions.js`, `agents.js`,
   `effective.js` (what is active, for the publication and `getState`), `servers.js` (MCP variables), `connection.js` (server states), `snapshots.js`, `resolved.js`, `localClones.js` (the user's local clones, read in place by each session, never given to
   git), `manager.js`, `marks.js` (update marks), `rpc.js`, `README.md`, and self-contained Desktop GUI
   `gui/` (`plugin.toml`, `app.js`, `init.js`, `tree.js`: the rows of the settings page and the side panel).

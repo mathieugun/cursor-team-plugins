@@ -57,8 +57,6 @@ test('readConfig returns default on missing file and handles BOM', (t) => {
   const content = '\ufeff' + JSON.stringify({
     repositories: ['  https://example.com/team.git  ', { url: 'git@example.com:org/b.git', branch: 'dev' }],
     updateIntervalMinutes: 30,
-    enabled: ['repo:a', 'repo:a', '  repo:b  '],
-    excluded: [],
   });
   fs.writeFileSync(file, content, 'utf8');
 
@@ -70,7 +68,6 @@ test('readConfig returns default on missing file and handles BOM', (t) => {
     'https://example.com/team.git',
     { url: 'git@example.com:org/b.git', branch: 'dev' },
   ]);
-  assert.deepEqual(loaded.config.enabled, ['repo:a', 'repo:b']);
   assert.equal(loaded.parsedRepositories.length, 2);
   assert.equal(loaded.parsedRepositories[1].branch, 'dev');
 });
@@ -89,7 +86,7 @@ test('invalid JSON returns ok:false and updateConfig refuses to overwrite it', a
   assert.ok(res.error);
 
   await assert.rejects(
-    () => configLib.updateConfig(file, (cfg) => ({ ...cfg, enabled: ['x'] })),
+    () => configLib.updateConfig(file, (cfg) => ({ ...cfg, updateIntervalMinutes: 5 })),
     (err) => err instanceof configLib.ConfigInvalidError && err.code === 'config_invalid',
   );
   assert.equal(fs.readFileSync(file, 'utf8'), badJson);
@@ -135,16 +132,16 @@ test('concurrent updateConfig calls under lock preserve all updates', async (t) 
     Array.from({ length: 10 }, (_, i) =>
       configLib.updateConfig(file, (cfg) => ({
         ...cfg,
-        enabled: [...cfg.enabled, `repo:plugin-${i}`],
+        localRepositories: [...cfg.localRepositories, `/repo/plugin-${i}`],
       })),
     ),
   );
 
   const final = configLib.readConfig(file);
   assert.equal(final.ok, true);
-  assert.equal(final.config.enabled.length, 10);
+  assert.equal(final.config.localRepositories.length, 10);
   for (let i = 0; i < 10; i++) {
-    assert.ok(final.config.enabled.includes(`repo:plugin-${i}`));
+    assert.ok(final.config.localRepositories.includes(`/repo/plugin-${i}`));
   }
 });
 
@@ -223,13 +220,12 @@ test('a setting of a wrong type is refused with its place, never its value, and 
   const file = path.join(dir, 'team-plugins.json');
   const url = 'https://h.invalid/r.git';
   const cases = [
-    [{ excluded: 'SECRET' }, '"excluded" must be a list'],
-    [{ enabled: { SECRET: true } }, '"enabled" must be a list'],
-    [{ enabled: null }, '"enabled" must be a list'],
+    [{ localRepositories: { SECRET: true } }, '"localRepositories" must be a list'],
+    [{ repositories: null }, '"repositories" must be a list'],
     [{ repositories: 'https://u:SECRET@h.invalid/r' }, '"repositories" must be a list'],
     [{ localRepositories: '/SECRET' }, '"localRepositories" must be a list'],
-    [{ excluded: ['a:b', 5] }, 'excluded[1] must be an ID'],
-    [{ enabled: ['  '] }, 'enabled[0] must be an ID'],
+    [{ localRepositories: ['/a', 5] }, 'localRepositories[1] must be the path'],
+    [{ localRepositories: ['  '] }, 'localRepositories[0] must be the path'],
     [{ localRepositories: ['/a', { url: 'SECRET' }] }, 'localRepositories[1] must be the path'],
     [{ repositories: [url, null] }, 'repositories[1] must be a Git URL'],
     [{ repositories: [[url]] }, 'repositories[0] must be a Git URL'],
@@ -264,20 +260,21 @@ test('omitted settings have their defaults, and a save keeps the other keys and 
 
   // the limits of the interval are applied where it is used
   for (const updateIntervalMinutes of [0, 0.5, 1, 20000]) {
-    fs.writeFileSync(file, JSON.stringify({ updateIntervalMinutes, localRepositories: [' /a ', '/a', '/b'], excluded: ['a:b', ' a:b'] }));
+    fs.writeFileSync(file, JSON.stringify({ updateIntervalMinutes, localRepositories: [' /a ', '/a', '/b'] }));
     const { config } = configLib.readConfig(file);
-    assert.deepEqual([config.updateIntervalMinutes, config.localRepositories, config.excluded], [updateIntervalMinutes, ['/a', '/b'], ['a:b']]);
+    assert.deepEqual([config.updateIntervalMinutes, config.localRepositories], [updateIntervalMinutes, ['/a', '/b']]);
   }
 
   const written = {
-    $schema: 'x', excluded: ['a:c'], repositories: [{ note: 1, url: '/srv/a@b.git', branch: 'dev' }, { url: 'git@h:o/r.git', branch: ' ' }, '/srv/a@b.git'],
+    $schema: 'x', excluded: ['a:c', ' a:c'], repositories: [{ note: 1, url: '/srv/a@b.git', branch: 'dev' }, { url: 'git@h:o/r.git', branch: ' ' }, '/srv/a@b.git'],
     mine: { a: [1] }, updateIntervalMinutes: 0, enabled: ['a:b'], localRepositories: ['relative'],
   };
   fs.writeFileSync(file, JSON.stringify(written));
-  await configLib.updateConfig(file, (cfg) => ({ ...cfg, enabled: [...cfg.enabled, 'a:d'] }));
+  await configLib.updateConfig(file, (cfg) => ({ ...cfg, updateIntervalMinutes: 5 }));
   const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
   written.repositories[1] = { url: 'git@h:o/r.git' }; // a blank branch is none
-  assert.deepEqual(saved, { ...written, enabled: ['a:b', 'a:d'] });
+  // `enabled` and `excluded` are no settings: they are kept as written, as any unknown key
+  assert.deepEqual(saved, { ...written, updateIntervalMinutes: 5 });
   assert.deepEqual(Object.keys(saved), Object.keys(written));
 });
 
@@ -300,13 +297,13 @@ test('a save through symbolic links writes their target, under one lock, and the
     assert.deepEqual(fs.readdirSync(path.join(dir, 'config')).sort(), ['second.json', 'team-plugins.json']);
     await new Promise((resolve) => { setTimeout(resolve, 5); });
     holding--;
-    return { ...cfg, enabled: [...cfg.enabled, `r:${i}`] };
+    return { ...cfg, localRepositories: [...cfg.localRepositories, `/r/${i}`] };
   })));
   for (const file of [link, second]) {
     assert.ok(fs.lstatSync(file).isSymbolicLink());
   }
   const saved = JSON.parse(fs.readFileSync(target, 'utf8'));
-  assert.deepEqual([saved.updateIntervalMinutes, [...saved.enabled].sort()], [30, [0, 1, 2, 3, 4, 5].map((i) => `r:${i}`)]);
+  assert.deepEqual([saved.updateIntervalMinutes, [...saved.localRepositories].sort()], [30, [0, 1, 2, 3, 4, 5].map((i) => `/r/${i}`)]);
   assert.deepEqual(fs.readdirSync(path.join(dir, 'dotfiles')), ['mine.json']);
 
   // the link leads elsewhere by the time of the write: neither file gets the other's settings

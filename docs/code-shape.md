@@ -803,20 +803,33 @@
     width (`w: 'full'`; in a row, a column with `grow: 1, minW: 0`), or a long path runs off the page.
   - Because OpenCode loads one server plugin instance per project directory in the same server process, RPC calls from
     Desktop Settings hit only one location; `opencode/index.js` registers every instance in a `globalThis` `Symbol.for`
-    registry to fan out `reload(true)` across all active project instances sharing `dataDir` (emitting `command.updated` /
-    `skill.updated` for every open tab without `/reload`), and `opencode/gui/init.js` also reloads
+    registry to fan out `check()` across all active project instances sharing `dataDir`, which reloads the kinds that differ for its
+    project (emitting `command.updated` / `skill.updated` for every open tab without `/reload`), and `opencode/gui/init.js` also reloads
     open `Tabs.List()` directories on `rpc.team-plugins.stateChanged`. The event follows every publication (a sync status
-    or a paused script may have changed), but the generation, and so any reload, moves only when the items or a
-    snapshot did. An instance counts a generation as loaded (`applied` in `opencode/index.js`) only when
-    OpenCode has reloaded both skills and commands, and stays registered when that fails, so its next reload tries again.
-  - Each version of a repository's ticked plugins has its own folder (`opencode/snapshots.js`,
-    `snapshots/<repository key>/<id>/`), never written to once published, and replacing `resolved.json` is the whole
+    or a paused script may have changed), but the generation moves only when the items, a snapshot or what a
+    project uses did. `check` notes it as loaded, or the `reload` that each window sends would load everything again. An instance
+    counts a generation as loaded (`applied` in `opencode/index.js`) only when OpenCode took what it had to give, and stays
+    registered when that fails, so its next reload tries again.
+  - Each project has its own choices (request 99), in `setup.json`, and one publication. Pauses and snapshots are decided on the union
+    of what the default and the projects tick: there is one accepted version on the computer. The union is never what one project gets:
+    `resolved.json` lists its items once and, for the default and each project, the positions it uses (and the choices for the local
+    clones, which each session reads itself). A session takes its setup before it reads a file, so a file of another project's item that
+    can't be read fails nothing here. A repository that can't be read keeps its previous items, chosen for each setup by the same
+    `selectionOf`, on a small catalog made of those items.
+  - A change names the project that its window showed, and the instance refuses a missing or another one. The window's location can
+    have changed since it drew the box, and the Settings page asks from the home folder: without the check, a click could write the
+    choices of a folder that nobody looked at.
+  - The Settings page stands beside no project, so it says nothing of loading, connections, refusals or name collisions: the home
+    folder's answers would be read as the project's. It shows the default's ticks, without boxes, and all paused items.
+  - Each version of a plugin has its own folder (`opencode/snapshots.js`, `snapshots/<repository key>/<plugin folder>/<id>/`), never written to once published, and replacing `resolved.json` is the whole
     publication. Files changed in place, even with an undo, let a CLI session, which takes no lock, read a new text through
     the old list: a rule made manual went to the model at every message. A failure or a kill before that step leaves only a
-    folder that nothing names, removed by the next publication. Losing power is not covered: nothing is flushed to disk.
+    folder that nothing names, removed by the next publication. Per plugin and not per repository: a tick in one project adds a plugin
+    for everybody, and a folder for the whole repository would give every other project new paths, restarting its servers. The
+    plugins of a repository are built under one checkout lock, and if one fails the repository keeps all it had. Losing power is not covered: nothing is flushed to disk.
   - A snapshot is compared with its expected content at every publication, not trusted by its id: an agent or a script can
     write to it. One that differs is replaced, never repaired in place.
-  - A replaced snapshot stays 7 days (`retired` in `resolved.json`), and the latest one of a repository always: a chat, and
+  - A replaced snapshot stays 7 days (`retired` in `resolved.json`), and the latest one of a plugin always: a chat, and
     every new chat of a running CLI process, keeps the skill paths it was given. A removed repository leaves none.
   - `loadActiveFromResolved` reads the list and all files again when one can't be read, as its snapshot may just have been
     removed. If that doesn't help it skips that whole repository and loads the others. Desktop shows it in the settings page.
@@ -844,7 +857,8 @@
     which can be part of a password in a URL.
   - A setting of a wrong type makes the whole `team-plugins.json` invalid (`settingsError`, request 82). 0.1.0 read it as its default: an
     `excluded` that was a text turned an excluded MCP server on, and an `enabled` that was an object unloaded everything. The message
-    names the place, never the value.
+    names the place, never the value. The choices are in `setup.json` since request 99, with the same rule: a damaged one stops syncs,
+    publications and changes, and is never read as empty.
   - Credentials in a URL make it invalid too, instead of stopping that repository alone: with one rule there is no second kind of
     error, and no save rewrites a file that holds a password. A user name alone counts, as a token is often pasted there
     (`hasCredentials`). `localRepositories` is checked as well: its rows show the path as written. Correcting the URL keeps the clone,
@@ -853,27 +867,29 @@
   - A save through a symbolic link replaces the link's target, with the lock beside that target, so all links to it share one. Refusing
     the save was considered: it needs a check before every action, and people who keep their settings in another folder couldn't
     tick anything. A link to nothing, the file's or a folder's above it, is invalid: as a missing file it would mean the defaults, and unload everything.
-  - `toggleItem` accepts the items turned on inside the config's lock: a file that can't be saved has accepted nothing.
+  - `toggleItem` accepts the items turned on inside the lock of `setup.json`: a file that can't be saved has accepted nothing. What
+    another project has on already isn't turned on, so it isn't accepted.
   - `opencode/snapshots.js` copies uncommitted edits of a clone, scripts included: they are the user's own work, never paused,
     as in Cursor (request 60). A held script takes nothing from the clone.
   - A clone that can't be read (`evaluatePauses`, `readErrors`), or that is gone although it has published items, keeps its
-    previous items and snapshot; only its row shows the error. Which of them stay is decided from the user's list alone
-    (`stillTicked`): the new catalog may no longer have an item that the kept snapshot still has.
+    previous items and snapshots; only its row shows the error. Which of them stay is decided from what is ticked, on a catalog of
+    the previous items: the new catalog may no longer have an item that the kept snapshot still has.
   - What is active is worked out in one place, `opencode/effective.js`, for one repository at a time: the publication gives it the
     plugins of the finished snapshot, inside `readStrictly`, and `getState` those of the clone, so that a paused item keeps its row.
     The order of the repositories is the one the callers go through them in, and items kept from an earlier publication are
     already in order: nothing is sorted a second time.
-  - `getState` tells three things apart for each item: `selected` (the user's tick), `published` (in the current generation; not
+  - `getState` tells three things apart for each item: `selected` (the project's tick), `published` (in the current generation; not
     yet when its repository can't be read) and `loaded` (this project gave it to OpenCode). `loaded` is noted by each transform of
     `opencode/index.js`, not read from the list: a reload can fail for the commands after the skills were taken. So is `refused`.
     Items that OpenCode can't load have the three too: a rule that is no longer always applied still runs while its new version
     can't be published. Published and loaded items are matched by `repoKey` as well as id: two repositories can have the same name,
     and the second takes over the ids of the first when that one goes away.
-  - `toggle` of `lib/selection.js` has `promote: false` for OpenCode: ticking every item of a plugin one by one must not tick the
-    plugin, or its future items would come on by themselves.
+  - OpenCode ticks with `tickProject` (`lib/setup.js`), Cursor's own steps: ticking every item of a plugin one by one doesn't tick
+    the plugin, or its future items would come on by themselves.
   - Several projects open at once (OpenCode 2.6.7, `scripts/opencode-live-test.js`, 2026-12-23): all say the same and have loaded the
     same less than 80 ms after the start of a tick or an accept in one of them, and less than 300 ms after that of a sync (local
-    repository). They show the change within 20 ms of each other, and one tick reloads each of them once. To see that a
+    repository). They show the change within 20 ms of each other, and one tick reloads each of them once (when every project had
+    the same ticks: since request 99 only those whose list differs). To see that a
     project has loaded a new version, compare the `path` that `/api/skill` gives with the published one: the generation in its state
     comes from the shared list, and a script stops being paused before it is published. The one difference is
     during a sync: the project that syncs says "syncing", the others keep the last result ("ok") until it ends. The settings page
@@ -892,7 +908,7 @@
   - The tree (`opencode/gui/tree.js`, drawn by `init.js`; OpenCode 2.6.7, request 72, 2026-12-23):
     - An item that can't load has a checkbox only when it is ticked and a version from before is published or loaded (the user's decision). On every ticked
       one, a plugin ticked as a whole would show ticked hooks that never run.
-    - A plugin's box shows the choice in `team-plugins.json` (`whole`, `checked` and `indeterminate` in `getState`), never what its
+    - A plugin's box shows the choice of the project, else of its preset (`whole`, `checked` and `indeterminate` in `getState`), never what its
       items add up to: with every item ticked one by one, future items stay off. "2/3" counts the items that can load, but a
       left-out item that can't load makes a dash too.
     - Only `loaded` says what runs: a published item can be shadowed by the project's own. Why a published item isn't
@@ -1003,12 +1019,13 @@
       The file is left out of the scripts, or an executable one would be held at an older version.
     - `snapshots.js` passes over `__pycache__` when it checks a snapshot: a Python server writes one next to its script, and
       each sync would make a new folder and restart it. Any other added file still makes a new snapshot.
-    - An update makes a new folder for the plugin, so every server that runs from it restarts. An automatic one asks first,
+    - A change in a plugin makes a new folder for it, so every server that runs from it restarts. Another plugin of the repository
+      doesn't count. Each server is asked with the choices of the project it runs in. An automatic update asks first,
       only for connected servers: nothing is lost with one that failed or is off. Whether a server stays is read from the
       whole code of the incoming commit: it also goes when its Cursor server or its plugin does, or when the ticks don't
       reach it any more.
-    - A change of `marketplace.json` alone can move a plugin's folder in the snapshot, so the selection is worked out as the
-      publication would (`selectionWith`) for the clone's commit and for what the update would give. Commits are compared, not
+    - A change of `marketplace.json` alone can move a plugin's folder, or rename it, so the merged catalog is made as the
+      publication would (`mergedWith`) for the clone's commit and for what the update would give. Commits are compared, not
       the files of the clone: an edit made by hand there isn't a change of the team, and would make every update ask. It asks a
       little too often (a script that will be held, a folder that moves with the same files): knowing better means building
       the snapshot before the update is installed.
@@ -1081,6 +1098,12 @@
     - `ctx.location.directory` keeps the spelling it was asked with: a link and another case each got an instance of their own.
       `ctx.location.project.directory` was the real folder for both, the root for a git subfolder, and each worktree's own
       folder (`canonical` is the main checkout). A subfolder outside git is its own project. `opencode run` in a link used the real folder's.
+    - The same holds outside Git and in a repository without a commit (link, other case, final `/`). `project.id` is shared by the
+      worktrees of a repository, so only `project.directory` tells them apart. Settings has the home folder for both. The `location` object
+      can't be sent in an RPC answer (`Server failed to encode its response`): texts only.
+    - Each instance runs its own copy of `index.js`, and all share the modules it requires. With 32 servers in 16 instances, a reload
+      that changed one server restarted that one alone.
+    - `opencode service restart` with Desktop open: same address, another process, and Desktop sets the plugin up again by itself.
     - OpenCode cleans up by calling the function that `setup` returned, and waits for it. An object with `dispose` is ignored: up to 0.1.1
       the plugin returned one, so an ended instance stayed in the registry with its timers, its subscription and its use of the watchers, and
       reloaded at each tick (8 instances for 2 folders after three location reloads; OpenCode sends no `skill.updated` for those). `setup` now returns the function. A reload, a check or a

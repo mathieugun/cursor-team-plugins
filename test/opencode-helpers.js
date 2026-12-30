@@ -10,6 +10,8 @@ const managerLib = require('../opencode/manager');
 const resolvedLib = require('../opencode/resolved');
 const snapshotsLib = require('../opencode/snapshots');
 const opencodePlugin = require('../opencode/index');
+const pathsLib = require('../opencode/paths');
+const setupLib = require('../lib/setup');
 const { makeTestRepo } = require('../scripts/make-test-repo');
 const { tmpDir, rmDir, writeFile, git, commitAll, copyFixture } = require('./helpers');
 
@@ -28,6 +30,43 @@ function registerCleanup(dir) {
     });
   }
   templateRoots.push(dir);
+}
+
+// The project that the tests tick in. openPlugin gives it to every instance, unless a test names another one.
+const PROJECT_DIR = path.resolve('/team-plugins-test-project');
+const PROJECT = pathsLib.projectKey(PROJECT_DIR);
+
+const setupFileOf = (dataDir) => path.join(dataDir, 'setup.json');
+
+function changeSetupFile(dataDir, change) {
+  const file = setupFileOf(dataDir);
+  const data = fs.existsSync(file) ? setupLib.readSetup(file) : setupLib.initialSetup({});
+  change(data);
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(data));
+}
+
+// Writes the default preset, as no screen can yet.
+function writeDefault(dataDir, { enabled = [], excluded = [] }) {
+  changeSetupFile(dataDir, (data) => Object.assign(data.presets.find((p) => p.id === data.defaultId), { enabled, excluded }));
+}
+
+// Writes what a project chose, in place of what it had.
+function choose(dataDir, { enabled = [], excluded = [] }, key = PROJECT) {
+  changeSetupFile(dataDir, (data) => {
+    data.projects[key] = { ...data.projects[key], enabled, excluded };
+  });
+}
+
+const choicesOf = (dataDir, key = PROJECT) => setupLib.setupOf(setupLib.readSetup(setupFileOf(dataDir)), key).project;
+
+// The manager as the panel of one project uses it: its ticks and its state are those of that project.
+function inProject(mgr, key = PROJECT) {
+  return {
+    ...mgr,
+    toggleItem: (input) => mgr.toggleItem({ project: key, ...input }),
+    getState: (input = {}) => mgr.getState({ project: key, directory: PROJECT_DIR, ...input }),
+  };
 }
 
 // Like scripts/make-test-repo.js's makeTestRepo, copied from a per-process bare template so later calls spawn no git.
@@ -79,10 +118,10 @@ function commitAs(dir, name, email, msg) {
   }
 }
 
-// The folder of a plugin in the current snapshot of its repository.
+// The current snapshot of a plugin.
 function pluginDirOf(mgr, key, plugin) {
-  const id = resolvedLib.readResolved(mgr.paths.resolvedFile).snapshots[key];
-  return path.join(mgr.paths.snapshotsDir, key, id, snapshotsLib.pluginFolder(plugin));
+  const folder = `${key}/${snapshotsLib.pluginFolder(plugin)}`;
+  return path.join(mgr.paths.snapshotsDir, folder, resolvedLib.readResolved(mgr.paths.resolvedFile).snapshots[folder]);
 }
 
 // Git for Windows checks text files out with CRLF, and a snapshot has the bytes of the clone.
@@ -91,12 +130,11 @@ const readLf = (file) => fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
 const SKILL = 'review/skills/code-review/SKILL.md';
 const RULE = 'review/rules/always.mdc';
 const ruleText = (always, body) => `---\ndescription: Tone\nalwaysApply: ${always}\n---\n${body}\n`;
-const rulesLoaded = (mgr, root) =>
-  resolvedLib.loadActiveFromResolved({ resolvedFile: mgr.paths.resolvedFile, env: {}, home: root, managedDir: path.join(root, 'managed') })
-    .active.rules.map((r) => r.body);
+const loadAll = (mgr, root, projectKey = PROJECT) => resolvedLib.loadActiveFromResolved({
+  resolvedFile: mgr.paths.resolvedFile, projectKey, env: {}, home: root, managedDir: path.join(root, 'managed'),
+});
+const rulesLoaded = (mgr, root) => loadAll(mgr, root).active.rules.map((r) => r.body);
 const idsOf = (mgr) => resolvedLib.readResolved(mgr.paths.resolvedFile).items.map((i) => i.id);
-const loadAll = (mgr, root) =>
-  resolvedLib.loadActiveFromResolved({ resolvedFile: mgr.paths.resolvedFile, env: {}, home: root, managedDir: path.join(root, 'managed') });
 
 function buildManagerBase(root) {
   const remote = cachedTestRepo(path.join(root, 'team.git'));
@@ -124,7 +162,7 @@ async function makeManager(t, files = {}) {
   }
   const changes = [];
   const options = { configFile: path.join(root, 'team-plugins.json'), dataDir: path.join(root, 'data'), home: path.join(root, 'home') };
-  const mgr = managerLib.createManager({ ...options, onStateChanged: (_generation, { changed }) => changes.push(changed) });
+  const mgr = inProject(managerLib.createManager({ ...options, onStateChanged: (_generation, { changed }) => changes.push(changed) }));
   const { key } = await mgr.addRepository({ url: remote });
   await mgr.toggleItem({ id: 'team-test:review', checked: true });
   const clone = path.join(mgr.paths.reposDir, key);
@@ -134,7 +172,9 @@ async function makeManager(t, files = {}) {
 
 // The plugin set up as OpenCode does: `setup`. dispose: the function that it returned, which is all that OpenCode calls at
 // the end of a project. reload: what the other projects of the process call.
-async function openPlugin(ctx, options) {
+async function openPlugin(given, options) {
+  const location = { project: { directory: PROJECT_DIR }, ...given.location };
+  const ctx = { ...given, location };
   const dispose = await opencodePlugin.setup(ctx, options);
   assert.equal(typeof dispose, 'function', 'OpenCode calls nothing else');
   const instance = [...globalThis[Symbol.for('opencode.teamPlugins.instances')]].at(-1);
@@ -203,9 +243,9 @@ function makeBase(t, { dataDir } = {}) {
     commitAll(work, 'change');
     git(['push', '-q', 'origin', 'main'], work);
   };
-  const manager = () => managerLib.createManager(options);
-  const load = (projectDir = path.join(root, 'project')) => resolvedLib.loadActiveFromResolved({
-    resolvedFile: path.join(options.dataDir, 'resolved.json'), projectDir, home: options.home, env: {},
+  const manager = () => inProject(managerLib.createManager(options));
+  const load = (projectDir = path.join(root, 'project'), projectKey = PROJECT) => resolvedLib.loadActiveFromResolved({
+    resolvedFile: path.join(options.dataDir, 'resolved.json'), projectKey, projectDir, home: options.home, env: {},
     managedDir: path.join(root, 'managed'),
   });
   return { root, options, remote, clone, write, read, push, manager, load };
@@ -243,9 +283,10 @@ async function withServers(t, files = { [SERVERS_FILE]: serversText() }) {
 // A manager whose projects run the servers `running`, and an automatic sync that is not skipped for being recent.
 async function watching(t) {
   const m = await withServers(t);
-  const server = (name, usesPluginRoot) => ({ repoKey: m.key, id: `team-test:review/mcp/${name}`, name, usesPluginRoot });
+  const server = (name, usesPluginRoot, project = PROJECT) =>
+    ({ repoKey: m.key, id: `team-test:review/mcp/${name}`, name, usesPluginRoot, project });
   const running = [];
-  const mgr = managerLib.createManager({ ...m.options, runningServers: async () => running });
+  const mgr = inProject(managerLib.createManager({ ...m.options, runningServers: async () => running }));
   const state = path.join(mgr.paths.stateDir, `${m.key}.json`);
   const automatic = async (how = { timed: true }) => {
     const saved = JSON.parse(fs.readFileSync(state, 'utf8'));
@@ -271,6 +312,12 @@ const skillOf = (loaded, name) => loaded.active.skills.find((s) => s.name === na
 const rows = async (mgr) => (await mgr.getState()).repositories;
 
 module.exports = {
+  PROJECT_DIR,
+  PROJECT,
+  writeDefault,
+  choose,
+  choicesOf,
+  inProject,
   cachedTestRepo,
   cachedClone,
   commitAs,

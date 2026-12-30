@@ -47,7 +47,7 @@ test('the example of a local clone is accepted', (t) => {
   assert.deepEqual(config.localRepositories, JSON.parse(example).localRepositories);
 });
 
-test('both conversion examples are what the converter writes, and the example IDs are those of the items', (t) => {
+test('both conversion examples are what the converter writes', (t) => {
   const dir = tmpDir();
   t.after(() => rmDir(dir));
   const text = section('Converting an agent and a server');
@@ -57,9 +57,6 @@ test('both conversion examples are what the converter writes, and the example ID
   writeFile(dir, 'review/agents/security/auditor.mdc', agent);
   writeFile(dir, 'review/mcp.json', servers);
   const [plugin] = readCatalog(dir).plugins;
-  for (const { id } of plugin.children) {
-    assert.ok(section('Configuration').includes(`acme:${id}`), id);
-  }
   const result = applyConversion(planConversion({ plugin, repoDir: dir }));
   assert.deepEqual(result.failed, []);
   assert.deepEqual(result.lost.map((l) => l.lost), [['model: claude-4-sonnet']]);

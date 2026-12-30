@@ -12,10 +12,7 @@ which projects **Make default** will change before I confirm.
 
 - With no repository, show **Add repository** and **Add local clone** in Settings. From an empty
   panel, lead directly there. Keep invalid configuration, Git errors and recovery actions visible.
-- On upgrade from OpenCode 0.1.0 or 0.1.1, explain in the upgrade instructions and empty-state help
-  that repositories remain configured and old ticks and exclusions are ignored. Start from an empty
-  Default and let me choose again. Include the background server restart in the instructions, and show the
-  same advice when the window finds an older server (99).
+- No upgrade help: 0.1.0 and 0.1.1 were only used for tests (99, the user, 2026-12-30).
 - With a catalog and no selection, offer **Choose a preset…**, **Browse catalog** and **Add
   temporarily…** in the project panel. A first tick works immediately and comes back next time.
   Offer **Save current setup as…** from the preset name. Link to management in Settings.
@@ -38,7 +35,7 @@ that loaded but failed to connect.
 Make the scope of each action easy to look up, especially changes to a shared preset, accepting code,
 retrying servers and temporary additions. Explain that a shared CLI sees live project additions and
 an independent server loads lasting choices. Closing Desktop can leave its server running. Describe
-upgrade behaviour and which configuration fields are still authoritative. Keep developer details,
+which file holds the repositories and which one the choices. Keep developer details,
 host limits and the reasons for differences from Cursor in docs/development.md and docs/code-shape.md.
 
 ## Before release
@@ -56,9 +53,8 @@ number alone proves too little.
 3. **Debug.** Exercise the overlapping additions of request 102 in two chats of A and one of B,
    including a new plugin, an exclusion and a collision. Check the shared CLI and an independent
    server. Keep one item, clear, then repeat through Desktop exit, reconnection and server restart.
-4. **Protect existing work.** Upgrade from 0.1.0 and 0.1.1 using valid, linked and invalid
-   configurations. Start a CLI before Desktop and check no prior selection runs. Verify new choices
-   survive restart. Exercise a closed project, an interrupted publication, simultaneous writers,
+4. **Protect existing work.** Start a CLI before Desktop and check that no selection runs. Verify that choices
+   survive a restart. Exercise a closed project, an interrupted publication, simultaneous writers,
    a paused server, held scripts and agents, an automatic restart prompt and local clone edits.
    Check for leaked credentials or expanded server arguments in messages and stored state.
 5. **Inspect the UI.** Test keyboard navigation, narrow layouts, inaccessible or slow RPC, two

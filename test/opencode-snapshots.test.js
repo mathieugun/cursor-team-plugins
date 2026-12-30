@@ -13,13 +13,13 @@ const { tmpDir, rmDir, writeFile, git, commitAll } = require('./helpers');
 function makeTaker(root) {
   const repoDir = path.join(root, 'repo');
   const pluginDir = path.join(repoDir, 'review');
-  const repoSnapshotsDir = path.join(root, 'snapshots', 'repo-k');
+  const pluginSnapshotsDir = path.join(root, 'snapshots', 'repo-k', snapshots.pluginFolder('review'));
   let currentId = '';
   return {
     repoDir,
     pluginDir,
-    repoSnapshotsDir,
-    dir: () => path.join(repoSnapshotsDir, currentId, snapshots.pluginFolder('review')),
+    pluginSnapshotsDir,
+    dir: () => path.join(pluginSnapshotsDir, currentId),
     read(rel) {
       return fs.readFileSync(path.join(this.dir(), rel), 'utf8');
     },
@@ -28,7 +28,7 @@ function makeTaker(root) {
     },
     async take({ held = null, dir = pluginDir, verifyPauseState = false, ...rest } = {}) {
       const res = await snapshots.prepareSnapshot({
-        repoDir, repoSnapshotsDir, currentId, plugins: [{ name: 'review', dir, path: 'review', held }], verifyPauseState, ...rest,
+        repoDir, pluginSnapshotsDir, currentId, plugin: { name: 'review', dir, path: 'review', held }, verifyPauseState, ...rest,
       });
       const changed = res.ok && res.id !== currentId;
       currentId = res.ok ? res.id : currentId;
@@ -48,7 +48,7 @@ test('a snapshot has the files of the plugin, without ignored folders', async (t
 
   const unverified = await taker.take({ verifyPauseState: true });
   assert.deepEqual(unverified, { ok: false, stale: false, unverifiable: true, changed: false });
-  assert.equal(fs.existsSync(taker.repoSnapshotsDir), false);
+  assert.equal(fs.existsSync(taker.pluginSnapshotsDir), false);
 
   assert.equal((await taker.take()).ok, true);
   assert.deepEqual(fs.readdirSync(taker.dir()), ['skills']);
@@ -72,7 +72,7 @@ test('a snapshot is used again while nothing changed, and never written to', asy
   assert.equal((await taker.take()).changed, true, 'an edited file');
   assert.equal(taker.read('skills/a/SKILL.md'), 'v2');
   assert.equal(fs.readFileSync(path.join(first, 'skills/a/SKILL.md'), 'utf8'), 'v1');
-  assert.equal(fs.readdirSync(taker.repoSnapshotsDir).length, 4);
+  assert.equal(fs.readdirSync(taker.pluginSnapshotsDir).length, 4);
 
   // written to by an agent or a script: another snapshot replaces it
   for (const change of [
@@ -180,7 +180,7 @@ test('a link in a plugin stops the build, inside it, to outside it or broken', a
       return;
     }
     await assert.rejects(taker.take(), { code: 'ETEAMLINK', message: /^review\/alias is a symbolic link/ });
-    assert.equal(fs.readdirSync(taker.repoSnapshotsDir).length, 1);
+    assert.equal(fs.readdirSync(taker.pluginSnapshotsDir).length, 1);
     fs.unlinkSync(link);
   }
   assert.equal(taker.read('scripts/run.sh'), 'echo 1\n');
@@ -264,19 +264,25 @@ test('replaced snapshots stay 7 days, the latest one longer, and none of a remov
   const now = Date.parse('2026-12-23T12:00:00Z');
   const daysAgo = (n) => new Date(now - n * 24 * 60 * 60 * 1000).toISOString();
   const kept = (options) => Object.keys(snapshots.retiredSnapshots({ isConfigured: () => true, now, ...options })).sort();
-  const retired = { 'a/1': daysAgo(9), 'a/2': daysAgo(8), 'a/3': daysAgo(6) };
-  assert.deepEqual(kept({ retired, previous: { a: '4' }, current: { a: '4' } }), ['a/3']);
-  assert.deepEqual(kept({ retired, previous: { a: '4' }, current: { a: '5' } }), ['a/3', 'a/4']);
-  assert.deepEqual(kept({ retired: { 'a/1': daysAgo(9), 'a/2': daysAgo(8) }, previous: { a: '3' }, current: { a: '3' } }), ['a/2']);
-  assert.deepEqual(kept({ retired: { 'a/1': daysAgo(9) }, previous: { a: '2' }, current: {} }), ['a/2'], 'nothing ticked any more');
-  assert.deepEqual(kept({ retired, previous: { a: '4', b: '1' }, current: { b: '2' }, isConfigured: (key) => key === 'b' }), ['b/1']);
-  assert.equal(snapshots.retiredSnapshots({ previous: { a: '1' }, current: { a: '2' }, isConfigured: () => true, now })['a/1'], daysAgo(0));
+  const retired = { 'a/p/1': daysAgo(9), 'a/p/2': daysAgo(8), 'a/p/3': daysAgo(6) };
+  assert.deepEqual(kept({ retired, previous: { 'a/p': '4' }, current: { 'a/p': '4' } }), ['a/p/3']);
+  assert.deepEqual(kept({ retired, previous: { 'a/p': '4' }, current: { 'a/p': '5' } }), ['a/p/3', 'a/p/4']);
+  assert.deepEqual(kept({ retired: { 'a/p/1': daysAgo(9), 'a/p/2': daysAgo(8) }, previous: { 'a/p': '3' }, current: { 'a/p': '3' } }),
+    ['a/p/2']);
+  assert.deepEqual(kept({ retired: { 'a/p/1': daysAgo(9) }, previous: { 'a/p': '2' }, current: {} }), ['a/p/2'], 'nothing ticked any more');
+  assert.deepEqual(kept({ retired, previous: { 'a/p': '4', 'b/p': '1' }, current: { 'b/p': '2' }, isConfigured: (key) => key === 'b' }),
+    ['b/p/1']);
+  // the latest of each plugin of a repository
+  assert.deepEqual(kept({ retired: { 'a/p/1': daysAgo(9), 'a/q/1': daysAgo(8) }, previous: {}, current: { 'a/p': '3', 'a/q': '3' } }),
+    ['a/p/1', 'a/q/1']);
+  assert.equal(snapshots.retiredSnapshots({ previous: { 'a/p': '1' }, current: { 'a/p': '2' }, isConfigured: () => true, now })['a/p/1'],
+    daysAgo(0));
 });
 
 test('removeOtherSnapshots keeps the listed ones and goes on after one that cannot be removed', (t) => {
   const root = tmpDir();
   t.after(() => rmDir(root));
-  for (const rel of ['a/1/x', 'a/2/x', 'b/1/x', 'c/1/x']) {
+  for (const rel of ['a/p/1/x', 'a/p/2/x', 'b/p/1/x', 'c/p/1/x']) {
     writeFile(root, rel, 'x');
   }
   const { rmSync } = fs;
@@ -284,18 +290,18 @@ test('removeOtherSnapshots keeps the listed ones and goes on after one that cann
     fs.rmSync = rmSync;
   });
   fs.rmSync = (target, ...rest) => {
-    if (target === path.join(root, 'b', '1')) {
+    if (target === path.join(root, 'b', 'p', '1')) {
       throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' });
     }
     return rmSync(target, ...rest);
   };
   const logs = [];
-  snapshots.removeOtherSnapshots(root, new Set(['a/2']), (line) => logs.push(line));
+  snapshots.removeOtherSnapshots(root, new Set(['a/p/2']), (line) => logs.push(line));
   fs.rmSync = rmSync;
   assert.deepEqual(fs.readdirSync(root).sort(), ['a', 'b']);
-  assert.deepEqual(fs.readdirSync(path.join(root, 'a')), ['2']);
-  assert.match(logs.join(), /b\/1: EBUSY/);
-  snapshots.removeOtherSnapshots(root, new Set(['a/2']));
+  assert.deepEqual(fs.readdirSync(path.join(root, 'a', 'p')), ['2']);
+  assert.match(logs.join(), /b\/p\/1: EBUSY/);
+  snapshots.removeOtherSnapshots(root, new Set(['a/p/2']));
   assert.deepEqual(fs.readdirSync(root), ['a']);
   snapshots.removeOtherSnapshots(path.join(root, 'none'), new Set());
 });
@@ -305,16 +311,18 @@ test('removeOtherSnapshots deletes nothing through a link', (t) => {
   t.after(() => rmDir(root));
   const storage = path.join(root, 'snapshots');
   writeFile(root, 'outside/kept/x', 'x');
-  writeFile(storage, 'a/1/x', 'x');
+  writeFile(storage, 'a/p/1/x', 'x');
   try {
     fs.symlinkSync(path.join(root, 'outside'), path.join(storage, 'linked'), 'junction');
-    fs.symlinkSync(path.join(root, 'outside'), path.join(storage, 'a', '2'), 'junction');
+    fs.symlinkSync(path.join(root, 'outside'), path.join(storage, 'a', 'linked'), 'junction');
+    fs.symlinkSync(path.join(root, 'outside'), path.join(storage, 'a', 'p', '2'), 'junction');
   } catch {
     t.skip('links unavailable on this platform');
     return;
   }
-  assert.deepEqual(Object.keys(snapshots.allAsRetired(storage)).sort(), ['a/1', 'a/2']);
+  assert.deepEqual(Object.keys(snapshots.allAsRetired(storage)).sort(), ['a/p/1', 'a/p/2']);
   snapshots.removeOtherSnapshots(storage, new Set());
   assert.equal(fs.readFileSync(path.join(root, 'outside/kept/x'), 'utf8'), 'x');
-  assert.deepEqual(fs.readdirSync(storage), ['linked']);
+  assert.deepEqual(fs.readdirSync(storage).sort(), ['a', 'linked']);
+  assert.deepEqual(fs.readdirSync(path.join(storage, 'a')), ['linked']);
 });

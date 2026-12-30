@@ -13,7 +13,7 @@ const { treeRows } = require('../opencode/gui/tree');
 const managerLib = require('../opencode/manager');
 const resolvedLib = require('../opencode/resolved');
 const { git } = require('./helpers');
-const { commitAs, makeManager, loadAll, idsOf, pluginDirOf } = require('./opencode-helpers');
+const { commitAs, makeManager, loadAll, idsOf, pluginDirOf, inProject, choicesOf } = require('./opencode-helpers');
 
 const FILE = 'review/opencode/agents/reviewer.md';
 const ID = 'team-test:review/agents/reviewer.md';
@@ -242,7 +242,7 @@ test('upgrade: with the cache and the record of the version before, a later chan
   fs.writeFileSync(cache, JSON.stringify({ version: 3, commits: { [commit]: empty } }));
   assert.equal(codeVersions.CODE_VERSION, 5);
 
-  const upgraded = managerLib.createManager(m.options);
+  const upgraded = inProject(managerLib.createManager(m.options));
   await upgraded.syncNow();
   const after = { ...m, mgr: upgraded };
   assert.equal((await rowOf(after)).row.paused.reason, 'added');
@@ -301,7 +301,7 @@ test('marks follow the OpenCode version of an agent, and what was there before a
   const { kinds: _kinds, items, ...rest } = read();
   delete items['review/agents/reviewer.md'];
   fs.writeFileSync(seen, JSON.stringify({ ...rest, items }));
-  const mgr = managerLib.createManager(m.options);
+  const mgr = inProject(managerLib.createManager(m.options));
   const markOf = async () => (await mgr.getState()).plugins.flatMap((p) => p.items).find((i) => i.id === ID).mark;
   assert.equal(await markOf(), null);
   assert.equal(read().items['review/agents/reviewer.md'].path, FILE);
@@ -350,8 +350,8 @@ for (const single of [false, true]) {
     assert.equal(loaded(m), undefined);
     assert.deepEqual(idsOf(m.mgr), before.filter((id) => id !== ID), 'its siblings stay');
     assert.equal(fs.readFileSync(recordOf(m), 'utf8'), record, 'nothing was accepted');
-    const { enabled, excluded } = JSON.parse(fs.readFileSync(m.options.configFile, 'utf8'));
-    assert.deepEqual([enabled, excluded], single ? [[SKILL_ID], []] : [['team-test:review'], [ID]]);
+    const { enabled, excluded } = choicesOf(m.options.dataDir);
+    assert.deepEqual([enabled, excluded], single ? [[SKILL_ID], ['team-test:review', ID]] : [['team-test:review'], [ID]]);
     assert.equal((await treeRow()).box, undefined, 'it can\'t be ticked while it can\'t load');
   });
 }

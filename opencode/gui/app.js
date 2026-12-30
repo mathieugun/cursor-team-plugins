@@ -116,7 +116,7 @@ function createAppController(
       return null;
     }
     try {
-      const state = unwrapRpc(await Server.RpcAsync(RPC_ID, 'getState', {}));
+      const state = unwrapRpc(await Server.RpcAsync(RPC_ID, 'getState', { settings: true }));
       if (disposed) {
         return null;
       }

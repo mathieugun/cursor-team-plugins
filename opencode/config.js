@@ -1,7 +1,8 @@
 'use strict';
 
 // team-plugins.json, read and written under an interprocess lock, and the rule that keeps the user's folders out of the plugin's
-// storage. Everything goes through `openConfig`, so that nothing reads the file without that rule.
+// storage. Everything goes through `openConfig`, so that nothing reads the file without that rule. It also reads what each
+// project chose (setup.json, lib/setup.js): while either file is invalid, nothing is synced, published or saved.
 
 const fs = require('fs');
 const path = require('path');
@@ -9,6 +10,7 @@ const { caseInsensitive, writeFileAtomic } = require('../lib/fsUtil');
 const { withLockRetry, withLockSync } = require('../lib/lock');
 const { hasCredentials } = require('../lib/remoteErrors');
 const repos = require('../lib/repos');
+const setup = require('../lib/setup');
 
 const DEFAULT_INTERVAL_MINUTES = 60;
 
@@ -26,8 +28,6 @@ function defaultConfig() {
     repositories: [],
     localRepositories: [],
     updateIntervalMinutes: DEFAULT_INTERVAL_MINUTES,
-    enabled: [],
-    excluded: [],
   };
 }
 
@@ -43,11 +43,11 @@ const isText = (v) => typeof v === 'string' && v.trim() !== '';
 
 const CREDENTIALS_ADVICE = 'Write the URL without the part before the @ (https://host/path), and let a Git credential helper keep the password or token. An SSH URL keeps its user name, but no password';
 
-// What is wrong with the known settings as written, or ''. An omitted one has its default, but a wrong one never does: an
-// `excluded` read as an empty list would turn on what the user turned off. It names the place and never quotes the value,
-// which can be a password.
+// What is wrong with the known settings as written, or ''. An omitted one has its default, but a wrong one never does: a
+// `repositories` read as an empty list would unload everything. It names the place and never quotes the value, which can be a
+// password.
 function settingsError(obj) {
-  const lists = { repositories: 'a Git URL, or an object with a "url"', localRepositories: 'the path of a folder', enabled: 'an ID', excluded: 'an ID' };
+  const lists = { repositories: 'a Git URL, or an object with a "url"', localRepositories: 'the path of a folder' };
   for (const [name, what] of Object.entries(lists)) {
     if (!Object.hasOwn(obj, name)) {
       continue;
@@ -65,7 +65,7 @@ function settingsError(obj) {
         return `${place}.branch must be the name of a branch`;
       }
       // a URL can be in the wrong list
-      if (name.endsWith('epositories') && hasCredentials(entry.url.trim())) {
+      if (hasCredentials(entry.url.trim())) {
         return `${place} has a user name or a password in its URL. ${CREDENTIALS_ADVICE}`;
       }
     }
@@ -94,8 +94,6 @@ function normalizeConfig(obj) {
     updateIntervalMinutes: all.updateIntervalMinutes,
     repositories: all.repositories.map(normalizeRepository),
     localRepositories: texts(all.localRepositories),
-    enabled: texts(all.enabled),
-    excluded: texts(all.excluded),
   };
 }
 
@@ -207,7 +205,7 @@ async function updateConfig(file, mutateFn, read = () => readConfig(file)) {
   const valid = () => {
     const res = read();
     if (!res.ok) {
-      throw new ConfigInvalidError(`Invalid configuration in ${file}: ${res.error}`, file);
+      throw new ConfigInvalidError(`Invalid configuration in ${res.file}: ${res.error}`, res.file);
     }
     return res;
   };
@@ -277,6 +275,39 @@ function isThere(file) {
   } catch (err) {
     return err.code !== 'ENOENT' && err.code !== 'ENOTDIR';
   }
+}
+
+// What `file` (setup.json) says, as { data, raw }, or { error }, which quotes nothing of it. One that isn't there has an empty
+// default and no project; it is made by the first change. projectKey: also refuses a project whose preset is missing.
+function readChoices(file, projectKey) {
+  const failed = (what) => ({
+    error: `${what}. Correcting the file is enough. Deleting it makes every project start again from an empty default`,
+  });
+  let raw = '';
+  try {
+    raw = fs.readFileSync(file, 'utf8');
+  } catch (err) {
+    if (err.code !== 'ENOENT') {
+      return failed(`It can't be read (${err.code})`);
+    }
+    return leadsNowhere(file)
+      ? failed("The file, or a folder above it, is a symbolic link to something that isn't there")
+      : { data: setup.initialSetup({}), raw };
+  }
+  let data;
+  try {
+    data = setup.parseSetup(file, raw);
+  } catch {
+    return failed("It isn't the choices of your projects as this plugin writes them");
+  }
+  if (projectKey !== undefined) {
+    try {
+      setup.setupOf(data, projectKey);
+    } catch {
+      return failed('The preset that this project follows is missing, so it runs nothing');
+    }
+  }
+  return { data, raw };
 }
 
 // team-plugins.json (`file`) with one more rule: it is invalid while a local clone is inside the plugin's storage (`paths`),
@@ -351,13 +382,25 @@ function openConfig({ file, paths }) {
     }
   }
 
-  function read() {
+  // Also `setup`: what setup.json says, and `raw`: the texts of both files. The result names the file that is wrong.
+  // projectKey: the project that asks.
+  function read(projectKey) {
     const res = readConfig(file);
-    const error = res.ok ? storageError(res.config) : '';
-    return error ? { ...res, ok: false, config: null, parsedRepositories: [], raw: null, error } : res;
+    const invalid = (where, error) => ({ ...res, ok: false, file: where, config: null, parsedRepositories: [], raw: null, error });
+    if (!res.ok) {
+      return res;
+    }
+    const wrong = storageError(res.config);
+    if (wrong) {
+      return invalid(file, wrong);
+    }
+    const choices = readChoices(paths.setupFile, projectKey);
+    return choices.error
+      ? invalid(paths.setupFile, choices.error)
+      : { ...res, setup: choices.data, raw: JSON.stringify([res.raw, choices.raw]) };
   }
 
-  return { file, read, update: (mutateFn) => updateConfig(file, mutateFn, read) };
+  return { file, read, update: (mutateFn) => updateConfig(file, mutateFn, () => read()) };
 }
 
 module.exports = {

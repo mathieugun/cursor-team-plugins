@@ -10,6 +10,7 @@ const { treeRows } = require('../opencode/gui/tree');
 const { rowsToOpen } = require('../opencode/marks');
 const managerLib = require('../opencode/manager');
 const { makeTestRepo } = require('../scripts/make-test-repo');
+const { inProject, choose, choicesOf } = require('./opencode-helpers');
 const { tmpDir, rmDir } = require('./helpers');
 
 function makeEvent() {
@@ -454,6 +455,9 @@ test('init.js registers settings page, command, dialog and drives RPC actions', 
   assert.equal(diffNode.props.diff.files[0].before, 'old');
   const actionsRow = diffTree.children.find((c) => c.type === 'row');
   const acceptBtn = actionsRow.children.find((c) => c.props.text === 'Accept');
+  const SCOPE = 'Accepting it counts for every project that uses it.';
+  assert.ok(allNodes(diffTree).some((n) => n.props.content === SCOPE));
+  assert.ok(allNodes(tree).find((n) => n.type === 'iconButton' && n.props.label === 'Accept').props.help.includes(SCOPE));
   await acceptBtn.props.onPress();
   const acceptCall = rpcCalls.find((c) => c.method === 'acceptPaused');
   assert.deepEqual(acceptCall.input, {
@@ -815,16 +819,17 @@ test('the checkbox of a plugin says what was chosen, and a click on it', async (
   t.after(() => rmDir(root));
   const configFile = path.join(root, 'team-plugins.json');
   const url = makeTestRepo(path.join(root, 'team.git'), { name: 'team' });
-  const write = (enabled, excluded) => fs.writeFileSync(configFile, JSON.stringify({ repositories: [url], enabled, excluded }));
-  write([], []);
-  const manager = managerLib.createManager({ configFile, dataDir: path.join(root, 'data'), home: path.join(root, 'home') });
+  const dataDir = path.join(root, 'data');
+  const write = (enabled, excluded) => choose(dataDir, { enabled, excluded });
+  fs.writeFileSync(configFile, JSON.stringify({ repositories: [url] }));
+  const manager = inProject(managerLib.createManager({ configFile, dataDir, home: path.join(root, 'home') }));
   await manager.syncNow();
   const P = 'team:review';
   const items = (await manager.getState()).plugins.find((p) => p.id === P).items.map((i) => i.id);
   assert.equal(items.length, 3);
   const cases = [
     // chosen: enabled, excluded -> ticked, dash, detail, tooltip; then a click -> enabled, excluded
-    ['the whole plugin', [P], [], true, false, '', undefined, [], []],
+    ['the whole plugin', [P], [], true, false, '', undefined, [], [P]], // unticked in the project: a choice
     ['the whole plugin, one left out', [P], [items[0]], false, true, '2/3', /will come on by themselves/, [P], []],
     ['some items', [items[0]], [], false, true, '1/3', /will not come on by themselves/, [P], []],
     ['every item, one by one', items, [], false, true, '3/3', /will not come on by themselves/, [P], []],
@@ -833,17 +838,51 @@ test('the checkbox of a plugin says what was chosen, and a click on it', async (
   for (const [what, enabled, excluded, checked, dash, detail, help, thenEnabled, thenExcluded] of cases) {
     write(enabled, excluded);
     const win = openWindow((method, input) => manager[method](input));
-    await win.ctrl.loadState();
-    const box = byKey(win.settings(), `plugin:${P}:box`).props;
+    await win.ctrl.loadState('/proj'); // only the panel of a project has boxes
+    const box = byKey(win.side('/proj'), `plugin:${P}:box`).props;
     assert.deepEqual([box.checked, box.indeterminate], [checked, dash], what);
     assert.ok(help ? help.test(box.help) : box.help === undefined, `${what}: ${box.help}`);
     const label = `Review (test)${detail ? `, ${detail}` : ''}, `; // open when something is ticked: no project loads it here
-    assert.ok(rowLabels(win.settings()).includes(`${label}${what === 'nothing' ? 'folded' : 'open'}`), what);
+    assert.ok(rowLabels(win.side('/proj')).includes(`${label}${what === 'nothing' ? 'folded' : 'open'}`), what);
     await box.onChange({ checked: !box.checked });
-    const now = JSON.parse(fs.readFileSync(configFile, 'utf8'));
+    const now = choicesOf(dataDir);
     assert.deepEqual([now.enabled, now.excluded], [thenEnabled, thenExcluded], `click on: ${what}`);
     win.ctrl.dispose();
   }
+});
+
+test('a checkbox sends the location and the project of the state it was drawn from', async (t) => {
+  const win = openWindow(async (method, _input, options) => (method === 'getState'
+    ? { project: { key: `key-of-${options?.directory}`, directory: options?.directory }, repositories: [repository()], plugins: [plugin()] }
+    : {}));
+  t.after(() => win.ctrl.dispose());
+  win.side('/a');
+  win.side('/b');
+  await settled();
+  const texts = (tree) => JSON.stringify(tree).replaceAll('\u200b', '');
+  assert.ok(texts(win.side('/a')).includes('"/a"') && !texts(win.side('/a')).includes('"/b"'), 'the panel names its project');
+  const drawn = byKey(win.side('/a'), 'plugin:team:p:box').props;
+  win.side('/b'); // another project is in front when the box is pressed
+  await drawn.onChange({ checked: false });
+  const [sent] = win.calls.filter((c) => c.method === 'toggleItem');
+  assert.deepEqual([sent.location, sent.input.project], ['/a', 'key-of-/a']);
+});
+
+test('a change that is refused is said, and the panel is read again', async (t) => {
+  const win = openWindow(async (method, _input, options) => {
+    if (method === 'toggleItem') {
+      throw new Error('This change was for another project. Try again.');
+    }
+    return method === 'getState' ? { project: { key: 'k', directory: options?.directory }, repositories: [repository()], plugins: [plugin()] } : {};
+  });
+  t.after(() => win.ctrl.dispose());
+  await win.ctrl.loadState('/a');
+  const asked = () => win.calls.filter((c) => c.method === 'getState').length;
+  const before = asked();
+  await byKey(win.side('/a'), 'plugin:team:p:box').props.onChange({ checked: false });
+  win.side('/a');
+  await settled();
+  assert.deepEqual([win.toasts, asked()], [['This change was for another project. Try again.'], before + 1]);
 });
 
 test('a plugin with nothing that can load can be chosen for its future items', () => {

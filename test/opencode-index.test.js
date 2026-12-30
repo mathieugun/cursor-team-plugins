@@ -258,10 +258,15 @@ test('every field of an agent file reaches OpenCode; another local clone alone o
   const allow = line(rule('external_directory', path.join(fs.realpathSync(s.m.root), 'other', '*'), 'allow'));
   assert.ok(!s.rules('reviewer').map(line).includes(allow));
   git(['clone', '-q', local, other], s.m.root);
-  // the published list names one more folder, and every item stays the same
+  const marketplace = path.join(other, '.cursor-plugin', 'marketplace.json');
+  fs.writeFileSync(marketplace, JSON.stringify({ ...JSON.parse(fs.readFileSync(marketplace, 'utf8')), name: 'other' }));
+  // the published list names one more folder, with a skill, and every agent stays the same
   const { resolvedFile } = s.m.mgr.paths;
   const list = JSON.parse(fs.readFileSync(resolvedFile, 'utf8'));
-  list.local.push({ repoKey: 'local-other', repoName: 'other', dir: other, enabled: [], excluded: [] });
+  list.local.push({ repoKey: 'local-other', repoName: 'other', dir: other });
+  for (const setup of [list.default, ...Object.values(list.projects)]) {
+    setup.local.project.enabled.push('other:docs/skills/write-readme');
+  }
   fs.writeFileSync(resolvedFile, JSON.stringify(list));
   await s.check();
   assert.ok(s.rules('reviewer').map(line).includes(allow));

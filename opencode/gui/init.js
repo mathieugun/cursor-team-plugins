@@ -3,7 +3,7 @@
 // OpenCode Desktop per-window UI half (contract 1.23).
 // Self-contained: never requires files outside opencode/gui/ so it runs cleanly inside Desktop's sandbox.
 
-const { countsText, treeRows } = require('./tree');
+const { ACCEPT_SCOPE, countsText, treeRows } = require('./tree');
 
 const RPC_ID = 'team-plugins';
 const PANEL_ID = 'tree';
@@ -210,7 +210,9 @@ function createWindowController(ctx, ui) {
     view.loading = (async () => {
       try {
         const shown = [...views.values()].filter((v) => v === view || !v.stale).map((v) => v.marked);
-        view.state = await rpc('getState', { shown }, location ? { directory: location } : undefined);
+        view.state = location
+          ? await rpc('getState', { shown }, { directory: location })
+          : await rpc('getState', { shown, settings: true });
         view.error = '';
         if (!view.state?.configError) {
           openMarked(view);
@@ -355,8 +357,8 @@ function createWindowController(ctx, ui) {
     const confirmed = await Dialog.ConfirmAsync({
       title: `Remove ${repo.name}?`,
       body: repo.local
-        ? `Forgets ${repo.path}. The folder and its files stay on disk. Your enabled/excluded IDs are kept in team-plugins.json.`
-        : `Deletes the local clone and snapshots for ${repo.url}. Your enabled/excluded IDs are kept in team-plugins.json.`,
+        ? `Forgets ${repo.path}. The folder and its files stay on disk. What you ticked is kept.`
+        : `Deletes the local clone and snapshots for ${repo.url}. What you ticked is kept.`,
       confirmLabel: 'Remove',
       destructive: true,
     });
@@ -382,13 +384,14 @@ function createWindowController(ctx, ui) {
     invalidate();
   }
 
-  async function handleToggleItem(id, checked) {
+  // directory, project: the location and the project of the state that the box was drawn from, whatever is in front by now.
+  async function handleToggleItem(id, checked, { directory = '', project = '' } = {}) {
     try {
-      await rpc('toggleItem', { id, checked: Boolean(checked) });
-      invalidate();
+      await rpc('toggleItem', { id, checked: Boolean(checked), project }, directory ? { directory } : undefined);
     } catch (err) {
       notifyError(err && err.message ? err.message : err);
     }
+    invalidate(); // also after a refusal: what is shown may be another project's
   }
 
   // A team server that didn't connect is started again, in every open project where it didn't.
@@ -496,6 +499,7 @@ function createWindowController(ctx, ui) {
           : ui.col({ grow: 1, minH: 0, w: 'full', scrollY: true }, [
             ui.code({ content: text, language: languageOf(about), wrap: true, lineNumbers: true, w: 'full' }),
           ]),
+        ...(accept ? [longText(ACCEPT_SCOPE, { size: 12, color: 'text-weak' })] : []),
         ui.row({ gap: 8 }, [
           ...(accept ? [ui.button({
             text: 'Accept',
@@ -548,7 +552,8 @@ function createWindowController(ctx, ui) {
   const DETAIL_COLORS = { paused: 'status-info', warning: 'status-warning', danger: 'status-danger', faint: 'text-weaker' };
   const ICON_COLORS = { paused: 'status-info', danger: 'status-danger', faint: 'icon-weaker' };
 
-  function drawRow(row) {
+  // target: where the row's box sends its change (handleToggleItem).
+  function drawRow(row, target) {
     const foldable = row.open !== undefined;
     const press = row.actions.find((a) => a.id === row.press);
     const slot = (child) => ui.row({ w: 16, h: 16, center: true, shrink: false }, child ? [child] : []);
@@ -562,7 +567,7 @@ function createWindowController(ctx, ui) {
         checked: row.box.checked,
         indeterminate: row.box.indeterminate,
         help: row.box.help || undefined,
-        onChange: () => handleToggleItem(row.box.id, !row.box.checked), // a dash chooses the whole plugin
+        onChange: () => handleToggleItem(row.box.id, !row.box.checked, target), // a dash chooses the whole plugin
       })));
     }
     children.push(
@@ -575,7 +580,7 @@ function createWindowController(ctx, ui) {
         key: `${row.key}:${action.id}`,
         icon: action.icon,
         label: action.title,
-        help: action.title,
+        help: action.help || action.title,
         size: 'small',
         disabled: Boolean(action.disabled),
         onPress: () => ACTIONS[action.id](action),
@@ -687,12 +692,18 @@ function createWindowController(ctx, ui) {
       if (interval) {
         children.push(drawInterval(state.updateIntervalMinutes));
       }
+      // whose choices the boxes change
+      if (state.project) {
+        // text wraps at a space or a hyphen only: the zero-width space lets a path wrap after each folder too
+        children.push(longText(state.project.directory.replace(/[\\/]/g, '$&\u200b'), { size: 12, color: 'text-weak' }));
+      }
+      const target = { directory: location, project: state.project?.key };
       const banner = drawBanner(state.repositories);
       if (banner) {
         children.push(banner);
       }
       children.push(rows.length > 0
-        ? ui.frame({ key: 'rows', direction: 'col', w: 'full', role: 'list', label: 'Team plugins', focusGroup: true }, rows.map(drawRow))
+        ? ui.frame({ key: 'rows', direction: 'col', w: 'full', role: 'list', label: 'Team plugins', focusGroup: true }, rows.map((row) => drawRow(row, target)))
         : ui.text('No repositories configured yet.', { color: 'text-weak' }));
     } else if (!error) {
       children.push(ui.text('Loading…', { color: 'text-weak' }));
@@ -703,7 +714,7 @@ function createWindowController(ctx, ui) {
   settingsPage = ctx.AddSettingsPage({
     id: SETTINGS_PAGE_ID,
     title: 'Team Plugins',
-    description: 'Team plugin repositories and what is active.',
+    description: 'Team plugin repositories. Choose what a project uses in the Team Plugins panel beside its chat.',
     icon: 'cube',
     render: () => drawTree('', { interval: true }),
     renderActions: () => ui.row({ gap: 8 }, [...drawActions(''), button('open-panel', 'Open as panel', openPanel)]),

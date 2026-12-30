@@ -9,7 +9,7 @@ const path = require('path');
 const { headOf, branchOf } = require('../lib/checkout');
 const managerLib = require('../opencode/manager');
 const { git, writeFile, commitAll } = require('./helpers');
-const { SKILL, skillChange, watching, pinBranch, loadAll, skillOf } = require('./opencode-helpers');
+const { SKILL, skillChange, watching, pinBranch, loadAll, skillOf, inProject } = require('./opencode-helpers');
 
 // `main`, `topic` and `feature` on the server with other skill texts, and a sync of `main` just done.
 async function branches(t) {
@@ -46,7 +46,7 @@ test('a branch that the settings change is loaded by the next startup or timed s
     assert.equal(await sync(how), 'switched');
     assert.deepEqual([on(), text(), await row()], ['topic', 'topic', ['ok', 'up to date', undefined, undefined]]);
     assert.equal(await sync(how), 'skipped', 'the same target');
-    assert.equal(await sync(how, managerLib.createManager(m.options)), 'skipped', 'in another project too');
+    assert.equal(await sync(how, inProject(managerLib.createManager(m.options))), 'skipped', 'in another project too');
 
     pinBranch(m, '');
     assert.deepEqual(await row(), ['pending', 'waiting to switch', 'topic', 'main']);
@@ -102,7 +102,7 @@ test('a branch or repository that is not found names team-plugins.json, in the a
   const shown = async (hint) => {
     const [{ message }] = (await mgr.syncNow()).results;
     assert.ok(message.endsWith(hint), message);
-    for (const one of [mgr, managerLib.createManager(m.options)]) { // the second one knows it from the state file
+    for (const one of [mgr, inProject(managerLib.createManager(m.options))]) { // the second one knows it from the state file
       const [{ error }] = (await one.getState()).repositories;
       assert.equal(error, message);
     }

@@ -167,6 +167,7 @@ function namesFromList(list) {
 }
 
 // The server runs once for all projects, so its own folder says nothing about this one.
+// projectDir is the folder as it was asked for; OpenCode names the project's own, real folder apart.
 function projectDirFromCtx(ctx) {
   return ctx?.location?.directory || process.cwd();
 }
@@ -180,6 +181,9 @@ async function setup(ctx, options = {}) {
   const paths = pathsLib.storagePaths(dataDir);
   const store = configLib.openConfig({ file: configFile, paths });
   const projectDir = options.projectDir || projectDirFromCtx(ctx);
+  // Each spelling of a folder has its own instance: they share the project's choices.
+  const projectFolder = String(ctx?.location?.project?.directory || projectDir);
+  const projectKey = pathsLib.projectKey(projectFolder);
   const managedDir = options.managedDir;
 
   // Capture built-in commands outside ctx.command.transform because OpenCode passes { add } only inside transform.
@@ -196,6 +200,7 @@ async function setup(ctx, options = {}) {
     state = resolved.loadActiveFromResolved({
       resolvedFile: paths.resolvedFile,
       storageRoot: paths.root,
+      projectKey,
       projectDir,
       builtins,
       env,
@@ -204,7 +209,7 @@ async function setup(ctx, options = {}) {
       managedDir,
     });
     // where team files are read from, which a team agent may open without a question
-    state.folders = [paths.snapshotsDir, ...localDirs(paths.resolvedFile)];
+    state.folders = [paths.snapshotsDir, ...state.dirs];
     reportFailedRepos(state.failed);
     return state;
   }
@@ -297,7 +302,7 @@ async function setup(ctx, options = {}) {
     }
     let last = message;
     configTimer = setInterval(() => {
-      const { ok, error } = store.read();
+      const { ok, error } = store.read(projectKey);
       if (!ok && error === last) {
         return;
       }
@@ -525,19 +530,20 @@ async function setup(ctx, options = {}) {
     try {
       const { data } = await ctx.mcp.list();
       const connected = new Set(data.filter((s) => s?.status?.status === 'connected').map((s) => s.name));
-      return givenServers.filter((s) => connected.has(s.name));
+      return givenServers.filter((s) => connected.has(s.name)).map((s) => ({ ...s, project: projectKey }));
     } catch {
       return [];
     }
   }
 
-  // Those of every project of the process, one entry each.
+  // Those of every project of the process, one entry for each project and server.
   async function allRunningServers() {
     const found = (await Promise.all(instancesOf(instanceEntry.dataDir).map((entry) => entry.runningServers()))).flat();
     const byId = new Map();
     for (const server of found) {
-      if (server.usesPluginRoot || !byId.has(server.id)) {
-        byId.set(server.id, server);
+      const key = JSON.stringify([server.project, server.id]);
+      if (server.usesPluginRoot || !byId.has(key)) {
+        byId.set(key, server);
       }
     }
     return [...byId.values()];
@@ -555,12 +561,9 @@ async function setup(ctx, options = {}) {
         platform,
         log: options.log || (() => {}),
         runningServers: allRunningServers,
-        onStateChanged: async (generation, { changed }) => {
-          if (changed) {
-            await inAllInstances((entry) => entry.reload(true));
-          } else {
-            await inAllInstances((entry) => entry.check());
-          }
+        onStateChanged: async (generation) => {
+          // each project reloads only what differs for it
+          await inAllInstances((entry) => entry.check());
           // what a sync published is told also when its own project ended meanwhile, by another one
           await (ended ? tellWindows(instanceEntry.dataDir) : emitStateChanged(generation));
         },
@@ -577,6 +580,7 @@ async function setup(ctx, options = {}) {
     return done;
   }
 
+  // force: every kind. Else what `check` does, when the list is another one or something failed.
   function reload(force = false) {
     return inTurn(async () => {
       if (ended) {
@@ -588,7 +592,7 @@ async function setup(ctx, options = {}) {
         return { reloaded: false, generation: applied };
       }
       const { generation } = refreshLocalState();
-      await giveToOpenCode(Object.keys(KINDS));
+      await giveToOpenCode(Object.keys(KINDS).filter((kind) => force || isBehind(kind)));
       if (force) {
         told = shownText(); // whoever forces it tells the windows
       }
@@ -653,7 +657,8 @@ async function setup(ctx, options = {}) {
     }
   }
 
-  // Reads the local clones again, and reloads only the kinds that an edit changed; a rule is read at each message. Returns
+  // Reads the list and the local clones again, and reloads only the kinds that differ for this project; a rule is read at each
+  // message. The generation counts as loaded, or the `reload` that every window sends next would do it all again. Returns
   // whether the settings page has something new to show.
   function check() {
     return inTurn(async () => {
@@ -663,9 +668,7 @@ async function setup(ctx, options = {}) {
       closeLeftClones();
       refreshLocalState();
       const kinds = Object.keys(KINDS).filter(isBehind);
-      if (kinds.length > 0) {
-        await giveToOpenCode(kinds);
-      }
+      await giveToOpenCode(kinds);
       const shown = shownText();
       const news = kinds.length > 0 || shown !== told;
       told = shown;
@@ -894,11 +897,14 @@ async function setup(ctx, options = {}) {
 
   if (ctx?.rpc?.register) {
     const handlers = rpcLib.createRpcHandlers({
+      projectKey,
       getManager,
       reload,
       retryServer: async (ref) => ({ retried: (await inAllInstances((entry) => entry.retryServer(ref))).filter(Boolean).length }),
       getContextInfo: async () => ({
         connections: await answeredStates(), // first: what follows is read after it, as one
+        project: projectKey,
+        directory: projectFolder,
         projectDir,
         builtins,
         failedRepos: state.failed,

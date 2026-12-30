@@ -77,7 +77,8 @@ test('allSetups gives the default and every project, but not one whose preset is
     presets: [{ id: 'default', name: 'Default', ...empty }, { id: 'x', name: 'Backend', enabled: [plugin], excluded: [] }],
     projects: { [A]: { presetId: 'x', enabled: [], excluded: [sql] }, [B]: { presetId: 'gone', ...empty } },
   };
-  assert.deepEqual(allSetups(data).map(({ preset, project }) => [preset.name, project.excluded]), [['Default', []], ['Backend', [sql]]]);
+  assert.deepEqual(allSetups(data).map(({ key, preset, project }) => [key, preset.name, project.excluded]),
+    [['', 'Default', []], [A, 'Backend', [sql]]]);
 });
 
 test('a renamed plugin stays on in every project, whatever its branch, and after the rename is discarded', () => {

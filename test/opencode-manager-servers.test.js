@@ -13,8 +13,7 @@ const { makeGit } = require('../lib/git');
 const managerLib = require('../opencode/manager');
 const { git, writeFile } = require('./helpers');
 const {
-  commitAs, idsOf, pluginDirOf, SERVERS_FILE: FILE, ROOTED, NPX, serversText: file, skillChange: skill, withServers, watching, pinBranch,
-} = require('./opencode-helpers');
+  commitAs, idsOf, pluginDirOf, SERVERS_FILE: FILE, ROOTED, NPX, serversText: file, skillChange: skill, withServers, watching, pinBranch, inProject } = require('./opencode-helpers');
 
 const CURSOR = 'review/mcp.json';
 const AGENT = 'review/opencode/agents/reviewer.md';
@@ -122,7 +121,7 @@ test('upgrade: the servers of a ticked plugin wait, and a changed agent still do
   const empty = { plugins: [{ id: 'review', path: 'review', whole: [], scripts: [], items: [] }] };
   fs.writeFileSync(path.join(m.mgr.paths.codeCacheDir, `${m.key}.json`), JSON.stringify({ version: 4, commits: { [commit]: empty } }));
 
-  const mgr = managerLib.createManager(m.options);
+  const mgr = inProject(managerLib.createManager(m.options));
   await mgr.syncNow();
   assert.equal((await rowOf(m, LINT, mgr)).row.paused.reason, 'added');
   assert.equal((await rowOf(m, TICKETS, mgr)).row.paused.reason, 'added');
@@ -194,7 +193,7 @@ test('marks follow the entry of opencode/mcp.json, not Cursor\'s file, and show 
   delete record.items['review/mcp/lint'];
   delete record.items['review/mcp/tickets'];
   fs.writeFileSync(seen, JSON.stringify(record));
-  const mgr = managerLib.createManager(m.options);
+  const mgr = inProject(managerLib.createManager(m.options));
   const markOf = async (id = LINT) => (await rowOf(m, id, mgr)).row.mark;
   assert.equal(await markOf(), null);
   assert.equal(JSON.parse(fs.readFileSync(seen, 'utf8')).items['review/mcp/lint'].path, FILE);

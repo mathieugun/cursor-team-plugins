@@ -9,7 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const collisions = require('../opencode/collisions');
 const servers = require('../opencode/servers');
-const { makeBase, makeManager, openPlugin } = require('./opencode-helpers');
+const { makeBase, makeManager, openPlugin, PROJECT } = require('./opencode-helpers');
 const { writeFile } = require('./helpers');
 
 const SECRET = 'S3CRET-TOKEN';
@@ -170,7 +170,7 @@ test('a ticked server names the variables that are not set, an unticked one says
   assert.deepEqual(await unset('lint'), ['TICKETS_TOKEN and OTHER aren\'t set where OpenCode runs']);
   assert.deepEqual(await unset('tickets'), ['TICKETS_TOKEN isn\'t set where OpenCode runs']);
   assert.equal(s.fake.given.get('tickets').headers.Authorization, 'Bearer ${TICKETS_TOKEN}', 'still started');
-  await s.handlers.toggleItem({ id: 'team-test:review/mcp/tickets', checked: false }, {});
+  await s.handlers.toggleItem({ project: PROJECT, id: 'team-test:review/mcp/tickets', checked: false }, {});
   assert.deepEqual(await unset('tickets'), []);
   assert.deepEqual([...s.fake.given.keys()], ['lint']);
 });
@@ -222,7 +222,7 @@ test('the windows are told when OpenCode takes the servers after its reload was 
   const s = await session(t, m.options);
   s.fake.late = true;
   for (const checked of [false, true]) {
-    await s.handlers.toggleItem({ id: 'team-test:review/mcp/tickets', checked }, {});
+    await s.handlers.toggleItem({ project: PROJECT, id: 'team-test:review/mcp/tickets', checked }, {});
     const told = s.emits.count;
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.ok(s.emits.count > told, 'told again');
@@ -247,7 +247,7 @@ test('a reload of the servers that never ends delays neither a tick nor a sync',
     promise,
     new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`${what} waits`)), 20000); }),
   ]).finally(() => clearTimeout(timer));
-  await inTime(s.handlers.toggleItem({ id: 'team-test:review/mcp/tickets', checked: false }, {}), 'the tick');
+  await inTime(s.handlers.toggleItem({ project: PROJECT, id: 'team-test:review/mcp/tickets', checked: false }, {}), 'the tick');
   await inTime(s.handlers.syncNow({}, {}), 'the sync');
   assert.ok(reloads > 0);
   assert.deepEqual([...s.fake.given.keys()], ['lint']);
@@ -276,13 +276,13 @@ test('an automatic update asks only about a server that is connected, in any ope
   assert.equal((await first.handlers.syncNow({ timed: true }, {})).results[0].kind, 'updated');
 });
 
-test('a ticked plugin that leaves the marketplace asks about a server connected in another project only', async (t) => {
+test('a change in the plugin of a server asks about one connected in another instance only', async (t) => {
   const m = await makeManager(t, { [FILE]: BOTH });
   const state = path.join(m.mgr.paths.stateDir, `${m.key}.json`);
   await m.mgr.toggleItem({ id: 'team-test:docs', checked: true });
   const first = await session(t, m.options, { fake: { status: { lint: 'failed', tickets: 'failed' } } });
   await session(t, m.options, { projectDir: path.join(m.root, 'other'), fake: { status: { tickets: 'failed' } } });
-  m.push({ '.cursor-plugin/marketplace.json': JSON.stringify({ name: 'team-test', plugins: [{ name: 'review', source: './review' }] }) });
+  m.push({ 'review/notes.md': 'new\n' });
   fs.writeFileSync(state, JSON.stringify({ ...JSON.parse(fs.readFileSync(state, 'utf8')), at: '2000-01-01T00:00:00Z' }));
   const waits = await first.handlers.syncNow({ timed: true }, {});
   assert.deepEqual([waits.results[0].kind, waits.questions.length], ['waiting', 1]);

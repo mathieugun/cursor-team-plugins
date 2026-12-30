@@ -10,7 +10,7 @@ const path = require('path');
 const pausing = require('../lib/pausing');
 const resolvedLib = require('../opencode/resolved');
 const { writeFile, git, commitAll, IDENTITY } = require('./helpers');
-const { SKILL, RULE, ruleText, makeBase, publishedIds, skillOf, rows } = require('./opencode-helpers');
+const { SKILL, RULE, ruleText, makeBase, publishedIds, skillOf, rows, choose, PROJECT } = require('./opencode-helpers');
 
 function filesOf(dir, rel = '') {
   const out = {};
@@ -109,9 +109,10 @@ test('a local clone replaces a managed repository of the same name, until it is 
 });
 
 test('a missing folder and a relative path are rows with an error, and the other repositories load', async (t) => {
-  const { root, remote, write, read, manager, load } = makeBase(t);
+  const { root, remote, write, read, manager, load, options } = makeBase(t);
   const gone = path.join(root, 'gone');
-  write({ repositories: [remote('other')], localRepositories: ['relative/clone', gone], enabled: ['other:review'] });
+  write({ repositories: [remote('other')], localRepositories: ['relative/clone', gone] });
+  choose(options.dataDir, { enabled: ['other:review'] });
   const mgr = manager();
   await mgr.syncNow();
   const [relative, missing, managed] = await rows(mgr);
@@ -374,7 +375,8 @@ test('a clone with a link fails as a whole, keeps its ticks and still replaces t
   const { active, failed } = load();
   assert.deepEqual([active.skills, active.commands, publishedIds(mgr)], [[], [], []]);
   assert.match(failed[0].message, /review\/linked/);
-  assert.deepEqual(resolvedLib.readResolved(mgr.paths.resolvedFile).local[0].enabled, ['team-test:review']);
+  const { projects } = resolvedLib.readResolved(mgr.paths.resolvedFile);
+  assert.deepEqual(projects[PROJECT].local.project.enabled, ['team-test:review']);
 });
 
 test('a Python environment and a folder that cannot be read do not stop a clone', async (t) => {
@@ -464,7 +466,7 @@ test('what an item is and what it says come from one read of its file', async (t
 });
 
 test('an unreadable local clone with slash-named plugins does not confuse @org with @org/review', async (t) => {
-  const { root, write, read, manager, load } = makeBase(t);
+  const { root, manager, load, options } = makeBase(t);
   const mine = path.join(root, 'scoped-local');
   writeFile(mine, '.cursor-plugin/marketplace.json', JSON.stringify({
     name: 'team',
@@ -488,7 +490,7 @@ test('an unreadable local clone with slash-named plugins does not confuse @org w
   // Clone disappears: unticking @org/review/skills/check while @org stays enabled must drop it
   const away = path.join(root, 'scoped-away');
   fs.renameSync(mine, away);
-  write({ ...read(), enabled: ['team:@org'], excluded: [] });
+  choose(options.dataDir, { enabled: ['team:@org'] });
   await mgr.rebuildAndPublish();
   fs.renameSync(away, mine);
   assert.ok(skillOf(load(), 'core'));
@@ -500,7 +502,7 @@ test('an unreadable local clone with slash-named plugins does not confuse @org w
   await mgr.toggleItem({ id: 'team:@org/review/skills/check', checked: true });
   assert.ok(skillOf(load(), 'check'));
   fs.renameSync(mine, away);
-  write({ ...read(), enabled: ['team:@org/review'], excluded: [] });
+  choose(options.dataDir, { enabled: ['team:@org/review'] });
   await mgr.rebuildAndPublish();
   fs.renameSync(away, mine);
   assert.ok(skillOf(load(), 'check'));
@@ -510,7 +512,7 @@ test('an unreadable local clone with slash-named plugins does not confuse @org w
   await mgr.toggleItem({ id: 'team:@org/review', checked: true });
   assert.ok(skillOf(load(), 'core') && skillOf(load(), 'check'));
   fs.renameSync(mine, away);
-  write({ ...read(), enabled: ['team:@org'], excluded: [] });
+  choose(options.dataDir, { enabled: ['team:@org'] });
   await mgr.rebuildAndPublish();
   fs.renameSync(away, mine);
   assert.ok(skillOf(load(), 'core'));

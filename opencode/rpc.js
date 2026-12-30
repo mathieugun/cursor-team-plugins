@@ -43,6 +43,8 @@ const RPC_DEFINITION = {
     setUpdateInterval: METHOD_DEF,
     removeRepository: METHOD_DEF,
     toggleItem: METHOD_DEF,
+    resetChoices: METHOD_DEF,
+    choosePreset: METHOD_DEF,
     getDiff: METHOD_DEF,
     acceptPaused: METHOD_DEF,
     getItemFile: METHOD_DEF,
@@ -69,12 +71,23 @@ function wrapHandler(fn) {
   };
 }
 
-function createRpcHandlers({ getManager, reload, getContextInfo, retryServer }) {
+// projectKey: that of this instance's project.
+function createRpcHandlers({ getManager, reload, getContextInfo, retryServer, projectKey }) {
+  // A change names the project that its window was showing: never one that is worked out here.
+  const target = ({ project }) => {
+    if (typeof project !== 'string' || !project) {
+      throw Object.assign(new Error('The project of the change is required'), { code: 'validation' });
+    }
+    if (project !== projectKey) {
+      throw Object.assign(new Error('This change was for another project. Try again.'), { code: 'stale' });
+    }
+    return project;
+  };
   return {
     getState: wrapHandler(async (input) => {
       const mgr = getManager();
       const info = typeof getContextInfo === 'function' ? await getContextInfo() : {};
-      return mgr.getState({ ...info, shown: input.shown });
+      return mgr.getState({ ...info, settings: Boolean(input.settings), shown: input.shown });
     }),
     syncNow: wrapHandler(async (input) => {
       const mgr = getManager();
@@ -95,8 +108,16 @@ function createRpcHandlers({ getManager, reload, getContextInfo, retryServer }) 
       return mgr.removeRepository({ key: input.key });
     }),
     toggleItem: wrapHandler(async (input) => {
-      const mgr = getManager();
-      return mgr.toggleItem({ id: input.id, checked: input.checked });
+      const project = target(input);
+      return getManager().toggleItem({ project, id: input.id, checked: input.checked });
+    }),
+    resetChoices: wrapHandler(async (input) => {
+      const project = target(input);
+      return getManager().resetChoices({ project, id: input.id });
+    }),
+    choosePreset: wrapHandler(async (input) => {
+      const project = target(input);
+      return getManager().choosePreset({ project, presetId: input.presetId });
     }),
     getDiff: wrapHandler(async (input) => {
       const mgr = getManager();

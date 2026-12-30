@@ -12,7 +12,7 @@ const resolvedLib = require('../opencode/resolved');
 const snapshotsLib = require('../opencode/snapshots');
 const pausing = require('../lib/pausing');
 const { writeFile, git } = require('./helpers');
-const { cachedTestRepo, commitAs, pluginDirOf, readLf, idsOf, linkFile, loadAll, makeManager, openProject, openPlugin } = require('./opencode-helpers');
+const { cachedTestRepo, commitAs, pluginDirOf, readLf, idsOf, linkFile, loadAll, makeManager, openProject, openPlugin, inProject, choose, choicesOf } = require('./opencode-helpers');
 
 // Records a link in the team's repository as git does, on every platform, and pushes it.
 function pushLink(work, rel, target) {
@@ -66,9 +66,9 @@ test('a link keeps the previous snapshot of its repository until the repair, and
 test('a repository added with a link is there after the repair', async (t) => {
   const { root, work, push, options, mgr } = await makeManager(t);
   pushLink(work, 'review/commands/linked.md', '../scripts/check.sh');
-  const fresh = managerLib.createManager({
+  const fresh = inProject(managerLib.createManager({
     ...options, configFile: path.join(root, 'fresh.json'), dataDir: path.join(root, 'fresh'), onStateChanged() {},
-  });
+  }));
   const remote = (await mgr.getState()).repositories[0].url;
   const { key } = await fresh.addRepository({ url: remote });
   const repo = async () => (await fresh.getState()).repositories[0];
@@ -193,10 +193,7 @@ test('a repository that keeps its previous version keeps the items its update re
   await mgr.rebuildAndPublish();
   assert.deepEqual(idsOf(mgr), before);
 
-  const setSelection = (enabled, excluded) => {
-    const config = JSON.parse(fs.readFileSync(options.configFile, 'utf8'));
-    fs.writeFileSync(options.configFile, JSON.stringify({ ...config, enabled, excluded }));
-  };
+  const setSelection = (enabled, excluded) => choose(options.dataDir, { enabled, excluded });
   setSelection(['team-test:review'], ['team-test:review/skills/security-check']);
   await mgr.rebuildAndPublish();
   assert.deepEqual(idsOf(mgr), before.filter((id) => !id.endsWith('/security-check')));
@@ -387,7 +384,8 @@ test('a list that cannot be read stops the publication, and a damaged one delete
   writeFile(clone, 'review/skills/code-review/reference.md', '2');
   await mgr.rebuildAndPublish();
   const list = () => fs.readFileSync(mgr.paths.resolvedFile, 'utf8');
-  const ids = () => fs.readdirSync(path.join(mgr.paths.snapshotsDir, key));
+  const folder = `${key}/${snapshotsLib.pluginFolder('review')}`;
+  const ids = () => fs.readdirSync(path.join(mgr.paths.snapshotsDir, folder));
   const before = { list: list(), ids: ids() };
   assert.equal(before.ids.length, 2);
 
@@ -414,7 +412,7 @@ test('a list that cannot be read stops the publication, and a damaged one delete
   assert.match(loadAll(mgr, root).failed[0].message, /is damaged/);
   await mgr.rebuildAndPublish();
   assert.deepEqual(ids().filter((id) => before.ids.includes(id)), before.ids);
-  assert.deepEqual(Object.keys(JSON.parse(list()).retired).sort(), before.ids.map((id) => `${key}/${id}`).sort());
+  assert.deepEqual(Object.keys(JSON.parse(list()).retired).sort(), before.ids.map((id) => `${folder}/${id}`).sort());
   assert.deepEqual(loadAll(mgr, root).failed, []);
 });
 
@@ -432,7 +430,7 @@ test('a removal whose publication meets an invalid configuration deletes nothing
       },
     };
   };
-  const other = managerLib.createManager(options);
+  const other = inProject(managerLib.createManager(options));
   configLib.openConfig = openConfig;
   await assert.rejects(other.removeRepository({ key }), (err) => err.code === 'config_invalid' && /Nothing was deleted/.test(err.message));
   assert.ok(fs.existsSync(clone));
@@ -460,7 +458,7 @@ test('a file that cannot be read while publishing drops no item', async (t) => {
   const { root, work, push, mgr, key } = await makeManager(t);
   const old = mgr.paths.snapshotsDir;
   const commands = () => loadAll(mgr, root).active.commands.map((c) => c.body);
-  const before = { ids: idsOf(mgr), commands: commands(), id: resolvedLib.readResolved(mgr.paths.resolvedFile).snapshots[key] };
+  const before = { ids: idsOf(mgr), commands: commands(), id: resolvedLib.readResolved(mgr.paths.resolvedFile).snapshots[`${key}/${snapshotsLib.pluginFolder('review')}`] };
   assert.equal(before.commands.length, 1);
   const inNewSnapshot = (name) => (file) => file.startsWith(old) && !file.includes(before.id) && file.endsWith(name);
 
@@ -503,11 +501,12 @@ test('a damaged list stops the publication when the snapshots cannot be listed',
   const { mgr, key, clone } = await makeManager(t);
   writeFile(clone, 'review/skills/code-review/reference.md', '2');
   await mgr.rebuildAndPublish();
-  const ids = () => fs.readdirSync(path.join(mgr.paths.snapshotsDir, key));
+  const plugin = path.join(mgr.paths.snapshotsDir, key, snapshotsLib.pluginFolder('review'));
+  const ids = () => fs.readdirSync(plugin);
   const before = ids();
   assert.equal(before.length, 2);
   fs.writeFileSync(mgr.paths.resolvedFile, '{');
-  const restore = failing(t, 'readdirSync', (file) => file === path.join(mgr.paths.snapshotsDir, key), Infinity);
+  const restore = failing(t, 'readdirSync', (file) => file === plugin, Infinity);
   await assert.rejects(mgr.rebuildAndPublish(), (err) => err.code === 'busy' && /Nothing was published.*EBUSY/.test(err.message));
   restore();
   assert.deepEqual(ids(), before);
@@ -529,17 +528,14 @@ test('unsafe settings turn on nothing: what was published stays, and no reposito
   assert.ok(idsOf(mgr).includes(LINT));
   await mgr.toggleItem({ id: LINT, checked: false });
   const good = JSON.parse(fs.readFileSync(options.configFile, 'utf8'));
-  assert.deepEqual(good.excluded, [LINT]);
+  assert.deepEqual(choicesOf(options.dataDir).excluded, [LINT]);
   push({ 'review/skills/code-review/SKILL.md': '---\nname: code-review\ndescription: d\n---\nnew\n' });
   const before = filesIn(mgr.paths.root);
   const log = [];
-  const other = managerLib.createManager({ ...options, log: (line) => log.push(line) }); // as a new start of OpenCode
+  const other = inProject(managerLib.createManager({ ...options, log: (line) => log.push(line) })); // as a new start of OpenCode
 
   const [remote] = good.repositories;
   const cases = [
-    [{ excluded: LINT }, /"excluded" must be a list/],
-    [{ excluded: [[LINT]] }, /excluded\[0\]/],
-    [{ enabled: {} }, /"enabled" must be a list/],
     [{ repositories: remote }, /"repositories" must be a list/],
     [{ repositories: [{ url: remote, branch: 7 }] }, /repositories\[0\]\.branch/],
     [{ updateIntervalMinutes: '60' }, /"updateIntervalMinutes"/],
@@ -586,7 +582,7 @@ test('a linked configuration takes every change, and one that leads nowhere chan
   await mgr.setUpdateInterval({ minutes: 45 });
   assert.equal(saved().updateIntervalMinutes, 45);
   await mgr.toggleItem({ id: 'team-test:review', checked: false });
-  assert.deepEqual([saved().enabled, idsOf(mgr)], [[], []]);
+  assert.deepEqual([choicesOf(options.dataDir).enabled, idsOf(mgr)], [[], []]);
   await mgr.toggleItem({ id: 'team-test:review', checked: true });
   assert.ok(idsOf(mgr).length > 0);
   assert.ok(fs.lstatSync(options.configFile).isSymbolicLink());
@@ -613,15 +609,12 @@ test('a linked configuration takes every change, and one that leads nowhere chan
 test('a tick that cannot be saved accepts nothing', async (t) => {
   const { options } = await makeManager(t);
   t.mock.method(pausing, 'acceptTurnedOn');
-  const dir = path.join(path.dirname(options.configFile), 'locked');
-  fs.mkdirSync(dir);
-  const configFile = path.join(dir, 'team-plugins.json');
-  fs.copyFileSync(options.configFile, configFile);
-  fs.mkdirSync(`${configFile}.lock`); // no lock can be taken there, as in a folder that is read-only
-  const other = managerLib.createManager({ ...options, configFile });
+  const lock = path.join(options.dataDir, 'setup.json.lock');
+  fs.mkdirSync(lock); // no lock can be taken there, as in a folder that is read-only
+  const other = inProject(managerLib.createManager(options));
   await assert.rejects(other.toggleItem({ id: 'team-test:docs', checked: true }), { code: 'busy' });
   assert.equal(pausing.acceptTurnedOn.mock.callCount(), 0);
-  fs.rmdirSync(`${configFile}.lock`);
+  fs.rmdirSync(lock);
   await other.toggleItem({ id: 'team-test:docs', checked: true });
   assert.equal(pausing.acceptTurnedOn.mock.callCount(), 1);
 });

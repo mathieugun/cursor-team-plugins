@@ -12,9 +12,14 @@ const collisions = require('./collisions');
 const convert = require('./convert');
 const localClones = require('./localClones');
 
-const RESOLVED_VERSION = 1;
+const RESOLVED_VERSION = 2;
 const LOAD_ATTEMPTS = 4;
 const LOAD_RETRY_MS = 40;
+
+// What one project uses of the list: `items`, positions in the list's items, and `local`, its choices in the local clones.
+function emptySetup() {
+  return { items: [], local: { preset: { enabled: [], excluded: [] }, project: { enabled: [], excluded: [] } } };
+}
 
 function emptyResolved() {
   return {
@@ -23,7 +28,33 @@ function emptyResolved() {
     updatedAt: null,
     items: [],
     local: [],
+    default: emptySetup(),
+    projects: {},
   };
+}
+
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+function isSetup(one, count) {
+  const texts = (list) => Array.isArray(list) && list.every((id) => typeof id === 'string');
+  return Boolean(one) && Array.isArray(one.items) && one.items.every((i) => Number.isInteger(i) && i >= 0 && i < count)
+    && [one.local?.preset, one.local?.project].every((row) => texts(row?.enabled) && texts(row?.excluded));
+}
+
+// The setup that a project uses: its own when it chose something, else the default.
+function setupInList(manifest, projectKey) {
+  return Object.hasOwn(manifest.projects, projectKey) ? manifest.projects[projectKey] : manifest.default;
+}
+
+// The items and local clones of the list that `setups` (entries of it) use. A clone is named only for those who ticked
+// something in it, with their choices (localClones.js).
+function usedBy(manifest, setups) {
+  const positions = new Set(setups.flatMap((one) => one.items));
+  const local = (manifest.local || []).map((entry) => ({
+    ...entry,
+    setups: setups.map((one) => one.local).filter((one) => localClones.ticksIn(one, entry?.repoName)),
+  }));
+  return { items: manifest.items.filter((_, i) => positions.has(i)), local: local.filter((entry) => entry.setups.length > 0) };
 }
 
 // { manifest } with an empty one when there is no file yet; also `error` when the file can't be read, or `damaged` when it
@@ -44,7 +75,11 @@ function readList(file) {
       parsed.version === RESOLVED_VERSION &&
       typeof parsed.generation === 'number' &&
       Number.isFinite(parsed.generation) &&
-      Array.isArray(parsed.items)
+      Array.isArray(parsed.items) &&
+      Array.isArray(parsed.local) &&
+      isSetup(parsed.default, parsed.items.length) &&
+      isObject(parsed.projects) &&
+      Object.values(parsed.projects).every((one) => isSetup(one, parsed.items.length))
     ) {
       return { manifest: parsed };
     }
@@ -68,16 +103,20 @@ function readForPublication(file) {
   }
 }
 
-// next: { items, local, snapshots, retired, errors }. local: the local clones in use (opencode/localClones.js), each with what
-// is ticked in it; their items are read from the clone by each session. snapshots: repository key -> the id of its current snapshot. retired: the
-// replaced snapshots still kept -> when they were replaced. errors: repository key -> why its items and snapshot are those of
-// an earlier publication. The generation moves, and sessions reload, only when the items, the local clones or the snapshots do.
-async function writeResolved(file, lockFile, { items = [], local = [], snapshots = {}, retired = {}, errors = {} } = {}) {
+// next: { items, local, default, projects, snapshots, retired, errors }. items: what at least one project uses, each once.
+// local: the local clones in use (opencode/localClones.js); their items are read from the clone by each session. default and
+// projects (by their key): what each uses (emptySetup). snapshots: '<repository key>/<plugin folder>' -> the id of the
+// current snapshot of that plugin. retired: the replaced snapshots still kept -> when they were replaced. errors: repository
+// key -> why its items and snapshots are those of an earlier publication. The generation moves, and sessions look again,
+// only when the items, the local clones, the setups or the snapshots do.
+async function writeResolved(file, lockFile, {
+  items = [], local = [], default: fallback = emptySetup(), projects = {}, snapshots = {}, retired = {}, errors = {},
+} = {}) {
   const locked = await withLockRetry({ lockFile, attempts: 100, delayMs: 50 }, () => {
     const current = readForPublication(file).manifest;
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-    const sameContent = current.generation > 0 && same(current.items, items) && same(current.local || [], local)
-      && same(current.snapshots || {}, snapshots);
+    const sameContent = current.generation > 0 && same(current.items, items) && same(current.local, local)
+      && same(current.default, fallback) && same(current.projects, projects) && same(current.snapshots || {}, snapshots);
     if (sameContent && same(current.retired || {}, retired) && same(current.errors || {}, errors)) {
       return current;
     }
@@ -86,7 +125,9 @@ async function writeResolved(file, lockFile, { items = [], local = [], snapshots
       generation: sameContent ? current.generation : current.generation + 1,
       updatedAt: new Date().toISOString(),
       items,
-      ...(local.length > 0 ? { local } : {}),
+      local,
+      default: fallback,
+      projects,
       snapshots,
       ...(Object.keys(retired).length > 0 ? { retired } : {}),
       ...(Object.keys(errors).length > 0 ? { errors } : {}),
@@ -129,9 +170,14 @@ function readItems(manifest) {
 
 // Reads the list and its files without a lock. A publication may remove a snapshot meanwhile, and another program may hold a
 // file for a moment: everything is read again, from the list as it is then. The local clones come first, as in Cursor, and
-// are read once, from the last list. storageRoot: the plugin's storage, where no clone may be.
-function loadActiveFromResolved({ resolvedFile, storageRoot = path.dirname(resolvedFile), projectDir = '', builtins = {}, env, home, platform, managedDir } = {}) {
+// are read once, from the last list. storageRoot: the plugin's storage, where no clone may be. projectKey: whose items are
+// read; nothing is read of another project's, so that it can't fail this one. `dirs`: the local clones that it gets items from.
+function loadActiveFromResolved({
+  resolvedFile, storageRoot = path.dirname(resolvedFile), projectKey = '', projectDir = '', builtins = {}, env, home, platform,
+  managedDir,
+} = {}) {
   let manifest;
+  let used;
   let read;
   for (let attempt = 1; attempt <= LOAD_ATTEMPTS; attempt++) {
     if (attempt > 1) {
@@ -139,7 +185,8 @@ function loadActiveFromResolved({ resolvedFile, storageRoot = path.dirname(resol
     }
     const list = readList(resolvedFile);
     manifest = list.manifest;
-    read = readItems(manifest);
+    used = usedBy(manifest, [setupInList(manifest, projectKey)]);
+    read = readItems(used);
     if (list.error || list.damaged) {
       const message = list.error ? list.error.message : `${resolvedFile} is damaged; sync again in OpenCode Desktop`;
       read.failed.push({ repoKey: '', repoName: 'All repositories', message });
@@ -148,7 +195,7 @@ function loadActiveFromResolved({ resolvedFile, storageRoot = path.dirname(resol
       break;
     }
   }
-  const clones = localClones.readAll(manifest.local, storageRoot);
+  const clones = localClones.readAll(used.local, storageRoot);
   read = { items: [...clones.items, ...read.items], failed: [...clones.failed, ...read.failed] };
   const local = collisions.discoverLocalItems({ projectDir, env, home, platform, managedDir });
   const resolved = collisions.resolveCollisions({ items: read.items, builtins, local });
@@ -156,6 +203,7 @@ function loadActiveFromResolved({ resolvedFile, storageRoot = path.dirname(resol
     generation: manifest.generation,
     failed: read.failed,
     listed: clones.listed,
+    dirs: used.local.filter((entry) => clones.items.some((item) => item.repoKey === entry.repoKey)).map((entry) => entry.dir),
     active: resolved.active,
     collisions: resolved.collisions,
     shadowed: read.items.filter(({ id }) => resolved.collisions.has(id))
@@ -166,7 +214,10 @@ function loadActiveFromResolved({ resolvedFile, storageRoot = path.dirname(resol
 
 module.exports = {
   RESOLVED_VERSION,
+  emptySetup,
   emptyResolved,
+  setupInList,
+  usedBy,
   readResolved,
   readForPublication,
   writeResolved,

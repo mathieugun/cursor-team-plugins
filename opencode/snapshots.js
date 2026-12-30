@@ -1,8 +1,8 @@
 'use strict';
 
-// One-way snapshots of managed clones: `snapshots/<repository key>/<id>/<plugin folder>/`, one per version of a repository's
-// ticked plugins. A published one is never written to again: an update builds another, and resolved.json, replaced in one
-// step, says which is current. Never writes back to clones; enforces pausing.pauseStateMatches and held-script safety.
+// One-way snapshots of managed clones: `snapshots/<repository key>/<plugin folder>/<id>/`, one per version of each ticked
+// plugin, so that a change of one leaves the paths of the others, and what runs from them. A published one is never written
+// to again: an update builds another, and resolved.json, replaced in one step, says which is current. Never writes back to clones; enforces pausing.pauseStateMatches and held-script safety.
 
 const crypto = require('crypto');
 const fs = require('fs');
@@ -163,37 +163,33 @@ async function* wantedFiles({ gitPath, repoDir, plugin, currentDir, record, clon
 
 // Whether a snapshot holds exactly what it should. Read each time rather than remembered: an agent or a script can write
 // to a snapshot, and its files must not stay changed.
-async function isUpToDate(currentRoot, options) {
-  if (!currentRoot || !fs.existsSync(currentRoot)) {
+async function isUpToDate(currentDir, options) {
+  if (!currentDir || !fs.existsSync(currentDir)) {
     return false;
   }
   let extra;
   try {
-    extra = new Set(listFiles(currentRoot));
+    extra = new Set(listFiles(currentDir));
   } catch {
     return false; // damaged: a new one replaces it
   }
-  for (const plugin of options.plugins) {
-    const folder = pluginFolder(plugin.name);
-    const currentDir = path.join(currentRoot, folder);
-    for await (const { rel, bytes, exec } of wantedFiles({ ...options, plugin, currentDir })) {
-      if (!extra.delete(`${folder}/${rel}`) || !filesEqualAndModeMatches(path.join(currentDir, ...rel.split('/')), bytes, exec)) {
-        return false;
-      }
+  for await (const { rel, bytes, exec } of wantedFiles({ ...options, currentDir })) {
+    if (!extra.delete(rel) || !filesEqualAndModeMatches(path.join(currentDir, ...rel.split('/')), bytes, exec)) {
+      return false;
     }
   }
   return extra.size === 0;
 }
 
-// The snapshot for the plugins of one repository (each { name, dir, path, held, heldAgents }): { ok: true, id }, the current one when
-// nothing changed, else a new one, which nothing uses before resolved.json names it. Or { ok: false } with `stale` or
+// The snapshot of one plugin ({ name, dir, path, held, heldAgents }): { ok: true, id }, the current one when nothing changed,
+// else a new one, which nothing uses before resolved.json names it. Or { ok: false } with `stale` or
 // `unverifiable`. Call it under the checkout lock.
 async function prepareSnapshot({
   gitPath = 'git',
   repoDir,
-  repoSnapshotsDir,
+  pluginSnapshotsDir,
   currentId = '',
-  plugins,
+  plugin,
   record = null,
   cloneKey = '',
   checkout = '',
@@ -211,27 +207,23 @@ async function prepareSnapshot({
     return { ok: false, stale: true };
   }
 
-  const currentRoot = currentId && path.join(repoSnapshotsDir, currentId);
-  const options = { gitPath, repoDir, plugins, record, cloneKey };
+  const currentDir = currentId && path.join(pluginSnapshotsDir, currentId);
+  const options = { gitPath, repoDir, plugin, record, cloneKey };
   let id = currentId;
-  if (!(await isUpToDate(currentRoot, options))) {
+  if (!(await isUpToDate(currentDir, options))) {
     id = newId();
-    const root = path.join(repoSnapshotsDir, id);
+    const root = path.join(pluginSnapshotsDir, id);
     fs.mkdirSync(root, { recursive: true });
-    for (const plugin of plugins) {
-      const folder = pluginFolder(plugin.name);
-      const currentDir = currentRoot && path.join(currentRoot, folder);
-      for await (const { rel, bytes, exec } of wantedFiles({ ...options, plugin, currentDir })) {
-        writeSnapshotFile(path.join(root, folder, ...rel.split('/')), bytes, exec);
-      }
+    for await (const { rel, bytes, exec } of wantedFiles({ ...options, currentDir })) {
+      writeSnapshotFile(path.join(root, ...rel.split('/')), bytes, exec);
     }
   }
   return stateCheck() ? { ok: true, id } : { ok: false, stale: true };
 }
 
-// The replaced snapshots to keep, as { '<repository key>/<id>': when it was replaced }: those of the last 7 days, and the
-// latest of each repository that has a current one. `previous` and `current`: repository key -> id, before and after.
-// `isConfigured`: whether a repository is still in the settings; nothing of a removed one stays.
+// The replaced snapshots to keep, as { '<repository key>/<plugin folder>/<id>': when it was replaced }: those of the last 7
+// days, and the latest of each plugin that has a current one. `previous` and `current`: '<repository key>/<plugin folder>' ->
+// id, before and after. `isConfigured`: whether a repository is still in the settings; nothing of a removed one stays.
 function retiredSnapshots({ retired = {}, previous = {}, current, isConfigured, now = Date.now() }) {
   const all = { ...retired };
   for (const [key, id] of Object.entries(previous)) {
@@ -242,17 +234,18 @@ function retiredSnapshots({ retired = {}, previous = {}, current, isConfigured, 
   const latest = new Set();
   const out = {};
   for (const [name, at] of Object.entries(all).sort((a, b) => (a[1] < b[1] ? 1 : -1))) {
-    const key = name.slice(0, name.indexOf('/'));
-    const isLatest = current[key] !== undefined && !latest.has(key);
-    latest.add(key);
-    if (isConfigured(key) && (isLatest || now - Date.parse(at) < KEEP_MS)) {
+    const plugin = name.slice(0, name.lastIndexOf('/'));
+    const isLatest = current[plugin] !== undefined && !latest.has(plugin);
+    latest.add(plugin);
+    if (isConfigured(plugin.slice(0, plugin.indexOf('/'))) && (isLatest || now - Date.parse(at) < KEEP_MS)) {
       out[name] = at;
     }
   }
   return out;
 }
 
-// The snapshots on disk, as { key, id }. Only real folders are entered: a link would lead out of the storage.
+// The snapshots on disk, as { plugin: '<repository key>/<plugin folder>', id }. Only real folders are entered: a link would
+// lead out of the storage.
 function listSnapshots(snapshotsDir) {
   const entriesOf = (dir) => {
     try {
@@ -262,35 +255,38 @@ function listSnapshots(snapshotsDir) {
       return [];
     }
   };
-  return entriesOf(snapshotsDir)
-    .filter((e) => e.isDirectory())
-    .flatMap(({ name: key }) => entriesOf(path.join(snapshotsDir, key)).map(({ name: id }) => ({ key, id })));
+  const foldersOf = (dir) => entriesOf(dir).filter((e) => e.isDirectory()).map((e) => e.name);
+  return foldersOf(snapshotsDir).flatMap((key) => foldersOf(path.join(snapshotsDir, key)).flatMap((folder) =>
+    entriesOf(path.join(snapshotsDir, key, folder)).map(({ name: id }) => ({ plugin: `${key}/${folder}`, id }))));
 }
 
 // Every snapshot on disk, as if replaced now. Throws when they can't be listed: one left out would be deleted.
 function allAsRetired(snapshotsDir) {
   const now = new Date().toISOString();
   const all = readStrictly(() => listSnapshots(snapshotsDir));
-  return Object.fromEntries(all.map(({ key, id }) => [`${key}/${id}`, now]));
+  return Object.fromEntries(all.map(({ plugin, id }) => [`${plugin}/${id}`, now]));
 }
 
-// Removes every snapshot that isn't in `keep` ('<repository key>/<id>'): expired ones and builds that were never published.
+// Removes every snapshot that isn't in `keep` ('<repository key>/<plugin folder>/<id>'): expired ones and builds that were never published.
 // One that can't be removed is tried again at the next publication.
 function removeOtherSnapshots(snapshotsDir, keep, log = () => {}) {
-  for (const { key, id } of listSnapshots(snapshotsDir)) {
-    if (keep.has(`${key}/${id}`)) {
+  for (const { plugin, id } of listSnapshots(snapshotsDir)) {
+    if (keep.has(`${plugin}/${id}`)) {
       continue;
     }
+    const folder = path.join(snapshotsDir, plugin);
     try {
-      removeTree(path.join(snapshotsDir, key, id));
+      removeTree(path.join(folder, id));
     } catch (err) {
-      log(`cannot remove the old snapshot ${key}/${id}: ${err.message}`);
+      log(`cannot remove the old snapshot ${plugin}/${id}: ${err.message}`);
       continue;
     }
-    try {
-      fs.rmdirSync(path.join(snapshotsDir, key));
-    } catch {
-      // not empty
+    for (const empty of [folder, path.dirname(folder)]) {
+      try {
+        fs.rmdirSync(empty);
+      } catch {
+        // not empty
+      }
     }
   }
 }

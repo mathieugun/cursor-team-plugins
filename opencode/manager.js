@@ -19,7 +19,7 @@ const pausing = require('../lib/pausing');
 const polling = require('../lib/polling');
 const { hasCredentials, openCodeResult, redactUrls, withoutCredentials } = require('../lib/remoteErrors');
 const repos = require('../lib/repos');
-const selection = require('../lib/selection');
+const setup = require('../lib/setup');
 const sync = require('../lib/sync');
 const { repoStatus } = require('../lib/treeModel');
 const updates = require('../lib/updates');
@@ -85,14 +85,27 @@ function withTreeNames(code, plugins, repoDir) {
   return { ...code, plugins: code.plugins.map(named) };
 }
 
-// Whether the user still wants a published item, from their list alone: its catalog may not list it any more, or be
-// unreadable.
-function stillTicked(merged, user, item) {
-  const has = (list, id) => {
-    const [now] = repos.normalizeIds(merged, [id]);
-    return list.includes(now);
+// The setup of a project, '' for the default's. One whose preset is missing runs nothing.
+function setupFor(data, projectKey) {
+  try {
+    return setup.setupOf(data, projectKey);
+  } catch {
+    return { preset: { enabled: [], excluded: [] }, project: { enabled: [], excluded: [] } };
+  }
+}
+
+// The ids of a setup that belong to one of `clones` (localClonesOf), brought up to date, with the name that the clone is
+// published under. Only those: a choice elsewhere doesn't show as a change of the list.
+function localChoices({ preset, project }, clones, merged) {
+  const names = new Set(clones.map(({ entry }) => entry.repoName));
+  const published = (id) => {
+    const repo = repos.repoOfId(id);
+    const kept = clones.find(({ aliases }) => aliases.includes(repo));
+    return kept ? kept.entry.repoName + id.slice(repo.length) : id;
   };
-  return has(user.enabled, item.pluginId) ? !has(user.excluded, item.id) : has(user.enabled, item.id);
+  const now = (ids) => [...new Set(repos.normalizeIds(merged, ids).map(published))].filter((id) => names.has(repos.repoOfId(id))).sort();
+  const lists = (row) => ({ enabled: now(row.enabled), excluded: now(row.excluded) });
+  return { preset: lists(preset), project: lists(project) };
 }
 
 // What accepting a paused entry takes. The window shows it, so an update that arrives meanwhile is not accepted with it.
@@ -154,9 +167,9 @@ function createManager({
     return task;
   }
 
-  // Reads the configuration for a change: throws when it is invalid.
-  function validConfig() {
-    const cfgRes = store.read();
+  // Reads the configuration for a change: throws when it is invalid. projectKey: the project that is changed.
+  function validConfig(projectKey) {
+    const cfgRes = store.read(projectKey);
     if (!cfgRes.ok) {
       throw new config.ConfigInvalidError(`Invalid configuration in ${cfgRes.file}: ${cfgRes.error}`, cfgRes.file);
     }
@@ -243,9 +256,11 @@ function createManager({
         file: paths.repoNamesFile, named, readable: (d) => catalogs.has(d.key) && !catalogs.get(d.key).missing, log: safeLog,
       }),
     });
-    const { user, eff: rawEff } = configured.selectionOf({ catalog: merged, user: cfgRes.config });
+    // What at least one project ticks: pauses and snapshots are decided on it. It is never what one project gets.
+    const setups = setup.allSetups(cfgRes.setup);
+    const rawEff = configured.selectionOfAll({ catalog: merged, setups });
     const activeEntries = active.map((desc) => ({ desc, catalog: catalogs.get(desc.key) }));
-    return { descs, activeEntries, merged, user, rawEff, readErrors, checkouts, config: cfgRes.config };
+    return { descs, activeEntries, merged, setups, setup: cfgRes.setup, rawEff, readErrors, checkouts };
   }
 
   // The pauses of one repository. Throws when git or a file of the clone can't be read.
@@ -361,26 +376,19 @@ function createManager({
     return result.kind === 'busy' ? 'locked' : result.kind;
   }
 
-  // The entries of the local clones in use, for the published list. One that can't be read has no name but its folder's: it
-  // keeps the entry it had, without what was unticked since, so that it comes back by itself.
-  function localEntries({ activeEntries, readErrors, user, merged, previous }) {
+  // The local clones of the published list, as { entry, aliases }. One that can't be read has no name but its folder's: it
+  // keeps the name it had, so that it comes back by itself, and `aliases` are the names that its ids can be written with.
+  function localClonesOf({ activeEntries, readErrors, previous }) {
     const names = new Set(activeEntries.map(({ desc }) => desc.name));
     return activeEntries.filter(({ desc }) => desc.kind === 'local' && repos.isAbsolutePath(desc.source, platform)).map(({ desc, catalog: cat }) => {
       const before = readErrors.has(desc.key) && cat.missing && previous.find((e) => e?.repoKey === desc.key);
       if (!before || (before.repoName !== desc.name && names.has(before.repoName))) {
-        return localClones.entryOf(desc, user);
+        return { entry: localClones.entryOf(desc), aliases: [] };
       }
-      const beforeIds = [...before.enabled, ...(before.excluded || [])].map((x) => repos.normalizeIds(merged, [x])[0]);
-      const still = (id) => {
-        const [now] = repos.normalizeIds(merged, [id]);
-        const isParent = beforeIds.some((x) => x !== now && x.startsWith(`${now}/`) && repos.CHILD_SUFFIX.test(x.slice(now.length + 1)));
-        if (!isParent && user.enabled.some((p) => now.startsWith(`${p}/`) && repos.CHILD_SUFFIX.test(now.slice(p.length + 1)))) {
-          return !user.excluded.includes(now);
-        }
-        return user.enabled.includes(now);
-      };
-      return { ...before, dir: desc.dir, enabled: before.enabled.filter(still) };
-    }).filter((entry) => entry.enabled.length > 0);
+      const aliases = [desc.name, ...(desc.formerNames || []), ...(before.formerNames || [])]
+        .filter((name) => name === desc.name || !names.has(name));
+      return { entry: { ...before, dir: desc.dir }, aliases };
+    });
   }
 
   async function rebuildAndPublishUnlocked() {
@@ -403,10 +411,10 @@ function createManager({
           throw codedError('busy', `Nothing was published: cannot list the snapshots: ${err.message}`);
         }
       }
-      const { descs, activeEntries, merged, user, rawEff, readErrors, checkouts } = await loadCatalogsAndSelection(cfgRes);
+      const { descs, activeEntries, merged, setups, setup: data, rawEff, readErrors, checkouts } = await loadCatalogsAndSelection(cfgRes);
       const pauseByRepo = await evaluatePauses({ activeEntries, merged, rawEff, readErrors, checkouts, manifest: prevManifest });
       const itemsByRepo = new Map(); // repository key -> its items to publish, in order
-      const current = {}; // repository key -> the id of its snapshot
+      const current = {}; // '<repository key>/<plugin folder>' -> the id of its snapshot
       const unverifiableRepos = new Set();
       const locked = new Set(); // those whose checkout another process holds
       const seen = new Set(); // those whose lock was free
@@ -452,26 +460,37 @@ function createManager({
           keepPrevious(desc, 'This checkout could not be verified for pausing');
           continue;
         }
-        const repoSnapshotsDir = path.join(paths.snapshotsDir, desc.key);
-        const build = () =>
-          snapshots.prepareSnapshot({
-            gitPath,
-            repoDir: desc.dir,
-            repoSnapshotsDir,
-            currentId: prevManifest.snapshots?.[desc.key],
-            plugins: plugins.map((p) => ({
-              name: p.pluginName,
-              dir: p.dir,
-              path: updates.pluginPath(p, desc.dir),
-              held: repoPause.held.get(p.name) || null,
-              heldAgents: repoPause.agents.get(p.name) || null,
-            })),
-            record: repoPause.record,
-            cloneKey: desc.key,
-            checkout: repoPause.checkout,
-            recordFile: repoPause.recordFile,
-            acceptedRevision: repoPause.record.revision,
-          });
+        // Each plugin has its own snapshot. All are made under one checkout lock, and if one fails, the whole repository
+        // keeps what it had.
+        const build = async () => {
+          const made = [];
+          for (const p of plugins) {
+            const folder = `${desc.key}/${snapshots.pluginFolder(p.pluginName)}`;
+            const one = await snapshots.prepareSnapshot({
+              gitPath,
+              repoDir: desc.dir,
+              pluginSnapshotsDir: path.join(paths.snapshotsDir, folder),
+              currentId: prevManifest.snapshots?.[folder],
+              plugin: {
+                name: p.pluginName,
+                dir: p.dir,
+                path: updates.pluginPath(p, desc.dir),
+                held: repoPause.held.get(p.name) || null,
+                heldAgents: repoPause.agents.get(p.name) || null,
+              },
+              record: repoPause.record,
+              cloneKey: desc.key,
+              checkout: repoPause.checkout,
+              recordFile: repoPause.recordFile,
+              acceptedRevision: repoPause.record.revision,
+            });
+            if (!one.ok) {
+              return one;
+            }
+            made.push({ name: p.name, folder, id: one.id });
+          }
+          return { ok: true, made };
+        };
         const built = await sync.withCheckoutLock({ lockFile: desc.lockFile, repo: desc.dir, log: safeLog }, () =>
           build().catch((err) => ({ ok: false, message: err.message })),
         );
@@ -488,7 +507,8 @@ function createManager({
           keepPrevious(desc, `Cannot copy its plugins${built.message ? `: ${built.message}` : ''}`);
           continue;
         }
-        const inSnapshot = (p) => pluginInSnapshot(p, path.join(repoSnapshotsDir, built.id, snapshots.pluginFolder(p.pluginName)));
+        const dirs = new Map(built.made.map(({ name, folder, id }) => [name, path.join(paths.snapshotsDir, folder, id)]));
+        const inSnapshot = (p) => pluginInSnapshot(p, dirs.get(p.name));
         try {
           const items = readStrictly(() =>
             effective.effectivePlugins({ plugins: plugins.map(inSnapshot), selection: rawEff }).flatMap(effective.publishedItems),
@@ -501,7 +521,9 @@ function createManager({
           keepPrevious(desc, `Cannot read its new snapshot: ${err.message}`);
           continue;
         }
-        current[desc.key] = built.id;
+        for (const { folder, id } of built.made) {
+          current[folder] = id;
+        }
       }
 
       if (stale) {
@@ -523,15 +545,55 @@ function createManager({
         continue;
       }
 
-      // An item unticked since then goes; one that the catalog no longer lists stays.
+      // A repository that keeps what it had: an item unticked since then goes, one that the catalog no longer lists stays.
+      // Each project's selection is worked out on a catalog of those items alone, by the same rules as for the others.
+      const keptCatalogs = new Map(); // repository key -> that catalog
+      const nowIds = new Map(); // a kept item -> its ids as they are now
       for (const key of unverifiableRepos) {
-        const preserved = prevManifest.items.filter((item) => item?.repoKey === key && stillTicked(merged, user, item));
-        if (preserved.length > 0) {
-          itemsByRepo.set(key, preserved);
-          current[key] = prevManifest.snapshots?.[key];
+        const previous = prevManifest.items.filter((item) => item?.repoKey === key);
+        const now = (id) => repos.normalizeIds(merged, [id])[0];
+        const plugins = new Map();
+        for (const item of previous) {
+          const ids = { pluginId: now(item.pluginId), id: now(item.id) };
+          nowIds.set(item, ids);
+          if (!plugins.has(ids.pluginId)) {
+            plugins.set(ids.pluginId, { name: ids.pluginId, children: [] });
+          }
+          plugins.get(ids.pluginId).children.push({ id: ids.id });
+        }
+        const kept = { ...merged, plugins: [...plugins.values()] };
+        const wanted = configured.selectionOfAll({ catalog: kept, setups });
+        const preserved = previous.filter((item) => wanted.get(nowIds.get(item).pluginId)?.included.has(nowIds.get(item).id));
+        if (preserved.length === 0) {
+          continue;
+        }
+        keptCatalogs.set(key, kept);
+        itemsByRepo.set(key, preserved);
+        for (const item of preserved) {
+          const folder = `${key}/${snapshots.pluginFolder(item.pluginName)}`;
+          current[folder] = prevManifest.snapshots?.[folder];
         }
       }
       const items = activeEntries.flatMap(({ desc }) => itemsByRepo.get(desc.key) || []);
+
+      // What the default and each project use of the list.
+      const projectKeys = Object.keys(data.projects).sort();
+      const allClones = localClonesOf({ activeEntries, readErrors, previous: prevManifest.local });
+      const choices = ['', ...projectKeys].map((projectKey) => localChoices(setupFor(data, projectKey), allClones, merged));
+      const clones = allClones.filter(({ entry }) => choices.some((one) => localClones.ticksIn(one, entry.repoName)));
+      const usedByProject = (projectKey) => {
+        const { preset, project } = setupFor(data, projectKey);
+        const effIn = (cat) => configured.selectionOf({ catalog: cat, user: preset, project }).eff;
+        const eff = effIn(merged);
+        const keptEffs = new Map([...keptCatalogs].map(([key, cat]) => [key, effIn(cat)]));
+        return {
+          items: items.flatMap((item, i) => {
+            const { pluginId, id } = nowIds.get(item) || item;
+            return (keptEffs.get(item.repoKey) || eff).get(pluginId)?.included.has(id) ? [i] : [];
+          }),
+          local: localChoices({ preset, project }, clones, merged),
+        };
+      };
 
       const known = new Set(descs.map((d) => d.key));
       const retired = snapshots.retiredSnapshots({
@@ -544,7 +606,9 @@ function createManager({
       // was built is only a folder that nothing names.
       const written = await resolved.writeResolved(paths.resolvedFile, paths.resolvedLockFile, {
         items,
-        local: localEntries({ activeEntries, readErrors, user, merged, previous: prevManifest.local || [] }),
+        local: clones.map(({ entry }) => entry),
+        default: usedByProject(''),
+        projects: Object.fromEntries(projectKeys.map((projectKey) => [projectKey, usedByProject(projectKey)])),
         snapshots: Object.fromEntries(Object.entries(current).sort(([a], [b]) => (a < b ? -1 : 1))), // compared as text
         retired,
         errors,
@@ -581,18 +645,21 @@ function createManager({
     return locked.value;
   }
 
-  // Each item says three things that can differ: `selected`, what the user ticked; `published`, whether the current generation
-  // holds it; `loaded`, whether the asking project gave it to OpenCode (loadedItems: { repoKey, id }).
+  // settings: the answer for the settings page, which stands beside no chat: the default's setup, what any project uses as
+  // `published`, and nothing of what is loaded, as `loaded` is then `selected && published`. Else the answer of one project:
+  // `project` is its key, `directory` its folder.
+  // Each item says three things that can differ: `selected`, what the project ticked; `published`, whether the current
+  // generation holds it for it; `loaded`, whether the asking project gave it to OpenCode (loadedItems: { repoKey, id }).
   // refusedItems: what OpenCode refused there, in the same form.
   // `shadowedItems`: what that project found published but left out because of its name ({ repoKey, id, collision }).
   // connections: what OpenCode says of the team servers there ({ repoKey, id, status, reason?, code? }).
   // shown: what the window's views opened themselves at (marks.js rowsToOpen).
   async function getState({
-    projectDir = '', builtins = {}, failedRepos = [], loadedItems = [], refusedItems = [], shadowedItems = null, connections = [],
-    shown = [],
+    settings = false, project: projectKey = '', directory = '', projectDir = '', builtins = {}, failedRepos = [], loadedItems = [],
+    refusedItems = [], shadowedItems = null, connections = [], shown = [],
   } = {}) {
     const manifest = resolved.readResolved(paths.resolvedFile);
-    const cfgRes = store.read();
+    const cfgRes = store.read(settings ? '' : projectKey);
     if (!cfgRes.ok) {
       return {
         generation: manifest.generation,
@@ -606,19 +673,19 @@ function createManager({
       };
     }
 
-    const { descs, activeEntries, merged, user, rawEff, readErrors, checkouts } = await loadCatalogsAndSelection(cfgRes);
+    const { descs, activeEntries, merged, setup: data, rawEff, readErrors, checkouts } = await loadCatalogsAndSelection(cfgRes);
     const pauseByRepo = await evaluatePauses({ activeEntries, merged, rawEff, readErrors, checkouts });
-    const local = collisions.discoverLocalItems({ projectDir, env, home, platform });
+    const chosen = setupFor(data, settings ? '' : projectKey);
+    const view = configured.selectionOf({ catalog: merged, user: chosen.preset, project: chosen.project });
+    const local = settings ? [] : collisions.discoverLocalItems({ projectDir, env, home, platform });
     const summaries = await readMarks({ activeEntries, pauseByRepo, readErrors, checkouts });
 
     const effectives = activeEntries.flatMap(({ desc }) =>
-      effective.effectivePlugins({ plugins: merged.plugins.filter((p) => p.repoKey === desc.key), selection: rawEff }),
+      effective.effectivePlugins({ plugins: merged.plugins.filter((p) => p.repoKey === desc.key), selection: view.eff }),
     );
-    const { collisions: collisionMap } = collisions.resolveCollisions({
-      items: effectives.flatMap(({ items }) => effective.itemsToLoad(items)),
-      builtins,
-      local,
-    });
+    // a name is taken in a project, by what it has and by its own files
+    const collisionMap = settings ? new Map()
+      : collisions.resolveCollisions({ items: effectives.flatMap(({ items }) => effective.itemsToLoad(items)), builtins, local }).collisions;
     // The ids that items published or loaded earlier have now. An id starts with the name of its repository, which can change
     // or go to another repository: only `repoKey` says whose item it is. Renames are followed for the unknown ids alone, as
     // each one goes through the whole catalog.
@@ -629,22 +696,29 @@ function createManager({
         .map(({ id, repoKey }) => `${nameOf.get(repoKey)}${id.slice(id.indexOf(':'))}`);
       return new Set([...ids.filter((id) => known.has(id)), ...repos.normalizeIds(merged, ids.filter((id) => !known.has(id)))]);
     };
-    const published = currentIds([...manifest.items, ...localClones.readAll(manifest.local, paths.root).items]);
-    const loaded = currentIds(loadedItems);
-    const refused = currentIds(refusedItems);
-    const shadowed = new Map((shadowedItems || []).flatMap((item) => [...currentIds([item])].map((id) => [id, item.collision])));
+    const used = resolved.usedBy(manifest, settings
+      ? [manifest.default, ...Object.values(manifest.projects)]
+      : [resolved.setupInList(manifest, projectKey)]);
+    const published = currentIds([...used.items, ...localClones.readAll(used.local, paths.root).items]);
+    const loaded = currentIds(settings ? [] : loadedItems);
+    const refused = currentIds(settings ? [] : refusedItems);
+    const shadowedHere = settings ? null : shadowedItems;
+    const shadowed = new Map((shadowedHere || []).flatMap((item) => [...currentIds([item])].map((id) => [id, item.collision])));
     // `ref`: the server as the project was given it, which `retryServer` takes.
-    const connected = new Map(connections.flatMap(({ repoKey, id, ...connection }) =>
+    const connected = new Map((settings ? [] : connections).flatMap(({ repoKey, id, ...connection }) =>
       [...currentIds([{ repoKey, id }])].map((now) => [now, { ...connection, ref: { repoKey, id } }])));
     // Why a published item isn't loaded is what the project found in the snapshots: the winner can be gone from the clones, or
     // not be published yet. For the others, what is ticked in the clones tells what is coming.
     const collisionOf = ({ id, selected }) => {
-      const left = shadowedItems && selected && published.has(id) && !loaded.has(id);
+      const left = shadowedHere && selected && published.has(id) && !loaded.has(id);
       return (left ? shadowed : collisionMap).get(id) || null;
     };
     // also for an item that can't be loaded any more: its previous version may still be published and loaded
     const statesOf = ({ id, selected }) => ({
-      selected, published: published.has(id), loaded: loaded.has(id), ...(refused.has(id) ? { refused: true } : {}),
+      selected,
+      published: published.has(id),
+      loaded: settings ? selected && published.has(id) : loaded.has(id),
+      ...(refused.has(id) ? { refused: true } : {}),
     });
 
     const pluginCountsByRepo = new Map();
@@ -660,7 +734,7 @@ function createManager({
         const busy = pause?.locked || waiting.has(d.key);
         // A failure without a repository is that of the whole list.
         const readError = pause?.locked ? '' : pause?.error || readErrors.get(d.key) || manifest.errors?.[d.key]
-          || failedRepos.filter((f) => f.repoKey === d.key || f.repoKey === '').map((f) => `Not loaded in this project: ${f.message}`)[0] || '';
+          || (settings ? [] : failedRepos).filter((f) => f.repoKey === d.key || f.repoKey === '').map((f) => `Not loaded in this project: ${f.message}`)[0] || '';
         const status = repoStatus(d, {
           syncing: syncing.has(d.key),
           link: readError ? { message: readError } : null, // said as that of a link: the row keeps the sync's failure too
@@ -697,7 +771,11 @@ function createManager({
       if (!repoPause) {
         continue;
       }
-      for (const entry of repoPause.paused.values()) {
+      // every one in the settings page, where all can be reviewed; those of the project beside its chat
+      const paused = settings || !repoPause.code || !repoPause.record ? repoPause.paused : pausing.pausedItems({
+        code: repoPause.code, record: repoPause.record, eff: view.eff, prefix: `${desc.name}:`, kinds: OPENCODE_PAUSING_KINDS,
+      }).paused;
+      for (const entry of paused.values()) {
         if (entry.kind === 'agent' || entry.kind === 'mcp') {
           pausedRows.set(entry.id, { id: entry.id, componentKey: viewKey(entry), reason: entry.reason });
         }
@@ -725,7 +803,7 @@ function createManager({
     }
 
     const plugins = effectives.map(({ plugin, items: all }) => {
-      const eff = rawEff.get(plugin.name);
+      const eff = view.eff.get(plugin.name);
       const pluginPaused = pausedByPlugin.get(plugin.name) || [];
       // The item's own file is a script that isn't accepted (an executable command), found as the snapshots do: accepting it is
       // what publishes it. A script of an unticked skill is held without being listed as paused: `heldSkill` names that skill.
@@ -800,8 +878,10 @@ function createManager({
         openable: withFile.has(item.id),
         ...pausedOf(item.id),
       }));
-      // What the user chose, not what adds up: items ticked one by one never make a ticked plugin.
-      const whole = user.enabled.includes(plugin.name);
+      // What was chosen, not what adds up: items ticked one by one never make a ticked plugin. The project's choice on the
+      // plugin goes before the preset's.
+      const whole = !view.project.disabled.includes(plugin.name)
+        && (view.project.enabled.includes(plugin.name) || view.user.enabled.includes(plugin.name));
       const checked = whole && plugin.children.every((c) => eff.included.has(c.id));
       const indeterminate = !checked && (whole || eff.included.size > 0);
       const collisionCount = items.filter((i) => i.collision !== null).length;
@@ -832,6 +912,13 @@ function createManager({
       generation: manifest.generation,
       configError: null,
       configFile: cfgRes.file,
+      project: settings ? null : {
+        key: projectKey,
+        directory,
+        preset: { id: chosen.preset.id, name: chosen.preset.name },
+        followsDefault: !data.projects[projectKey]?.presetId,
+        choices: { enabled: [...chosen.project.enabled], excluded: [...chosen.project.excluded] }, // as written
+      },
       updateIntervalMinutes: polling.normalizeIntervalMinutes(cfgRes.config.updateIntervalMinutes), // the one in use
       syncMs: descs.some(repos.isManaged) ? polling.pollDelayMs(cfgRes.config.updateIntervalMinutes) : 0,
       checkMs: polling.OFFLINE_RETRY_MS,
@@ -1013,31 +1100,41 @@ function createManager({
     const read = (rev) => codeOf({ run, repoDir: desc.dir, rev, workRoot: paths.incomingDir });
     const current = await read(head);
     const incoming = await read(tree);
-    const selectionWith = ({ catalog: cat }) =>
-      configured.selectionWith({ entries: before.activeEntries, key: desc.key, catalog: cat, user: before.config });
-    const after = selectionWith(incoming);
-    // the ticked plugins that a snapshot has, as [name, folder]
-    const published = ({ merged, eff }) => merged.plugins
-      .filter((p) => p.repoKey === desc.key && eff.get(p.name)?.active)
-      .map((p) => [p.pluginName, fold(updates.pluginPath(p, desc.dir))]);
-    const listed = (selected) => JSON.stringify(published(selected).map((one) => one.join('\0')).sort());
-    // Another set of plugins, or any change in one of them, makes a new snapshot, and so a new path for what runs from one.
-    const newSnapshot = listed(selectionWith(current)) !== listed(after) ||
-      [...published({ merged: before.merged, eff: before.rawEff }), ...published(after)]
-        .some(([, dir]) => changed.some((file) => dir === '' || file.startsWith(`${dir}/`)));
+    const mergedAt = ({ catalog: cat }) => configured.mergedWith({ entries: before.activeEntries, key: desc.key, catalog: cat });
+    const was = mergedAt(current);
+    const next = mergedAt(incoming);
+    const folderIn = (merged, name) => {
+      const found = merged.plugins.find((p) => p.name === name);
+      return found && fold(updates.pluginPath(found, desc.dir));
+    };
     // whatever takes a server away counts: its entry, its Cursor server, its plugin, another name for its plugin, or its tick
     const keysOf = (code, isTicked = () => true) => new Map((code?.plugins || [])
       .flatMap((p) => p.items.filter((i) => i.openCode && isTicked(p.id, i.id)))
       .map((i) => [i.id, i.openCode.own[0].key]));
     // asked of the server's own plugin: an item of another one can have the same id
     const prefix = `${before.activeEntries.find((e) => e.desc.key === desc.key)?.desc.name}:`;
-    const next = keysOf(incoming.code, (plugin, id) => after.eff.get(prefix + plugin)?.included.has(prefix + id));
     const now = keysOf(before.pauseByRepo.get(desc.key)?.code);
-    const goes = ({ id }) => {
-      const local = id.slice(id.indexOf(':') + 1);
-      return !next.has(local) || next.get(local) !== now.get(local);
-    };
-    return running.filter((server) => (server.usesPluginRoot && newSnapshot) || goes(server)).map(({ id, name }) => ({ id, name }));
+    // Each server is asked of the project it runs in.
+    const restarts = running.filter((server) => {
+      const { preset, project } = setupFor(before.setup, server.project);
+      const { eff } = configured.selectionOf({ catalog: next, user: preset, project });
+      const ticked = keysOf(incoming.code, (plugin, id) => eff.get(prefix + plugin)?.included.has(prefix + id));
+      const local = server.id.slice(server.id.indexOf(':') + 1);
+      if (!ticked.has(local) || ticked.get(local) !== now.get(local)) {
+        return true;
+      }
+      if (!server.usesPluginRoot) {
+        return false;
+      }
+      // it runs from its plugin's snapshot, which a change in that plugin replaces
+      const plugin = before.merged.plugins.find((p) => p.repoKey === desc.key && p.children.some((c) => c.id === server.id));
+      if (!plugin) {
+        return true;
+      }
+      const folder = folderIn(was, plugin.name) ?? fold(updates.pluginPath(plugin, desc.dir));
+      return folderIn(next, plugin.name) !== folder || changed.some((file) => folder === '' || file.startsWith(`${folder}/`));
+    });
+    return [...new Map(restarts.map(({ id, name }) => [id, { id, name }])).values()]; // once, whatever the projects
   }
 
   // The question of each repository whose update waits, once a day: [{ repoKey, text }].
@@ -1246,7 +1343,7 @@ function createManager({
 
         // Acquire the checkout lock BEFORE mutating config so a busy repo never vanishes from Settings.
         const locked = await sync.withCheckoutLock({ lockFile: target.lockFile, repo: target.dir, log: safeLog }, async () => {
-          // Remove repository entry while keeping enabled/excluded IDs intact (like Cursor).
+          // Remove the repository. What was ticked in it is kept, as in Cursor.
           await store.update((cfg) => {
             const nextRepositories = cfg.repositories.filter((entry) => {
               const entryUrl = typeof entry === 'string' ? entry : entry && entry.url;
@@ -1293,49 +1390,74 @@ function createManager({
     });
   }
 
-  function toggleItem({ id, checked } = {}) {
+  // One change of what a project chose, then a publication. projectKey: the project, which the caller checked. prepare(loaded)
+  // returns change(data), which runs on a fresh read of setup.json, under its lock.
+  function changeChoices(projectKey, prepare) {
+    if (typeof projectKey !== 'string' || !projectKey) {
+      throw codedError('validation', 'The project of the change is required');
+    }
+    return enqueue(async () => {
+      const change = await prepare(await loadCatalogsAndSelection(validConfig(projectKey)));
+      fs.mkdirSync(paths.root, { recursive: true });
+      await setup.updateSetup(paths.setupFile, change, () => ({}));
+      const published = await rebuildAndPublish();
+      return { generation: published.generation, waiting: published.waiting };
+    });
+  }
+
+  function toggleItem({ project, id, checked } = {}) {
     const itemId = typeof id === 'string' ? id.trim() : '';
     if (!itemId) {
       throw codedError('validation', 'Item ID is required');
     }
     const wantChecked = Boolean(checked);
-    return enqueue(async () => {
-      const { activeEntries, merged, rawEff, readErrors, checkouts } = await loadCatalogsAndSelection(validConfig());
+    return changeChoices(project, async (loaded) => {
+      const { merged } = loaded;
       const ownerPlugin = merged.plugins.find((p) => p.name === itemId || p.children.some((c) => c.id === itemId));
       if (!ownerPlugin) {
         throw codedError('not_found', `Item not found: ${itemId}`);
       }
 
-      const repoPause = wantChecked
-        ? (await evaluatePauses({ activeEntries, merged, rawEff, readErrors, checkouts })).get(ownerPlugin.repoKey)
-        : null;
+      const repoPause = wantChecked ? (await evaluatePauses(loaded)).get(ownerPlugin.repoKey) : null;
 
-      // Preserve individual child selections without auto-promoting to whole-plugin <repo>:<plugin>.
-      await store.update(async (cfg) => {
-        // Accept newly turned-on items before the file is written, so paused scripts stay paused, but only once it is known to
-        // be valid and its folder writable (it holds the lock): a tick that can't be saved accepts nothing.
-        if (repoPause?.commit && repoPause.code) {
+      // Accept newly turned-on items before the file is written, so paused scripts stay paused, but only once it is known to
+      // be valid and its folder writable (it holds the lock): a tick that can't be saved accepts nothing. What another
+      // project has on already, paused or not, isn't turned on here.
+      return (data) => setup.tickProject(data, project, merged, [{ id: itemId, checked: wantChecked }], async (ids) => {
+        if (ids.length > 0 && repoPause?.commit && repoPause.code) {
           await pausing.acceptTurnedOn({
             recordFile: repoPause.recordFile,
             cloneKey: ownerPlugin.repoKey,
             commit: repoPause.commit,
             code: repoPause.code,
-            rawEff,
+            rawEff: configured.selectionOfAll({ catalog: merged, setups: setup.allSetups(data) }),
             prefix: `${ownerPlugin.repo}:`,
-            ids: [itemId],
+            ids,
             kinds: OPENCODE_PAUSING_KINDS,
           });
         }
-        const curUser = {
-          enabled: repos.normalizeIds(merged, cfg.enabled),
-          excluded: repos.normalizeIds(merged, cfg.excluded),
-        };
-        const nextUser = selection.toggle(merged, curUser, itemId, wantChecked, { promote: false });
-        return { ...cfg, enabled: nextUser.enabled, excluded: nextUser.excluded };
       });
+    });
+  }
 
-      const published = await rebuildAndPublish();
-      return { generation: published.generation, waiting: published.waiting };
+  // Removes what the project chose for an item, which then follows its preset again; without an id, every choice.
+  function resetChoices({ project, id = null } = {}) {
+    if (id !== null && (typeof id !== 'string' || !id)) {
+      throw codedError('validation', 'The id of an item is a text');
+    }
+    return changeChoices(project, ({ merged }) => (data) => setup.resetProject(data, project, merged, id));
+  }
+
+  // The preset that the project follows; null: the default, whichever it is.
+  function choosePreset({ project, presetId } = {}) {
+    if (presetId !== null && (typeof presetId !== 'string' || !presetId)) {
+      throw codedError('validation', 'The id of a preset is a text, or null for the default');
+    }
+    return changeChoices(project, () => (data) => {
+      if (presetId !== null && !data.presets.some((p) => p.id === presetId)) {
+        throw codedError('not_found', `Preset not found: ${presetId}`);
+      }
+      setup.choosePreset(data, project, presetId);
     });
   }
 
@@ -1462,6 +1584,8 @@ function createManager({
     setUpdateInterval,
     removeRepository,
     toggleItem,
+    resetChoices,
+    choosePreset,
     getDiff,
     acceptPaused,
     getItemFile,

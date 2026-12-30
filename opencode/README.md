@@ -41,11 +41,12 @@ repositories. You don't need Cursor to use it. Writing plugins is done in Cursor
    Team Plugins page.
 3. **Add your team's repository**: **Settings → Team Plugins → Add repository**. Give its Git URL, then a branch, or nothing for the
    repository's default branch.
-4. **Tick** a plugin, or unfold it and tick single items. Nothing is active before. Read
-   [What runs, and what waits](#what-runs-and-what-waits) first: a tick lets scripts, agents and MCP servers run.
-5. **Check it in a project.** Open a session there and choose **Open as panel** on the Team Plugins page. A row that says only its kind, such as
-   `skill`, is loaded in this project. More text, such as `not loaded in this project`, says what differs (see [Troubleshooting](#troubleshooting)). To run a ticked command, type `/`
-   and its name.
+4. **Open the panel of a project.** Open a session there and choose **Open as panel** on the Team Plugins page. The panel names the
+   project's folder above the tree.
+5. **Tick** a plugin, or unfold it and tick single items, in that panel. The choice is for this project only. Nothing is active before.
+   Read [What runs, and what waits](#what-runs-and-what-waits) first: a tick lets scripts, agents and MCP servers run. A row that says only
+   its kind, such as `skill`, is loaded in this project. More text, such as `not loaded in this project`, says what differs (see
+   [Troubleshooting](#troubleshooting)). To run a ticked command, type `/` and its name.
 6. **On the command line**, a new `opencode` session has the same items: see [Desktop and the command line](#desktop-and-the-command-line) for
    those that have to be restarted.
 
@@ -81,8 +82,8 @@ The two extensions read the same repositories, and keep their own settings: what
 | --- | --- | --- |
 | **Sidebar** | `My setup` active inventory, `Needs attention`, `Project customizations`, `Catalog` and `Outside team plugins` | Single view in OpenCode settings and side panel |
 | **Choosing** | Plugins or single items | The same |
-| **Per project** | Private additions and exclusions over a personal preset | No: the same choice in every project. An item of the project with the same name wins |
-| **Presets** | Personal presets and shared team presets | Not used: tick the items yourself |
+| **Per project** | Private additions and exclusions over a personal preset | Private choices for each project, ticked in its panel |
+| **Presets** | Personal presets and shared team presets | Not used yet: tick the items in each project |
 | **Temporary additions** | Window-only presets, plugins or items with **Keep in this project** | Not available |
 | **Status bar** | Current preset, temporary count, context cost and quick picker | Not available |
 | **Context cost** | Per-chat token estimate in the view, pickers and status bar | Not shown |
@@ -104,8 +105,10 @@ a protection from a teammate who means harm: add only repositories whose authors
 
 - **Adding a repository** accepts everything that is in it that day, ticked or not. It is the starting point that later updates are
   compared with. Nothing runs until you tick it. A repository that you remove and add again keeps what you had ticked and accepted.
+- **Accept**, and a tick, count for every project that uses the item: there is one accepted version on your computer.
 - **Ticking** a plugin or an item accepts its scripts, agents and MCP servers as they are now, also what changed while it was unticked. No
-  changes are shown, so read them before (click the item). Unticking a plugin and ticking it again accepts what was paused in it.
+  changes are shown, so read them before (click the item). Unticking a plugin and ticking it again accepts what was paused in it. What
+  another project has ticked already isn't accepted by a tick: it waits for **Accept**.
 - **A ticked plugin** gets its future items by itself. New skills, rules and commands are active at once; new scripts, agents and MCP servers wait
   for **Accept**. Tick single items instead, and nothing is added.
 
@@ -171,7 +174,12 @@ team items of the same kind and name, the first wins: by repository order, then 
 ![Team Plugins beside a chat](https://raw.githubusercontent.com/mathieugun/cursor-team-plugins/main/docs/media/opencode-panel.png)
 
 **Settings → Team Plugins** (command **Open Team Plugins settings**) and a panel beside a chat (**Open as panel**, or the command
-**Open Team Plugins panel**) show the same tree: repositories, their plugins, and the items of each. The panel needs an open session.
+**Open Team Plugins panel**) show the same tree: repositories, their plugins, and the items of each. Only the panel has checkboxes, as a
+choice belongs to a project. The panel needs an open session, and names the project's folder above the tree. The settings page stands
+beside no project: it says nothing of what is loaded.
+
+**What a project is.** Its folder, as OpenCode names it: the root of a Git repository (each worktree is a project of its own), or, outside
+Git, the folder that was opened, so that a subfolder of it is another project.
 
 - **A plugin's checkbox** is ticked when you chose the whole plugin: its future items come on by themselves. A dash means that
   you left some items out, or ticked items one by one; its tooltip says whether new items will come on. Click a dash to choose the
@@ -211,27 +219,26 @@ overridable via `OPENCODE_TEAM_PLUGINS_CONFIG`):
     "https://github.com/acme/team-plugins.git",
     { "url": "git@github.com:acme/data-plugins.git", "branch": "develop" }
   ],
-  "updateIntervalMinutes": 60,
-  "enabled": ["acme:review", "data:reports/skills/weekly-report"],
-  "excluded": ["acme:review/mcp/tickets"]
+  "updateIntervalMinutes": 60
 }
 ```
 
 - **`repositories`**: Git URLs, or objects with a `branch` to follow another branch than the default. A repository counts once: the HTTPS and
   the SSH address of the same one are the same repository, and only the first entry is used.
-- **`enabled`** and **`excluded`**: what you ticked and left out, best changed with the checkboxes. An ID starts with the name in the repository's
-  `.cursor-plugin/marketplace.json` (here `acme` and `data`; without one, the last part of its address): `acme:review` is a whole plugin,
-  `acme:review/skills/code-review` one item. An agent or a command has its file's extension, as in `acme:review/agents/security/auditor.mdc`. Here the whole
-  plugin `review` is on, with its future items, but for its server `tickets`; and of `reports`, one skill.
 - **`localRepositories`**: folders of yours that are used in place of a repository, see [Local clones](#local-clones).
 
 After an edit by hand, choose **Sync now**.
 
 Runtime storage lives at `$XDG_DATA_HOME/opencode/team-plugins/` (default `~/.local/share/opencode/team-plugins/`,
-overridable via `OPENCODE_TEAM_PLUGINS_DATA`): `repos/`, `snapshots/`, `resolved.json`, `locks/`, `state/`, `accepted/`,
+overridable via `OPENCODE_TEAM_PLUGINS_DATA`): `setup.json`, `repos/`, `snapshots/`, `resolved.json`, `locks/`, `state/`, `accepted/`,
 `code-cache/`, `incoming/`, `seen/`, `repo-names.json`, `user-folders.json`, and `load-errors.log`.
 
-Each update of a repository gets a new folder under `snapshots/`, so an open chat keeps the files it started with. A replaced
+**What you ticked** is in `setup.json` in that folder: it is yours and no project's files hold it. The default, which every
+project's choices are added to, is empty and can't be changed from the screen yet. If `setup.json` can't be used (it isn't what the plugin writes, or can't
+be read), nothing is synced or changed and what was loaded stays, as for `team-plugins.json`: the message names the file. Correcting it is
+enough. Deleting it makes every project start again from an empty default.
+
+Each update of a plugin gets a new folder under `snapshots/`, so an open chat keeps the files it started with. A replaced
 one is deleted after 7 days, except the latest. After an update, start a new chat.
 
 OpenCode asks nothing about these folders by default. If your own `opencode.json` asks about folders outside the project, it
@@ -246,8 +253,8 @@ the config path and what to correct. **Add repository**, **Remove**, the checkbo
 fixed. OpenCode Desktop then syncs at once. The file can't be used when:
 
 - it isn't valid JSON (the message gives the line and column);
-- a setting has the wrong type, such as a text in place of the `excluded` list, or a list has an empty or unusable entry (the
-  message names it, as in `excluded[2]`). A setting you leave out has its default;
+- a setting has the wrong type, such as a text in place of the `repositories` list, or a list has an empty or unusable entry (the
+  message names it, as in `repositories[2]`). A setting you leave out has its default;
 - a repository's URL holds a user name or a password, such as `https://name:token@host/path`. Remove the part before the `@`, and
   let a [Git credential helper](https://git-scm.com/doc/credential-helpers) keep the password. The next sync also removes it from
   the clone. **Add repository** refuses such a URL, also one with a user name alone (Azure DevOps and Bitbucket offer these): the
@@ -257,8 +264,7 @@ fixed. OpenCode Desktop then syncs at once. The file can't be used when:
 The file can be a symbolic link, for example to a folder where you keep all your settings: changes made in Desktop are saved in the
 file it leads to.
 
-Removing a repository deletes its clone and snapshots immediately while keeping its `enabled`/`excluded`
-IDs in `team-plugins.json`.
+Removing a repository deletes its clone and snapshots immediately. What you ticked in it is kept.
 
 ## Local clones
 
@@ -336,9 +342,9 @@ and an invalid one, one with `disabled: true` or one whose Cursor server is gone
   read variables again: after you set one, run `opencode service restart`.
 - A server of yours or of the project with the same name wins, also a disabled one. Between two team servers of one name,
   the first in order is loaded.
-- **An update restarts** the servers that run from the plugin's folder (`${CURSOR_PLUGIN_ROOT}`), as each update gets a new
-  folder, and those whose entry changed. A plugin that you ticked and that the team removes from the marketplace, adds back or
-  renames there also gives a new folder. A restart stops what the server is doing. When an automatic update would restart or
+- **An update restarts** the servers that run from the plugin's folder (`${CURSOR_PLUGIN_ROOT}`) when a file of that plugin changes,
+  as it then gets a new folder, and those whose entry changed. Another plugin of the repository doesn't count. A restart stops what
+  the server is doing. When an automatic update would restart or
   stop a server that is connected, it waits: a message asks, with **Update now**, and the repository's row says
   "Update available". **Sync now** installs it too.
 - A change of the server's default branch, or going back to it by editing the settings by hand, waits in the same way. A branch
@@ -450,7 +456,7 @@ belongs to no project, and doesn't know the project's own items.
 
 | Step | What you see when it stopped there | What to do |
 | --- | --- | --- |
-| **Chosen** | The box is empty, or the row is faint: this item can't load in OpenCode, or has no OpenCode version | Tick it. For a faint row, see [What loads](#what-loads) |
+| **Chosen** | The box is empty (in this project's panel), or the row is faint: this item can't load in OpenCode, or has no OpenCode version | Tick it in the panel of the project. For a faint row, see [What loads](#what-loads) |
 | **Published** by Desktop | `not published yet`, `paused` or `script to accept` | **Show changes** and **Accept**, or correct the error under the repository's row and choose **Sync now** |
 | **Loaded** in this project | `name already used` | Rename or remove your own item of that name, or keep yours |
 | | `refused by OpenCode` | Its file has to be corrected in the repository. **Sync now** tries again |
@@ -489,7 +495,7 @@ to keep it, then **Remove** the repository, which deletes that clone, and add it
 
 ### The configuration is refused
 
-The tree's place shows the path of `team-plugins.json` and what to correct; what was loaded stays active. For a URL with a password and for a linked
+The tree's place shows the path of the file, `team-plugins.json` or `setup.json`, and what to correct; what was loaded stays active. For a URL with a password and for a linked
 file, see [Configuration](#configuration).
 
 ### `load-errors.log`

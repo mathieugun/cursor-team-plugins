@@ -11,7 +11,7 @@ const managerLib = require('../opencode/manager');
 const resolvedLib = require('../opencode/resolved');
 const snapshotsLib = require('../opencode/snapshots');
 const { tmpDir, rmDir, writeFile, git } = require('./helpers');
-const { cachedTestRepo, commitAs, pluginDirOf, readLf, makeManager, openPlugin } = require('./opencode-helpers');
+const { cachedTestRepo, commitAs, pluginDirOf, readLf, makeManager, openPlugin, inProject, choicesOf, writeDefault, PROJECT } = require('./opencode-helpers');
 
 test('manager end-to-end: add, script-only baseline, selection, pause, diff, accept, invalid config, remove, CLI load', async (t) => {
   const root = tmpDir();
@@ -28,13 +28,13 @@ test('manager end-to-end: add, script-only baseline, selection, pause, diff, acc
   const cfgFile = path.join(root, 'cfg', 'team-plugins.json');
   const dataDir = path.join(root, 'data');
   const events = [];
-  const mgr = managerLib.createManager({
+  const mgr = inProject(managerLib.createManager({
     configFile: cfgFile,
     dataDir,
     env: { GIT_AUTHOR_NAME: 'Me', GIT_AUTHOR_EMAIL: 'me@example.com' },
     home: path.join(root, 'home'),
     onStateChanged: (gen) => events.push(gen),
-  });
+  }));
 
   // 1. Add repository (using bare local path) and verify baseline accepts scripts ONLY (never MCP).
   const added = await mgr.addRepository({ url: bareRepo });
@@ -62,7 +62,7 @@ test('manager end-to-end: add, script-only baseline, selection, pause, diff, acc
   for (const item of reviewPlugin.items) {
     await mgr.toggleItem({ id: item.id, checked: true });
   }
-  const cfgAfterIndividual = configLib.readConfig(cfgFile).config;
+  const cfgAfterIndividual = choicesOf(dataDir);
   assert.ok(!cfgAfterIndividual.enabled.includes(reviewPlugin.id), 'must not auto-promote to whole plugin');
   for (const item of reviewPlugin.items) {
     assert.ok(cfgAfterIndividual.enabled.includes(item.id));
@@ -172,9 +172,8 @@ test('manager end-to-end: add, script-only baseline, selection, pause, diff, acc
   assert.equal(removed.removed, true);
   assert.equal(fs.existsSync(path.join(mgr.paths.reposDir, added.key)), false);
   assert.deepEqual(fs.readdirSync(mgr.paths.snapshotsDir), []);
-  const afterRemoveCfg = configLib.readConfig(cfgFile).config;
-  assert.equal(afterRemoveCfg.repositories.length, 0);
-  assert.ok(afterRemoveCfg.enabled.length > 0, 'enabled IDs must be preserved on remove');
+  assert.equal(configLib.readConfig(cfgFile).config.repositories.length, 0);
+  assert.ok(choicesOf(dataDir).enabled.length > 0, 'enabled IDs must be preserved on remove');
   assert.ok(events.length > 0);
 });
 
@@ -183,7 +182,7 @@ test('addRepository refuses credentials and invalid URLs before any write or git
   t.after(() => rmDir(root));
   const cfgFile = path.join(root, 'team-plugins.json');
   const dataDir = path.join(root, 'data');
-  const mgr = managerLib.createManager({ configFile: cfgFile, dataDir, home: path.join(root, 'home') });
+  const mgr = inProject(managerLib.createManager({ configFile: cfgFile, dataDir, home: path.join(root, 'home') }));
 
   await assert.rejects(() => mgr.addRepository({ url: 'relative/path' }), (e) => e.code === 'validation');
   await assert.rejects(() => mgr.addRepository({ url: '-bad' }), (e) => e.code === 'validation');
@@ -256,10 +255,22 @@ test('opencode/index fans out reload across sibling project instances sharing da
     const events = [];
     const reloads = { skill: 0, command: 0 };
     let rpcHandlers = null;
+    const transforms = {};
+    const editor = { add: () => {}, list: () => [] };
+    const part = (name) => ({
+      transform: async (fn) => {
+        transforms[name] = fn;
+        fn(editor);
+      },
+      reload: async () => {
+        reloads[name]++;
+        transforms[name](editor);
+      },
+    });
     const ctx = {
       location: { directory: dir },
-      skill: { transform: () => {}, reload: async () => { reloads.skill++; } },
-      command: { list: async () => [], transform: () => {}, reload: async () => { reloads.command++; } },
+      skill: part('skill'),
+      command: { list: async () => [], ...part('command') },
       session: { hook: () => {} },
       rpc: {
         register: async (_def, handlers) => { // a Promise, as in OpenCode
@@ -271,6 +282,7 @@ test('opencode/index fans out reload across sibling project instances sharing da
     return { ctx, reloads, events, getHandlers: () => rpcHandlers };
   };
 
+  writeDefault(dataDir, { enabled: ['team-test:review'] }); // what the sibling must be given
   const instA = makeMockCtx(path.join(root, 'proj-a'));
   const instB = makeMockCtx(path.join(root, 'proj-b'));
   const handleA = await openPlugin(instA.ctx, { configFile: cfgFile, dataDir, home, managedDir });
@@ -289,7 +301,7 @@ test('opencode/index fans out reload across sibling project instances sharing da
   // A sync that brings nothing reloads nobody; one that changes a skill's text reloads both.
   const [added] = (await instA.getHandlers().getState({}, {})).repositories;
   const review = (await instA.getHandlers().getState({}, {})).plugins.find((p) => p.name === 'review');
-  await instA.getHandlers().toggleItem({ id: review.id, checked: true }, {});
+  await instA.getHandlers().toggleItem({ project: PROJECT, id: review.id, checked: true }, {});
   const before = [instA.reloads.skill, instB.reloads.skill];
   const eventsBefore = instA.events.length;
   const { generation } = await instA.getHandlers().syncNow({}, {});
@@ -367,7 +379,7 @@ test('acceptPaused rejects stale approval when script changes after diff was ope
 
   const cfgFile = path.join(root, 'team-plugins.json');
   const dataDir = path.join(root, 'data');
-  const mgr = managerLib.createManager({ configFile: cfgFile, dataDir, home: path.join(root, 'home') });
+  const mgr = inProject(managerLib.createManager({ configFile: cfgFile, dataDir, home: path.join(root, 'home') }));
   const added = await mgr.addRepository({ url: bareRepo });
   const st0 = await mgr.getState();
   const reviewId = st0.plugins.find((p) => p.name === 'review').id;
@@ -413,7 +425,7 @@ test('rebuildAndPublish refuses unverified checkout and preserves prior snapshot
   const bareRepo = cachedTestRepo(path.join(root, 'team.git'));
   const cfgFile = path.join(root, 'team-plugins.json');
   const dataDir = path.join(root, 'data');
-  const mgr = managerLib.createManager({ configFile: cfgFile, dataDir, home: path.join(root, 'home') });
+  const mgr = inProject(managerLib.createManager({ configFile: cfgFile, dataDir, home: path.join(root, 'home') }));
 
   const added = await mgr.addRepository({ url: bareRepo });
   const st0 = await mgr.getState();
@@ -446,7 +458,7 @@ test('rebuildAndPublish retries when prepareSnapshot returns stale from checkout
   const bareRepo = cachedTestRepo(path.join(root, 'team.git'));
   const cfgFile = path.join(root, 'team-plugins.json');
   const dataDir = path.join(root, 'data');
-  const mgr = managerLib.createManager({ configFile: cfgFile, dataDir, home: path.join(root, 'home') });
+  const mgr = inProject(managerLib.createManager({ configFile: cfgFile, dataDir, home: path.join(root, 'home') }));
 
   await mgr.addRepository({ url: bareRepo });
   const st0 = await mgr.getState();
@@ -478,8 +490,8 @@ test('concurrent managers serialize publication and preserve latest selection an
   const cfgFile = path.join(root, 'team-plugins.json');
   const dataDir = path.join(root, 'data');
   const home = path.join(root, 'home');
-  const mgrA = managerLib.createManager({ configFile: cfgFile, dataDir, home });
-  const mgrB = managerLib.createManager({ configFile: cfgFile, dataDir, home });
+  const mgrA = inProject(managerLib.createManager({ configFile: cfgFile, dataDir, home }));
+  const mgrB = inProject(managerLib.createManager({ configFile: cfgFile, dataDir, home }));
 
   await mgrA.addRepository({ url: bareRepo });
   const st = await mgrA.getState();
@@ -492,7 +504,7 @@ test('concurrent managers serialize publication and preserve latest selection an
     mgrB.toggleItem({ id: docsId, checked: true }),
   ]);
 
-  const finalCfg = configLib.readConfig(cfgFile).config;
+  const finalCfg = choicesOf(dataDir);
   assert.ok(finalCfg.enabled.includes(reviewId));
   assert.ok(finalCfg.enabled.includes(docsId));
   const manifest = resolvedLib.readResolved(mgrA.paths.resolvedFile);
@@ -512,7 +524,7 @@ test('repository marketplace rename applies during the very first rebuild (P2)',
 
   const cfgFile = path.join(root, 'team-plugins.json');
   const dataDir = path.join(root, 'data');
-  const mgr = managerLib.createManager({ configFile: cfgFile, dataDir, home: path.join(root, 'home') });
+  const mgr = inProject(managerLib.createManager({ configFile: cfgFile, dataDir, home: path.join(root, 'home') }));
 
   await mgr.addRepository({ url: bareRepo });
   const st0 = await mgr.getState();
@@ -545,7 +557,7 @@ test('ticking the sole supported child of a plugin does not auto-promote to whol
 
   const cfgFile = path.join(root, 'team-plugins.json');
   const dataDir = path.join(root, 'data');
-  const mgr = managerLib.createManager({ configFile: cfgFile, dataDir, home: path.join(root, 'home') });
+  const mgr = inProject(managerLib.createManager({ configFile: cfgFile, dataDir, home: path.join(root, 'home') }));
 
   await mgr.addRepository({ url: bareRepo });
   const st0 = await mgr.getState();
@@ -554,7 +566,7 @@ test('ticking the sole supported child of a plugin does not auto-promote to whol
   const soleSkillId = docs.items[0].id;
 
   await mgr.toggleItem({ id: soleSkillId, checked: true });
-  const cfg = configLib.readConfig(cfgFile).config;
+  const cfg = choicesOf(dataDir);
   assert.deepEqual(cfg.enabled, [soleSkillId], 'must keep individual child ID instead of promoting to whole plugin');
   assert.equal(cfg.enabled.includes(docs.id), false);
 
@@ -576,7 +588,7 @@ test('removeRepository acquires checkout lock before modifying team-plugins.json
   const bareRepo = cachedTestRepo(path.join(root, 'team.git'));
   const cfgFile = path.join(root, 'team-plugins.json');
   const dataDir = path.join(root, 'data');
-  const mgr = managerLib.createManager({ configFile: cfgFile, dataDir, home: path.join(root, 'home') });
+  const mgr = inProject(managerLib.createManager({ configFile: cfgFile, dataDir, home: path.join(root, 'home') }));
 
   const added = await mgr.addRepository({ url: bareRepo });
   const lockLib = require('../lib/lock');
@@ -607,9 +619,9 @@ test('one unreadable clone shows its error and leaves the other repositories wor
   t.after(() => rmDir(root));
   const badRemote = cachedTestRepo(path.join(root, 'bad.git'), { name: 'bad' });
   const goodRemote = cachedTestRepo(path.join(root, 'good.git'), { name: 'good' });
-  const mgr = managerLib.createManager({
+  const mgr = inProject(managerLib.createManager({
     configFile: path.join(root, 'team-plugins.json'), dataDir: path.join(root, 'data'), home: path.join(root, 'home'),
-  });
+  }));
   const bad = await mgr.addRepository({ url: badRemote });
   const good = await mgr.addRepository({ url: goodRemote });
   await mgr.toggleItem({ id: 'bad:review', checked: true });
@@ -658,9 +670,9 @@ test('one unreadable clone shows its error and leaves the other repositories wor
 test('a catalog or a copy that fails for one repository does not stop the others', async (t) => {
   const root = tmpDir();
   t.after(() => rmDir(root));
-  const mgr = managerLib.createManager({
+  const mgr = inProject(managerLib.createManager({
     configFile: path.join(root, 'team-plugins.json'), dataDir: path.join(root, 'data'), home: path.join(root, 'home'),
-  });
+  }));
   const bad = await mgr.addRepository({ url: cachedTestRepo(path.join(root, 'bad.git'), { name: 'bad' }) });
   await mgr.addRepository({ url: cachedTestRepo(path.join(root, 'good.git'), { name: 'good' }) });
   await mgr.toggleItem({ id: 'bad:review', checked: true });
@@ -712,9 +724,9 @@ test('an uncommitted script in a clone is the user\'s own work, as in Cursor, bu
   writeFile(work, 'review/scripts/theirs.sh', 'echo theirs 1\n');
   commitAs(work, 'Alice', 'alice@example.com', 'scripts');
   git(['push', '-q', 'origin', 'main'], work);
-  const mgr = managerLib.createManager({
+  const mgr = inProject(managerLib.createManager({
     configFile: path.join(root, 'team-plugins.json'), dataDir: path.join(root, 'data'), home: path.join(root, 'home'),
-  });
+  }));
   const { key } = await mgr.addRepository({ url: remote });
   const { plugins } = await mgr.getState();
   await mgr.toggleItem({ id: plugins.find((p) => p.name === 'review').id, checked: true });

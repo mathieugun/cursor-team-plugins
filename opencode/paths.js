@@ -2,6 +2,7 @@
 
 // Pure XDG path resolution for the OpenCode team-plugins plugin (never touches disk).
 
+const crypto = require('crypto');
 const os = require('os');
 const path = require('path');
 
@@ -31,6 +32,7 @@ function storagePaths(root) {
   const base = path.resolve(root);
   return {
     root: base,
+    setupFile: path.join(base, 'setup.json'),
     reposDir: path.join(base, 'repos'),
     snapshotsDir: path.join(base, 'snapshots'),
     resolvedFile: path.join(base, 'resolved.json'),
@@ -48,7 +50,14 @@ function storagePaths(root) {
   };
 }
 
+// The key of a project in setup.json and in resolved.json. folder: the one OpenCode names as the project's, which is the real
+// one, in its own case.
+function projectKey(folder) {
+  return crypto.createHash('sha256').update(String(folder)).digest('hex');
+}
+
 module.exports = {
+  projectKey,
   configFile,
   dataDir,
   storagePaths,

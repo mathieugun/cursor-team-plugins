@@ -447,9 +447,8 @@ async function openSetup() {
   return !setupProblem;
 }
 
-function normalizedSetup({ preset, project } = currentSetup, shown = catalog) {
-  const { user, project: overrides } = configured.selectionOf({ catalog: shown, user: preset, project });
-  return { preset: { name: preset.name, ...user }, project: overrides };
+function normalizedSetup(data = currentSetup, shown = catalog) {
+  return setup.normalizedSetup(shown, data);
 }
 
 function projectRepositories() {
@@ -3174,12 +3173,6 @@ function editSetup(change, onWritten) {
   });
 }
 
-function setProjectChoices(data, key, choices) {
-  const { preset, project } = setup.setupOf(data, key);
-  const next = selection.preserveAliases(catalog, [project, preset], { enabled: choices.enabled, excluded: choices.disabled });
-  data.projects[key] = { ...project, ...next };
-}
-
 function onCheckboxChange(e) {
   const ticks = [];
   const review = [];
@@ -3247,12 +3240,7 @@ function applyTicks(ticks, review = [], { read, written } = {}) {
       return; // reviewing a paused row never changes the selection
     }
     read?.(data, key);
-    let { preset, project } = normalizedSetup(setup.setupOf(data, key));
-    for (const { id, checked } of ticks) {
-      project = selection.customize(catalog, project, id, checked, preset);
-    }
-    await acceptTurnedOn(ticks.filter((t) => t.checked).map((t) => t.id), data);
-    setProjectChoices(data, key, project);
+    await setup.tickProject(data, key, catalog, ticks, (ids) => acceptTurnedOn(ids, data));
   }, written);
 }
 
@@ -3264,10 +3252,7 @@ function setWholePlugin(node, checked) {
 }
 
 function changeCustomization(id) {
-  return editSetup((data, key) => {
-    const { project } = normalizedSetup(setup.setupOf(data, key));
-    setProjectChoices(data, key, id ? selection.customize(catalog, project, id) : { enabled: [], disabled: [] });
-  });
+  return editSetup((data, key) => setup.resetProject(data, key, catalog, id));
 }
 
 // ---- temporary additions -----------------------------------------------------------------------------------------
@@ -3372,7 +3357,7 @@ function keepInProject(node) {
     const layer = windowSelection(catalog, now);
     const owner = selection.findOwner(catalog, node.key);
     if (owner?.child && layer.suppliers.has(node.key) && !layer.lasting.get(owner.plugin.name).included.has(node.key)) {
-      setProjectChoices(data, key, selection.customize(catalog, normalizedSetup(now).project, node.key, true));
+      setup.setProjectChoices(data, key, catalog, selection.customize(catalog, normalizedSetup(now).project, node.key, true));
     }
   });
 }
@@ -5076,7 +5061,7 @@ async function enableNew(id, { warn = true } = {}) {
     blocked = Boolean(changes.blocked);
     if (!blocked && (changes.items.length || changes.plugins.length)) {
       await acceptTurnedOn([id], data);
-      setProjectChoices(data, key, changes.project);
+      setup.setProjectChoices(data, key, catalog, changes.project);
     }
   });
   if (blocked && warn) {
@@ -5633,7 +5618,7 @@ async function moveDraftChoices(from, to, repoKey) {
   try {
     await editSetup((data, key) => {
       const { preset, project } = normalizedSetup(setup.setupOf(data, key));
-      setProjectChoices(data, key, selection.moveChoices(catalog, preset, project, from, to));
+      setup.setProjectChoices(data, key, catalog, selection.moveChoices(catalog, preset, project, from, to));
     }, () => {
       try {
         const moved = temporary.moveEntries(additions, from, to, repoKey, catalog);
