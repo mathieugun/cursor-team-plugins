@@ -1477,7 +1477,7 @@ blobs with `git cat-file --batch` into an in-memory `fs` passed to `readCatalog`
   (`importRepositories`, `setup.qualifyImportedIds`), its single clone, and the copies of 1.0.18 with the edits in them (`adoptSharedCopy`).
   Exception: the clone folders that 0.9.3 named otherwise (a URL with `@` in its password, a `<transport>::` prefix, an IPv6 or one-letter
   host). Such a repository is cloned again; the old folder stays on disk, with any edit in it.
-- The neutral layout needs 2.2.0 of the Cursor extension and 1.2.0 of the OpenCode plugin. An older one finds no
+- The neutral layout needs 2.2.1 of the Cursor extension and 1.2.0 of the OpenCode plugin. An older one finds no
   marketplace and shows no plugin. Nothing moves a repository from one layout to the other.
 - Upgrade from 1.1.0 to v2.0.0 (`92-project-selection.md`): `teamPlugins.enabled` and `teamPlugins.excluded`
   are imported once into the personal **Default** preset (left untouched with `deprecationMessage`). Retired

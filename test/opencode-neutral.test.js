@@ -76,7 +76,7 @@ const rowOf = async (mgr) => (await mgr.getState()).plugins.find((p) => p.name =
 const waiting = async (mgr) => (await rowOf(mgr)).items.filter((i) => i.paused).map((i) => i.id);
 
 test('native agents and servers need no Cursor item: ticks, reviews entry by entry and a restart', async (t) => {
-  const { root, mgr, key, push, start } = await open(t);
+  const { root, mgr, key, push, start, clone } = await open(t);
   const row = await rowOf(mgr);
   assert.deepEqual(row.items.map((i) => [i.id, i.warnings.length]), [[ID, 0], [LINT, 0], [TICKETS, 0]]);
   assert.deepEqual(row.unsupported.map((i) => [i.name, i.state]), [['broken', 'Invalid'], ['sleeping', 'Disabled'], ['sleeping', 'Disabled']]);
@@ -91,7 +91,7 @@ test('native agents and servers need no Cursor item: ticks, reviews entry by ent
   assert.deepEqual(await waiting(mgr), []);
   assert.deepEqual(active(mgr, root), { agents: ['Second.'], servers: ['lint v2', 'tickets'] });
   const published = path.join(pluginDirOf(mgr, key, 'audit'), 'opencode/agents/team/auditor.md');
-  assert.deepEqual(fs.readFileSync(published), Buffer.from(agentText('Second.')));
+  assert.deepEqual(fs.readFileSync(published), fs.readFileSync(path.join(clone, AGENT))); // with the line endings of git's checkout
   const [agent] = loadAll(mgr, root).active.agents;
   assert.deepEqual([agent.agent.mode, agent.agent.steps, agent.agent.permissions.length], ['primary', 7, 2]);
 

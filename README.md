@@ -539,7 +539,7 @@ flagged and start unticked.
 ### New repositories
 
 **Create team repository** writes `.team-plugins/marketplace.json`. This neutral layout needs Cursor
-Team plugins 2.2.0 and the OpenCode companion 1.2.0. Older versions show no plugins from such a repository.
+Team plugins 2.2.1 and the OpenCode companion 1.2.0. Older versions show no plugins from such a repository.
 Upgrade every editor that uses the repository before switching layouts.
 
 List the plugins in that file. No per-plugin manifest is needed.

@@ -502,7 +502,7 @@ Skills, commands, rules and helpers live at the plugin root. Cursor reads its ag
 under `cursor/`. A preset can select `engineering/cursor/mcp/lint` separately or name `engineering` to
 take the whole plugin as each editor sees it. OpenCode leaves Cursor’s folder alone.
 
-This neutral layout needs version 1.2.0 of this plugin and Cursor Team plugins 2.2.0. Older versions show no
+This neutral layout needs version 1.2.0 of this plugin and Cursor Team plugins 2.2.1. Older versions show no
 plugins from such a repository. Existing Cursor repositories still
 use `.cursor-plugin/marketplace.json` or top-level plugins with `.cursor-plugin/plugin.json`, with agents,
 hooks and MCP files at the plugin root. Keep just one marketplace. Both layouts use the same `opencode/` files.
