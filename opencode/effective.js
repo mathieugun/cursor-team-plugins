@@ -2,8 +2,9 @@
 
 // What is active in one repository: the one place that classifies its items, applies the user's selection and gives the
 // order. The publication and the settings page both use it, each with the plugins it has read: those of the finished snapshot
-// for the first, those of the clone for the second. What a project then loads (name collisions) isn't known here.
+// for the first, those of the clone for the second. Then the names: what a project loads of them (`runningNames`).
 
+const { resolveCollisions } = require('./collisions');
 const convert = require('./convert');
 
 const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
@@ -64,6 +65,48 @@ function namingOrder(effectives, lasting, entries = []) {
   return out;
 }
 
+const nameKey = (item) => `${item.kind} ${item.openCodeName || item.name}`;
+
+// The names of the versions that a publication would load, which every view of a project uses: while an update waits for a
+// review, its name and permissions aren't those that run. published: the items of manager.js `asPublished`; effectives: those
+// of the clones; own: { builtins, local } of the project. Returns:
+// versions: item id -> its version. A changed item can run in its last accepted one; one without any waits, and takes no name.
+// unread: the ids of the items of repositories that can't be verified. position: item id -> its place in the order.
+// taken(lasting, entries, ids): item id -> its collision with that selection and those additions, also of the `ids` that wait.
+function runningNames({ published, effectives, own }) {
+  const items = published.flatMap((one) => one.items);
+  const position = new Map(items.map((item, i) => [item.id, i]));
+  const versions = new Map(items.filter((item) => item.supported).map((item) => [item.id, item]));
+  const unread = new Set(items.filter((item) => item.unread).map((item) => item.id));
+  const inClone = new Map(effectives.flatMap(({ plugin, items: all }) => all.map((item) => [item.id, { plugin, item }])));
+  const sameName = new Map(); // name key -> the versions that have it, each as an entry of `published`
+  for (const item of versions.values()) {
+    const key = nameKey(item);
+    if (!sameName.has(key)) {
+      sameName.set(key, []);
+    }
+    sameName.get(key).push({ plugin: inClone.get(item.id).plugin, items: [item] });
+  }
+  // Accepting one that waits wouldn't help when another would still have its name: it is looked up as if it alone were accepted.
+  const waiting = (id, lasting, entries) => {
+    const { plugin, item } = inClone.get(id);
+    const same = [...(sameName.get(nameKey(item)) || []), { plugin, items: [{ ...item, supported: true }] }]
+      .sort((a, b) => position.get(a.items[0].id) - position.get(b.items[0].id));
+    return resolveCollisions({ items: namingOrder(same, lasting, entries), ...own }).collisions.get(id);
+  };
+  const taken = (lasting, entries, ids) => {
+    const { collisions } = resolveCollisions({ items: namingOrder(published, lasting, entries), ...own });
+    for (const id of ids) {
+      const collision = versions.has(id) || unread.has(id) || !inClone.get(id)?.item.supported ? null : waiting(id, lasting, entries);
+      if (collision) {
+        collisions.set(id, collision);
+      }
+    }
+    return collisions;
+  };
+  return { versions, unread, position, waiting, taken };
+}
+
 // Those items as the published list has them. one: an entry of `effectivePlugins`.
 function publishedItems({ plugin, items }) {
   return itemsToLoad(items).map((item) => ({
@@ -85,5 +128,7 @@ module.exports = {
   effectivePlugins,
   itemsToLoad,
   namingOrder,
+  nameKey,
+  runningNames,
   publishedItems,
 };

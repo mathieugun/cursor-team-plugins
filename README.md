@@ -216,8 +216,10 @@ row, **My setup** shows its rows (even when nothing is active):
 ### Temporary additions
 
 Choose **Add temporarily…** in **My setup** or run **Team Plugins: Add temporarily…** from the Command Palette.
-Search personal presets, team presets, plugins and individual items. The picker shows the source, the extra items
-and the estimated extra tokens per chat. You can also use the clock or right-click menu in **Catalog**, or
+Search personal presets, team presets, plugins and individual items. **Available to add** comes first, with the
+extra items of each choice and the estimated extra tokens per chat. **Can't come on now** says what blocks a choice, such
+as a server waiting for your review. **Already active** comes last: add one of those to keep it when you switch
+presets. What you added isn't listed again until you remove it. You can also use the clock or right-click menu in **Catalog**, or
 choose **Add temporarily…** when viewing a preset.
 
 - A temporary addition can bring back an item you excluded. It lasts across preset switches in this window.

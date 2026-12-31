@@ -122,7 +122,8 @@ async function temporaryScenario(tools) {
   await step('a team preset without code is found by the keyboard and added at once, in A only, and nothing is saved', async () => {
     await click(/^Add temporarily…/);
     await drive.see('command line included');
-    await row(/^debugging/);
+    await row(/^debugging, \+2 items/);
+    await row(/^Available to add$/);
     await shot('picker');
     await drive.call('ui.type', { text: 'incident no such' });
     await gone(/^debugging/);
@@ -145,6 +146,37 @@ async function temporaryScenario(tools) {
     const list = JSON.parse(read('resolved.json'));
     assert.ok(!list.items.some((i) => [SECURITY, 'team:docs/skills/write-readme'].includes(i.id)), 'the publication activates nothing of it');
     assert.ok(!list.local.length);
+  });
+
+  await step('a search finds a name also where it is blocked: the keyboard adds the active one, which is then not offered again', async () => {
+    await send(A, 'removeTemporary', { ids: null });
+    await hasSkills(A, ['code-review']);
+    await click(/^Add temporarily…/);
+    await drive.see('command line included');
+    await drive.call('ui.type', { text: 'code-review' });
+    await row(/^Available to add$/);
+    await row(/^Review \(test\), .*Name already used: code-review/);
+    await row(/^Can't come on now$/);
+    await row(/^code-review, .*Same name as team:review\/skills\/code-review$/);
+    await row(/^Already active$/);
+    await row(/^code-review, Already active/);
+    await shot('search');
+    await drive.press('tab');
+    await drive.press('down');
+    await drive.press('down');
+    await drive.press('enter');
+    await until('it is listed', async () => (await entries(A)).length === 1);
+    assert.deepEqual((await entries(A))[0].items.map((i) => i.id), [CODE]);
+    const offered = (await send(A, 'listTemporary')).rows.map((r) => r.source.id);
+    assert.ok(!offered.includes(CODE) && offered.includes(OTHER_CODE));
+    await send(A, 'toggleItem', { id: CODE, checked: false });
+    await delay(500);
+    assert.deepEqual(await skills(A), ['code-review'], 'it stays without its tick');
+    await send(A, 'resetChoices', { id: CODE });
+    await send(A, 'removeTemporary', { ids: null });
+    await add(A, { kind: 'team', repoKey: await repoKey('team'), name: 'debugging' });
+    await hasSkills(A, ['code-review', 'security-check', 'write-readme']);
+    nothingSaved();
   });
 
   await step('two additions overlap: each tool once, and removing one leaves what the other gives', async () => {
@@ -198,7 +230,7 @@ async function temporaryScenario(tools) {
     const skillPath = async () => (await service().get('/api/skill', A)).find((s) => s.name === 'code-review')?.path || '';
     const everyday = await skillPath();
     const rows = (await send(A, 'listTemporary')).rows.find((r) => r.source.id === OTHER_CODE);
-    assert.deepEqual([rows.items, rows.skipped.length], [0, 1], JSON.stringify(rows));
+    assert.deepEqual([rows.section, rows.items, rows.skipped.length], ['Can\'t come on now', 0, 1], JSON.stringify(rows));
     await add(A, { kind: 'item', repoKey: await repoKey('other'), id: OTHER_CODE });
     await until('it is listed', async () => (await entries(A)).length === 1);
     assert.equal(await skillPath(), everyday);

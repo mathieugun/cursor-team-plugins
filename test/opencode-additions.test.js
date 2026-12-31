@@ -74,7 +74,8 @@ test('an addition is this project\'s alone: not another one\'s, not a command li
   assert.ok(Object.keys(manifest.snapshots).some((folder) => folder.includes('docs')), 'its copy is made');
   assert.doesNotMatch(JSON.stringify(manifest.projects), /write-readme/);
   const another = managerLib.createManager({ ...m.options, additions: additionsLib.create() });
-  assert.deepEqual((await another.listTemporary({ project: PROJECT, context })).rows.filter((r) => r.added), [], 'another server');
+  const offers = async (mgr) => (await mgr.listTemporary({ project: PROJECT, context })).rows.some((r) => r.source.id === README);
+  assert.deepEqual([await offers(m.mgr), await offers(another)], [false, true], 'another server');
 });
 
 test('an addition stays over a reload of the project, and a removal holds in the next instance', async (t) => {
@@ -159,7 +160,7 @@ test('a temporary item follows a rename recorded by its repository', async (t) =
   });
   await m.mgr.syncNow();
   assert.deepEqual(sessionIds(m.mgr.paths, m.root, PROJECT, records), [renamed, CODE].sort());
-  assert.equal((await rowNamed(m.mgr, 'write-readme')).added, true);
+  assert.equal(await rowNamed(m.mgr, 'write-readme'), undefined, 'not offered again under its new name');
 });
 
 test('an addition alone keeps its version while its checkout is missing', async (t) => {

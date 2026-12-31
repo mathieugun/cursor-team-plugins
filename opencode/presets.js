@@ -16,7 +16,7 @@ const { scopeText } = require('./additions');
 const agents = require('./agents');
 const collisions = require('./collisions');
 const costLib = require('./cost');
-const { namingOrder } = require('./effective');
+const { namingOrder, nameKey, runningNames } = require('./effective');
 
 const KINDS = { mcp: 'MCP server' };
 // The actions that are shown before they are saved: saving one takes the token of what was shown.
@@ -128,11 +128,7 @@ function ownNames(ctx) {
   return { builtins, local };
 }
 
-// The names, in this project, that are taken: item id -> { winner }. eff: the lasting selection that would load; entries: the
-// temporary additions with it, as temporary.overlay gives them.
-function collisionsOf(ctx, eff, entries = []) {
-  return collisions.resolveCollisions({ items: namingOrder(ctx.effectives, eff, entries), ...ownNames(ctx) }).collisions;
-}
+const namesOf = (ctx) => runningNames({ published: ctx.published, effectives: ctx.effectives, own: ownNames(ctx) });
 
 const localNote = (desc) => `Changes in ${desc.source} take effect without a review.`;
 
@@ -142,8 +138,8 @@ function answer(ctx, { id, team } = {}) {
   if (team) {
     const { desc, declared } = teamPreset(ctx, team);
     const { eff } = selectionOf({ catalog: ctx.merged, user: teamValue(desc, declared) });
-    const taken = ctx.project ? collisionsOf(ctx, eff) : new Map();
     const chosen = includedIn(ctx.merged, eff).map((one) => index.get(one));
+    const taken = ctx.project ? namesOf(ctx).taken(eff, [], chosen.map((one) => one.id)) : new Map();
     const row = (one) => ({ id: one.id, name: one.name, kind: one.kind, plugin: one.plugin.name, openable: one.openable });
     return {
       name: declared.name,
@@ -151,8 +147,8 @@ function answer(ctx, { id, team } = {}) {
       description: declared.description,
       local: desc.kind === 'local' ? localNote(desc) : null,
       whole: followedIn(ctx.merged, teamValue(desc, declared)),
-      items: chosen.filter((one) => one.usable).map((one) => ({ ...row(one), ...(taken.has(one.id) ? { collision: taken.get(one.id).winner } : {}) })),
-      unused: chosen.filter((one) => !one.usable).map((one) => ({ ...row(one), reason: one.reason })),
+      items: chosen.filter(ctx.runs).map((one) => ({ ...row(one), ...(taken.has(one.id) ? { collision: taken.get(one.id).winner } : {}) })),
+      unused: chosen.filter((one) => !ctx.runs(one)).map((one) => ({ ...row(one), reason: one.reason })),
     };
   }
   const preset = id ? presetById(ctx.data, id) : NEW_PRESET;
@@ -197,9 +193,10 @@ function edited(ctx, preset, { changes, version }) {
   return personal.editedSelection(ctx.merged, preset, rows.filter((row) => row.picked), { usable: ctx.usable });
 }
 
-// What an agent may do, by its OpenCode version: the most that a rule gives it, `in some cases` when not for everything.
-function agentRights(one, platform) {
-  const permissions = one.child.openCode?.agent?.permissions || [];
+// What an agent may do: the most that a rule gives it, `in some cases` when not for everything. version: the one that runs, which
+// has its own permissions when it isn't that of the clone; undefined when none was accepted.
+function agentRights(one, version, platform) {
+  const permissions = version?.permissions || one.child.openCode?.agent?.permissions || [];
   return RIGHTS.flatMap(([action, texts]) => {
     const rules = permissions.filter((rule) => agents.matches(action, rule.action, platform));
     const all = rules.findLastIndex((rule) => rule.resource === '*');
@@ -208,6 +205,8 @@ function agentRights(one, platform) {
     return most ? [`${texts[most]}${rules[all]?.effect === most ? '' : ' in some cases'}`] : [];
   });
 }
+
+const UNREAD = 'its repository can\'t be read';
 
 const pauseOf = (ctx, desc) => {
   const pause = ctx.pauseByRepo.get(desc.key);
@@ -246,7 +245,7 @@ function newlyPaused(ctx, index, from, to) {
       if (entry.kind === 'script') {
         return [`script ${entry.plugin}/${entry.rel}`];
       }
-      return index.get(entry.id)?.usable ? [label(index.get(entry.id))] : [];
+      return index.has(entry.id) && ctx.runs(entry) ? [label(index.get(entry.id))] : [];
     });
   });
 }
@@ -298,24 +297,32 @@ function savings({ published, loaded, own }, layer) {
 }
 
 const section = (title, items, tone) => (items.length > 0 ? [{ title, items, ...(tone ? { tone } : {}) }] : []);
-const notUsed = (ids, index) => section('Not used in OpenCode', ids.map((id) => index.get(id)).filter((one) => !one.usable)
+const notUsed = (isUsed, ids, index) => section('Not used in OpenCode', ids.map((id) => index.get(id)).filter((one) => !isUsed(one))
   .map((one) => `${label(one)} — ${one.reason}`));
 
 // What a change of the selection shows, as { about, sections }. here: the change is of this project's setup, where a name
-// can be taken. source: the ids that a copy was made from, whose unusable items it may have left out.
-function comparison(ctx, index, data, { here = false, source = null, taken: given = null } = {}) {
+// can be taken. added: { lasting, entries } of a temporary addition there. source: the ids that a copy was made from, whose
+// unusable items it may have left out.
+function comparison(ctx, index, data, { here = false, source = null, added: addition = null } = {}) {
+  const names = namesOf(ctx);
   let shown = data;
-  let taken = given || new Map();
+  let project = addition;
   if (here) {
     // the additions stay whatever the lasting choices become: what they supply isn't turned off
     const [before, after] = [data.from, data.to].map((eff) => temporary.overlay(ctx.merged, eff, entriesOf(ctx)));
-    shown = { ...data, from: before.raw, to: after.raw, ...presetActions.selectionData(ctx.merged, before.raw, after.raw, { usable: ctx.usable }) };
-    taken = collisionsOf(ctx, data.to, after.entries);
+    shown = { ...data, from: before.raw, to: after.raw, ...presetActions.selectionData(ctx.merged, before.raw, after.raw, { usable: ctx.runs }) };
+    project = { lasting: data.to, entries: after.entries };
   }
   const { from, to, added, removed, follows, stops, unavailable } = shown;
-  const loads = added.items.filter((c) => !taken.has(c.id)).map((c) => index.get(c.id));
+  const taken = project ? names.taken(project.lasting, project.entries, added.items.map((c) => c.id)) : new Map();
+  const waits = newlyPaused(ctx, index, from, to);
+  const free = added.items.filter((c) => !taken.has(c.id)).map((c) => index.get(c.id));
+  // what waits is turned on too, once it is accepted
+  const comes = (one) => names.versions.has(one.id) || waits.includes(label(one));
+  const loads = free.filter(comes);
+  const blocked = free.filter((one) => !comes(one));
   const agentLines = loads.filter((one) => one.kind === 'agent').map((one) => {
-    const rights = agentRights(one, ctx.platform);
+    const rights = agentRights(one, names.versions.get(one.id), ctx.platform);
     return rights.length > 0 ? `${label(one)} — ${rights.join(', ')}` : label(one);
   });
   const servers = loads.filter((one) => one.kind === 'mcp').map(label);
@@ -346,13 +353,15 @@ function comparison(ctx, index, data, { here = false, source = null, taken: give
     sections: [
       ...section('Turns on', on, agentLines.length + servers.length + scripts.length > 0 ? 'warning' : ''),
       ...section('Turns off', off),
-      ...section('Waits for your review', newlyPaused(ctx, index, from, to), 'warning'),
+      ...section('Waits for your review', waits, 'warning'),
+      ...section('Can\'t come on now', blocked.map((one) => `${label(one)} — ${names.unread.has(one.id) ? UNREAD : 'it can\'t be loaded'}`), 'warning'),
       ...section('Follows new items of', follows),
       ...section('Stops following', stops),
       ...section('Unavailable', choices),
       ...section('Name already used in this project', added.items.filter((c) => taken.has(c.id))
         .map((c) => `${label(index.get(c.id))} — ${taken.get(c.id).winner} has the same name`)),
-      ...notUsed(source || includedIn(ctx.merged, to).filter((id) => !before.has(id)), index),
+      // an addition never takes what the team is turning off
+      ...notUsed(addition ? ctx.usable : ctx.runs, source || includedIn(ctx.merged, to).filter((id) => !before.has(id)), index),
     ],
   };
 }
@@ -369,7 +378,7 @@ function contents(ctx, index, value, source) {
       ...unavailable.enabled.map((id) => `Keeps selection ${id}`),
       ...unavailable.excluded.map((id) => `Keeps exclusion ${id}`),
     ] : []),
-    ...notUsed(source, index),
+    ...notUsed(ctx.runs, source, index),
   ];
 }
 
@@ -445,7 +454,7 @@ const ACTIONS = {
     const change = { type: 'create', name, value, use: Boolean(action.use) };
     const source = includedIn(ctx.merged, selectionOf({ catalog: ctx.merged, user: team }).eff);
     if (action.use) {
-      const data = presetActions.previewData(ctx.merged, current.preset, value, current.project, { usable: ctx.usable });
+      const data = presetActions.previewData(ctx.merged, current.preset, value, current.project, { usable: ctx.runs });
       const shown = comparison(ctx, index, data, { here: true, source });
       shown.about.unshift(`This replaces ${current.preset.name} in this project and keeps all project customizations.`);
       return {
@@ -492,7 +501,7 @@ const ACTIONS = {
     }
     const value = edited(ctx, preset, action);
     // the presets themselves are compared: this project's exclusions hide nothing
-    const data = presetActions.previewData(ctx.merged, preset, value, null, { usable: ctx.usable });
+    const data = presetActions.previewData(ctx.merged, preset, value, null, { usable: ctx.runs });
     const shown = comparison(ctx, indexOf(ctx.effectives), data);
     shown.about.unshift(...followers(ctx.data, preset.id), 'Each project keeps its customizations.');
     return {
@@ -509,7 +518,7 @@ const ACTIONS = {
       throw invalid('There are no project customizations to save.');
     }
     const value = personal.snapshot(ctx.merged, preset, project, true, { usable: ctx.usable });
-    const data = presetActions.previewData(ctx.merged, preset, value, null, { usable: ctx.usable });
+    const data = presetActions.previewData(ctx.merged, preset, value, null, { usable: ctx.runs });
     const shown = comparison(ctx, indexOf(ctx.effectives), data);
     shown.about.unshift(
       ...followers(ctx.data, preset.id),
@@ -526,7 +535,7 @@ const ACTIONS = {
   default(ctx, action) {
     const preset = presetById(ctx.data, action.id);
     const old = presetById(ctx.data, ctx.data.defaultId);
-    const data = presetActions.previewData(ctx.merged, old, preset, null, { usable: ctx.usable });
+    const data = presetActions.previewData(ctx.merged, old, preset, null, { usable: ctx.runs });
     const shown = comparison(ctx, indexOf(ctx.effectives), data);
     const kept = Object.values(ctx.data.projects).filter((p) => p.presetId).length;
     shown.about.unshift(
@@ -559,7 +568,7 @@ const ACTIONS = {
       if (replacement.id === preset.id) {
         throw invalid('Choose a different preset to replace this one.');
       }
-      const data = presetActions.previewData(ctx.merged, preset, replacement, null, { usable: ctx.usable });
+      const data = presetActions.previewData(ctx.merged, preset, replacement, null, { usable: ctx.runs });
       shown = comparison(ctx, indexOf(ctx.effectives), data);
       cost = presetsText(ctx, data);
       shown.about.unshift(
@@ -582,7 +591,7 @@ const ACTIONS = {
       throw invalid('The id of a preset is a text, or null for the default');
     }
     const target = presetById(ctx.data, action.id ?? ctx.data.defaultId);
-    const data = presetActions.previewData(ctx.merged, current.preset, target, current.project, { usable: ctx.usable });
+    const data = presetActions.previewData(ctx.merged, current.preset, target, current.project, { usable: ctx.runs });
     const shown = comparison(ctx, indexOf(ctx.effectives), data, { here: true });
     shown.about.unshift(action.id === null
       ? 'This project follows your default preset again. Its customizations stay in place.'
@@ -634,18 +643,17 @@ function chosen(ctx, source) {
   return both((options) => temporary.catalogEntry(plugin, item, options));
 }
 
-// What the picker lists, in Cursor's order: my presets, the team's, plugins, items. The names that are taken are worked out
-// once, and each row asks for its own items alone, so that hundreds of rows stay fast.
+// What the picker lists, by section, in each in Cursor's order: my presets, the team's, plugins, items. The names that are
+// taken are worked out once, and each row asks for its own items alone, so that hundreds of rows stay fast.
 function temporaryList(ctx) {
   const { merged, usable } = ctx;
   const index = indexOf(ctx.effectives);
   const { lasting, layer } = projectLayer(ctx);
   const own = ownNames(ctx);
-  const nameKey = (item) => `${item.kind} ${item.openCodeName || item.name}`;
-  const { active } = collisions.resolveCollisions({ items: namingOrder(ctx.effectives, lasting, layer.entries), ...own });
+  const { versions, unread, position, waiting } = runningNames({ published: ctx.published, effectives: ctx.effectives, own });
+  const { active, collisions: lost } = collisions.resolveCollisions({ items: namingOrder(ctx.published, lasting, layer.entries), ...own });
   const holders = new Map(Object.values(active).flat().filter((item) => item.kind !== 'rule').map((item) => [nameKey(item), item]));
-  const position = new Map(ctx.effectives.flatMap(({ items }) => items).map((item, i) => [item.id, i]));
-  const extra = temporary.extraItems(merged, layer, (_plugin, child) => usable(child));
+  const choice = temporary.choices(merged, layer, ctx.loaded);
   // once over what is loaded, so that hundreds of rows stay fast
   const difference = ctx.loaded && costDifference([...ctx.loaded.values()]);
   const contexts = ctx.loaded && costLib.contextsOf(ctx.published);
@@ -653,23 +661,30 @@ function temporaryList(ctx) {
     .filter((item) => !ctx.loaded.has(item.id)).map((item) => contexts.get(item.id))))} tokens` : '');
 
   const row = (source, entry, full) => {
-    const items = extra(entry).sort((a, b) => position.get(a.id) - position.get(b.id)).map((c) => index.get(c.id).item);
+    const items = entry.ids.filter((id) => !layer.raw.get(index.get(id).plugin.name).included.has(id))
+      .sort((a, b) => position.get(a) - position.get(b)).flatMap((id) => versions.get(id) || []);
     const present = [...new Set(items.map((item) => holders.get(nameKey(item))).filter(Boolean))];
     const taken = collisions.resolveCollisions({ items: [...present, ...items], ...own }).collisions;
+    const winnerOf = (id) => (versions.has(id) ? taken.get(id) || lost.get(id) : waiting(id, lasting, [...layer.entries, entry]))?.winner;
+    const { group, extra, blocked } = choice(entry, (id) => (unread.has(id) && UNREAD)
+      || (winnerOf(id) && `same name as ${winnerOf(id)}`) || (versions.has(id) ? '' : temporary.REVIEW));
+    const comesOn = new Set(extra.map((c) => c.id));
+    const loading = items.filter((item) => comesOn.has(item.id));
     const unused = full.map((id) => index.get(id)).filter((one) => one && !one.usable);
-    const loading = items.filter((item) => !taken.has(item.id));
     return {
+      entry,
+      group,
       source: { ...source, version: versionOf(entry) },
       label: entry.label,
       detail: entry.source,
-      added: temporary.isAdded(layer.entries, entry),
       items: loading.length,
       tokens: tokensOf(loading),
       names: loading.map((item) => item.name),
+      note: [entry.ids.length === 0 && temporary.NOTHING, entry.unavailable > 0 && `${entry.unavailable} unavailable`].filter(Boolean).join(' · '),
+      // why: a few words for the row. what: the name to say after them, else they are only counted
       skipped: [
-        ...unused.map((one) => ({ name: label(one), reason: one.reason })),
-        ...items.filter((item) => taken.has(item.id))
-          .map((item) => ({ name: label(index.get(item.id)), reason: `${taken.get(item.id).winner} has the same name`, taken: true })),
+        ...unused.map((one) => ({ name: label(one), reason: one.reason, why: 'not used in OpenCode' })),
+        ...blocked.map(({ id, reason }) => ({ name: label(index.get(id)), what: index.get(id).name, reason, why: !unread.has(id) && winnerOf(id) ? 'name already used' : reason })),
       ],
     };
   };
@@ -681,7 +696,7 @@ function temporaryList(ctx) {
   const listed = (source, entry, full) => (entry.ids.length > 0 ? [row(source, entry, full)] : []);
   return {
     scope: scopeText(ctx.context.directory),
-    rows: [
+    rows: temporary.arrange(layer, [
       ...ctx.data.presets.map((p) => preset({ kind: 'personal', id: p.id })),
       ...ctx.entries.flatMap(({ desc, catalog }) =>
         (catalog.presets || []).map((p) => preset({ kind: 'team', repoKey: desc.key, name: p.name }))),
@@ -692,7 +707,7 @@ function temporaryList(ctx) {
       )),
       ...merged.plugins.flatMap((p) => p.children.flatMap((c) =>
         listed({ kind: 'item', repoKey: p.repoKey, id: c.id }, temporary.catalogEntry(p, c, { usable }), []))),
-    ],
+    ]).map(({ entry: _entry, ...one }) => one),
   };
 }
 
@@ -725,7 +740,7 @@ function temporaryAddition(ctx, source) {
     stops: [],
     unavailable: { enabled: none, excluded: none },
   };
-  const shown = comparison(ctx, index, data, { taken: collisionsOf(ctx, lasting, after.entries), source: full.filter((id) => index.has(id)) });
+  const shown = comparison(ctx, index, data, { added: { lasting, entries: after.entries }, source: full.filter((id) => index.has(id)) });
   shown.about.unshift(scopeText(ctx.context.directory));
 
   const comesOn = data.added.items.map((c) => index.get(c.id));

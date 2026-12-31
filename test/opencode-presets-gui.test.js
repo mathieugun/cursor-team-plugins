@@ -215,7 +215,7 @@ test('the temporary picker filters virtual rows and adds once to the project it 
     state: temporaryState,
     answers: {
       listTemporary: () => ({ scope: SCOPE, rows: Array.from({ length: 600 }, (_, i) => ({
-        source: { ...LINT, id: `skill-${i}` }, label: `Choice ${i}`, detail: 'Source', items: 1, names: [`Skill ${i}`], skipped: [], added: false,
+        source: { ...LINT, id: `skill-${i}` }, label: `Choice ${i}`, detail: 'Source', items: 1, names: [`Skill ${i}`], skipped: [], note: '', group: 'available', section: 'Available to add',
       })) }),
       previewTemporary: () => new Promise((resolve) => { release = resolve; }),
     },
@@ -223,10 +223,10 @@ test('the temporary picker filters virtual rows and adds once to the project it 
   const settings = await win.draw('');
   assert.equal(byKey(settings, 'add-temporary'), undefined);
   await win.click('/a', 'add-temporary');
-  assert.equal(byKey(win.shown(), 'temporary-list').props.count, 600);
+  assert.equal(byKey(win.shown(), 'temporary-list').props.count, 601);
   win.editors[0].SetText('Skill 599');
   const picker = win.shown();
-  assert.equal(byKey(picker, 'temporary-list').props.count, 1);
+  assert.equal(byKey(picker, 'temporary-list').props.count, 2, 'its heading and the row');
   assert.ok(texts(picker).includes(SCOPE));
   const row = byKey(picker, 'temporary-row:item:r1:skill-599');
   const pending = row.props.onPress();
@@ -243,12 +243,47 @@ test('the temporary picker filters virtual rows and adds once to the project it 
   assert.deepEqual(texts(win.shown()), []);
 });
 
+test('the temporary picker has a heading for each section that a search leaves, and says why a row is blocked', async () => {
+  const row = (id, group, section, more = {}) => ({
+    source: { kind: 'item', repoKey: 'r1', id }, label: id, detail: 'Source', items: 0, names: [], skipped: [], note: '', tokens: '', group, section, ...more,
+  });
+  const taken = { name: 'skill beta · team:p', what: 'beta', reason: 'same name as team:q/skills/beta', why: 'name already used' };
+  const unused = { name: 'hooks · team:p', reason: 'no hooks', why: 'not used in OpenCode' };
+  const waits = { name: 'lint · team:p', what: 'lint', reason: 'waiting for your review', why: 'waiting for your review' };
+  const win = openWindow({
+    state: temporaryState,
+    answers: {
+      listTemporary: () => ({ scope: SCOPE, rows: [
+        row('alpha', 'available', 'Available to add', { items: 1, tokens: '~+0 tokens', names: ['alpha'], skipped: [unused, taken, waits] }),
+        row('beta', 'blocked', 'Can\'t come on now', { skipped: [taken] }),
+        row('empty', 'blocked', 'Can\'t come on now', { note: 'No available items' }),
+        row('gamma', 'active', 'Already active', { note: '1 unavailable' }),
+      ] }),
+      previewTemporary: () => ({ view: { about: [SCOPE] }, token: 'token', runsCode: false }),
+    },
+  });
+  await win.click('/a', 'add-temporary');
+  assert.deepEqual(texts(win.shown()).filter((text) => text !== SCOPE).slice(1), [
+    'Available to add', 'alpha', '+1 item · ~+0 tokens · Source', 'alpha', '1 not used in OpenCode · Name already used: beta · Waiting for your review: lint',
+    'Can\'t come on now', 'beta', 'Source', 'Same name as team:q/skills/beta', 'empty', 'Source', 'No available items',
+    'Already active', 'gamma', 'Already active · Source', '1 unavailable',
+  ]);
+  win.editors[0].SetText('lint');
+  assert.deepEqual(texts(win.shown()).slice(2, 4), ['Available to add', 'alpha'], 'what a row says is blocked is found too');
+  win.editors[0].SetText('gamma');
+  assert.deepEqual(texts(win.shown()).slice(2, 4), ['Already active', 'gamma']);
+  const heading = byKey(win.shown(), 'temporary-section:Already active');
+  assert.ok(!heading.props.focusable && !heading.props.onPress);
+  await win.press('temporary-row:item:r1:gamma');
+  assert.equal(win.sent('addTemporary').length, 1, 'what is active can be added');
+});
+
 test('temporary code waits for confirmation, and dismissing the preview adds nothing', async () => {
   const win = openWindow({
     state: temporaryState,
     answers: {
       listTemporary: () => ({ scope: SCOPE, rows: [
-        { source: LINT, label: 'lint', detail: 'Source', items: 1, names: ['lint'], skipped: [], added: false },
+        { source: LINT, label: 'lint', detail: 'Source', items: 1, names: ['lint'], skipped: [], note: '', group: 'available', section: 'Available to add' },
       ] }),
       previewTemporary: () => ({ view: { ...VIEW, about: [SCOPE], confirm: 'Add temporarily' }, token: 'token', runsCode: true }),
     },
@@ -273,7 +308,7 @@ test('a stale temporary confirmation loads the new contents and waits for anothe
     state: temporaryState,
     answers: {
       listTemporary: () => ({ scope: SCOPE, rows: [
-        { source: LINT, label: 'lint', detail: 'Source', items: 1, names: ['lint'], skipped: [], added: false },
+        { source: LINT, label: 'lint', detail: 'Source', items: 1, names: ['lint'], skipped: [], note: '', group: 'available', section: 'Available to add' },
       ] }),
       previewTemporary: (input) => {
         if (changed && input.source.version) {

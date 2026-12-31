@@ -335,6 +335,9 @@
   only the lasting selection, in the same registered folder. In two isolated Cursor processes opening the same
   folder with shared extension storage, the same plugin loaded different skills from different folders. After both
   exited, a third launch recovered an unsent edit in the second copy as a conflict and kept the skill off.
+- `showQuickPick` drops the headings and sorts by label once something is typed: an active `apple` came before an available
+  `zz apple` (request 105, 3.36.19, macOS). `lib/orderedPick.js` uses `createQuickPick` with `sortByLabel = false`, a proposed
+  property that the extension host takes without a check. If a later version refuses it, the picker opens sorted as before.
 - Take a slot before registering anything. Moving to a private copy on the first temporary choice would strand
   editors writing to the original path. Slot zero keeps the ordinary project key. The others use the key and a
   number so a future session can recover a closed window's edits. `openSetup` takes it, not `activate`: a storage folder that

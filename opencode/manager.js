@@ -412,17 +412,32 @@ function createManager({
     return pauseByRepo;
   }
 
-  // The items as a publication would have them with every plugin of `plugins` on, for the estimate of a change: one whose file
-  // is held has its last accepted version, else it can't be loaded, nor can a paused server. effectives: those of the clones.
-  async function asPublished({ activeEntries, effectives, pauseByRepo, plugins }) {
+  // The items as a publication would have them with every plugin of `plugins` on, for names and for the estimate of a change: one whose file
+  // is held has its last accepted version, else it can't be loaded, nor can a paused server. Of a repository that can't be
+  // verified, only what was published or added before can: the others are `unread`. effectives: those of the clones.
+  async function asPublished({ activeEntries, merged, effectives, pauseByRepo, plugins }) {
     const versions = new Map(); // item id -> what classifyText says of the version that would be loaded
     const run = makeGit(gitPath);
+    const { items: before, snapshots: current } = resolved.readResolved(paths.resolvedFile);
+    const idsOf = idsNow({ activeEntries, merged, effectives });
+    const kept = new Map(); // id -> the item as it was published, or as an addition had it
+    for (const item of [...additions.all().flatMap((record) => record.items), ...before]) {
+      for (const id of idsOf([item])) {
+        kept.set(id, item);
+      }
+    }
     await Promise.all(activeEntries.map(async ({ desc }) => {
       const pause = pauseByRepo.get(desc.key);
-      if (!pause?.code || !pause.record) {
-        return;
+      if (!pause || pause.locked) {
+        return; // a local clone, or one that is busy for a moment
       }
       const own = plugins.filter((p) => p.repoKey === desc.key);
+      if (pause.error || !pause.commit || !pause.code || !pause.record) {
+        for (const child of own.flatMap((p) => p.children)) {
+          versions.set(child.id, kept.has(child.id) ? keptVersion(child, kept.get(child.id)) : { supported: false, unread: true });
+        }
+        return;
+      }
       const { paused, held, agents } = pausing.pausedItems({
         code: pause.code,
         record: pause.record,
@@ -432,6 +447,8 @@ function createManager({
       });
       await Promise.all(own.flatMap((plugin) => {
         const heldKeyOf = snapshots.buildHeldLookup(held.get(plugin.name), keyOfDisk(plugin.dir));
+        const folder = `${desc.key}/${snapshots.pluginFolder(plugin.pluginName)}`;
+        const snapshot = typeof current?.[folder] === 'string' && path.join(paths.snapshotsDir, folder, current[folder]);
         return plugin.children.map(async (child) => {
           if (child.kind === 'mcp') {
             if (paused.has(child.id)) {
@@ -440,7 +457,8 @@ function createManager({
             return;
           }
           const file = convert.itemFile(child);
-          const heldKey = file && heldKeyOf?.(path.relative(plugin.dir, file).split(path.sep).join('/'));
+          const rel = file && path.relative(plugin.dir, file);
+          const heldKey = file && heldKeyOf?.(rel.split(path.sep).join('/'));
           if (heldKey) {
             const found = await snapshots.acceptedFile({
               run,
@@ -449,6 +467,7 @@ function createManager({
               record: pause.record,
               cloneKey: desc.key,
               heldKey,
+              current: snapshot ? path.join(snapshot, rel) : '',
             });
             versions.set(child.id, found ? convert.classifyText(child, found.bytes.toString('utf8')) : { supported: false });
           }
@@ -459,6 +478,20 @@ function createManager({
       plugin,
       items: items.map((item) => (versions.has(item.id) ? { ...item, context: null, ...versions.get(item.id) } : item)),
     }));
+  }
+
+  // What classifyText says of an item of the published list, by the file that it has in the snapshot.
+  function keptVersion(child, { kind, file, openCodeName }) {
+    try {
+      const text = fs.readFileSync(file, 'utf8');
+      if (kind === 'agent') {
+        return convert.classifyText(child, text);
+      }
+      // the clone may have another name
+      return { ...(kind === 'mcp' ? {} : convert.classifyText(child, text)), supported: true, openCodeName };
+    } catch {
+      return { supported: false, unread: true };
+    }
   }
 
   // A plugin as its folder in a snapshot has it: a paused file is missing there, or is the version accepted before.
@@ -837,6 +870,10 @@ function createManager({
     const view = configured.selectionOf({ catalog: merged, user: chosen.preset, project: chosen.project });
     const local = settings ? [] : collisions.discoverLocalItems({ projectDir, env, home, platform });
     const summaries = await readMarks({ activeEntries, pauseByRepo, readErrors, checkouts });
+    const effectives = effectiveInRepositoryOrder(activeEntries, merged, view.eff);
+    // with nothing that waits, what runs is what the clones have
+    const differs = [...pauseByRepo.values()].some((p) => !p.locked && (!p.commit || !p.code || !p.record || p.paused.size > 0 || p.agents.size > 0));
+    const running = !settings && differs ? await asPublished({ activeEntries, merged, effectives, pauseByRepo, plugins: merged.plugins }) : effectives;
     // read after the last wait: an addition that was removed meanwhile isn't shown
     const records = settings ? [] : additions.of(projectKey);
     const layer = temporary.overlay(merged, view.eff, records.map((record) => record.entry));
@@ -844,10 +881,10 @@ function createManager({
     // whether an item should run here: ticked, or added temporarily
     const wanted = (item) => item.selected || layer.suppliers.has(item.id);
 
-    const effectives = effectiveInRepositoryOrder(activeEntries, merged, view.eff);
     // a name is taken in a project, by what it has and by its own files
+    const chosenIds = effectives.flatMap(({ items }) => items).filter(wanted).map((item) => item.id);
     const collisionMap = settings ? new Map()
-      : collisions.resolveCollisions({ items: effective.namingOrder(effectives, view.eff, layer.entries), builtins, local }).collisions;
+      : effective.runningNames({ published: running, effectives, own: { builtins, local } }).taken(view.eff, layer.entries, chosenIds);
     const currentIds = idsNow({ activeEntries, merged, effectives });
     const used = resolved.usedBy(manifest, settings
       ? [manifest.default, ...Object.values(manifest.projects)]
@@ -1098,7 +1135,7 @@ function createManager({
         undos.delete(projectKey);
       }
       const saves = delivered && layer.entries.length > 0 ? presetsLib.savings({
-        published: await asPublished({ activeEntries, effectives, pauseByRepo, plugins: merged.plugins.filter((p) => layer.raw.get(p.name)?.active) }),
+        published: running,
         loaded: loadedContextsOf({ effectives, loadedItems, currentIds }),
         own: { builtins, local },
       }, layer) : new Map();
@@ -1705,15 +1742,17 @@ function createManager({
       loadedItems: context.loadedItems || [],
       currentIds: idsNow({ activeEntries: loaded.activeEntries, merged: loaded.merged, effectives }),
     }) : null;
+    const published = await asPublished({ ...loaded, effectives, pauseByRepo, plugins: loaded.merged.plugins });
     return {
       loaded: given,
-      published: given && await asPublished({ activeEntries: loaded.activeEntries, effectives, pauseByRepo, plugins: loaded.merged.plugins }),
+      published,
       contexts: costLib.contextsOf(effectives),
       data: loaded.setup,
       merged: loaded.merged,
       entries: loaded.activeEntries,
       effectives,
-      usable: presetsLib.usableIn(effectives),
+      usable: presetsLib.usableIn(effectives), // what can be chosen
+      runs: presetsLib.usableIn([...effectives, ...published]), // also an accepted version whose update turns it off
       pauseByRepo,
       kinds: OPENCODE_PAUSING_KINDS,
       project,

@@ -790,6 +790,8 @@ and redraws the status bar entry.
   `teamPlugins.currentSetup`; from the entry it passes `fromStatusBar`, which gives the focus to the editor before the
   action. `nothingConfigured` is `teamPlugins.nothingToShow` answered before the first apply too.
 
+- **Received** (`receivedItems`): what Cursor holds, selected or not. The picker of temporary additions uses it, as a busy repository keeps an
+  unticked item in its copy.
 - **Active** (`activeItems`): selected, not paused, and in what Cursor received: the plugin is registered and, from a
   copy, the item is in the entry's `ids`. The list, the counts of the repositories, the cost of Active items and the
   status bar use it, computed at each draw from the selection as it is now and the registrations and copies of the last
@@ -820,9 +822,14 @@ children matches only while it has none. Ids follow the renames that their repos
 `overlay` gives each entry its label of now and a `currentId`, by which `isAdded` knows a renamed item again.
 Missing items remain listed as unavailable. Removing and adding an
 entry again takes a fresh snapshot. `overlay` combines these ids with the project's lasting selection before
-pauses. It keeps the suppliers of each id for both views. The picker uses the eligible items after pauses,
+pauses. It keeps the suppliers of each id for both views. For both pickers, `choices` sorts the ids of an entry into extra, blocked (with a reason) and active, and
+`arrange` orders the rows by section without what was added. Each host says why an item can't come on: Cursor from the pauses,
+OpenCode (`temporaryList`) from the names in the project and from what a publication would load. Something chosen that isn't
+loaded is blocked, never active. `lib/orderedPick.js` is Cursor's list. The estimates of extra items use what is eligible after pauses,
 and removal estimates use the active inventory. `costDifference` rounds the two context buckets separately
 before and after each change. Shared items only contribute to savings when the final supplier goes away.
+In OpenCode every view of a project takes names from `runningNames` (`opencode/effective.js`), over the items of `asPublished`
+(`manager.js`): an update that waits has another name and other permissions than what runs. `getState` asks for them only when something waits.
 
 `presetSession` checks the preview again under the setup lock. Adding leaves the stored setup untouched.
 `selectionChanges` supplies the same executable confirmation as switching presets. Keep writes a single

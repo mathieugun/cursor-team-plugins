@@ -6,6 +6,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const net = require('net');
 const { writeFileAtomic } = require('../../lib/fsUtil');
+const { orderedPick } = require('../../lib/orderedPick');
 const { holderName } = require('../../lib/materialize');
 const { writeFile } = require('../helpers');
 
@@ -69,6 +70,73 @@ module.exports = {
     assert.deepEqual(ids(), expected(A));
     const baseCost = cost();
     assert.ok(t.find('add-temporary'));
+
+    // The rows of the picker, as { section, label, detail }, without choosing one.
+    const shownRows = async () => {
+      let items = [];
+      await command('addTemporarily', undefined, (r, args) => {
+        items = r.kind === 'showQuickPick' ? args[0] : items;
+      });
+      let section = '';
+      return items.flatMap((item) => {
+        if (item.kind === vscode.QuickPickItemKind.Separator) {
+          section = item.label;
+          return [];
+        }
+        return [{ section, label: item.label, detail: item.detail }];
+      });
+    };
+    const listedAs = async (label) => {
+      const row = (await shownRows()).find((one) => one.label === label);
+      return row && [row.section, row.detail.replace(/~\+\d+ tokens per chat/, 'cost')];
+    };
+
+    t.step('the picker keeps its sections and their order while the user types');
+    {
+      const separator = (label) => ({ label, kind: vscode.QuickPickItemKind.Separator });
+      let pick;
+      const rowsShown = [separator('One'), { label: 'zz', detail: 'apple' }, { label: 'other' }, separator('Two'), { label: 'apple' }];
+      const picked = orderedPick(() => (pick = vscode.window.createQuickPick()), rowsShown, { matchOnDetail: true, ignoreFocusOut: true });
+      const activeIs = (label) => t.waitFor(() => pick.activeItems[0]?.label === label, `${label} to be the active row`, 5000);
+      await activeIs('zz');
+      await vscode.commands.executeCommand('workbench.action.quickOpenSelectNext');
+      await activeIs('other');
+      pick.value = 'apple';
+      await activeIs('zz'); // sorted by label, `apple` would come first
+      await vscode.commands.executeCommand('workbench.action.quickOpenSelectNext');
+      await activeIs('apple');
+      await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem');
+      assert.equal((await picked).label, 'apple');
+    }
+
+    t.step('the picker shows what can be gained, then what is active');
+    assert.deepEqual(await listedAs('debugging'), ['Available to add', '+2 items · cost · temp-b, temp-c']);
+    assert.deepEqual(await listedAs('temp-a'), ['Already active', 'Already active']);
+    assert.deepEqual(await listedAs('Other'), ['Already active', 'Already active']);
+
+    t.step('what is active can be added, and stays when the preset changes');
+    await addPreset('temp-a');
+    assert.equal(await listedAs('temp-a'), undefined, 'not offered again');
+    assert.deepEqual(ids(), expected(A));
+    await hook.check(`item:${A}`, false);
+    await t.idle();
+    assert.deepEqual(ids(), expected(A));
+    await command('clearTemporary');
+    assert.deepEqual(ids(), []);
+    writeFileAtomic(setupFile, saved);
+    await t.idle();
+    assert.deepEqual(ids(), expected(A));
+
+    t.step('an item of an added preset can be added too, and the preset comes back once it is removed');
+    await addPreset('debugging');
+    assert.equal(await listedAs('debugging'), undefined);
+    assert.deepEqual(await listedAs('temp-c'), ['Already active', 'Already active']);
+    await addPreset('temp-c');
+    await command('removeTemporary', { temporaryId: entry('debugging').temporaryId });
+    assert.deepEqual(ids(), expected(A, C));
+    assert.deepEqual(await listedAs('debugging'), ['Available to add', '+1 item · cost · temp-b']);
+    await command('clearTemporary');
+    assert.equal(setupText(), saved);
 
     t.step('a team preset temporarily brings back the excluded skill');
     await addPreset('debugging');
@@ -157,6 +225,30 @@ module.exports = {
     assert.deepEqual(ids(), expected(A, D));
     assert.equal(setupText(), kept);
 
+    t.step('a removed item that a busy repository keeps in the copy is still active in the picker');
+    await command('addTemporarily', { kind: 'item', key: B });
+    const busyLock = path.join(hook.storage, 'locks', `${repoKey}.lock`);
+    fs.writeFileSync(busyLock, `${process.pid} ${new Date().toISOString()}`);
+    try {
+      const seen = hook.logLines().length;
+      const removing = vscode.commands.executeCommand('teamPlugins.removeTemporary', { key: B });
+      await t.waitFor(() => hook.logLines().slice(seen).some((line) => line.includes('Another Cursor window holds the sync lock')), 'a busy apply');
+      await removing;
+      assert.ok(copySkills().includes('temp-b'));
+      // not `listedAs`: the window is never idle while the repository is busy
+      let picker = [];
+      hook.respond((r, args) => {
+        picker = r.kind === 'showQuickPick' ? args[0] : picker;
+      });
+      await vscode.commands.executeCommand('teamPlugins.addTemporarily');
+      assert.equal(picker.find((row) => row.label === 'temp-b').detail, 'Already active');
+    } finally {
+      fs.rmSync(busyLock);
+    }
+    await t.waitFor(() => !copySkills().includes('temp-b'), 'the copy without the item');
+    await t.idle();
+    assert.equal((await listedAs('temp-b'))[0], 'Available to add');
+
     t.step('clearing an addition preserves a pending edit in the registered copy');
     await command('addTemporarily', { kind: 'item', key: B });
     const relative = path.join('skills', 'temp-b', 'SKILL.md');
@@ -216,6 +308,7 @@ module.exports = {
     await t.idle();
     await t.waitFor(async () => (await t.git(['status', '--porcelain'], t.cloneDir(repoKey))).stdout === '', 'clean managed clone');
     await command('syncNow');
+    assert.deepEqual(await listedAs('lint'), ['Can\'t come on now', 'Waiting for your review']);
     await command('addTemporarily', { kind: 'item', key: server });
     assert.ok(hook.paused(repoKey).some((item) => item.id === server), JSON.stringify(hook.paused(repoKey)));
     assert.match(t.find(`item:${server}`).contextValue, /paused/);

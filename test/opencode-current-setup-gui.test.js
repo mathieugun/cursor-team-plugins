@@ -395,7 +395,7 @@ test('the panel and the settings show the numbers beside what they are of', asyn
 });
 
 test('the picker of temporary additions says what a row would add', async (t) => {
-  const row = { source: { kind: 'item', repoKey: 'r1', id: 'team:p/mcp/s' }, label: 'Choice', detail: 'Source', items: 3, names: [], skipped: [], added: false, tokens: '~+120 tokens' };
+  const row = { source: { kind: 'item', repoKey: 'r1', id: 'team:p/mcp/s' }, label: 'Choice', detail: 'Source', items: 3, names: [], skipped: [], note: '', group: 'available', section: 'Available to add', tokens: '~+120 tokens' };
   const win = openWindow(t, { answers: { listTemporary: () => ({ scope: 'scope', rows: [row] }) } });
   await win.press(await win.open(), 'add');
   const shown = win.specs.find((s) => s.id === 'presets').render();
@@ -403,7 +403,7 @@ test('the picker of temporary additions says what a row would add', async (t) =>
 });
 
 test('a flow that ends by itself, as an addition that runs no code, ends at the message box too', async (t) => {
-  const row = { source: { kind: 'item', repoKey: 'r1', id: 'team:p/skills/a' }, label: 'a', detail: 'd', items: 1, names: [], skipped: [], added: false, tokens: '' };
+  const row = { source: { kind: 'item', repoKey: 'r1', id: 'team:p/skills/a' }, label: 'a', detail: 'd', items: 1, names: [], skipped: [], note: '', group: 'available', section: 'Available to add', tokens: '' };
   const win = openWindow(t, {
     answers: {
       listTemporary: () => ({ scope: 'scope', rows: [row] }),

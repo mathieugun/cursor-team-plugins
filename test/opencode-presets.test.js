@@ -369,19 +369,32 @@ test('the exclusions of this project hide nothing of a shared edit, and the edit
 
 test('an agent is shown with the most that its rules give it', async (t) => {
   const m = await mixed(t);
-  addPreset(m, 'all', { enabled: [AGENT] });
-  for (const [rules, said] of [
+  const cases = [
     [[['*', '*', 'deny'], ['edit', 'src/*', 'allow']], "can edit files in some cases, can't run commands"],
     [[['*', '*', 'ask'], ['shell', 'bash *', 'allow']], 'asks before it edits files, can run commands in some cases'],
     [[['shell', 'rm *', 'allow'], ['shell', 'ls', 'deny']], 'can run commands in some cases'],
     [[['edit', 'src/*', 'allow'], ['*', '*', 'deny'], ['shell', 'ls', 'ask']], "can't edit files, asks before it runs commands in some cases"],
     [[['*', '*', 'allow'], ['edit', 'x', 'deny']], 'can edit files, can run commands'],
-  ]) {
-    m.push({ 'review/opencode/agents/reviewer.md': `---\nname: reviewer\nmode: subagent\npermissions:\n${
-      rules.map(([action, resource, effect]) => `  - { action: "${action}", resource: "${resource}", effect: ${effect} }\n`).join('')}---\nx\n` });
-    await m.mgr.syncNow();
-    assert.equal(lines(await view(m.mgr, { type: 'use', id: 'all' }, A), 'Turns on')[0], `agent reviewer · ${REVIEW} — ${said}`);
+  ];
+  const textOf = (name, rules) => `---\nname: ${name}\nmode: subagent\npermissions:\n${
+    rules.map(([action, resource, effect]) => `  - { action: "${action}", resource: "${resource}", effect: ${effect} }\n`).join('')}---\nx\n`;
+  // new agents: they wait, and are shown as they would be accepted
+  m.push(Object.fromEntries(cases.flatMap(([rules], i) => [
+    [`review/agents/case${i}.md`, `---\nname: case${i}\n---\nx\n`], [`review/opencode/agents/case${i}.md`, textOf(`case${i}`, rules)],
+  ])));
+  await m.mgr.syncNow();
+  for (const [i, [, said]] of cases.entries()) {
+    addPreset(m, `all${i}`, { enabled: [`${REVIEW}/agents/case${i}.md`] });
+    assert.equal(lines(await view(m.mgr, { type: 'use', id: `all${i}` }, A), 'Turns on')[0], `agent case${i} · ${REVIEW} — ${said}`);
   }
+  // an update that waits doesn't run: the rights are those of the accepted version
+  addPreset(m, 'known', { enabled: [AGENT] });
+  m.push({ 'review/opencode/agents/reviewer.md': textOf('reviewer', cases[4][0]) });
+  await m.mgr.syncNow();
+  const shown = await view(m.mgr, { type: 'use', id: 'known' }, A);
+  assert.deepEqual([lines(shown, 'Turns on')[0], lines(shown, 'Waits for your review')], [
+    `agent reviewer · ${REVIEW} — can edit files in some cases, asks before it runs commands`, [`agent reviewer · ${REVIEW}`],
+  ]);
 });
 
 test('a followed plugin that was renamed can still be followed in a save', async (t) => {

@@ -2,7 +2,10 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { catalogEntry, presetEntry, overlay, moveEntries, isAdded, withSavings, picker, review } = require('../lib/temporary');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { catalogEntry, presetEntry, overlay, moveEntries, isAdded, withSavings, picker, arrange, review } = require('../lib/temporary');
 const { effective, customize, desiredRegistrations } = require('../lib/selection');
 const { selectionCost } = require('../lib/context');
 const { applyPauses } = require('../lib/pausing');
@@ -17,8 +20,8 @@ const catalog = { plugins: [plugin] };
 const backend = { enabled: [a, b] };
 const project = { enabled: [], disabled: [b] };
 const lasting = effective(catalog, backend, project);
-const debug = presetEntry(catalog, { name: 'Debugging', id: 'debug', enabled: [a, b, c] });
-const performance = presetEntry(catalog, { name: 'Performance', id: 'perf', enabled: [c, d] });
+const debug = presetEntry(catalog, { name: 'Debugging', id: 'debug', enabled: [a, b, c], excluded: [] });
+const performance = presetEntry(catalog, { name: 'Performance', id: 'perf', enabled: [c, d], excluded: [] });
 const all = effective(catalog, { enabled: [name] });
 
 test('overlap, project exclusion, keep and clear use the current choices and the difference of rounded totals', () => {
@@ -60,7 +63,7 @@ test('one item can have three suppliers and a lasting tick, or become temporary-
 
 test('snapshots ignore future members, edits to personal and team presets, and a replacement repository', () => {
   const preset = { name: 'Backend', id: 'saved', enabled: [name], excluded: [b] };
-  const team = { source: { key: 'one', name: 'team' }, value: { enabled: [a] } };
+  const team = { source: { key: 'one', name: 'team' }, value: { enabled: [a], excluded: [] } };
   const mine = presetEntry(catalog, preset);
   const theirs = presetEntry(catalog, preset, team);
   const whole = catalogEntry(plugin);
@@ -108,7 +111,7 @@ test('the executable preview includes hooks, servers and implicit declarations, 
   const allowed = applyPauses(after.raw, new Map([paused(hooks.id, 'hooks'), paused(mcp.id, 'mcp')]));
   assert.match(picker(shown, layer, allowed)(whole).detail, /\+4 items · ~\+6 tokens/);
   const off = applyPauses(after.raw, new Map([paused(name, 'plugin', true)]));
-  assert.match(picker(shown, layer, off)(whole).detail, /\+0 items · ~\+0 tokens/);
+  assert.match(picker(shown, layer, off)(whole).detail, /^Waiting for your review: A, B, C, D, Hooks, example$/);
 });
 
 test('a local plugin filled by temporary additions stays in its copy until lasting choices make it full', () => {
@@ -191,13 +194,110 @@ test('a renamed addition shows its name of now and is not offered again', () => 
   const layer = overlay(shown, effective(shown, {}), [single, whole, debug]);
   assert.deepEqual(layer.entries.map((e) => [e.id, e.label]), [[single.id, 'Bee'], [whole.id, 'Kit'], [debug.id, 'Debugging']]);
   assert.match(layer.entries[0].source, /Kit/);
-  const row = picker(shown, layer, effective(shown, { enabled: ['team:kit'] }));
-  for (const again of [catalogEntry(kit, bee), catalogEntry(kit), debug]) {
-    assert.ok(isAdded(layer.entries, again));
-    assert.equal(row(again).detail, 'Already added in this window');
-  }
+  const again = [catalogEntry(kit, bee), catalogEntry(kit), debug];
+  assert.ok(again.every((entry) => isAdded(layer.entries, entry)));
+  assert.deepEqual(arrange(layer, again.map((entry) => ({ entry, group: 'active' }))), [], 'nor listed');
   const gone = overlay({ plugins: [] }, new Map(), [single]).entries;
   assert.deepEqual([gone[0].label, isAdded(gone, single)], ['B', true], 'unavailable: as it was added');
+});
+
+test('the picker lists what can be gained first, then what is blocked and why, then what is active, without what was added', () => {
+  const mcp = { id: `${name}/mcp/lint`, kind: 'mcp', name: 'lint' };
+  const free = { id: `${name}/commands/free`, kind: 'command', name: 'free' };
+  const tools = { ...plugin, children: [...skills, mcp, free] };
+  const empty = { ...plugin, name: 'team:empty', displayName: 'Empty', children: [] };
+  const shown = { plugins: [tools, empty] };
+  const preset = (label, enabled) => presetEntry(shown, { name: label, id: label, enabled, excluded: [] });
+  const team = (key) => presetEntry(shown, { name: 'Debugging' }, { source: { key, name: key }, value: { enabled: [a, b, c], excluded: [] } });
+  const entries = [
+    preset('Everyday', [a]), preset('Old', [a, 'team:gone/skills/x']), preset('Lost', ['team:gone/skills/x']),
+    preset('Waits', [a, mcp.id]), preset('Mixed', [a, c, mcp.id]), team('one'), team('two'),
+    catalogEntry(tools), catalogEntry(empty), ...tools.children.map((item) => catalogEntry(tools, item)),
+  ];
+  // A and the server are ticked, B is excluded; an update changed the server
+  const base = effective(shown, { enabled: [a, b, mcp.id] }, project);
+  const allowed = applyPauses(effective(shown, { enabled: [name, 'team:empty'] }), new Map([[mcp.id, { id: mcp.id, kind: 'mcp', plugin: name, whole: false }]]));
+  const list = (added, loaded) => {
+    const layer = overlay(shown, base, added);
+    return arrange(layer, entries.map(picker(shown, layer, allowed, loaded))).map((row) => [row.section, row.label, row.detail]);
+  };
+  const [first, blocked, last] = ['Available to add', 'Can\'t come on now', 'Already active'];
+  const waiting = 'Waiting for your review';
+  assert.deepEqual(list([], new Set([a])), [
+    [first, 'Mixed', `+1 item · ~+1 tokens per chat · C · ${waiting}: lint`],
+    [first, 'Debugging', '+2 items · ~+3 tokens per chat · B, C'],
+    [first, 'Debugging', '+2 items · ~+3 tokens per chat · B, C'],
+    [first, 'Tools', `+4 items · ~+4 tokens per chat · B, C, D, free · ${waiting}: lint`],
+    [first, 'B', '+1 item · ~+1 tokens per chat · B'],
+    [first, 'C', '+1 item · ~+1 tokens per chat · C'],
+    [first, 'D', '+1 item · ~+1 tokens per chat · D'],
+    [first, 'free', '+1 item · ~+0 tokens per chat · free'],
+    [blocked, 'Lost', 'No available items · 1 unavailable'],
+    [blocked, 'Waits', `${waiting}: lint`],
+    [blocked, 'Empty', 'Has no items'],
+    [blocked, 'lint', waiting],
+    [last, 'Everyday', 'Already active'],
+    [last, 'Old', 'Already active · 1 unavailable'],
+    [last, 'A', 'Already active'],
+  ]);
+  // one of the two presets of that name was added: C is active now, and can still be added
+  const next = list([team('one')], new Set([a, b, c]));
+  assert.deepEqual(next.filter(([, label]) => ['Debugging', 'C'].includes(label)), [[last, 'Debugging', 'Already active'], [last, 'C', 'Already active']]);
+  // removed again, with C added by itself
+  const after = list([catalogEntry(tools, skills[2])], new Set([a, c]));
+  assert.deepEqual(after.filter(([, label]) => ['Debugging', 'C'].includes(label)).map(([section, , detail]) => [section, detail]),
+    Array(2).fill([first, '+1 item · ~+2 tokens per chat · B']));
+  // a plugin that was added leaves its items to choose one by one
+  assert.deepEqual(list([catalogEntry(tools)], new Set([a, b, c, d, free.id])).filter(([, label]) => ['Tools', 'A', 'B', 'C', 'D', 'free'].includes(label))
+    .map(([section, label]) => [section, label]), ['A', 'B', 'C', 'D', 'free'].map((label) => [last, label]));
+  // ticked, but not loaded; while nothing is known yet, the choices decide
+  const stateOf = (loaded) => list([], loaded).find(([, label]) => label === 'A');
+  assert.deepEqual(stateOf(new Set()), [blocked, 'A', 'Not loaded yet']);
+  assert.deepEqual(stateOf(null), [last, 'A', 'Already active']);
+});
+
+test('a plugin with only what plugin.json declares can be added, and is active once it is registered', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'team-plugins-declared-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, '.cursor-plugin'));
+  const declare = (more) => fs.writeFileSync(path.join(dir, '.cursor-plugin', 'plugin.json'), JSON.stringify({ name: 'tools', ...more }));
+  const declared = { ...plugin, dir, children: [], customPaths: ['commands', 'agents', 'mcpServers'] };
+  declare({ mcpServers: { lint: { command: 'node' } } });
+  const shown = { plugins: [declared] };
+  const all = effective(shown, { enabled: [name] });
+  const row = (base, loaded) => {
+    const { group, detail } = picker(shown, overlay(shown, base, []), all, loaded)(catalogEntry(declared));
+    return [group, detail];
+  };
+  assert.deepEqual(row(effective(shown, {}), new Set()), ['available', 'Turns on what plugin.json declares']);
+  assert.deepEqual(row(all, new Set([name])), ['active', 'Already active']);
+  assert.deepEqual(row(all, new Set()), ['blocked', 'Not loaded yet']);
+  // a preset names the plugin that waits
+  const mixed = { plugins: [declared, { ...plugin, name: 'team:more', children: [{ ...skills[0], id: 'team:more/skills/A' }] }] };
+  const both = presetEntry(mixed, { name: 'Both', id: 'both', enabled: [name, 'team:more'], excluded: [] });
+  const paused = effective(mixed, { enabled: ['team:more'] });
+  assert.equal(picker(mixed, overlay(mixed, effective(mixed, {}), []), paused, new Set())(both).detail,
+    '+1 item · ~+2 tokens per chat · A · Waiting for your review: Tools');
+  // a declaration with nothing in it turns nothing on
+  for (const empty of [{ mcpServers: {} }, { agents: [] }, { commands: ['./missing.md'] }]) {
+    declare(empty);
+    assert.deepEqual(row(effective(shown, {}), new Set()), ['blocked', 'Has no items'], JSON.stringify(empty));
+    assert.deepEqual(row(all, new Set([name])), ['blocked', 'Has no items'], 'also ticked and registered');
+    const waits = picker(shown, overlay(shown, all, []), effective(shown, {}), new Set([name]))(catalogEntry(declared));
+    assert.equal(waits.detail, 'Has no items', 'also when what emptied it waits for a review');
+  }
+  declare({ mcpServers: {} });
+  fs.writeFileSync(path.join(dir, 'mcp.json'), JSON.stringify({ mcpServers: { lint: { command: 'node' } } }));
+  assert.equal(row(effective(shown, {}), new Set())[0], 'available', 'Cursor adds the default file to what is declared');
+});
+
+test('the extra cost starts from what is loaded', () => {
+  const short = { ...skills[0], id: `${name}/skills/E`, name: 'E', context: { apply: 'description', chars: 3 } };
+  const shown = { plugins: [{ ...plugin, children: [skills[0], short] }] };
+  const layer = overlay(shown, effective(shown, { enabled: [a] }), []);
+  const detail = (loaded) => picker(shown, layer, effective(shown, { enabled: [name] }), loaded)(catalogEntry(shown.plugins[0], short)).detail;
+  assert.match(detail(new Set([a])), /~\+0 tokens/);
+  assert.match(detail(new Set()), /~\+1 tokens/);
 });
 
 test('a rename to a server or a hook does not turn it on', () => {

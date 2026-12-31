@@ -297,7 +297,7 @@ function classifyText(child, raw) {
     return classifyChild(null, { ...child, description: '', context: itemContext(child.kind, raw), problems: [], text: raw });
   }
   const loaded = withContent({ id: child.id, kind: child.kind, name: child.name }, raw);
-  return loaded ? { supported: true, openCodeName: loaded.openCodeName, context: contextOf(loaded) } : { supported: false };
+  return loaded ? { supported: true, openCodeName: loaded.openCodeName, context: contextOf(loaded), permissions: loaded.agent.permissions } : { supported: false };
 }
 
 // A published item with its text: what a session gives to OpenCode. raw: the content of its file. null for an agent or a

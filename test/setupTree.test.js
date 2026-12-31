@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const { effective } = require('../lib/selection');
 const { applyPauses } = require('../lib/pausing');
 const { buildRepositoryTree } = require('../lib/treeModel');
-const { activeItems, activeCost, knowsActive, problems, isEmptySetup, buildSetupTree, nextAfterUntick } = require('../lib/setupTree');
+const { receivedItems, activeItems, activeCost, knowsActive, problems, isEmptySetup, buildSetupTree, nextAfterUntick } = require('../lib/setupTree');
 
 const item = (plugin, rel, kind, more = {}) => ({
   id: `${plugin}/${rel}`, kind, name: rel.split('/').pop(), file: `/x/${plugin}/${rel}`, ...more,
@@ -43,6 +43,8 @@ test('activeItems: read in place, any selected item; from a copy, those the copy
   // ticked but not in the copy yet, and unticked but still in it
   const eff = effOf({ enabled: [], disabled: ['acme:review/mcp/lint'] });
   assert.deepEqual([...active({ eff, registered, copies })], ['acme:review/skills/code-review']);
+  assert.deepEqual([...receivedItems({ catalog, registered, copies })], ['acme:review/skills/code-review', 'acme:review/mcp/lint'],
+    'what was received stays in use after an untick');
   // a registered copy without an entry, or with the entry of another folder, has none
   assert.equal(active({ registered }).size, 0);
   assert.equal(active({ registered: new Map([[review.name, '/copy/old']]), copies }).size, 0);

@@ -365,7 +365,9 @@ Projects are counted and not named, because no name or path of a project is stor
 ## Temporary additions
 
 Choose **Add temporarily…** in **My setup**, the preset picker or **Catalog**. Search personal presets, team presets, plugins and individual items.
-The picker shows the source, how many items the choice adds, about how many tokens and why any are skipped. A choice that would turn on an agent, an MCP server or a
+**Available to add** comes first, with the source, how many items the choice adds, about how many tokens and what is skipped. **Can't come on now**
+says what blocks a choice: code waiting for **Accept**, or a name that another tool has. **Already active** comes last: add one of those to keep it when
+you switch presets. What you added isn't listed again until you remove it. A choice that would turn on an agent, an MCP server or a
 script asks for confirmation. Pending code still waits for **Accept**.
 
 An addition applies to every chat in the project on the running OpenCode server, including command-line clients connected to that server. It survives

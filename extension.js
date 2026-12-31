@@ -21,6 +21,7 @@ const presetActions = require('./lib/presetActions');
 const selection = require('./lib/selection');
 const setup = require('./lib/setup');
 const temporary = require('./lib/temporary');
+const { orderedPick } = require('./lib/orderedPick');
 const windowCopies = require('./lib/windowCopies');
 const copyState = require('./lib/copyState');
 const configured = require('./lib/configured');
@@ -109,6 +110,7 @@ const realUi = {
   showWarningMessage: (...a) => vscode.window.showWarningMessage(...a),
   showErrorMessage: (...a) => vscode.window.showErrorMessage(...a),
   showQuickPick: (...a) => vscode.window.showQuickPick(...a),
+  showOrderedPick: (...a) => orderedPick(() => vscode.window.createQuickPick(), ...a),
   showInputBox: (...a) => vscode.window.showInputBox(...a),
   showOpenDialog: (...a) => vscode.window.showOpenDialog(...a),
   showWorkspaceFolderPick: (...a) => vscode.window.showWorkspaceFolderPick(...a),
@@ -3284,15 +3286,20 @@ async function addTemporarily(node) {
   }
   const layer = windowSelection(shown, session, session.entries);
   const all = selection.effective(shown, { enabled: shown.plugins.map((p) => p.name) });
-  const row = temporary.picker(shown, layer, effectiveSelection(all).eff);
+  const registered = registrar?.current ?? new Map();
+  const loaded = activeKnown
+    ? new Set([...registered.keys(), ...setupTree.receivedItems({ catalog: shown, registered, copies: pluginCopies })]) : null;
+  const row = temporary.picker(shown, layer, effectiveSelection(all).eff, loaded);
   const teams = session.repos.filter((r) => r.desc.kind !== 'drafts').flatMap((r) => teamRows(session, r));
-  const rows = [
+  const rows = temporary.arrange(layer, [
     ...session.data.presets.map((p) => row(temporary.presetEntry(shown, p))),
     ...teams.map((team) => ({ ...row(temporary.presetEntry(shown, team.preset, team)), team })),
     ...shown.plugins.map((p) => row(temporary.catalogEntry(p))),
     ...shown.plugins.flatMap((p) => p.children.map((c) => row(temporary.catalogEntry(p, c)))),
-  ];
-  const picked = await ui.showQuickPick(rows, {
+  ]);
+  const items = rows.flatMap((one, i) => (one.section === rows[i - 1]?.section ? [one]
+    : [{ label: one.section, kind: vscode.QuickPickItemKind.Separator }, one]));
+  const picked = await ui.showOrderedPick(items, {
     title: 'Add temporarily · All chats in this window until close, reload or extension host restart',
     placeHolder: 'Search presets, plugins and items · Extra items and estimated cost over your current selection',
     matchOnDescription: true, matchOnDetail: true, ignoreFocusOut: true,
@@ -8465,6 +8472,9 @@ function makeTestUi() {
         printable: (value) => (Array.isArray(value) ? value.map(pickLabel).join(', ') : pickLabel(value)),
       };
     }),
+    get showOrderedPick() {
+      return this.showQuickPick;
+    },
     showInputBox: make('showInputBox', (args) => {
       const options = args[0] || {};
       return { record: { prompt: options.prompt, placeHolder: options.placeHolder, value: options.value } };
