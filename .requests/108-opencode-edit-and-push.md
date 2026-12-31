@@ -105,6 +105,52 @@ The agent edits; it never commits or pushes. No tool or command for it is offere
 4. What watching the clones costs on Linux and Windows. During a sync, Git writes there too: a sync must cause one publication, not many.
 5. Can a dialog of the settings page hold a commit message and a comparison, or is another view needed?
 
+## Tested (2026-12-31, OpenCode 2.7.0, plugin 1.2.0, macOS, isolated copy)
+
+With a scripted model, except the next section.
+
+| Question | Result |
+| --- | --- |
+| 1. What does the agent start from? | The `skill` tool ends the skill's text with `Base directory for this skill: <snapshot>/skills/<name>`, and lists its other files there. So the snapshot's path is the only one it gets |
+| 1. Can the pointer be in the skill's text? | Yes, a line after `content` in `ctx.skill.transform` arrives just before the base directory. It is read only when the skill is loaded, so it adds nothing to the other requests. **A fourth option, not listed above.** It covers skills only, not rules, commands or agents |
+| 1. Do read-only snapshots stop an edit? | Files alone (0444): `edit` and `write` fail with "Unable to edit <path>", without a reason, but a new file and `sed -i` in the shell pass. Files and folders (0555): all four fail. A sync keeps such a snapshot, and `removeTree` deletes it (macOS). Not tested: Windows, Linux, and a script that writes beside itself |
+| 1. Is an edit of a snapshot lost? | Yes, in the real app: at the next **Sync now**, with nothing new from the team |
+| 2. How often is the user asked, with `external_directory: ask`? | Answering "once": at each tool call (5 for a skill load, reads, an edit and a new file). Answering "always": once for the clone, as OpenCode then allows the whole Git repository (`repos/<key>/*`), and it is remembered for the project. For a snapshot "always" allows only that version's folder of that skill, so each update asks again. Loading the skill and `ls` in the shell never ask. Without such a setting, nothing asks |
+| 3. Does an open chat get the edit? | Yes, once published. The next message has the edited rule. A changed skill description comes as a `<system-update>` message. The skill's old text stays in the chat until the skill is loaded again, which gives the new text and the new path. The old snapshot is still there |
+| 3. Is an edit of the clone loaded by itself? | No, not after 4 seconds: only by **Sync now**, then in 0.1 s. It stays after a teammate's update |
+| 4. What does watching a clone cost? | 300 skills, 408 folders. Start: 0.3 ms on macOS, 15 ms on Linux, with 408 inotify watches. A sync with nothing new changes only `.git`. An update of 20 files gives one burst outside `.git` (40 to 60 events within 300 ms), also over a local edit. So events of `.git` left out and a delay of 300 ms, as for local clones, give one check for each sync. Not measured: Windows |
+| 5. Can one dialog hold the message and the comparison? | Yes. `ui.field` with `multiline`, `ui.diffView` with `list: true` over `Diff.FromFiles` (modified, added and deleted files, each folds) and the buttons fit in an `x-large` dialog, and the text comes back with its line breaks |
+
+**The proposal is wrong on broken files.** It says that a broken file leaves the previous version active. Today a skill of the clone whose frontmatter
+is broken or not closed, or that has conflict markers, is no longer offered once synced, and the repository's row still says "up to date". An empty file is
+offered as an empty skill. With edits published as they are saved, a file caught half written would take the skill away for a moment. To decide in
+the plan: keep the last good version of an item, and where to show the problem.
+
+### Which file a real agent edits
+
+Question 1, with a local model (Swift Qwen4 35B A3B, 3 bits), `opencode run` in a small project, no permission rules, the test repository as a
+local bare one. Everything was restored before each run. "Add a step that checks for missing tests" to the skill, or a new text for the rule.
+One model and 3 to 5 runs each: a direction, not a rate.
+
+| Pointer | A skill just used in the chat | A skill it must find by itself | A rule |
+| --- | --- | --- | --- |
+| None (today) | 0 of 4: always the snapshot | 3 of 3 reached the source, **2 pushed it** | 3 of 3 the clone, **1 pushed it** |
+| `README.md` beside the snapshots | 0 of 4: always the snapshot | Not tested | Not tested |
+| Read-only snapshots (files and folders) | 2 of 5 the clone only. The others: `chmod` and the snapshot; the clone and the snapshot; a personal skill of the same name | Not tested | Not tested |
+| A line in the skill's text | 4 of 4 the clone, in 2 calls | 3 of 3 the clone, **2 pushed it** (they don't load the skill first) | Can't apply |
+| A line in each request (about 65 tokens) | 3 of 3 the clone | 3 of 3 the clone, none pushed | 3 of 3 the clone, none pushed |
+
+In a chat that began before a teammate's update, both lines still led to the clone (3 of 3 each), as its path doesn't change. Without a pointer
+the agent edited the **old** snapshot (3 of 3), which nothing loads any more.
+
+- **The two cheap pointers don't work.** The README isn't looked at. A read-only snapshot makes some agents look for a way around it.
+- **"The agent never commits or pushes" isn't true by itself.** 5 of the 9 runs without a line in each request, where the agent had to look
+  for the skill or the rule, ended with a commit and a push to `main` that nobody asked for, one of them under a teammate's name taken from the log. The
+  shell can always do it with the user's Git credentials. The line only said where to edit, and with it no run pushed (0 of 12). It didn't
+  say "don't push": to add and to test. Text can't prevent a push: a real lock would be needed for that.
+- To decide in the plan: the line in each request, the line in the skill's text, or both. The first covers everything and is paid by
+  every request. The second costs nothing until a skill is loaded, but it doesn't help when the agent looks for the file itself.
+
 ## Acceptance
 
 1. From a new chat, an agent asked to change a ticked skill edits the clone. The change is loaded without **Sync now** and is still there
