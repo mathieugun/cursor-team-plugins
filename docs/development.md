@@ -374,6 +374,7 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   source folder, explains two-way edits and lists the generated MCP and hook files to edit at the source. It is created
   with the copy and refreshed when its text changes. The `.team-plugins-sync.json` record keeps the optional
   `source` path and `note` filename.
+  For a neutral plugin it also gives the paths of Cursor's files on both sides and the folders that stop the sync (`ECOPYLAYOUT`).
 - Syncs run in parallel, one per repository. An apply (catalog, copies, registrations) follows each one as soon
   as it ends, and applies never overlap. While a repository is syncing, applies keep using the catalog read before its
   sync (its folder is changing under git), and its local changes are not read.

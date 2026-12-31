@@ -67,6 +67,35 @@ for (const managed of [true, false]) {
   });
 }
 
+test('the editing note of a neutral copy names the paths that the sync takes and refuses', (t) => {
+  const { repo, plugin, filtered } = fixture(t);
+  const holder = path.join(filtered, holderName(plugin));
+  const ids = idsOf(plugin);
+  const { copyRoot } = syncCopy(plugin, ids, holder);
+  const note = read(holder, 'README.md');
+  assert.match(note, /`agents\/<name>\.md` in this copy, or as `cursor\/agents\/<name>\.md` in the source/);
+  writeFile(copyRoot, 'agents/added.md', cursorAgent('Added.'));
+  syncCopy(plugin, ids, holder);
+  assert.ok(exists(plugin.dir, 'cursor/agents/added.md'));
+
+  const never = note.split('\n').find((line) => line.startsWith('- Never create'));
+  const reserved = [...never.matchAll(/`([^`]+)\/`/g)].map((m) => m[1]);
+  assert.deepEqual(reserved, ['cursor', 'opencode', '.cursor-plugin', '.team-plugins']);
+  for (const folder of reserved) {
+    const file = folder === '.cursor-plugin' ? 'plugin.json' : 'agents/x.md';
+    writeFile(copyRoot, `${folder}/${file}`, 'misplaced');
+    assert.throws(() => syncCopy(plugin, ids, holder), { code: 'ECOPYLAYOUT' }, folder);
+    fs.rmSync(path.join(copyRoot, folder), { recursive: true });
+    syncCopy(plugin, ids, holder);
+  }
+
+  assert.match(note, /Never put agents, hooks or MCP files at the root of the source plugin/);
+  writeFile(plugin.dir, 'agents/x.md', cursorAgent('Misplaced.'));
+  const broken = readCatalog(repo);
+  assert.deepEqual(broken.plugins, []);
+  assert.ok(broken.problems.some(({ message }) => message.includes('Move the Cursor component under cursor/')));
+});
+
 test('Cursor agent creations, renames, deletions and conflicts round-trip to their host source', (t) => {
   const { plugin, filtered } = fixture(t);
   const holder = path.join(filtered, holderName(plugin));
