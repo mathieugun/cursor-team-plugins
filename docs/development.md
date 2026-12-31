@@ -48,8 +48,9 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   Warnings, such as unused function parameters, fail the check too: remove the parameter, or prefix it with `_` when
   its position is needed.
 - Enable the pre-commit hook once per clone (its worktrees share the setting): `git config core.hooksPath .githooks`.
-  It needs Python 3 as `python3` on `PATH`, lints the files on disk (not only what is staged), and does nothing on a
-  branch that has no `.githooks` folder.
+  It needs Python 3 on `PATH`, as `python3` or as `python` (the hook picks `python3` first, so Windows, where only
+  `python` is there, works too), lints the files on disk (not only what is staged), and does nothing on a branch that
+  has no `.githooks` folder.
 - Claude Code runs the pre-commit hook too when an agent or a subagent is about to finish (`.claude/settings.json`,
   `.claude/hooks/lint.py`): a failure is handed back to the agent, once per stop, so it can't loop.
 - `.github/workflows/checks.yml` runs the same lint command on Ubuntu on every branch push, including releases. CI

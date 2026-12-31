@@ -147,7 +147,8 @@ and installation only. Internals, platform limits and releases are in `docs/deve
   `dist/opencode-team-plugins-<version>.tgz` (`package/opencode/` and `package/lib/` side by side).
 - `.github/workflows/release-opencode.yml`: called by `checks.yml` for `Release: opencode-v<version>` commits on `main`;
   verifies the tarball, publishes via `scripts/release.py` (`RELEASE_ASSET`), and runs `npm publish` when `NPM_TOKEN` is set.
-- `.githooks/pre-commit`: Python, the same Biome lint as CI before each commit (LF line endings: `.gitattributes`).
+- `.githooks/pre-commit`: Python (with a `sh` preamble that re-execs under `python3`, or `python` on Windows, where
+  `python3` is not on `PATH`), the same Biome lint as CI before each commit (LF line endings: `.gitattributes`).
 - `.claude/settings.json` and `.claude/hooks/lint.py`: Claude Code `Stop` and `SubagentStop` hooks that run the
   pre-commit hook, so an agent fixes the lint before it finishes (not `PostToolUse`: half-written code would be flagged).
 - `.github/workflows/checks.yml`: on branch pushes, runs tests on Ubuntu and Windows (2-way sharded, `TEMP` on
