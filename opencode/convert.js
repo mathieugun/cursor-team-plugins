@@ -1,8 +1,7 @@
 'use strict';
 
 // Pure item classification and command template expansion for OpenCode. Skills, commands and alwaysApply rules load from
-// Cursor's own files. Nothing is translated here: an agent loads from its OpenCode version, in the plugin's `opencode/`
-// folder, as the catalog read it (lib/openCode.js).
+// shared files. The catalog reads agents and servers from the plugin's `opencode/` folder (lib/openCode.js).
 
 const fs = require('fs');
 const { isHiddenSkill, itemContext } = require('../lib/context');
@@ -256,14 +255,22 @@ function classifyPlugin(plugin) {
       });
     }
   }
+  const qualified = (id) => plugin.name + id.slice((plugin.pluginName || plugin.name).length);
   // versions whose Cursor item is gone
-  for (const { kind, name } of plugin.openCode?.orphans || []) {
+  for (const { id, kind, name } of plugin.openCode?.orphans || []) {
     unsupported.push({
-      id: `${plugin.name}/opencode/${kind}/${name}`,
+      id: qualified(id),
       kind,
       name,
       state: STATES.orphan,
       reason: `Its Cursor ${kind === 'mcp' ? 'server' : 'agent'} no longer exists`,
+    });
+  }
+  // a file or folder of `opencode/` that can't be read: none of its items has a row
+  for (const { id, kind, name, reason } of plugin.openCode?.unusable || []) {
+    unsupported.push({
+      id: qualified(id), kind, name, state: STATES.invalid,
+      reason: `OpenCode loads no ${kind === 'mcp' ? 'server' : 'agent'} of it: ${reason}`,
     });
   }
   for (const kind of plugin.customPaths || []) {

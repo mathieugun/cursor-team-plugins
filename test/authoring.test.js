@@ -931,3 +931,51 @@ test('a repository reached through a link is written as usual, in either spellin
   junction(repo, path.join(repo, 'loop'));
   assert.equal(destinationError(alias, path.join(repo, 'loop', 'x')), 'loop is a symbolic link: nothing is written through one');
 });
+
+const NEUTRAL = '.team-plugins/marketplace.json';
+const filesOf = (root) => fs.readdirSync(root, { recursive: true, withFileTypes: true })
+  .filter((e) => !e.isDirectory()).map((e) => path.relative(root, path.join(e.parentPath, e.name)).split(path.sep).join('/')).sort();
+
+test('a neutral repository gets new plugins and items in its own layout', (t) => {
+  const root = fixture(t);
+  writeFile(root, NEUTRAL, JSON.stringify({ name: 'team', plugins: [] }));
+  const { dir } = createPlugin(root, { name: 'tools', description: 'Tools.' });
+  assert.deepEqual(filesOf(dir), ['README.md']);
+  for (const kind of ['agent', 'skill']) {
+    assert.equal(createItem(dir, kind, 'one', 'd', root).error, undefined);
+  }
+  assert.equal(addMcpServer(dir, 'lint', { command: 'lint' }, root).error, undefined);
+  assert.deepEqual(filesOf(dir), ['README.md', 'cursor/agents/one.md', 'cursor/mcp.json', 'skills/one/SKILL.md']);
+  assert.deepEqual(readCatalog(root).plugins[0].children.map((c) => c.id).sort(),
+    ['tools/cursor/agents/one.md', 'tools/cursor/mcp/lint', 'tools/skills/one']);
+});
+
+test('movePlugin translates a draft into a neutral repository', (t) => {
+  const root = fixture(t);
+  const repo = path.join(root, 'repo');
+  const drafts = path.join(root, 'drafts');
+  const list = JSON.stringify({ name: 'team', plugins: [] });
+  writeFile(repo, NEUTRAL, list);
+  makePlugin(drafts, 'tools', {
+    skills: ['a'],
+    extra: { 'agents/x.md': 'x', 'hooks/hooks.json': '{}', 'mcp.json': '{"mcpServers":{}}', 'opencode/agents/y.md': 'y' },
+  });
+  assert.equal(movePlugin(path.join(drafts, 'tools'), 'tools', '', repo).error, undefined);
+  assert.deepEqual(filesOf(path.join(repo, 'tools')),
+    ['cursor/agents/x.md', 'cursor/hooks/hooks.json', 'cursor/mcp.json', 'opencode/agents/y.md', 'skills/a/SKILL.md']);
+  assert.ok(!fs.existsSync(path.join(repo, 'tools', '.cursor-plugin')));
+
+  // Git keeps no empty folder, and a marketplace that names a missing one is refused
+  const empty = createPlugin(drafts, { name: 'empty', description: 'Later.' }).dir;
+  assert.equal(movePlugin(empty, 'empty', 'Later.', repo).error, undefined);
+  assert.deepEqual(filesOf(path.join(repo, 'empty')), ['README.md']);
+  assert.equal(readCatalog(repo).error, undefined);
+
+  const before = readText(repo, NEUTRAL);
+  writeFile(drafts, 'custom/.cursor-plugin/plugin.json', JSON.stringify({ name: 'custom', skills: './mine' }));
+  makePlugin(drafts, 'taken', { extra: { 'cursor/notes.md': 'x' } });
+  assert.match(movePlugin(path.join(drafts, 'custom'), 'custom', '', repo).error, /custom plugin.json fields/);
+  assert.match(movePlugin(path.join(drafts, 'taken'), 'taken', '', repo).error, /already contains a cursor folder/);
+  assert.equal(readText(repo, NEUTRAL), before);
+  assert.deepEqual([fs.readdirSync(drafts).sort(), fs.readdirSync(repo).sort()], [['custom', 'taken'], ['.team-plugins', 'empty', 'tools']]);
+});

@@ -245,7 +245,7 @@ test('a skill of a clone with a script is shown before it is added', async (t) =
 test('a server of an addition asks before an update restarts it, in its project alone', async (t) => {
   const w = await watching(t);
   choose(w.m.options.dataDir, {});
-  choose(w.m.options.dataDir, { enabled: [`${REVIEW}/mcp/tickets`] }, OTHER);
+  choose(w.m.options.dataDir, { enabled: [`${REVIEW}/opencode/mcp/tickets`] }, OTHER);
   await w.mgr.rebuildAndPublish();
   await add(w.mgr, 'lint');
   w.running.push(w.server('tickets', false, OTHER));

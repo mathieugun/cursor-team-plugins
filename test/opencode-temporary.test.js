@@ -21,7 +21,7 @@ const DOCS = 'team-test:docs';
 const CODE = `${REVIEW}/skills/code-review`;
 const CHECK = `${REVIEW}/skills/security-check`;
 const COMMAND = `${REVIEW}/commands/review-pr.md`;
-const AGENT = `${REVIEW}/agents/reviewer.md`;
+const AGENT = `${REVIEW}/opencode/agents/reviewer.md`;
 const ALWAYS = `${REVIEW}/rules/always.mdc`;
 const README = `${DOCS}/skills/write-readme`;
 const agentText = (body) => `---\nname: reviewer\nmode: subagent\n---\n${body}\n`;
@@ -193,7 +193,7 @@ test('the lasting name stays, and of two additions the earlier one', async (t) =
 
 test('the picker says what waits for a review or is not loaded, and never that it is active', async (t) => {
   const m = await makeManager(t, FILES);
-  const LINT = `${REVIEW}/mcp/lint`;
+  const LINT = `${REVIEW}/opencode/mcp/lint`;
   choose(m.options.dataDir, { enabled: [CODE, LINT] });
   teamPreset(m, 'Everyday', [CODE, LINT]);
   await m.mgr.rebuildAndPublish();
@@ -263,7 +263,7 @@ test('the preview before adding gives the names of the list: those of the versio
   const named = (name, body) => agentText(body).replace('name: reviewer', `name: ${name}`);
   const file = 'review/opencode/agents/reviewer.md';
   const here = { ...context, builtins: { agents: ['plan'] } };
-  const newcomer = `${REVIEW}/agents/newcomer.md`;
+  const newcomer = `${REVIEW}/opencode/agents/newcomer.md`;
   const look = async (id) => {
     const { source, section } = (await m.mgr.listTemporary({ project: PROJECT, context: here })).rows.find((r) => r.source.id === id);
     const { view, token } = await m.mgr.previewTemporary({ project: PROJECT, source, context: here });
@@ -325,16 +325,14 @@ test('an agent that was never accepted says that its name is taken, which accept
   const m = await codeOn(t);
   const agent = (name) => agentText('New.').replace('name: reviewer', `name: ${name}`);
   m.push({
-    'review/agents/first.md': '---\nname: first\ndescription: d\n---\nx\n',
     'review/opencode/agents/first.md': agent('plan'),
-    'review/agents/second.md': '---\nname: second\ndescription: d\n---\nx\n',
     'review/opencode/agents/second.md': agent('plan'),
   });
   await m.mgr.syncNow();
   const reasons = async (more) => {
     const { rows } = await m.mgr.listTemporary({ project: PROJECT, context: { ...context, ...more } });
     const reasonIn = (row, id) => row.skipped.find((s) => s.name.includes(id)).reason;
-    const alone = ['first', 'second'].map((name) => rows.find((r) => r.source.id === `${REVIEW}/agents/${name}.md`).skipped[0].reason);
+    const alone = ['first', 'second'].map((name) => rows.find((r) => r.source.id === `${REVIEW}/opencode/agents/${name}.md`).skipped[0].reason);
     const whole = rows.find((r) => r.source.id === REVIEW);
     assert.deepEqual(['first', 'second'].map((name) => reasonIn(whole, name)), alone, 'the same in the row of their plugin');
     return alone;
@@ -346,7 +344,6 @@ test('an agent that was never accepted says that its name is taken, which accept
 test('an agent that waits says that its name goes to the agent of its plugin that comes first', async (t) => {
   const m = await codeOn(t);
   const copy = (name) => ({
-    [`review/agents/${name}.md`]: `---\nname: ${name}\ndescription: d\n---\nx\n`,
     [`review/opencode/agents/${name}.md`]: agentText('Copied.'),
   });
   m.push({ ...copy('zzz'), ...copy('aaa') });
@@ -392,7 +389,7 @@ test('a clone that lost its git data: what still runs keeps the name of its vers
   assert.ok(loadedIds(m, store(m).of(PROJECT)).includes(AGENT));
   // nor is its snapshot there any more
   fs.rmSync(store(m).of(PROJECT)[0].items.find((item) => item.id === AGENT).file);
-  const gone = (await list(m)).rows.find((r) => r.source.id === REVIEW).skipped.find((one) => one.name.startsWith('agent reviewer'));
+  const gone = (await list(m)).rows.find((r) => r.source.id === REVIEW).skipped.find((one) => one.what === 'reviewer');
   assert.equal(gone.reason, 'its repository can\'t be read');
 });
 
@@ -458,7 +455,7 @@ test('an update that waits does not take the name of another agent', async (t) =
   await m.mgr.rebuildAndPublish();
   m.push({ 'review/opencode/agents/reviewer.md': agentText('Changed.').replace('name: reviewer', 'name: helper') });
   await m.mgr.syncNow();
-  const row = (await list(m)).rows.find((r) => r.source.id === `${REVIEW}/agents/helper.md`);
+  const row = (await list(m)).rows.find((r) => r.source.id === `${REVIEW}/opencode/agents/helper.md`);
   assert.deepEqual([row.section, row.items], ['Available to add', 1], JSON.stringify(row.skipped));
 });
 

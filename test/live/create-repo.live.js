@@ -228,14 +228,14 @@ module.exports = {
         assert.equal(r.code, 0, `${file}: ${r.stderr}`);
         return r.stdout;
       };
-      const market = JSON.parse(await show('.cursor-plugin/marketplace.json'));
+      const market = JSON.parse(await show('.team-plugins/marketplace.json'));
       assert.equal(market.name, 'new-team');
       assert.ok((await show('shared/rules/style.mdc')).includes('Style rule.'));
       assert.equal(await show('shared/rules/db.mdc'), 'MERGED');
       assert.ok((await show('shared/rules/api.mdc')).includes('mdc:src/x.ts'));
       assert.ok((await show('shared/skills/code-review/SKILL.md')).includes('Review the change.'));
       assert.equal(await show('shared/skills/layout/scripts/check.py'), 'print("check")');
-      const mcp = await show('shared/mcp.json');
+      const mcp = await show('shared/cursor/mcp.json');
       assert.ok(mcp.includes('${env:GITHUB_TOKEN}'), mcp);
       assert.ok(!mcp.includes('ghp_'), mcp);
       assert.deepEqual(vscode.workspace.getConfiguration('teamPlugins').get('repositories'), [expectedEntry]);

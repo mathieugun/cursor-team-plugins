@@ -249,7 +249,7 @@ async function setupScenario(tools) {
     await drive.pointer((await drive.element('problem:')).id, 'left');
     await until('a row of Catalog has the focus', async () => (await drive.call('ui.state')).elements.some((e) => e.focused && e.id.startsWith('item:')));
     assert.ok((await state(A)).setup.problems.some((p) => p.name === 'lint'), 'nothing was accepted');
-    await service().rpc('acceptPaused', A, { ids: ['team:review/mcp/lint', 'team:review/agents/reviewer.md'] });
+    await service().rpc('acceptPaused', A, { ids: ['team:review/opencode/mcp/lint', 'team:review/opencode/agents/reviewer.md'] });
     await until('it runs', async () => (await serversOf(service(), A)).lint === 'connected');
     assert.equal(startsIn(serverLog).at(-1).version, 'v2');
     await until('all are counted', async () => (await state(A)).setup.active.total === total);
@@ -257,6 +257,7 @@ async function setupScenario(tools) {
 
   await step('one customization is removed and the others reset, in this project only', async () => {
     const inB = await choices(B);
+    await click(/^team, \d+\/\d+.*, open$/); // the row in focus scrolled the list, and the pointer needs these rows in view
     await click(/^Project customizations, \+\d+ −\d+.*folded$/);
     await drive.pointer('choice:other:review', 'right');
     await delay(500);

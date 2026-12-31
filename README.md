@@ -135,7 +135,7 @@ included. Select the plugin to read its `plugin.json`.
 - The view and pre-push checks flag unknown names, and the picker skips them. Renaming a plugin or an item
   from the view updates the team presets that name it.
 
-The repository stores team presets in `.cursor-plugin/marketplace.json` under `teamPresets`.
+Team presets live under `teamPresets` in the repository’s chosen marketplace file.
 Use IDs relative to that repository. Cursor ignores this key.
 
 ```json
@@ -440,7 +440,9 @@ yours and never pause.
 
 - **New plugin** (view **...** menu or right-click a repository): creates a plugin in a repository (showing under
   **Local changes** in a managed clone) or in local **drafts** (machine-only, not pushed). Right-click a draft and
-  choose **Move to a repository** when it is ready to share.
+  choose **Move to a repository** when it is ready to share. In a neutral repository a new plugin starts with a
+  README. Use the command palette to add its first item. It appears in Catalog once it has Cursor content.
+  Move translates a draft’s standard paths. Move drafts with custom manifest fields or an existing `cursor/` folder by hand.
 - **New skill / rule / command / agent / MCP server** (right-click a plugin or command palette): scaffolds the file
   with valid frontmatter (or edits `mcp.json` in place, preserving comments and layout), enables it in this project only
   and opens it.
@@ -458,28 +460,31 @@ yours and never pause.
 
 ### Agents and MCP servers for OpenCode
 
-A team that also uses OpenCode keeps OpenCode's version of each agent and MCP server in the plugin's `opencode/` folder.
-Cursor ignores that folder, and a plugin without it looks as before. Skills, commands and rules need no second version.
-Teammates load all of them in OpenCode with the companion plugin: its [guide](https://github.com/mathieugun/cursor-team-plugins/blob/main/opencode/README.md)
-explains the installation and has an example of both conversions.
+An OpenCode agent or server can stand on its own. For example, `opencode/agents/auditor.md` can be a
+primary agent with its own permissions and steps. Its name can match a Cursor agent. Neither editor runs the
+other’s file. The [OpenCode guide](https://github.com/mathieugun/cursor-team-plugins/blob/main/opencode/README.md)
+shows complete agent and server examples.
 
-Right-click a plugin, agent or MCP server and choose **Convert to OpenCode**. It writes the files without committing:
-review them under **Local changes** (managed clone), with your own git tools (local clone), or move the draft to a
-repository, which takes them along. The message names what has no equivalent, such as a Cursor `model`. An agent with
-`readonly: true` gets explicit `permissions` that you can change.
+To make a conversion, right-click a Cursor agent, MCP server or plugin and choose **Convert to OpenCode**.
+Review the changes before committing. A draft takes the files along when you move it. The message names
+settings with no equivalent, such as a Cursor `model`. An agent with `readonly: true` gets explicit permissions.
 
-You can edit the files with OpenCode's documentation. A conversion never replaces your edit without asking: it opens
-both versions and asks **Keep it** or **Replace it**. Renaming an agent or server renames its OpenCode version.
+Only an entry in `opencode/converted.json` links the two versions. Converting a whole plugin skips independent
+files and server entries. To replace one, convert the individual Cursor item and confirm **Replace it**.
+If you edit a recorded conversion by hand and the source changes, you can compare the two and choose
+**Keep it** or **Replace it**. **Mark as up to date** records a change you already carried over.
 
-Each item with an `opencode/` folder in its plugin is in one of these states, shown on its row and in the Problems panel:
+Renaming a Cursor item moves a recorded conversion with it. Deleting `cursor/agents/auditor.mdc` leaves
+its recorded `opencode/agents/auditor.md` as an orphan. OpenCode stops loading it. Convert the plugin to
+review the offer to delete orphans. An independent auditor stays in place and keeps working.
 
 | State | Meaning |
 | --- | --- |
-| Converted | the version matches the Cursor item: nothing is shown |
-| Not converted | there is no OpenCode version |
-| Outdated | the Cursor item changed since the conversion, and OpenCode still uses the older version: convert it again, or choose **Mark as up to date** once you have carried the change over by hand |
-| Invalid | OpenCode can't use the version: a mistake in it, an executable file, or other capitals in its name than its agent (an error, also checked before a push) |
-| Orphan | the Cursor item is gone: **Convert to OpenCode** on the plugin offers to delete the version |
+| Converted | The recorded source still matches. |
+| Not converted | The Cursor item has no recorded OpenCode version. |
+| Outdated | The source changed. OpenCode can still use the earlier conversion. |
+| Invalid | The file, entry or conversion record needs repair. |
+| Orphan | The recorded source is gone. |
 
 ### Sharing a file between skills
 
@@ -499,7 +504,7 @@ Both skills refer to `../../scripts/analyze.py`, and the file is there whichever
   When the repository is itself one plugin, its root is the plugin folder, so that link is refused too. Make `CLAUDE.md` an
   ordinary file with the line `@AGENTS.md` instead: Claude Code then reads the other file.
 - **Links in `node_modules`, `.venv`, `venv` and `.direnv` don't stop the repository**, but a plugin that runs from a copy
-  (any plugin of a repository you follow by URL, or a partly ticked one of your local clone) doesn't get them: commands in
+  (any neutral plugin, any plugin you follow by URL, or a partly ticked local plugin) doesn't get them: commands in
   `node_modules/.bin` and packages installed by pnpm are missing there.
 - **A skill can't be named** `node_modules`, `__pycache__`, `.venv`, `venv` or `.direnv`, and neither can a plugin that you create
   or rename. A `SKILL.md` directly in such a folder is refused in the same way as a link, until the folder is renamed.
@@ -530,6 +535,46 @@ using secret headers once). Other suspected secrets (URL credentials, tokens in 
 flagged and start unticked.
 
 ## The team repository
+
+### New repositories
+
+**Create team repository** writes `.team-plugins/marketplace.json`. This neutral layout needs Cursor
+Team plugins 2.2.0 and the OpenCode companion 1.2.0. Older versions show no plugins from such a repository.
+Upgrade every editor that uses the repository before switching layouts.
+
+List the plugins in that file. No per-plugin manifest is needed.
+
+```json
+{
+  "name": "acme",
+  "plugins": [{ "name": "review", "source": "./review" }],
+  "teamPresets": {
+    "checks": { "enable": ["review/skills/check", "review/cursor/mcp/lint", "review/opencode/mcp/lint"] }
+  }
+}
+```
+
+| Inside `review/` | Cursor | OpenCode |
+| --- | --- | --- |
+| `skills/check/SKILL.md`, `commands/review.md` | Yes | Yes |
+| `rules/style.mdc` | Yes | With `alwaysApply: true` |
+| `scripts/check.py` | Shared helper | Shared helper |
+| `cursor/agents/auditor.md`, `cursor/hooks/hooks.json`, `cursor/mcp.json` or `cursor/.mcp.json` | Yes | No |
+| `opencode/agents/auditor.md`, `opencode/mcp.json` | No | Yes |
+
+Either editor’s folder can be absent. A preset can name the whole plugin (`review`) or individual items
+as above. Each editor takes its own items and compatible shared ones. Use one marketplace per repository.
+Keep `agents/`, `hooks/`, `mcp.json`, `.mcp.json` and plugin manifests out of a neutral plugin’s root.
+Avoid names differing only in case or Unicode spelling.
+
+Cursor uses an editable copy even for a fully selected local neutral plugin. The copy leaves out `opencode/`
+and exposes Cursor components at its root. Creating `agents/new.md` there writes `cursor/agents/new.md`
+in the source. Edit filtered MCP files and suppressed hook settings in the source.
+
+### Existing Cursor repositories
+
+Keep the existing layout. Opening or editing one leaves its paths, IDs and marketplace format in place.
+A folder named `cursor/` alone has no effect on discovery.
 
 The extension reads `.cursor-plugin/marketplace.json` at the repository root (folder-based `source` entries), or
 discovers every top-level folder containing `.cursor-plugin/plugin.json`. Set `name` in `marketplace.json` to name the

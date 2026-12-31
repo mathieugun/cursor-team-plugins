@@ -23,7 +23,7 @@ const REVIEW = 'team-test:review';
 const CODE = `${REVIEW}/skills/code-review`;
 const CHECK = `${REVIEW}/skills/security-check`;
 const ALWAYS = `${REVIEW}/rules/always.mdc`;
-const AGENT = `${REVIEW}/agents/reviewer.md`;
+const AGENT = `${REVIEW}/opencode/agents/reviewer.md`;
 const UNIT = 'in each request of a new chat';
 const OPEN_CHAT = 'An open chat keeps the skills it started with.';
 
@@ -70,7 +70,7 @@ test('the catalog and a session count every item the same, whole descriptions an
   writeFile(dir, 'p/opencode/agents/reviewer.md', agentText('Reviews.'));
   writeFile(dir, 'p/mcp.json', JSON.stringify({ mcpServers: { lint: { command: 'node' } } }));
   writeFile(dir, 'p/opencode/mcp.json', JSON.stringify({ servers: { lint: { type: 'local', command: ['node'] } } }));
-  const [plugin] = readCatalog(dir).plugins;
+  const [plugin] = readCatalog(dir, { view: 'opencode' }).plugins;
   const { supported } = convert.classifyPlugin(plugin);
   const chars = {};
   for (const { child, info } of supported) {

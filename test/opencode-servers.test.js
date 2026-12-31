@@ -170,7 +170,7 @@ test('a ticked server names the variables that are not set, an unticked one says
   assert.deepEqual(await unset('lint'), ['TICKETS_TOKEN and OTHER aren\'t set where OpenCode runs']);
   assert.deepEqual(await unset('tickets'), ['TICKETS_TOKEN isn\'t set where OpenCode runs']);
   assert.equal(s.fake.given.get('tickets').headers.Authorization, 'Bearer ${TICKETS_TOKEN}', 'still started');
-  await s.handlers.toggleItem({ project: PROJECT, id: 'team-test:review/mcp/tickets', checked: false }, {});
+  await s.handlers.toggleItem({ project: PROJECT, id: 'team-test:review/opencode/mcp/tickets', checked: false }, {});
   assert.deepEqual(await unset('tickets'), []);
   assert.deepEqual([...s.fake.given.keys()], ['lint']);
 });
@@ -222,7 +222,7 @@ test('the windows are told when OpenCode takes the servers after its reload was 
   const s = await session(t, m.options);
   s.fake.late = true;
   for (const checked of [false, true]) {
-    await s.handlers.toggleItem({ project: PROJECT, id: 'team-test:review/mcp/tickets', checked }, {});
+    await s.handlers.toggleItem({ project: PROJECT, id: 'team-test:review/opencode/mcp/tickets', checked }, {});
     const told = s.emits.count;
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.ok(s.emits.count > told, 'told again');
@@ -247,7 +247,7 @@ test('a reload of the servers that never ends delays neither a tick nor a sync',
     promise,
     new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`${what} waits`)), 20000); }),
   ]).finally(() => clearTimeout(timer));
-  await inTime(s.handlers.toggleItem({ project: PROJECT, id: 'team-test:review/mcp/tickets', checked: false }, {}), 'the tick');
+  await inTime(s.handlers.toggleItem({ project: PROJECT, id: 'team-test:review/opencode/mcp/tickets', checked: false }, {}), 'the tick');
   await inTime(s.handlers.syncNow({}, {}), 'the sync');
   assert.ok(reloads > 0);
   assert.deepEqual([...s.fake.given.keys()], ['lint']);

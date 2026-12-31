@@ -12,9 +12,9 @@ const { makeBase, openPlugin } = require('./opencode-helpers');
 const { writeFile } = require('./helpers');
 
 const SERVERS = 'review/opencode/mcp.json';
-const LINT = 'team-test:review/mcp/lint';
-const TICKETS = 'team-test:review/mcp/tickets';
-const RENAMED = 'renamed:review/mcp/lint';
+const LINT = 'team-test:review/opencode/mcp/lint';
+const TICKETS = 'team-test:review/opencode/mcp/tickets';
+const RENAMED = 'renamed:review/opencode/mcp/lint';
 const DELAY = 20; // from an event to the look at the states
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const looked = () => sleep(DELAY * 4);
@@ -182,7 +182,7 @@ test('the row of a loaded server has its state, and no error text is answered, l
 test('a state follows its server to the name its repository has now, and only a loaded one has it', async (t) => {
   const base = await localClone(t);
   const host = await openProject(t, base);
-  const ref = { repoKey: host.key, id: 'old-name:review/mcp/lint' };
+  const ref = { repoKey: host.key, id: 'old-name:review/opencode/mcp/lint' };
   const rowWith = async (loadedItems) => (await base.manager().getState({ loadedItems, connections: [{ ...ref, status: 'pending' }] }))
     .plugins.flatMap((p) => p.items).find((i) => i.id === LINT);
   assert.deepEqual((await rowWith([ref])).connection, { status: 'pending', ref });

@@ -31,7 +31,7 @@ async function ticked(t, { docs = true, running: names = [['lint', true]] } = {}
 const headOfClone = (m) => git(['rev-parse', 'HEAD'], m.clone);
 // The command of `lint` as a project runs it.
 const command = (mgr, root) => {
-  const item = loadAll(mgr, root).active.servers.find((i) => i.id === 'team-test:review/mcp/lint');
+  const item = loadAll(mgr, root).active.servers.find((i) => i.id === 'team-test:review/opencode/mcp/lint');
   return mcpServers.expandServer(item.server, { pluginDir: mcpServers.pluginDirOf(item.file) }).server.command;
 };
 
@@ -176,14 +176,14 @@ test('a server that the ticks do not reach any more after the update waits', asy
 test('a server that is not ticked any more waits, also when an item of another plugin has its id', async (t) => {
   const { m, mgr, running, automatic } = await ticked(t, { running: [] });
   const own = JSON.parse(fs.readFileSync(path.join(m.work, MANIFEST), 'utf8'));
-  const plugins = [{ name: 'docs/mcp/custom', source: './review' }, DOCS];
+  const plugins = [{ name: 'docs/opencode/mcp/custom', source: './review' }, DOCS];
   // `review`, still in the settings, reaches the plugin through the record
-  m.push({ ...listOf(plugins, { renamed: { review: 'docs/mcp/custom' } }), [MANIFEST]: JSON.stringify({ ...own, name: 'docs/mcp/custom' }) });
+  m.push({ ...listOf(plugins, { renamed: { review: 'docs/opencode/mcp/custom' } }), [MANIFEST]: JSON.stringify({ ...own, name: 'docs/opencode/mcp/custom' }) });
   await mgr.syncNow();
-  const id = 'team-test:docs/mcp/custom/mcp/tickets';
+  const id = 'team-test:docs/opencode/mcp/custom/opencode/mcp/tickets';
   assert.ok(idsOf(mgr).includes(id));
   running.push({ repoKey: m.key, id, name: 'tickets', usesPluginRoot: false, project: PROJECT });
-  m.push({ ...listOf(plugins), 'docs/mcp.json': JSON.stringify({ mcpServers: { 'custom/mcp/tickets': { command: 'npx' } } }) });
+  m.push({ ...listOf(plugins), 'docs/opencode/mcp.json': JSON.stringify({ servers: { 'custom/opencode/mcp/tickets': { type: 'local', command: ['npx'] } } }) });
   assert.equal((await automatic())[0], 'waiting');
 });
 

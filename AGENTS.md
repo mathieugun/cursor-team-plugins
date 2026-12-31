@@ -36,12 +36,14 @@ and installation only. Internals, platform limits and releases are in `docs/deve
   `frontmatterFieldFromLines`, `frontmatterField`, `frontmatterDescription`), `catalog` (read one repository: `name`, `plugins`, `missing` (no folder yet),
   `folders` (the plugin folders it names), `renamed` (the `renamed` record of `marketplace.json`), `presets` (its valid `teamPresets`, see `presets` below), `catalogFolders`, `listPluginNames`, `readPlugin` (single plugin reader with `includeDeclared` and
   `budget`), `mcpServerNames`, `filterMcpJson`, `inside`;
+  `readCatalog`'s `view` is `cursor`, `opencode` or `all`;
   `problems` on the catalog, its plugins and its items (see `checks`); declared `skills`/`rules` are read as Cursor does;
   its plugins carry `customPaths`, the kinds `plugin.json` declares, and `declaredPaths` for declared `skills`/`rules`;
   default `commands`/`agents` use full paths and their children carry `instructionChars` for the item tooltip),
   `checks` (`splitFrontmatter`, `lintFrontmatter`, `parseItemFrontmatter`, `itemMeta`, `checkItemText`, `conflictMarkerLine`,
   `parseJsonc`, `checkJsonText`, `skillKey`, `pushProblems`, `problemsKey`: problems Cursor would drop or misread, shown in the view, as
-  diagnostics and before a push), `repos` (the list of repositories: `isLocalPath`, `repoUrlError`, `normalizeUrl`, `listRepos`
+  diagnostics and before a push), `layout` (`marketplaceFile`, `isNeutral`, `needsEdit`, `cursorPath`, `publishedPath`,
+  `validateNeutralPlugin`: a neutral repository, `.team-plugins/`, or a Cursor one), `repos` (the list of repositories: `isLocalPath`, `repoUrlError`, `normalizeUrl`, `listRepos`
   (takes the `drafts` folder), `assignNames`, `mergeCatalogs`, `normalizeIds`, `followRenames`, `rememberNames`,
   `originUrl`, `withProjectBranch`, `projectBranchOf`, `followsDefault`, `withBranch`, `isAbsolutePath`), `hooks` (plugin hook configuration discovery, `normalizeDeclaredPath`,
   `matchesDeclaredComponent`, `manifestFromEntries`, `manifestOptions`, event validation and manifest filtering), `selection` (selection model, on the merged catalog, including `customize`, `combinedSelection`, `anyOf` and `preserveAliases`), `treeModel` (`isActive`, `isEmptyDrafts`, `buildTree`,
@@ -65,7 +67,7 @@ and installation only. Internals, platform limits and releases are in `docs/deve
   from settings, the log, messages and notifications), `strictRead` (`noteReadError`,
   `readStrictly`: a failed read is an error for a publication, not a missing file), `gitUrl` (`TRANSPORT`, `parseScp`,
   `parseGitUrl`: the parts of a Git URL, no dependency; which URLs are accepted stays each caller's rule), `names` (`nameError`, `serverNameError`, `NAME_RULE`,
-  `SERVER_RULE`: the name rules), `authoring` (scaffolds and drafts: `nameError`, `serverNameError` (from `names`), `itemNameError`, `itemIds`, `oldNameError`, `yamlScalar`,
+  `SERVER_RULE`: the name rules), `authoring` (scaffolds and drafts: `itemNameError`, `itemIds`, `oldNameError`, `yamlScalar`,
   `itemFile`, `createItem`, `splitCommandLine`, `mcpEntry`, `addMcpServer`, `topLevelNameError`, `pluginLocation`,
   `destinationError`, `pluginDirError`, `createPlugin`, `movePlugin`, `renameIds`, `declaredPathsError`, `clashError`, `publishFile`, `publishError`, `repoRelative`), `jsonc` (`tokens`, `addMember`,
   `setMember`, `renameKey`, `removeMember`: edits of JSONC files that keep comments and layout), `share` (`shareKind`, `shareableItem`, `projectItems`,
@@ -73,7 +75,7 @@ and installation only. Internals, platform limits and releases are in `docs/deve
   `snapshotOriginal`, `expectedDestinationKey`, `canRemoveSharedOriginal`, `servesOtherProjects`, `removeOriginals`: content keys and original
   removal shared by Share and Create team repository), `projectSettings` (`stringList`, `projectScopes`,
   `projectValues`: branch pin settings scopes),
-  `setup` (private preset storage, project choices and Undo), `personal` (snapshots, editor and summary),
+  `setup` (private preset storage, project choices, Undo, old imports), `personal` (snapshots, editor and summary),
   `presetActions` (personal preset changes and previews), `temporary` (additions, previews and savings),
   `windowCopies` (window slots, shared review guards and idle copy recovery), `outside`
   (`scan`, `match`, `shareItem`, `canRemoveOriginal`: loose project and personal inventory, other plugins from
@@ -103,7 +105,7 @@ and installation only. Internals, platform limits and releases are in `docs/deve
   `GIT_*` variable, takes test file names or paths and Node's `--flag=value` flags; first removes `team-plugins-*` temp folders over an hour old), `zip.js` + `package.js` (VSIX writer), `make-test-repo.js` (bare test team
   repository for live tests, from `test/fixtures/team-repo`; `--name` gives a copy another repository name, `--presets` gives it sample `teamPresets`),
   `make-demo.js` (seeds `acme` repo with presets plus `acme-web` and `acme-api` workspaces; `push-update` pushes a commit by Alice),
-  `live-test.js` (isolated-Cursor scenario runner, parallel workers with `--jobs`, root `%TEMP%\tp-live`), `win_desktop_run.py` (stdlib Python, hidden Win32 desktop launcher for `live-test.js`, not packaged), `mac-background-app.js` (its macOS counterpart: `findMacCursor`, `appOf`, `backgroundCopy`, a copy of Cursor that can't take the focus), `opencode-live-test.js` with `opencode-live-{first,presets,setup,temporary,current}.js` (the plugin in the real OpenCode Desktop and its command line, with a fake model; macOS, no window),
+  `live-test.js` (isolated-Cursor scenario runner, parallel workers with `--jobs`, root `%TEMP%\tp-live`), `win_desktop_run.py` (stdlib Python, hidden Win32 desktop launcher for `live-test.js`, not packaged), `mac-background-app.js` (its macOS counterpart: `findMacCursor`, `appOf`, `backgroundCopy`, a copy of Cursor that can't take the focus), `opencode-live-test.js` with `opencode-live-{first,presets,setup,temporary,current,native}.js` (the plugin in the real OpenCode Desktop and its command line, with a fake model; macOS, no window),
   `live_check.py`
   (hand live tests in the user's Cursor: logs since an install or reload, installed files against the working tree,
   install, settings backup and restore; local or over SSH; `test`: the suite here and on a Linux host at once, before
@@ -116,23 +118,21 @@ and installation only. Internals, platform limits and releases are in `docs/deve
   `opencode-manager` in four and `opencode-local` in two, with `contribute-helpers.js`, `contribute-links-helpers.js`,
   `sync-helpers.js` and `opencode-helpers.js`), `helpers.js` for fixtures (`copyFixture`: a git
   fixture built once per file and copied for each test), `test-runner.test.js` (tests of `scripts/test.js`). Tests use only local bare
-  git repositories, no network. `fixtures/team-repo/` is the test team repository (plugins `review`: skills
-  `code-review`, `security-check`, rule `style.mdc`, command `review-pr`, agent `reviewer` and `mcp.json` with servers
-  `lint` and `tickets`; `docs`: skill `write-readme`, with a folded description);
+  git repositories, no network. `fixtures/team-repo/` is the test team repository (plugins `review` and `docs`);
   `make-test-repo.test.js` checks its catalog, so change the two together. `fixtures/git-urls.json` holds the
   outputs of the URL functions before `lib/gitUrl.js`, for `gitUrl.test.js`: never regenerate it to make a test pass (a
   changed `normalizeUrl` clones every such repository again). `remote.test.js` with `remote-helpers.js`
   and `fake-ssh.js` runs the remote cases against a fake ssh and a `git http-backend` server, with git isolated from the
   user's config. `live/` (`runner.js`, the scenarios `*.live.js`) needs Cursor's extension host and is not run by
   `scripts/test.js`. `live-test.test.js` runs the launcher against a fake Cursor (`fixtures/live-fake/`).
-  `pausing.live.js`, `pausing-ask.live.js` and `pausing-commands.live.js`: pausing, and which updates ask first.
+  `pausing*.live.js`: pausing, and which updates ask first. `neutral-*.live.js`: the neutral layout.
   `temporary.live.js`: temporary additions. `setup-file.live.js`: a damaged or locked `setup.json`, edits in a sync, renames.
   `local-copies.live.js`: partly ticked plugins of a local clone and of a draft.
   `links.live.js`: a symbolic link in a plugin, and its repair.
   `outside.live.js`: the outside view. `presets.live.js` and
   `personal-presets.live.js` check team copies, authoring, personal presets and invitations; `open-git-server.js` serves
-  http for them, `invite-link.live.js` and `first-use.live.js` (the empty state). `upgrade.live.js`: 1.x import into
-  Default. `sample.live.js`: the sample. `copy-edits.live.js` holds a copy edit through branch switches, a conflict, a commit and
+  http for them, `invite-link.live.js` and `first-use.live.js` (the empty state). `upgrade*.live.js`: 1.x and 0.4
+  imports. `copy-edits.live.js` holds a copy edit through branch switches, a conflict, a commit and
   catalog removal.
   `manual-remote-checks.md` is the short hand checklist for what these can't cover (the real ssh and
   credential manager, a protected branch on a real server).
@@ -147,8 +147,7 @@ and installation only. Internals, platform limits and releases are in `docs/deve
   `dist/opencode-team-plugins-<version>.tgz` (`package/opencode/` and `package/lib/` side by side).
 - `.github/workflows/release-opencode.yml`: called by `checks.yml` for `Release: opencode-v<version>` commits on `main`;
   verifies the tarball, publishes via `scripts/release.py` (`RELEASE_ASSET`), and runs `npm publish` when `NPM_TOKEN` is set.
-- `.githooks/pre-commit`: Python (with a `sh` preamble that re-execs under `python3`, or `python` on Windows, where
-  `python3` is not on `PATH`), the same Biome lint as CI before each commit (LF line endings: `.gitattributes`).
+- `.githooks/pre-commit`: Python (a `sh` preamble picks `python3` or `python`), CI's Biome lint before each commit.
 - `.claude/settings.json` and `.claude/hooks/lint.py`: Claude Code `Stop` and `SubagentStop` hooks that run the
   pre-commit hook, so an agent fixes the lint before it finishes (not `PostToolUse`: half-written code would be flagged).
 - `.github/workflows/checks.yml`: on branch pushes, runs tests on Ubuntu and Windows (2-way sharded, `TEMP` on
@@ -181,7 +180,7 @@ node scripts/package.js
 node scripts/package-opencode.js [--verify <tgz>]
 node scripts/make-test-repo.js <target.git> [--name <marketplace name>] [--presets]
 node scripts/live-test.js [scenario ...] [--jobs <n>] [--timeout <seconds>] [--visible]
-node scripts/opencode-live-test.js [main | first | presets | setup | temporary | current] [--npm] [--keep]
+node scripts/opencode-live-test.js [main | first | presets | setup | temporary | current | native] [--npm] [--keep]
 python scripts/live_check_test.py
 python scripts/check_vsix_test.py
 python scripts/release_test.py

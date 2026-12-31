@@ -445,26 +445,25 @@ test('buildRepository writes the marketplace, the plugin and its items', (t) => 
   assert.deepEqual(built.errors, []);
   assert.deepEqual(built.skipped, []);
   assert.deepEqual(built.files, [
-    '.cursor-plugin/marketplace.json',
-    'team/.cursor-plugin/plugin.json',
-    'team/agents/helper-web.md',
-    'team/agents/plain.md',
-    'team/mcp.json',
+    '.team-plugins/marketplace.json',
+    'team/cursor/agents/helper-web.md',
+    'team/cursor/agents/plain.md',
+    'team/cursor/mcp.json',
     'team/rules/db-api.mdc',
     'team/skills/code-review/SKILL.md',
     'team/skills/code-review/notes.md',
   ]);
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(repo, '.cursor-plugin', 'marketplace.json'), 'utf8')), {
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(repo, '.team-plugins', 'marketplace.json'), 'utf8')), {
     name: 'new-team',
     plugins: [{ name: 'team', source: './team' }],
   });
-  const agent = fs.readFileSync(path.join(repo, 'team', 'agents', 'helper-web.md'), 'utf8');
+  const agent = fs.readFileSync(path.join(repo, 'team', 'cursor', 'agents', 'helper-web.md'), 'utf8');
   assert.ok(agent.startsWith('---\nname: helper-web\n'), agent);
   assert.equal(
-    fs.readFileSync(path.join(repo, 'team', 'agents', 'plain.md'), 'utf8'),
+    fs.readFileSync(path.join(repo, 'team', 'cursor', 'agents', 'plain.md'), 'utf8'),
     '---\ndescription: Plain agent.\n---\nPlain.\n',
   );
-  const mcp = fs.readFileSync(path.join(repo, 'team', 'mcp.json'), 'utf8');
+  const mcp = fs.readFileSync(path.join(repo, 'team', 'cursor', 'mcp.json'), 'utf8');
   assert.ok(mcp.includes('${env:GITHUB_TOKEN}'));
   assert.ok(!mcp.includes('ghp_'));
   assert.deepEqual(Object.keys(JSON.parse(mcp).mcpServers), ['lint', 'gh']);

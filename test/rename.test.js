@@ -1101,7 +1101,7 @@ test('renaming an agent in case only never replaces another OpenCode version', (
   fs.rmSync(path.join(root, 'review/agents/old.md'));
   writeFile(root, 'review/opencode/agents/Old.md', 'the version of Old\n');
   const before = read(root, VERSION);
-  assert.match(rename(root, 'agent', 'Old', 'old').error, /old\.md must be exactly/);
+  assert.match(rename(root, 'agent', 'Old', 'old').error, /already has a conversion record/);
   assert.equal(read(root, VERSION), before);
   assert.ok(has(root, 'review/agents/Old.md') && has(root, 'review/opencode/agents/Old.md'));
 });
@@ -1124,6 +1124,9 @@ test('renaming an agent without a name leaves its instructions as they are', (t)
   const nameless = path.join(root, 'review', 'agents', '.md');
   fs.renameSync(path.join(root, 'review', 'agents', 'new.md'), nameless);
   fs.renameSync(path.join(root, ...NEW_VERSION.split('/')), path.join(root, 'review/opencode/agents/.md'));
+  const record = readJson(root, RECORD);
+  record.agents = { '.md': record.agents['new.md'] };
+  writeFile(root, RECORD, JSON.stringify(record));
   assert.equal(rename(root, 'agent', '', 'new').error, undefined);
   assert.equal(read(root, NEW_VERSION), text);
 });
@@ -1207,4 +1210,31 @@ test('an old name is not used again, but a rename can be undone', (t) => {
   const [problem] = readCatalog(root).problems;
   assert.equal(problem.severity, 'warning');
   assert.match(problem.message, /review is in the repository again, but "renamed" says it became docs/);
+});
+
+test('a rename leaves an OpenCode item of the same name alone when no record links the two, in both layouts', (t) => {
+  for (const neutral of [false, true]) {
+    const root = fixture(t);
+    const market = neutral ? '.team-plugins/marketplace.json' : MARKET;
+    const cursor = neutral ? 'review/cursor' : 'review';
+    writeFile(root, market, JSON.stringify({
+      name: 'team', plugins: [{ name: 'review', source: './review' }],
+      teamPresets: { all: { enable: [`${cursor}/agents/old.md`, 'review/opencode/agents/old.md', 'review/opencode/mcp/old'] } },
+    }));
+    makePlugin(root, 'review', { manifest: !neutral });
+    writeFile(root, `${cursor}/agents/old.md`, '---\nname: old\ndescription: d\n---\nx\n');
+    writeFile(root, `${cursor}/mcp.json`, JSON.stringify({ mcpServers: { old: { command: 'a' } } }));
+    const native = '---\nname: old\nmode: primary\n---\nIts own.\n';
+    const servers = JSON.stringify({ servers: { old: { type: 'local', command: ['b'] } } });
+    writeFile(root, 'review/opencode/agents/old.md', native);
+    writeFile(root, SERVERS, servers);
+    for (const kind of ['agent', 'mcp']) {
+      assert.equal(renameItem(itemOf(root, kind, 'old'), 'new', { repoDir: root, record: true }).error, undefined, kind);
+    }
+    assert.deepEqual([read(root, 'review/opencode/agents/old.md'), read(root, SERVERS)], [native, servers]);
+    assert.ok(!has(root, NEW_VERSION) && has(root, `${cursor}/agents/new.md`));
+    const { renamed, teamPresets } = readJson(root, market);
+    assert.deepEqual(renamed, { [`${cursor}/agents/old.md`]: `${cursor}/agents/new.md`, [`${cursor}/mcp/old`]: `${cursor}/mcp/new` });
+    assert.deepEqual(teamPresets.all.enable, [`${cursor}/agents/new.md`, 'review/opencode/agents/old.md', 'review/opencode/mcp/old']);
+  }
 });

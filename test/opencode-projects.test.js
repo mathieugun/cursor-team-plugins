@@ -27,7 +27,7 @@ const CODE_REVIEW = `${REVIEW}/skills/code-review`;
 const SECURITY = `${REVIEW}/skills/security-check`;
 const DOCS = 'team-test:docs';
 const WRITE_README = `${DOCS}/skills/write-readme`;
-const LINT = `${REVIEW}/mcp/lint`;
+const LINT = `${REVIEW}/opencode/mcp/lint`;
 const LIST = '.cursor-plugin/marketplace.json';
 const listOf = (plugins, more = {}) => ({ [LIST]: JSON.stringify({ name: 'team-test', plugins, ...more }) });
 const PLUGINS = [{ name: 'review', source: './review' }, { name: 'docs', source: './docs' }];

@@ -8,11 +8,12 @@ const fs = require('fs');
 const path = require('path');
 const { git } = require('./helpers');
 const { caseInsensitive } = require('../lib/fsUtil');
+const { textHash, recordText } = require('../lib/openCode');
 const { commitAs, makeManager, loadAll } = require('./opencode-helpers');
 
 const SOURCE = 'review/agents/reviewer.md';
 const FILE = 'review/opencode/agents/reviewer.md';
-const ID = 'team-test:review/agents/reviewer.md';
+const ID = 'team-test:review/opencode/agents/reviewer.md';
 const agentText = (effect, body = 'Review it.') =>
   `---\nname: reviewer\nmode: subagent\npermissions:\n  - { action: "*", resource: "*", effect: ${effect} }\n---\n${body}\n`;
 const agentsOf = (m) => loadAll(m.mgr, m.root).active.agents.map((a) => [a.openCodeName, a.agent.permissions.map((r) => r.effect).join(), a.body]);
@@ -71,6 +72,9 @@ test('an agent of the user\'s own that a teammate deletes and restores through t
   const source = fs.readFileSync(path.join(m.work, SOURCE), 'utf8');
   fs.mkdirSync(path.dirname(path.join(m.work, FILE)), { recursive: true });
   fs.writeFileSync(path.join(m.work, FILE), agentText('allow'));
+  fs.writeFileSync(path.join(m.work, 'review/opencode/converted.json'), recordText({
+    agents: { 'reviewer.md': { source: textHash(source), written: textHash(agentText('allow')) } }, servers: {},
+  }));
   commitAs(m.work, 'Me', 'me@example.com', 'mine');
   git(['push', '-q', 'origin', 'main'], m.work);
   await m.mgr.syncNow();
@@ -114,7 +118,7 @@ test('an agent in a folder that git and the disk spell with other capitals waits
     git(['push', '-q', 'origin', 'HEAD:main'], m.work);
     await m.mgr.syncNow();
   };
-  const id = 'team-test:review/agents/team/late.md';
+  const id = 'team-test:review/opencode/agents/team/late.md';
   await push({
     'review/agents/Team/late.md': '---\nname: late\n---\nx\n',
     'review/opencode/agents/Team/late.md': agentText('allow').replace('reviewer', 'late'),
@@ -127,8 +131,11 @@ test('an agent in a folder that git and the disk spell with other capitals waits
 test('an agent whose two files git spells differently isn\'t loaded, and its row says why', async (t) => {
   const m = await makeManager(t, { 'review/agents/team/first.md': '---\nname: first\n---\nx\n' });
   const tmp = path.join(m.root, 'blob');
-  for (const [file, text] of [['review/agents/Team/late.md', '---\nname: late\n---\nx\n'],
-    ['review/opencode/agents/team/late.md', agentText('allow').replace('reviewer', 'late')]]) {
+  const source = '---\nname: late\n---\nx\n';
+  const output = agentText('allow').replace('reviewer', 'late');
+  const record = recordText({ agents: { 'Team/late.md': { source: textHash(source), written: textHash(output) } }, servers: {} });
+  for (const [file, text] of [['review/agents/Team/late.md', source],
+    ['review/opencode/agents/team/late.md', output], ['review/opencode/converted.json', record]]) {
     fs.writeFileSync(tmp, text);
     git(['-c', 'core.ignorecase=false', 'update-index', '--add', '--cacheinfo', `100644,${git(['hash-object', '-w', tmp], m.work)},${file}`], m.work);
   }
@@ -136,7 +143,6 @@ test('an agent whose two files git spells differently isn\'t loaded, and its row
   git(['push', '-q', 'origin', 'HEAD:main'], m.work);
   await m.mgr.syncNow();
   assert.deepEqual([agentsOf(m), await pausedOf(m)], [[], []]);
-  const row = (await m.mgr.getState()).plugins.flatMap((p) => [...p.items, ...p.unsupported]).find((i) => i.name.toLowerCase() === 'team/late');
-  // only a disk that keeps both folders sees what is wrong
-  assert.match([row.reason, ...(row.warnings || [])].join('\n'), caseInsensitive(m.root) ? /in git, its OpenCode version has another path/ : /must be exactly/);
+  const row = (await m.mgr.getState()).plugins.flatMap((p) => [...p.items, ...p.unsupported]).find((i) => i.id === 'team-test:review/opencode/agents/team/late.md');
+  assert.match(row.reason, /must be exactly/);
 });

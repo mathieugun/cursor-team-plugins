@@ -1209,3 +1209,41 @@
   - An orphan server isn't listed for deletion while a Cursor MCP file can't be parsed: its servers only seem to be gone.
   - Agents and servers have their own marker in `contextValue` (`child.convertible`), right after `child`: the `when` expressions are anchored, and
     `test/package.test.js` compares the whole menu of each row with what it was.
+- Two layouts of a team repository (request 107, 05-team-repository-layout.md, `lib/layout.js`):
+  - The marketplace's place alone tells them apart: `.team-plugins/marketplace.json` is neutral, anything else is a Cursor repository. A
+    `cursor/` folder says nothing: an existing repository can have one, and removing the last Cursor item would change the layout. With
+    both marketplaces, or a neutral one that can't be read, the catalog has an `error` and no plugin. It never falls back to a scan.
+  - `readCatalog(dir, { view })` reads once and gives `cursor` (the default), `opencode` or `all`. A neutral plugin with nothing for Cursor
+    isn't in Cursor's view. Whatever judges the repository itself takes `all`: team presets, the check before a push, renames.
+    Otherwise a preset that names an OpenCode agent would be "unknown" in Cursor, and a push would let a broken one through.
+    A neutral plugin with something to repair stays in view although it has no item: without a row, a broken `opencode/mcp.json` was a server that
+    was gone without a word. OpenCode shows what can't be read there as an "Invalid" row (`unusable`), Cursor the problems of both.
+  - In a neutral repository the items of one host have its folder in their id (`review/cursor/mcp/lint`). `opencode/` items have it in both
+    layouts, as `review/agents/a.md` was the id of Cursor's agent. Accepting one never accepts the other.
+    `followRenames` never leads from one host to the other. An id without a host counts as Cursor's, so a repository that moves to the
+    neutral layout can record `review/agents/a.md` -> `review/cursor/agents/a.md`. Only items have a host: a plugin can be named `docs/opencode/mcp/custom`.
+  - Cursor loads the plugin from a copy, always: it only looks for `agents/`, `hooks/` and the MCP files at the root of the folder. `publishedPath` and
+    `cursorPath` are the two directions. The copy's record holds the paths of the copy, and everything shown to the user or given to Git has the
+    source's. A path that doesn't come back to itself (`opencode/x`, `cursor/x`, a manifest) can't be carried from the copy: `ECOPYLAYOUT`, and
+    nothing is written.
+  - The layout is part of a neutral copy's name and record. A repository that changes its layout gets new copies. An edit left in an old one
+    would be written at the wrong place by the other mapping, so that copy stays on disk, as any copy with an edit does.
+  - Names that differ only in case or Unicode form are refused on every system in a neutral plugin (`validateNeutralPlugin`), as two
+    source files could give one file of the copy. Existing Cursor repositories keep the rule of the disk they are on: they were valid before.
+  - Two kinds of error. A wrong layout is repaired by an edit, a failed read by trying again: `needsEdit` tells them apart by the error's `cause`
+    (none for the first, bad JSON included). While the team's last commit is refused for an edit, local changes can still be discarded (`cleanTip`). A link to the marketplace is `ETEAMLINK`, as in a plugin. The commit that a sync brings is checked before the clone
+    moves to it (`refusedLink`), as for links.
+  - A repository whose marketplace is refused has no name. OpenCode's manager doesn't record one then, or the last part of its URL would become its
+    new name and the real one a former name.
+- An OpenCode agent or server is a conversion only when `opencode/converted.json` says so (request 107). Before, any file of `opencode/` was the version of the
+  Cursor item with its name, and one without such an item was an orphan and didn't load. Without a record it is now `Native`. The record is looked up by
+  the output path too: that of `reviewer.mdc` still owns `reviewer.md` once `reviewer.mdc` is gone. A record that can't be read is an error for every item
+  of the plugin, as nothing says which ones are native. No upgrade of older hybrid repositories: no team had one (the user's decision, 2026-12-31).
+- Upgrades (request 107): from every release of the Cursor extension before 24 December 2026, up to 1.1.0, without a step in between. It replaces the decision
+  of 2026-12-24 to drop those up to 1.0.18, which 04-simple-rules.md records. The team never had 1.2.0 or 2.x. What each part is for:
+  - `importRepositories`: 0.4 had one repository, in `repoUrl`, `branch` and `localRepoPath`. The old setting is removed only once the new one is written.
+  - `setup.qualifyImportedIds`: its ticks had no repository in their ids. They get it when a catalog has the plugin, not before: the
+    clone may not be there yet. A plugin and its exclusions change together, or an excluded server would run in between.
+  - `adoptSharedCopy`: up to 1.0.18 (1.1.0 for a local clone) a copy was named after the exact ticks. Such a copy is taken over with its record and the edits in it. A name that
+    doesn't hold the source isn't proof enough: the record must name the same source.
+  - The clone folders that 0.9.3 named otherwise are still not found: such a repository is cloned again and the old folder stays.

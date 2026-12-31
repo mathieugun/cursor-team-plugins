@@ -685,7 +685,7 @@ const DENY = '  - { action: "*", resource: "*", effect: deny }';
 const ALLOW = '  - { action: read, resource: "*", effect: allow }';
 
 test('an agent with a valid OpenCode version is a component: its path and its text, not its line endings', async (t) => {
-  assert.equal(CODE_VERSION, 5);
+  assert.equal(CODE_VERSION, 6);
   const repo = build(t);
   git(['config', 'core.autocrlf', 'false'], repo.root); // Git for Windows would commit no CRLF, so nothing
   for (const name of ['a', 'b', 'bad', 'none']) {
@@ -694,12 +694,15 @@ test('an agent with a valid OpenCode version is a component: its path and its te
   writeFile(repo.root, 'tools/opencode/agents/a.md', OC_AGENT(`${DENY}\n${ALLOW}`));
   writeFile(repo.root, 'tools/opencode/agents/b.md', OC_AGENT(`${DENY}\n${ALLOW}`));
   writeFile(repo.root, 'tools/opencode/agents/bad.md', '---\nname: bad\nreadonly: true\n---\nx\n');
+  writeFile(repo.root, 'tools/opencode/converted.json', JSON.stringify({
+    version: 1, agents: { 'a.md': { source: 'source', written: 'written' } }, servers: {},
+  }));
   const agentsAt = async (message) => {
     const c = await code(t, commitAll(repo.root, message), repo);
-    return Object.fromEntries(plugin(c).items.filter((i) => i.kind === 'agent').map((i) => [i.name, i]));
+    return Object.fromEntries(plugin(c).items.filter((i) => i.id.includes('/opencode/agents/')).map((i) => [i.name, i]));
   };
   const first = await agentsAt('agents');
-  assert.deepEqual([first.bad.own, first.none.own], [[], []]);
+  assert.deepEqual([first.bad.own, first.none], [[], undefined]);
   const [a] = first.a.own;
   assert.deepEqual([first.a.path, a.type, a.file], ['tools/opencode/agents/a.md', 'agent', 'tools/opencode/agents/a.md']);
   assert.notEqual(a.key, first.b.own[0].key, 'accepted for one is not accepted for another');
@@ -720,11 +723,14 @@ test('an agent with a valid OpenCode version is a component: its path and its te
   git(['update-index', '--chmod=+x', 'tools/opencode/agents/a.md'], repo.root);
   git(['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '-m', 'executable'], repo.root);
   assert.equal(await keyAtHead(), null);
-  assert.deepEqual(plugin(await code(t, git(['rev-parse', 'HEAD'], repo.root), repo)).items.find((i) => i.name === 'a').own, []);
+  assert.deepEqual(plugin(await code(t, git(['rev-parse', 'HEAD'], repo.root), repo)).items.find((i) => i.id === 'tools/opencode/agents/a.md').own, []);
   git(['update-index', '--chmod=-x', 'tools/opencode/agents/a.md'], repo.root);
   git(['rm', '-q', '--cached', 'tools/agents/a.md'], repo.root);
   git(['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '-m', 'no source'], repo.root);
   assert.equal(await keyAtHead(), null);
+  git(['rm', '-q', '--cached', 'tools/agents/b.md'], repo.root);
+  commitAll(repo.root, 'native agent has no source');
+  assert.equal(await keyAt({ run, repoDir: repo.root, rev: 'HEAD', component: first.b.own[0] }), first.b.own[0].key);
   writeFile(repo.root, 'tools/opencode/agents/a.md', 'no frontmatter: {\n---\n');
   git(['rm', '-q', 'tools/opencode/agents/b.md'], repo.root);
   commitAll(repo.root, 'gone');

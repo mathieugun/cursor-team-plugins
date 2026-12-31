@@ -2,7 +2,7 @@
 
 // Runs the OpenCode plugin in the real OpenCode Desktop, on macOS, without a window.
 //
-//   node scripts/opencode-live-test.js [main | first | presets | setup | temporary | current] [--npm] [--keep]
+//   node scripts/opencode-live-test.js [main | first | presets | setup | temporary | current | native] [--npm] [--keep]
 //
 // Without a name, all scenarios run at the same time, each in an app of its own.
 // The app is OPENCODE_APP, else /Applications/OpenCode.app; it is only read. A copy of it runs with its own home folder
@@ -31,6 +31,7 @@ const { matches } = require('../opencode/agents');
 const { makeTestRepo } = require('./make-test-repo');
 const { currentScenario } = require('./opencode-live-current');
 const { firstScenario } = require('./opencode-live-first');
+const { nativeScenario } = require('./opencode-live-native');
 const { presetScenario } = require('./opencode-live-presets');
 const { setupScenario } = require('./opencode-live-setup');
 const { temporaryScenario } = require('./opencode-live-temporary');
@@ -38,7 +39,7 @@ const { name: PACKAGE } = require('../opencode/package.json');
 const { buildTarball } = require('./package-opencode');
 const { gitConfigText, testEnv } = require('./test');
 
-const SCENARIOS = ['main', 'first', 'presets', 'setup', 'temporary', 'current'];
+const SCENARIOS = ['main', 'first', 'presets', 'setup', 'temporary', 'current', 'native'];
 const CALL_MS = 10000;
 const WAIT_MS = 12000;
 
@@ -906,7 +907,7 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     assert.ok((await reviewer()).system.includes('UNSEEN PROMPT'), 'its old version runs');
     await drive.click('reviewer', { role: 'checkbox' });
     const runsIn = async (dir) => (await service().get('/api/agent', dir)).some((a) => (a.id || a.name) === 'reviewer');
-    const id = 'team:review/agents/reviewer.md';
+    const id = 'team:review/opencode/agents/reviewer.md';
     await until('the agent is gone', async () => !(await runsIn(first)));
     assert.ok(await runsIn(second), 'it still runs in the other project');
     await tickIn(second, id, false);
@@ -1076,7 +1077,7 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     await until('the changes close', async () => !(await dialogOpen()));
     const { pausedScripts } = await reviewItems();
     assert.deepEqual(pausedScripts.map((s) => s.rel), ['scripts/server.js'], 'its script waits on its own');
-    await service().rpc('acceptPaused', first, { ids: ['team:review/mcp/tickets', ...pausedScripts.map((s) => s.id)] });
+    await service().rpc('acceptPaused', first, { ids: ['team:review/opencode/mcp/tickets', ...pausedScripts.map((s) => s.id)] });
     await connected(['lint', 'tickets']);
     const last = starts().at(-1);
     assert.deepEqual([last.version, last.MODE, last.GONE], ['v1', 'quiet', '']);
@@ -1102,11 +1103,11 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     }
     assert.deepEqual([starts().length, remote.tokens.length], [before.length, asked], 'no server was started again');
     assert.ok(running.every(isAlive));
-    await tickIn(second, 'team:review/mcp/lint', false);
+    await tickIn(second, 'team:review/opencode/mcp/lint', false);
     await until('lint is gone from the second', async () => !('lint' in await serversOf(service(), second)));
     await until('its process ends', () => running.filter(isAlive).length === running.length - 1);
     assert.equal((await serversOf(service(), first)).lint, 'connected');
-    await tickIn(second, 'team:review/mcp/lint', true);
+    await tickIn(second, 'team:review/opencode/mcp/lint', true);
     await connected(['lint', 'tickets']);
     assert.equal(starts().length, before.length + 1, 'only that of the second');
   });
@@ -1121,9 +1122,9 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
       (await Promise.all(projects.map((dir) => serversOf(service(), dir)))).every((all) => !('lint' in all) && all.tickets === 'connected') && !before.some(isAlive)
     ));
     assert.deepEqual([starts().length, remote.tokens.length], [before.length, asked], 'nothing was started again');
-    const { before: old, after } = await service().rpc('getDiff', first, { id: 'team:review/mcp/lint' });
+    const { before: old, after } = await service().rpc('getDiff', first, { id: 'team:review/opencode/mcp/lint' });
     assert.ok(old.includes('"v1"') && after.includes('"v2"') && !after.includes('tickets'));
-    await service().rpc('acceptPaused', first, { ids: ['team:review/mcp/lint'] });
+    await service().rpc('acceptPaused', first, { ids: ['team:review/opencode/mcp/lint'] });
     await connected(['lint', 'tickets']);
     assert.equal(starts().at(-1).version, 'v2');
     await markAllSeen();
@@ -1135,7 +1136,7 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     file.servers.lint.protocol = 'no-such-protocol'; // our reader takes any text, OpenCode doesn't
     commitAndPush(work, { 'review/opencode/mcp.json': serversFile(file.servers) }, 'an unknown protocol');
     await syncNow();
-    await service().rpc('acceptPaused', first, { ids: ['team:review/mcp/lint'] });
+    await service().rpc('acceptPaused', first, { ids: ['team:review/opencode/mcp/lint'] });
     await drive.see('lint, MCP server · refused by OpenCode');
     assert.deepEqual(await serversOf(service(), first), { tickets: 'connected' });
     await syncNow();
@@ -1143,7 +1144,7 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     await drive.screenshot(path.join(root, 'server-refused.png'));
     commitAndPush(work, { 'review/opencode/mcp.json': text }, 'correct the protocol');
     await syncNow();
-    await service().rpc('acceptPaused', first, { ids: ['team:review/mcp/lint'] }).catch(() => {}); // accepted before: it may not wait
+    await service().rpc('acceptPaused', first, { ids: ['team:review/opencode/mcp/lint'] }).catch(() => {}); // accepted before: it may not wait
     await connected(['lint', 'tickets']);
   });
 
@@ -1160,8 +1161,8 @@ ${SERVER_TEXT}`);
     servers.lint = { type: 'local', command: [process.execPath, program, serverLog, 'repaired'], environment: { TOKEN: '${env:TICKETS_TOKEN}' } };
     commitAndPush(work, { 'review/opencode/mcp.json': serversFile(servers) }, 'a server that ends');
     await syncNow();
-    await service().rpc('acceptPaused', first, { ids: ['team:review/mcp/lint'] });
-    const lintIn = async (dir) => (await service().rpc('getState', dir)).plugins.flatMap((p) => p.items).find((i) => i.id === 'team:review/mcp/lint');
+    await service().rpc('acceptPaused', first, { ids: ['team:review/opencode/mcp/lint'] });
+    const lintIn = async (dir) => (await service().rpc('getState', dir)).plugins.flatMap((p) => p.items).find((i) => i.id === 'team:review/opencode/mcp/lint');
     const connectionIn = async (dir) => {
       const { ref: _ref, ...said } = (await lintIn(dir)).connection || {};
       return said;
@@ -1207,7 +1208,7 @@ ${SERVER_TEXT}`);
 
     commitAndPush(work, { 'review/opencode/mcp.json': before }, 'the server as it was');
     await syncNow();
-    await service().rpc('acceptPaused', first, { ids: ['team:review/mcp/lint'] }).catch(() => {}); // accepted before: it may not wait
+    await service().rpc('acceptPaused', first, { ids: ['team:review/opencode/mcp/lint'] }).catch(() => {}); // accepted before: it may not wait
     await connected(['lint', 'tickets']);
   });
 
@@ -1220,15 +1221,15 @@ ${SERVER_TEXT}`);
     }));
     await service().post('/api/session', { title: 'Own server', location: { directory: own } });
     await until('the plugin runs in it', () => projectOf(own).catch(() => null));
-    await tickIn(own, 'team:review/mcp/lint', true);
-    await tickIn(own, 'team:review/mcp/tickets', true);
+    await tickIn(own, 'team:review/opencode/mcp/lint', true);
+    await tickIn(own, 'team:review/opencode/mcp/tickets', true);
     const all = await until('its servers', async () => {
       const found = await serversOf(service(), own).catch(() => ({}));
       return found.lint === 'connected' && found.tickets === 'connected' && found;
     });
     assert.equal(Object.keys(all).length, 2);
     assert.deepEqual(startsIn(path.join(root, 'own.log')).map((one) => one.version), ['mine']);
-    const item = (await service().rpc('getState', own)).plugins.flatMap((p) => p.items).find((i) => i.id === 'team:review/mcp/lint');
+    const item = (await service().rpc('getState', own)).plugins.flatMap((p) => p.items).find((i) => i.id === 'team:review/opencode/mcp/lint');
     assert.deepEqual([item.loaded, item.collision?.kind], [false, 'local']);
   });
 
@@ -1249,7 +1250,7 @@ ${SERVER_TEXT}`);
     await connected(['lint', 'tickets']);
     assert.equal((await service().rpc('getState', first)).repositories.find((r) => r.name === 'team').kind, 'ok');
     // for the next step: nothing that an update would stop
-    await tick('team:review/mcp/lint', false);
+    await tick('team:review/opencode/mcp/lint', false);
     await until('lint is gone', async () => !('lint' in await serversOf(service(), first)));
     await service().rpc('setUpdateInterval', first, { minutes: 60 });
     await markAllSeen();
@@ -1264,7 +1265,7 @@ ${SERVER_TEXT}`);
     if (!had) {
       await tick('team:docs', true);
     }
-    await tick('team:review/mcp/lint', true);
+    await tick('team:review/opencode/mcp/lint', true);
     await connected(['lint', 'tickets']);
     const before = starts();
     const running = before.filter(isAlive);
@@ -1277,7 +1278,7 @@ ${SERVER_TEXT}`);
     assert.ok(running.every(isAlive), 'the process that ran is still the one running');
     assert.equal(starts().length, before.length, 'and no other one started');
     // as the next step expects: lint unticked, the interval at an hour and the settings open
-    await tick('team:review/mcp/lint', false);
+    await tick('team:review/opencode/mcp/lint', false);
     await until('lint is gone', async () => !('lint' in await serversOf(service(), first)));
     await service().rpc('setUpdateInterval', first, { minutes: 60 });
     commitAndPush(work, { [list]: text }, 'bring docs back');
@@ -1335,7 +1336,7 @@ ${SERVER_TEXT}`);
     await tick('team:docs', false);
     await tick('other:docs', true);
     // and one server that runs and one that waits
-    await tick('team:review/mcp/lint', true);
+    await tick('team:review/opencode/mcp/lint', true);
     commitAndPush(work, {
       'review/opencode/mcp.json': teamServers('v2', `${remote.url}/changed`),
       'review/skills/hidden-note/SKILL.md': '---\nname: hidden-note\ndescription: HIDDEN TEAM DESCRIPTION\ndisable-model-invocation: true\n---\nHIDDEN TEAM TEXT\n',
@@ -1585,7 +1586,7 @@ async function main(argv) {
     process.exitCode = await runAll(names.length ? names : SCENARIOS, argv.filter((arg) => arg.startsWith('--'))) ? 0 : 1;
     return;
   }
-  const more = { first: firstScenario, presets: presetScenario, setup: setupScenario, temporary: temporaryScenario, current: currentScenario }[names[0]]; // those with a file of their own
+  const more = { first: firstScenario, presets: presetScenario, setup: setupScenario, temporary: temporaryScenario, current: currentScenario, native: nativeScenario }[names[0]]; // those with a file of their own
   const keep = argv.includes('--keep');
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'team-plugins-')));
   const home = path.join(root, 'home');

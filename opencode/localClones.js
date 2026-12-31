@@ -40,9 +40,12 @@ function readClone(dir, options) {
   }
   let catalog;
   try {
-    catalog = readStrictly(() => readCatalog(dir, options));
+    catalog = readStrictly(() => readCatalog(dir, { ...options, view: 'opencode' }));
   } catch (err) {
     return { catalog: null, error: `cannot read ${dir}: ${err.message}` };
+  }
+  if (catalog.error) {
+    return { catalog, error: catalog.error.message };
   }
   try {
     const link = linkOnDisk(dir, catalog.folders, { local: true });
@@ -74,7 +77,7 @@ function readLocalItems(entry, storageRoot) {
     const children = new Map(one.plugin.children.map((c) => [c.id, c]));
     return effective.publishedItems(one).map((item) => {
       const child = children.get(item.id);
-      // an agent's OpenCode version was read by the catalog; its `text` is that of Cursor's file
+      // The catalog already read the agent text and the server entry.
       if (item.kind === 'mcp') {
         return { ...item, server: child.openCode.server };
       }

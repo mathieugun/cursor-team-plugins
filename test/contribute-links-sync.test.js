@@ -117,6 +117,23 @@ test('a discard goes back to the last team commit without a link', async (t) => 
   assert.equal(f.snapshot().head, git(['rev-parse', 'main'], f.origin));
 });
 
+test('a discard also passes over a team commit whose marketplace is refused', async (t) => {
+  const f = await withPlugin(t);
+  const installed = f.snapshot().head;
+  for (const files of [{ '.team-plugins/marketplace.json': '{' }, { '.team-plugins/marketplace.json': listed('p'), [MARKETPLACE]: listed('p') }]) {
+    for (const [rel, text] of Object.entries(files)) {
+      writeFile(f.work, rel, text);
+    }
+    commitAll(f.work, 'a wrong layout');
+    git(['push', '-q', 'origin', 'main'], f.work);
+    writeFile(f.clone, 'p/rules/a.mdc', 'mine\n');
+    assert.equal((await sync.syncManaged(f.sargs)).kind, 'error');
+    const args = { run: f.sargs.run, managedRepo: f.clone, lockFile: f.sargs.lockFile, workRoot: f.sargs.workRoot };
+    assert.equal((await sync.discardLocalChanges(args)).ok, true);
+    assert.deepEqual([f.snapshot().head, f.snapshot().status], [installed, '']);
+  }
+});
+
 test('a checkout whose work went to a new branch goes back to the last team commit without a link', async (t) => {
   const f = await withPlugin(t);
   const installed = f.snapshot().head;

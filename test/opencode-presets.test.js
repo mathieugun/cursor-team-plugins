@@ -14,6 +14,7 @@ const {
 const personal = require('../lib/personal');
 const repos = require('../lib/repos');
 const { noteReadError } = require('../lib/strictRead');
+const { textHash, serverHash, recordText } = require('../lib/openCode');
 const effective = require('../opencode/effective');
 const pathsLib = require('../opencode/paths');
 const rpcLib = require('../opencode/rpc');
@@ -32,8 +33,8 @@ const ALWAYS = `${REVIEW}/rules/always.mdc`;
 const GLOB = `${REVIEW}/rules/glob.mdc`;
 const STYLE = `${REVIEW}/rules/style.mdc`;
 const HOOKS = `${REVIEW}/hooks`;
-const AGENT = `${REVIEW}/agents/reviewer.md`;
-const LINT = `${REVIEW}/mcp/lint`;
+const AGENT = `${REVIEW}/opencode/agents/reviewer.md`;
+const LINT = `${REVIEW}/opencode/mcp/lint`;
 const TICKETS = `${REVIEW}/mcp/tickets`;
 const README = `${DOCS}/skills/write-readme`;
 const USABLE = [ALWAYS, AGENT, COMMAND, CODE_REVIEW, SECURITY, LINT].sort();
@@ -53,6 +54,7 @@ const agentText = (body = 'Review it.') =>
   `---\nname: reviewer\nmode: subagent\npermissions:\n  - { action: edit, resource: "*", effect: deny }\n` +
   `  - { action: edit, resource: "docs/*", effect: allow }\n  - { action: shell, resource: "*", effect: ask }\n---\n${body}\n`;
 const lint = (command = 'a.js') => ({ type: 'local', command: ['node', command, '--token=SECRET-ARG'], environment: { KEY: 'SECRET-ENV' } });
+const cursorFile = (rel) => fs.readFileSync(path.join(__dirname, 'fixtures/team-repo/review', rel), 'utf8');
 const MIXED = {
   [LIST]: listText(PRESETS),
   [RULE]: ruleText(true, 'Be kind.'),
@@ -60,6 +62,10 @@ const MIXED = {
   'review/hooks/hooks.json': JSON.stringify({ version: 1, hooks: { stop: [{ command: './scripts/check.sh' }] } }),
   'review/opencode/agents/reviewer.md': agentText(),
   'review/opencode/mcp.json': JSON.stringify({ servers: { lint: lint() } }),
+  'review/opencode/converted.json': recordText({
+    agents: { 'reviewer.md': { source: textHash(cursorFile('agents/reviewer.md')), written: textHash(agentText()) } },
+    servers: { lint: { source: serverHash(JSON.parse(cursorFile('mcp.json')).mcpServers.lint), written: serverHash(lint()) } },
+  }),
 };
 
 // The mixed repository, with nothing ticked anywhere.
@@ -342,7 +348,7 @@ test('a preview writes nothing, names what will wait, and never says that hooks 
 
   // no preset action accepts what waits
   await actOnPreset(m.mgr, { type: 'use', id: 'all' }, A);
-  const paused = [LINT, `${REVIEW}/agents/writer.md`, `${REVIEW}/script/scripts/check.sh`].sort();
+  const paused = [LINT, `${REVIEW}/opencode/agents/writer.md`, `${REVIEW}/script/scripts/check.sh`].sort();
   assert.deepEqual(await pausedIn(m, A), paused);
   await actOnPreset(m.mgr, { type: 'default', id: 'all' });
   await actOnPreset(m.mgr, await editAction(m, 'all', [tick(SECURITY, false)]));
@@ -384,7 +390,7 @@ test('an agent is shown with the most that its rules give it', async (t) => {
   ])));
   await m.mgr.syncNow();
   for (const [i, [, said]] of cases.entries()) {
-    addPreset(m, `all${i}`, { enabled: [`${REVIEW}/agents/case${i}.md`] });
+    addPreset(m, `all${i}`, { enabled: [`${REVIEW}/opencode/agents/case${i}.md`] });
     assert.equal(lines(await view(m.mgr, { type: 'use', id: `all${i}` }, A), 'Turns on')[0], `agent case${i} · ${REVIEW} — ${said}`);
   }
   // an update that waits doesn't run: the rights are those of the accepted version

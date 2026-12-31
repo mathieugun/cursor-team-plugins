@@ -132,7 +132,7 @@ test('an agent loads from a version that is converted or outdated; the other sta
       child('mcp', 'bad', version('Invalid')),
       child('mcp', 'plain', undefined),
     ],
-    openCode: { orphans: [{ kind: 'agent', name: 'gone' }, { kind: 'mcp', name: 'left' }] },
+    openCode: { orphans: [{ id: 'p/opencode/agents/gone.md', kind: 'agent', name: 'gone' }, { id: 'p/opencode/mcp/left', kind: 'mcp', name: 'left' }] },
   });
   assert.deepEqual(supported.map(({ child, info }) => [info.name, info.openCodeName, convert.itemFile(child), info.state, info.warnings.length]), [
     ['converted', 'helper', '/p/opencode/agents/Converted.md', undefined, 0],

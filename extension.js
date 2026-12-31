@@ -4,6 +4,7 @@ const vscode = require('vscode');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const { marketplaceFile, publishedPath, cursorPath, needsEdit } = require('./lib/layout');
 const { readCatalog, inside } = require('./lib/catalog');
 const checks = require('./lib/checks');
 const authoring = require('./lib/authoring');
@@ -86,6 +87,7 @@ const {
   parseProjectRepositories,
   listRepos,
   assignNames,
+  mergeCatalogs,
   followRenames,
   CHILD_SUFFIX,
   repoOfId,
@@ -311,6 +313,8 @@ function rawRepos() {
     repositories: parseRepositories(cfg().get('repositories')),
     localRepositories: parseLocalRepositories(cfg().get('localRepositories')),
     projectRepositories: projectRepositories(),
+    legacyOrigin: localOrigin({ dir: path.join(pluginsRoot, 'repo') }),
+    existingClones: configured.readExistingClones(path.join(pluginsRoot, 'repos')),
     drafts: isDirectory(draftsRoot) ? draftsRoot : '',
     pluginsRoot,
     storage,
@@ -387,7 +391,30 @@ function useSetup(data) {
   onlyPreset = data?.presets.length === 1;
 }
 
-// The ticks of 1.x, imported once.
+// Upgrade the single-repository settings separately from the ticks. An explicit empty list wins.
+async function importRepositories() {
+  const previous = (key) => cfg().inspect(key)?.globalValue;
+  const url = previous('repoUrl')?.trim();
+  const branch = previous('branch')?.trim();
+  const local = previous('localRepoPath')?.trim();
+  const move = async (key, value, retired) => {
+    if (previous(key) !== undefined) {
+      return;
+    }
+    await cfg().update(key, value, vscode.ConfigurationTarget.Global);
+    for (const old of retired) {
+      await cfg().update(old, undefined, vscode.ConfigurationTarget.Global);
+    }
+  };
+  if (url) {
+    await move('repositories', [branch ? { url, branch } : { url }], ['repoUrl', 'branch']);
+  }
+  if (local) {
+    await move('localRepositories', [local], ['localRepoPath']);
+  }
+}
+
+// The global ticks of earlier versions, imported once.
 function oldSelection() {
   const config = cfg();
   return { enabled: config.get('enabled'), excluded: config.get('excluded') };
@@ -427,7 +454,10 @@ async function openSetup() {
   try {
     takeWindowSlot();
     step = ['read your personal setup', "Your personal setup can't be read"];
-    const data = await setup.loadSetup(setupFile, oldSelection);
+    let data = await setup.loadSetup(setupFile, oldSelection);
+    if (setup.qualifyImportedIds(data, catalog)) {
+      data = await setup.updateSetup(setupFile, (latest) => setup.qualifyImportedIds(latest, catalog));
+    }
     useSetup(data);
     setupProblem = '';
   } catch (err) {
@@ -1031,13 +1061,16 @@ function pauseCheck(d, run, ask) {
     if (switching || !ask) {
       return [];
     }
-    const { descs, repos } = await reposAndCatalogs();
+    const { descs, repos, catalog: current } = await reposAndCatalogs();
     const self = descs.find((r) => r.key === d.key);
     if (!self) {
       return []; // removed from the settings during the fetch: nothing of it runs
     }
     const prefix = `${self.name}:`;
-    const data = await setup.loadSetup(setupFile, oldSelection);
+    let data = await setup.loadSetup(setupFile, oldSelection);
+    if (setup.qualifyImportedIds(data, current)) {
+      data = await setup.updateSetup(setupFile, (latest) => setup.qualifyImportedIds(latest, current));
+    }
     const { preset, project } = setup.setupOf(data, projectKey);
     const setups = allSelections(data);
     const selectionWith = (own) => {
@@ -1204,7 +1237,7 @@ function prepareCopies({ plan, entries, settings, desired, copies, previous, old
         const { plugin, ids, hooksDisabled, held } = entry;
         try {
           if (plugin.copyProject === projectKey) {
-            adoptSharedCopy(plugin, entry.holder);
+            adoptSharedCopy(plugin, entry.holder, ids, hooksDisabled, plan.previousOverrides);
           }
           // On reopening, an edit can still be waiting in a copy that the new setup leaves out.
           const pending = (justUnticked(lastOf(entry)) || !oldPlan || oldPlan.problem || oldPlan.failed.has(plugin.name)) &&
@@ -1287,11 +1320,18 @@ async function doApply() {
       }
     }
     const read = readCatalog(d.dir);
+    s.link = read.error || teamLinks.repoLink({ repoDir: d.dir, folders: read.folders, local: !isManaged(d) });
+    // Preserve the last successful mapping and registration. Never flush a copy into an ambiguous tree.
+    if (read.error) {
+      observeErrors.set(d.key, read.error);
+      const previous = catalogs.get(d.key);
+      catalogs.set(d.key, previous ? { ...previous, error: read.error, problems: read.problems } : read);
+      continue;
+    }
     catalogs.set(d.key, read);
     if (!s.syncing) {
       readAt.set(d.key, s.syncs);
     }
-    s.link = teamLinks.repoLink({ repoDir: d.dir, folders: read.folders, local: !isManaged(d) });
   }
   for (const key of [...catalogs.keys()]) {
     if (!keys.has(key)) {
@@ -1351,9 +1391,15 @@ async function doApply() {
   const copies = new Map();
   const previous = pluginCopies;
   const plans = new Map();
+  // Only for locating a pre-upgrade editing folder. Workspace settings never decide what runs.
+  const scopes = settingScopes();
+  const previousOverrides = {
+    enabled: [...projectSettings.projectValues(scopes, 'projectEnabled'), ...projectSettings.projectValues(scopes, 'projectPlugins')],
+    disabled: projectSettings.projectValues(scopes, 'projectDisabled'),
+  };
   for (const d of active) {
     plans.set(d.key, {
-      d, projectKey, slot: windowSlot, additions: appliedAdditions, selection: JSON.stringify(applied), revision: Symbol(),
+      d, previousOverrides, projectKey, slot: windowSlot, additions: appliedAdditions, selection: JSON.stringify(applied), revision: Symbol(),
       catalog: copyState.catalogKey(catalogs.get(d.key)), checkout: checkouts.get(d.key),
       accepted: stateOf(d.key).record ? stateOf(d.key).record.revision : null, // the record the pauses were decided by
       failed: new Map(), // the plugins whose copy could not be updated -> the error
@@ -1404,13 +1450,13 @@ async function doApply() {
     prepareCopies({ plan, entries: entries.get(key), settings, desired, copies, previous, oldPlan: copyPlans.get(key), readAt });
     // nothing to retry for a link: a change of the settings or a file, or the next refresh, looks again
     const problem = plan.problem || [...plan.failed.values()].find((err) => err.code !== 'ETEAMLINK');
-    if (problem) {
+    if (problem && !catalogs.get(key)?.error) {
       retryApply = true;
       retry ||= problem.code || 'plugin copy build failed';
     }
   }
-  // a check that failed in a local clone may pass a moment later
-  const unchecked = active.map((d) => stateOf(d.key).link).find((link) => link && link.code !== 'ETEAMLINK');
+  // a check or a read that failed in a local clone may pass a moment later; a wrong layout waits for an edit, as a link does
+  const unchecked = active.map((d) => stateOf(d.key).link).find((link) => link && !needsEdit(link));
   if (unchecked) {
     retryApply = true;
     retry ||= unchecked.code;
@@ -1477,7 +1523,7 @@ async function setNothingToShow() {
 function rememberRepoNames(named, previewCatalogs) {
   const read = previewCatalogs || catalogs;
   return configured.rememberRepoNames({
-    file: path.join(storage, 'repo-names.json'), named, readable: (d) => read.has(d.key) && fs.existsSync(d.dir),
+    file: path.join(storage, 'repo-names.json'), named, readable: (d) => read.has(d.key) && !read.get(d.key).error && fs.existsSync(d.dir),
     log, preview: !!previewCatalogs,
   });
 }
@@ -2122,7 +2168,7 @@ function updateDiagnostics() {
   for (const d of descs) {
     const { link } = stateOf(d.key);
     if (link) {
-      const file = link.linkPath ? path.join(d.dir, link.linkPath) : path.join(d.dir, '.cursor-plugin', 'marketplace.json');
+      const file = link.linkPath ? path.join(d.dir, link.linkPath) : catalogs.get(d.key)?.problems[0]?.file || d.dir;
       all.push({ file, line: 0, severity: 'error', message: link.message });
     }
   }
@@ -2147,7 +2193,11 @@ function updateDiagnostics() {
       if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
         continue;
       }
-      const mirror = path.join(copyRoot, rel);
+      const published = publishedPath(rel.split(path.sep).join('/'), plugin.neutral);
+      if (published === null) {
+        continue;
+      }
+      const mirror = path.join(copyRoot, published);
       if (fs.existsSync(mirror)) {
         for (const p of list) {
           add(mirror, p);
@@ -5152,6 +5202,9 @@ async function editMarketplace(d, file, edit) {
         if (stateOf(d.key).syncing || !matchesCopyRepo(d, active)) {
           return { error: 'The repository changed. Open the team preset command again to review it.' };
         }
+        if (file !== marketplaceFile(d.dir)) {
+          return { error: 'The repository layout changed. Open the team preset command again.' };
+        }
         const bad = authoring.destinationError(d.dir, file);
         if (bad) {
           return { error: bad };
@@ -5192,14 +5245,19 @@ async function pickPresetRepo(arg, placeHolder) {
     ui.showInformationMessage(`Team plugins: ${labelOf(given)} is not available yet (not cloned, listed twice or replaced).`);
     return undefined;
   }
-  const file = path.join(d.dir, '.cursor-plugin', 'marketplace.json');
+  const source = repos.find((r) => r.desc.key === d.key).catalog;
+  if (source.error) {
+    ui.showErrorMessage(`Team plugins: ${source.error.message}`);
+    return undefined;
+  }
+  const file = marketplaceFile(d.dir);
   const read = readMarketplaceText(file);
   const m = read.error ? { error: read.error } : presetLib.editableMarketplace(read.text);
   if (m.error) {
     ui.showErrorMessage(`Team plugins: ${m.error}`);
     return undefined;
   }
-  return { d, file, obj: m.obj, shown, source: repos.find((r) => r.desc.key === d.key).catalog };
+  return { d, file, obj: m.obj, shown, source };
 }
 
 async function savePresetCommand(arg) {
@@ -5279,7 +5337,7 @@ async function savePresetCommand(arg) {
     : `Save ${name} as a team preset in ${label}?`;
   const wholePlugins = new Set(shown.plugins.filter((p) => p.repoKey === d.key).map((p) => p.pluginName));
   const detail = [
-    `This edits .cursor-plugin/marketplace.json in ${label}.`,
+    `This edits ${authoring.repoRelative(d.dir, file)} in ${label}.`,
     '',
     'Included in the team preset',
     ...ids.map((id) => wholePlugins.has(id) ? `${id} (whole plugin, including future items)` : id),
@@ -5433,7 +5491,7 @@ async function createPluginFlow(arg) {
   const repo = target ? labelOf(target) : 'drafts';
   const pluginName = name.trim();
   log(`created plugin ${repo}:${pluginName} in ${result.dir}`);
-  return { repo, pluginName, dir: result.dir };
+  return { repo, pluginName, dir: result.dir, neutral: result.neutral };
 }
 
 async function newPluginCommand(arg) {
@@ -5441,13 +5499,17 @@ async function newPluginCommand(arg) {
   if (!created) {
     return;
   }
-  const { repo, pluginName, dir } = created;
+  const { repo, pluginName, dir, neutral } = created;
   await apply();
-  await enableNew(`${repo}:${pluginName}`);
-  await vscode.window.showTextDocument(vscode.Uri.file(path.join(dir, '.cursor-plugin', 'plugin.json')));
+  if (!neutral) {
+    await enableNew(`${repo}:${pluginName}`);
+  }
+  await vscode.window.showTextDocument(vscode.Uri.file(path.join(dir, neutral ? 'README.md' : '.cursor-plugin/plugin.json')));
   ui
     .showInformationMessage(
-      `Created plugin ${pluginName} in ${repo}. Add a skill, rule, command, agent or MCP server from its context menu.`,
+      neutral
+        ? `Created ${pluginName} in ${repo}. Use a New item command to add its first Cursor item.`
+        : `Created plugin ${pluginName} in ${repo}. Add a skill, rule, command, agent or MCP server from its context menu.`,
       'New skill',
     )
     .then((choice) =>
@@ -5458,18 +5520,33 @@ async function newPluginCommand(arg) {
     .then(undefined, (err) => log(`cannot offer a new skill: ${err.message}`));
 }
 
+// An empty or OpenCode-only neutral plugin is a destination even though it has no Cursor checkbox.
+function authoringPlugins() {
+  const options = [...catalog.plugins];
+  for (const desc of authoringTargets().filter((d) => catalogs.get(d.key)?.neutral)) {
+    const all = readCatalog(desc.dir, { view: 'all' });
+    for (const plugin of mergeCatalogs([{ desc, catalog: all }]).plugins) {
+      if (!options.some((p) => p.name === plugin.name)) {
+        options.push({ ...plugin, children: [] });
+      }
+    }
+  }
+  return options;
+}
+
 async function newItemCommand(kind, node) {
   const K = authoring.KINDS[kind];
+  const options = authoringPlugins();
   let plugin;
   if (node && node.kind === 'plugin') {
-    plugin = catalog.plugins.find((p) => p.name === node.key);
+    plugin = options.find((p) => p.name === node.key);
   } else {
-    if (catalog.plugins.length === 0) {
+    if (options.length === 0) {
       ui.showInformationMessage('No plugin to add it to: create one with New plugin.');
       return;
     }
     const picked = await ui.showQuickPick(
-      catalog.plugins.map((p) => ({ label: p.name, description: p.description, p })),
+      options.map((p) => ({ label: p.name, description: p.description, p })),
       { placeHolder: `Plugin to add the ${K.label} to` },
     );
     plugin = picked ? picked.p : undefined;
@@ -5486,7 +5563,7 @@ async function newItemCommand(kind, node) {
   if (!repo) {
     return;
   }
-  const oldName = (n) => authoring.oldNameError(repo.dir, authoring.itemIds(plugin.pluginName, kind, n));
+  const oldName = (n) => authoring.oldNameError(repo.dir, authoring.itemIds(plugin.pluginName, kind, n, plugin.neutral));
   const name = await ui.showInputBox({
     prompt: `${K.label.charAt(0).toUpperCase()}${K.label.slice(1)} name`,
     ignoreFocusOut: true,
@@ -5574,7 +5651,7 @@ async function newItemCommand(kind, node) {
   await apply();
   let id = null;
   if (kind === 'mcp') {
-    id = `${plugin.name}/mcp/${itemName}`;
+    [id] = authoring.itemIds(plugin.name, kind, itemName, plugin.neutral);
   } else {
     const fresh = catalog.plugins.find((p) => p.name === plugin.name);
     const child = fresh && fresh.children.find((c) => samePath(c.file, result.file));
@@ -5590,14 +5667,15 @@ async function newItemCommand(kind, node) {
 // Only drafts lack a marketplace rename record. Carry this project's selection and this window's additions at the
 // old path to the new one (in the repository repoKey) without editing any preset or another project. The files have moved
 // already, so a failure only says what to tick.
-async function moveDraftChoices(from, to, repoKey) {
+async function moveDraftChoices(from, to, repoKey, neutral = false) {
+  const move = (id) => id === from ? to : `${to}/${authoring.cursorId(id.slice(from.length + 1), neutral)}`;
   try {
     await editSetup((data, key) => {
       const { preset, project } = normalizedSetup(setup.setupOf(data, key));
-      setup.setProjectChoices(data, key, catalog, selection.moveChoices(catalog, preset, project, from, to));
+      setup.setProjectChoices(data, key, catalog, selection.moveChoices(catalog, preset, project, from, to, move));
     }, () => {
       try {
-        const moved = temporary.moveEntries(additions, from, to, repoKey, catalog);
+        const moved = temporary.moveEntries(additions, from, to, repoKey, catalog, move);
         if (moved !== additions) {
           setAdditions(moved);
         }
@@ -5689,7 +5767,7 @@ async function moveDraftCommand(node) {
     return;
   }
   const to = `${labelOf(target)}:${plugin.pluginName}`;
-  await moveDraftChoices(plugin.name, to, target.key);
+  await moveDraftChoices(plugin.name, to, target.key, result.neutral);
   log(`moved draft ${plugin.pluginName} to ${labelOf(target)} (${result.dir})`);
   if (result.leftover) {
     ui.showWarningMessage(
@@ -5900,6 +5978,12 @@ async function askAboutHandEdit(item) {
   // an agent's side is its file, so that it can be edited there; a server is one entry of a file
   const current = item.kind === 'mcp' ? textUri(leaf, item.current) : vscode.Uri.file(item.file);
   await vscode.commands.executeCommand('vscode.diff', current, textUri(leaf, item.proposed), `${item.name}: your OpenCode version ↔ converted`);
+  if (item.native) {
+    return ui.showWarningMessage(
+      `Replace the independent OpenCode ${what} with a conversion? Future conversions and renames will follow the Cursor item.`,
+      { modal: true }, 'Replace it',
+    );
+  }
   return ui.showWarningMessage(
     `Team plugins: the OpenCode version of the ${what} isn't the one last converted. Keep it, or replace it with a new conversion?`,
     'Keep it',
@@ -6089,7 +6173,7 @@ async function shareCommand(uri, uris) {
   const dest = await ui.showQuickPick(
     [
       { label: '$(add) New plugin...', newPlugin: true },
-      ...catalog.plugins.map((p) => ({ label: p.name, description: p.description, p })),
+      ...authoringPlugins().map((p) => ({ label: p.name, description: p.description, p })),
     ],
     { placeHolder: `Plugin to copy ${items.length === 1 ? items[0].name : `${items.length} items`} to` },
   );
@@ -6104,7 +6188,7 @@ async function shareCommand(uri, uris) {
       return;
     }
     await apply();
-    plugin = catalog.plugins.find((p) => p.name === `${created.repo}:${created.pluginName}`);
+    plugin = authoringPlugins().find((p) => p.name === `${created.repo}:${created.pluginName}`);
     if (!plugin) {
       ui.showErrorMessage('Team plugins: the new plugin is not in the catalog yet: try again.');
       return;
@@ -6124,8 +6208,8 @@ async function shareCommand(uri, uris) {
   }
   const chosen = new Set(); // `${kind}:${name}` of the names taken by this share
   const names = [];
-  const nameError = (item, n) => share.shareNameError(plugin.dir, item.kind, n)
-    || authoring.oldNameError(repo.dir, authoring.itemIds(plugin.pluginName, item.kind, n));
+  const nameError = (item, n) => share.shareNameError(plugin.dir, item.kind, n, plugin.neutral)
+    || authoring.oldNameError(repo.dir, authoring.itemIds(plugin.pluginName, item.kind, n, plugin.neutral));
   for (const item of items) {
     const label = authoring.KINDS[item.kind].label;
     const taken = (n) => chosen.has(`${item.kind}:${n}`);
@@ -6944,13 +7028,13 @@ function droppedGroups(plan, pluginDir, problems) {
   for (const entry of plan.imported) {
     const kind = entry.group.kind;
     if (kind === 'mcp') {
-      if (files.some((f) => samePath(f, path.join(pluginDir, 'mcp.json')))) {
+      if (files.some((f) => samePath(f, path.join(pluginDir, 'cursor', 'mcp.json')))) {
         dropped.add(entry.group.id);
       }
       continue;
     }
     const item = itemOf.get(`${kind}:${entry.name}`);
-    const target = path.join(pluginDir, authoring.KINDS[kind].folder, kind === 'skill' ? entry.name : entry.name + item.ext);
+    const target = path.join(pluginDir, cursorPath(authoring.KINDS[kind].folder, true), kind === 'skill' ? entry.name : entry.name + item.ext);
     if (files.some((f) => (kind === 'skill' ? insideFolded(target, f) : samePath(f, target)))) {
       dropped.add(entry.group.id);
     }
@@ -8059,7 +8143,7 @@ async function confirmChecks(d, precomputed = null) {
     try {
       const collectChangedPaths = testChangedPaths || sync.changedPaths;
       const changed = await collectChangedPaths({ run: makeGit(gitPath()), repo: d.dir });
-      problems = checks.pushProblems({ catalog: readCatalog(d.dir), repoDir: d.dir, changed, readFile: readSmallText });
+      problems = checks.pushProblems({ catalog: readCatalog(d.dir, { view: 'all' }), repoDir: d.dir, changed, readFile: readSmallText });
     } catch (err) {
       log(`check before pushing ${labelOf(d)}: ${err.message}`);
       const choice = await ui.showWarningMessage(
@@ -8122,7 +8206,7 @@ function makeBeforeCommit(getChecked) {
     try {
       const effectiveChanged = testChangedPaths ? await testChangedPaths({ run: git, repo }) : changed;
       problems = checks.pushProblems({
-        catalog: readCatalog(repo),
+        catalog: readCatalog(repo, { view: 'all' }), // teammates get the OpenCode items too
         repoDir: repo,
         changed: effectiveChanged,
         readFile: readSmallText,
@@ -8844,6 +8928,7 @@ async function activate(context) {
   context.subscriptions.push(vscode.window.registerUriHandler(uriHandler));
 
   // after the log, the view and the commands: a setup that can't be read is shown there, and each apply tries again
+  await importRepositories().catch((err) => log(`cannot import the old repository settings: ${err.message}`));
   const opened = await openSetup();
   refreshViews();
   if (!opened) {

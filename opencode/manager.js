@@ -276,7 +276,8 @@ function createManager({
     }
     try {
       const checkout = headOf(desc.dir);
-      return { catalog: readStrictly(() => catalog.readCatalog(desc.dir)), error: '', checkout };
+      const cat = readStrictly(() => catalog.readCatalog(desc.dir, { view: 'opencode' }));
+      return { catalog: cat, error: cat.error?.message || '', checkout };
     } catch (err) {
       return { catalog: NO_CATALOG, error: `Cannot read this repository's clone: ${err.message}` };
     }
@@ -302,7 +303,7 @@ function createManager({
       list,
       catalogs,
       remember: (named) => configured.rememberRepoNames({
-        file: paths.repoNamesFile, named, readable: (d) => catalogs.has(d.key) && !catalogs.get(d.key).missing, log: safeLog,
+        file: paths.repoNamesFile, named, readable: (d) => catalogs.has(d.key) && !catalogs.get(d.key).missing && !catalogs.get(d.key).error, log: safeLog,
       }),
     });
     // What at least one project ticks (`lasting`), or has added temporarily: pauses and snapshots are decided on it. It is
@@ -496,7 +497,9 @@ function createManager({
 
   // A plugin as its folder in a snapshot has it: a paused file is missing there, or is the version accepted before.
   function pluginInSnapshot(plugin, snapshotDir) {
-    const { name, children, customPaths, openCode } = catalog.readPlugin(snapshotDir, { fallbackName: plugin.pluginName });
+    const { name, children, customPaths, openCode } = catalog.readPlugin(snapshotDir, {
+      fallbackName: plugin.pluginName, neutral: plugin.neutral, view: 'opencode',
+    });
     return { ...plugin, customPaths, openCode, children: children.map((c) => ({ ...c, id: plugin.name + c.id.slice(name.length) })) };
   }
 
@@ -1329,7 +1332,7 @@ function createManager({
     const fold = keyOfDisk(desc.dir);
     const changed = diff.stdout.split('\0').filter((file) => file !== '').map(fold);
     // The commits are compared, not the files of the clone: an edit made by hand there isn't a change of the team.
-    const read = (rev) => codeOf({ run, repoDir: desc.dir, rev, workRoot: paths.incomingDir });
+    const read = (rev) => codeOf({ run, repoDir: desc.dir, rev, view: 'opencode', workRoot: paths.incomingDir });
     const current = await read(head);
     const incoming = await read(tree);
     const mergedAt = ({ catalog: cat }) => configured.mergedWith({ entries: before.activeEntries, key: desc.key, catalog: cat });
@@ -1339,7 +1342,7 @@ function createManager({
       const found = merged.plugins.find((p) => p.name === name);
       return found && fold(updates.pluginPath(found, desc.dir));
     };
-    // whatever takes a server away counts: its entry, its Cursor server, its plugin, another name for its plugin, or its tick
+    // Whatever takes a server away counts, including a recorded conversion whose Cursor source disappears.
     const keysOf = (code, isTicked = () => true) => new Map((code?.plugins || [])
       .flatMap((p) => p.items.filter((i) => i.openCode && isTicked(p.id, i.id)))
       .map((i) => [i.id, i.openCode.own[0].key]));

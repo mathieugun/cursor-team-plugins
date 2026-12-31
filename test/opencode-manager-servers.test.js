@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const codeVersions = require('../lib/codeVersions');
 const pausing = require('../lib/pausing');
+const { recordText, serverHash } = require('../lib/openCode');
 const { makeGit } = require('../lib/git');
 const managerLib = require('../opencode/manager');
 const { git, writeFile } = require('./helpers');
@@ -17,8 +18,8 @@ const {
 
 const CURSOR = 'review/mcp.json';
 const AGENT = 'review/opencode/agents/reviewer.md';
-const LINT = 'team-test:review/mcp/lint';
-const TICKETS = 'team-test:review/mcp/tickets';
+const LINT = 'team-test:review/opencode/mcp/lint';
+const TICKETS = 'team-test:review/opencode/mcp/tickets';
 const changed = (entry, word) => ({ ...entry, command: [...entry.command, word] });
 const agentText = (body) => `---\nname: reviewer\nmode: subagent\n---\n${body}\n`;
 
@@ -68,12 +69,15 @@ test('a changed server is not published, its neighbour is, and accepting brings 
 
 test('an entry whose Cursor server is in no commit is not published', async (t) => {
   const m = await withServers(t);
-  await update(m, { [FILE]: file(ROOTED, NPX, { extra: NPX }) });
+  await update(m, {
+    [FILE]: file(ROOTED, NPX, { extra: NPX }),
+    'review/opencode/converted.json': recordText({ agents: {}, servers: { extra: { source: 'old', written: 'old' } } }),
+  });
   const cursor = JSON.parse(fs.readFileSync(path.join(m.clone, CURSOR), 'utf8'));
   cursor.mcpServers.extra = { command: 'npx', args: ['extra'] };
   fs.writeFileSync(path.join(m.clone, CURSOR), JSON.stringify(cursor)); // by hand, in the clone
   await m.mgr.syncNow();
-  assert.ok((await rowOf(m, 'team-test:review/mcp/extra')).row, 'it is in the tree');
+  assert.ok((await rowOf(m, 'team-test:review/opencode/mcp/extra')).row, 'it is in the tree');
   assert.deepEqual(published(m), ['lint', 'tickets']);
 });
 
@@ -125,7 +129,7 @@ test('upgrade: the servers of a ticked plugin wait, and a changed agent still do
   await mgr.syncNow();
   assert.equal((await rowOf(m, LINT, mgr)).row.paused.reason, 'added');
   assert.equal((await rowOf(m, TICKETS, mgr)).row.paused.reason, 'added');
-  assert.equal((await rowOf(m, 'team-test:review/agents/reviewer.md', mgr)).row.paused.reason, 'changed');
+  assert.equal((await rowOf(m, 'team-test:review/opencode/agents/reviewer.md', mgr)).row.paused.reason, 'changed');
   assert.deepEqual(published(m), []);
 });
 
@@ -166,7 +170,7 @@ test('the user\'s own commit waits for nothing; a teammate\'s entry that it only
   writeFile(m.clone, CURSOR, JSON.stringify(cursor));
   commitAs(m.clone, 'Me', 'me@example.com', 'the Cursor server');
   await m.mgr.rebuildAndPublish();
-  assert.equal(await pausedOf(m, 'team-test:review/mcp/extra'), 'added');
+  assert.equal(await pausedOf(m, 'team-test:review/opencode/mcp/extra'), 'added');
   assert.deepEqual(published(m), ['lint', 'tickets']);
 });
 
@@ -178,7 +182,7 @@ test('for Cursor\'s kinds, a change of opencode/mcp.json pauses nothing', async 
   writeFile(m.clone, FILE, file(changed(ROOTED, 'two')));
   commitAs(m.clone, 'Alice', 'alice@example.com', 'change');
   const code = await codeOfHead();
-  const eff = new Map([['review', { active: true, included: new Set(['review/mcp/lint', 'review/mcp/tickets']) }]]);
+  const eff = new Map([['review', { active: true, included: new Set(['review/opencode/mcp/lint', 'review/opencode/mcp/tickets']) }]]);
   assert.equal(pausing.pausedItems({ code, record, eff, prefix: '' }).paused.size, 0);
   assert.equal(pausing.pausedItems({ code, record, eff, prefix: '', kinds: managerLib.OPENCODE_PAUSING_KINDS }).paused.size, 2);
 });
@@ -190,13 +194,13 @@ test('marks follow the entry of opencode/mcp.json, not Cursor\'s file, and show 
   // a record of the version before: no server, and no kind for them
   const record = JSON.parse(fs.readFileSync(seen, 'utf8'));
   record.kinds = record.kinds.filter((kind) => kind !== 'openCodeServer');
-  delete record.items['review/mcp/lint'];
-  delete record.items['review/mcp/tickets'];
+  delete record.items['review/opencode/mcp/lint'];
+  delete record.items['review/opencode/mcp/tickets'];
   fs.writeFileSync(seen, JSON.stringify(record));
   const mgr = inProject(managerLib.createManager(m.options));
   const markOf = async (id = LINT) => (await rowOf(m, id, mgr)).row.mark;
   assert.equal(await markOf(), null);
-  assert.equal(JSON.parse(fs.readFileSync(seen, 'utf8')).items['review/mcp/lint'].path, FILE);
+  assert.equal(JSON.parse(fs.readFileSync(seen, 'utf8')).items['review/opencode/mcp/lint'].path, FILE);
 
   const cursor = JSON.parse(fs.readFileSync(path.join(m.clone, CURSOR), 'utf8'));
   cursor.mcpServers.lint = { url: 'http://127.0.0.1:9/elsewhere' };
@@ -288,7 +292,11 @@ test('an automatic update that takes a running server away outside opencode/mcp.
   const { m, server, running, automatic } = await watching(t);
   running.push(server('tickets', false));
   const cursor = JSON.parse(fs.readFileSync(path.join(m.work, CURSOR), 'utf8'));
-  const { tickets: _gone, ...others } = cursor.mcpServers;
+  const { tickets, ...others } = cursor.mcpServers;
+  m.push({ 'review/opencode/converted.json': recordText({
+    agents: {}, servers: { tickets: { source: serverHash(tickets), written: serverHash(NPX) } },
+  }) });
+  assert.equal((await automatic())[0], 'updated', 'recording a conversion keeps the server id and its version');
   m.push({ [CURSOR]: JSON.stringify({ mcpServers: others }) });
   assert.equal((await automatic())[0], 'waiting', 'its Cursor server is gone');
   const list = '.cursor-plugin/marketplace.json';

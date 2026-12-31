@@ -219,8 +219,8 @@ test('an edit of a rule reloads nothing, and the windows are told, also when a t
   }
 });
 
-const REVIEWER = 'team-test:review/agents/reviewer.md';
-const LINT = 'team-test:review/mcp/lint';
+const REVIEWER = 'team-test:review/opencode/agents/reviewer.md';
+const LINT = 'team-test:review/opencode/mcp/lint';
 const refusing = (times) => {
   let left = times;
   return (part, name) => part === 'mcp' && name === 'lint' && left-- > 0;

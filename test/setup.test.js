@@ -12,7 +12,7 @@ const { customize, moveChoices } = require('../lib/selection');
 const { holderName, adoptSharedCopy, syncCopy } = require('../lib/materialize');
 const { acquireLock, releaseLock } = require('../lib/lock');
 const {
-  projectKey, setupOf, allSetups, turnOnEverywhere, choosePreset, savePreset, readSetup, loadSetup, updateSetup,
+  projectKey, qualifyImportedIds, setupOf, allSetups, turnOnEverywhere, choosePreset, savePreset, readSetup, loadSetup, updateSetup,
 } = require('../lib/setup');
 
 const plugin = 'team:tools';
@@ -355,4 +355,21 @@ test('undo after a recorded rename restores the exact previous spelling and refu
   assert.deepEqual(resolveUndoTarget(reusedAtUntick, undoReused), { id: 'team:foo/skills/x', label: 'x' });
   const renamedAgain = { ...reusedAtUntick, renamed: new Map([['team:foo', 'team:baz']]) };
   assert.equal(resolveUndoTarget(renamedAgain, undoReused), null);
+});
+
+test('qualifyImportedIds gives the ids of 0.4 their repository, a plugin and its exclusions together', () => {
+  const plugins = (...names) => ({ plugins: names.map(([repo, pluginName]) => ({ repo, pluginName })) });
+  const imported = (catalog, enabled, excluded = []) => {
+    const data = { presets: [{ id: 'default', enabled, excluded }, { id: 'mine', enabled: ['review'], excluded: [] }] };
+    const changed = qualifyImportedIds(data, catalog);
+    assert.deepEqual(data.presets[1].enabled, ['review'], 'only the imported preset');
+    return [changed, data.presets[0].enabled, data.presets[0].excluded];
+  };
+  const team = plugins(['team', 'review'], ['team', 'docs']);
+  assert.deepEqual(imported(team, ['review', 'docs/skills/a', 'gone'], ['review/skills/x']),
+    [true, ['team:review', 'team:docs/skills/a', 'gone'], ['team:review/skills/x']]);
+  assert.deepEqual(imported(team, ['reviews', 'team:docs']), [false, ['reviews', 'team:docs'], []]);
+  assert.deepEqual(imported(plugins(), ['review'], ['review/mcp/a']), [false, ['review'], ['review/mcp/a']], 'not cloned yet');
+  assert.deepEqual(imported(plugins(['team', 'review'], ['other', 'review']), ['review']), [false, ['review'], []], 'two could be meant');
+  assert.deepEqual(imported(plugins(['team', 'review'], ['drafts', 'review']), ['review']), [true, ['team:review'], []]);
 });

@@ -524,7 +524,7 @@ function filesIn(...dirs) {
 test('unsafe settings turn on nothing: what was published stays, and no repository is synced until they are corrected', async (t) => {
   const server = { type: 'local', command: ['node', '${CURSOR_PLUGIN_ROOT}/lint.js'] };
   const { mgr, options, push, root } = await makeManager(t, { 'review/opencode/mcp.json': JSON.stringify({ servers: { lint: server } }) });
-  const LINT = 'team-test:review/mcp/lint';
+  const LINT = 'team-test:review/opencode/mcp/lint';
   assert.ok(idsOf(mgr).includes(LINT));
   await mgr.toggleItem({ id: LINT, checked: false });
   const good = JSON.parse(fs.readFileSync(options.configFile, 'utf8'));

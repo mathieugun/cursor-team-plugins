@@ -261,7 +261,7 @@ async function currentScenario(tools) {
     await shot('attention');
     await drive.press('escape');
     await menuCloses();
-    await service().rpc('acceptPaused', A, { ids: [`${REVIEW}/agents/reviewer.md`] });
+    await service().rpc('acceptPaused', A, { ids: [`${REVIEW}/opencode/agents/reviewer.md`] });
     await until('it is fine again', async () => !/needs attention/.test((await control())?.title ?? 'needs attention'));
     const settings = fs.readFileSync(configFile, 'utf8');
     fs.writeFileSync(configFile, '{ "repositories": [');

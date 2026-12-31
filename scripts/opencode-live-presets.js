@@ -8,7 +8,7 @@ const fs = require('fs');
 const path = require('path');
 
 const ALWAYS = 'other:review/rules/always.mdc';
-const TICKETS = 'team:review/mcp/tickets';
+const TICKETS = 'team:review/opencode/mcp/tickets';
 const HOOKS = { version: 1, hooks: { stop: [{ command: 'echo HOOK' }] } };
 
 async function presetScenario(tools) {

@@ -20,7 +20,7 @@ const CODE = `${REVIEW}/skills/code-review`;
 const CHECK = `${REVIEW}/skills/security-check`;
 const STYLE = `${REVIEW}/rules/always.mdc`;
 const COMMAND = `${REVIEW}/commands/review-pr.md`;
-const AGENT = `${REVIEW}/agents/reviewer.md`;
+const AGENT = `${REVIEW}/opencode/agents/reviewer.md`;
 const agentText = (body) => `---\nname: reviewer\ndescription: Reviews.\nmode: subagent\n---\n${body}\n`;
 const FILES = { [RULE]: ruleText(true, 'Be nice.'), 'review/skills/code-review/run.sh': 'echo 1\n' };
 const OTHER = 'f'.repeat(64);
@@ -111,7 +111,7 @@ test('counts add up, never more active than available, and a paused agent with n
   answer = await state(m);
   assert.deepEqual(activeItems(answer).filter((i) => i.id === AGENT), []);
   assert.deepEqual(problems(answer), [['reviewer', 'waits for your review']]);
-  assert.deepEqual(countsOf(answer, REVIEW), { active: 3, available: 4, other: 4 }, 'paused with no version');
+  assert.deepEqual(countsOf(answer, REVIEW), { active: 3, available: 4, other: 5 }, 'paused with no version');
   assert.match(answer.setup.problems[0].help, /agent · Review \(test\) · team-test\nAdded by an update[\s\S]*every project/);
   assert.deepEqual(answer.setup.problems[0].reveal, { repo: m.key, plugin: REVIEW, item: `item:${AGENT}` });
 });
@@ -252,7 +252,7 @@ test('Settings has no panel of its own, and nothing of a server but its name is 
   assert.ok(!('setup' in settings));
   assert.ok(settings.repositories.every((r) => !('counts' in r)));
   assert.ok(settings.plugins.every((p) => !('counts' in p)));
-  const lint = `${REVIEW}/mcp/lint`;
+  const lint = `${REVIEW}/opencode/mcp/lint`;
   const connections = [{ repoKey: m.key, id: lint, status: 'failed', reason: 'ended', code: 1 }];
   const answer = await state(m, { connections });
   assert.deepEqual(problems(answer), [['lint', 'not connected']]);

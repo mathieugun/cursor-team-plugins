@@ -499,6 +499,34 @@ function renamedCatalog(t, extra = {}) {
   return catalog;
 }
 
+test('followRenames keeps a choice with its host, and follows a plugin whatever its name looks like', () => {
+  const child = (id, kind, host) => ({ id: `team:${id}`, kind, ...(host ? { host } : {}) });
+  const catalog = {
+    plugins: [
+      { name: 'team:review', children: [
+        child('review/cursor/agents/a.md', 'agent', 'cursor'), child('review/opencode/agents/a.md', 'agent', 'opencode'),
+        child('review/skills/a', 'skill'),
+      ] },
+      { name: 'team:docs/opencode/mcp/custom', children: [] },
+    ],
+    renamed: new Map(Object.entries({
+      'review/cursor/agents/old.md': 'review/cursor/agents/a.md', 'review/opencode/agents/old.md': 'review/opencode/agents/a.md',
+      'review/agents/a.md': 'review/cursor/agents/a.md', 'review/agents/b.md': 'review/opencode/agents/a.md',
+      'review/cursor/agents/c.md': 'review/opencode/agents/a.md', 'review/opencode/agents/c.md': 'review/cursor/agents/a.md',
+      'review/skills/old': 'review/skills/a', former: 'docs/opencode/mcp/custom',
+    }).map(([from, to]) => [`team:${from}`, `team:${to}`])),
+  };
+  const now = (id) => followRenames(catalog, `team:${id}`).slice('team:'.length);
+  assert.equal(now('review/cursor/agents/old.md'), 'review/cursor/agents/a.md');
+  assert.equal(now('review/opencode/agents/old.md'), 'review/opencode/agents/a.md');
+  assert.equal(now('review/agents/a.md'), 'review/cursor/agents/a.md', 'an id without a host is a Cursor one');
+  for (const id of ['review/agents/b.md', 'review/cursor/agents/c.md', 'review/opencode/agents/c.md']) {
+    assert.equal(now(id), id, 'never to the other host');
+  }
+  assert.equal(now('review/skills/old'), 'review/skills/a');
+  assert.equal(now('former'), 'docs/opencode/mcp/custom');
+});
+
 test('followRenames and normalizeIds read ids through the records', (t) => {
   const catalog = renamedCatalog(t);
   assert.equal(followRenames(catalog, 'team:review/skills/old'), 'team:review/skills/new');
@@ -740,4 +768,26 @@ test('isAbsolutePath: a path that says where it is by itself, on each platform',
   ]) {
     assert.deepEqual([isAbsolutePath(text, 'linux'), isAbsolutePath(text, 'win32')], [posix, win32], text);
   }
+});
+
+test('listRepos reads the clones of earlier releases where they are', () => {
+  const url = 'https://host.test/team/tools.git';
+  const list = (options, branch) => listRepos({
+    platform: 'linux', pluginsRoot: '/p', storage: '/s', repositories: [{ url, branch: '' }], localRepositories: [],
+    projectRepositories: branch ? [{ url, branch }] : [], ...options,
+  })[0];
+  const canonical = list({}).key;
+  assert.equal(list({ legacyOrigin: url }).dir, '/p/repo');
+  assert.equal(list({ legacyOrigin: 'https://host.test/other.git' }).dir, `/p/repos/${canonical}`);
+  const clones = (...keys) => ({ existingClones: keys.map((key) => ({ key, origin: url })) });
+  assert.equal(list(clones('old-name')).key, 'old-name');
+  assert.equal(list(clones('old-name', canonical)).key, canonical);
+  assert.equal(list({ existingClones: [{ key: 'old-name', origin: 'https://host.test/other.git' }] }).key, canonical);
+  for (const key of ['repo', 'drafts', 'dup-1', 'a/b', '..']) {
+    assert.equal(list(clones(key)).key, canonical, key);
+  }
+  const pinned = list({}, 'next').key;
+  const suffix = pinned.slice(pinned.indexOf('+'));
+  assert.equal(list(clones(`old-name${suffix}`), 'next').key, `old-name${suffix}`);
+  assert.equal(list(clones(`old-name${suffix}`)).key, canonical, 'the clone of a pinned branch is not the shared one');
 });

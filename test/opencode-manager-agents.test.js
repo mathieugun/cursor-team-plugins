@@ -16,7 +16,7 @@ const { git } = require('./helpers');
 const { commitAs, makeManager, loadAll, idsOf, pluginDirOf, inProject, choicesOf } = require('./opencode-helpers');
 
 const FILE = 'review/opencode/agents/reviewer.md';
-const ID = 'team-test:review/agents/reviewer.md';
+const ID = 'team-test:review/opencode/agents/reviewer.md';
 const RO = '  - { action: "*", resource: "*", effect: deny }\n  - { action: read, resource: "*", effect: allow }';
 const FULL = '  - { action: "*", resource: "*", effect: allow }';
 const agentText = (rules, body = 'Review it.', head = '') =>
@@ -49,7 +49,7 @@ const update = async (m, files) => {
   await m.mgr.syncNow();
 };
 
-test('a converted agent loads with the permissions of its file; any change of its file waits', async (t) => {
+test('a native agent loads with the permissions of its file; any change of its file waits', async (t) => {
   const m = await withAgent(t);
   assert.deepEqual(effects(loaded(m)), READ_ONLY);
   assert.equal(loaded(m).body, 'Review it.');
@@ -135,7 +135,7 @@ test('an agent that arrives in a ticked plugin waits, and so does one whose file
 });
 
 test('unticking and ticking an agent accepts it, as ticking a script\'s skill does', async (t) => {
-  const m = await makeManager(t);
+  const m = await withAgent(t, agentText(RO, 'Before'));
   await m.mgr.toggleItem({ id: ID, checked: false });
   await update(m, { [FILE]: agentText(RO) });
   const { row, plugin } = await rowOf(m);
@@ -212,10 +212,18 @@ test('that version is the last one accepted, not the first', async (t) => {
 
 test('an agent file that no agent uses is left out of the snapshot, and waits once an agent uses it', async (t) => {
   const m = await makeManager(t);
-  await update(m, { 'review/opencode/agents/late.md': '---\nname: late\nmode: subagent\n---\nOpen to everything.\n' });
+  const output = '---\nname: late\nmode: subagent\n---\nOpen to everything.\n';
+  const source = '---\nname: late\n---\nx\n';
+  await update(m, {
+    'review/opencode/agents/late.md': output,
+    'review/opencode/converted.json': openCodeLib.recordText({
+      agents: { 'late.md': { source: openCodeLib.textHash(source), written: openCodeLib.textHash(output) } }, servers: {},
+    }),
+  });
+  assert.ok((await rowOf(m)).plugin.unsupported.some((item) => item.name === 'late' && item.state === 'Orphan'));
   const file = () => path.join(pluginDirOf(m.mgr, m.key, 'review'), 'opencode', 'agents', 'late.md');
   assert.ok(!fs.existsSync(file()));
-  await update(m, { 'review/agents/late.md': '---\nname: late\n---\nx\n' });
+  await update(m, { 'review/agents/late.md': source });
   const { plugin } = await rowOf(m);
   assert.equal(plugin.items.find((i) => i.name === 'late').paused.reason, 'added');
   assert.equal(loadAll(m.mgr, m.root).active.agents.length, 0);
@@ -240,7 +248,7 @@ test('upgrade: with the cache and the record of the version before, a later chan
   const cache = path.join(m.mgr.paths.codeCacheDir, `${m.key}.json`);
   const empty = { plugins: [{ id: 'review', path: 'review', whole: [], scripts: [], items: [] }] };
   fs.writeFileSync(cache, JSON.stringify({ version: 3, commits: { [commit]: empty } }));
-  assert.equal(codeVersions.CODE_VERSION, 5);
+  assert.equal(codeVersions.CODE_VERSION, 6);
 
   const upgraded = inProject(managerLib.createManager(m.options));
   await upgraded.syncNow();
@@ -270,16 +278,21 @@ test('an agent that cannot be read keeps the version published before', async (t
 
 test('the state of an agent and of a server, and an orphan, are on their rows; the OpenCode file is opened', async (t) => {
   const converted = openCodeLib.convertAgent({ stem: 'reviewer', text: fs.readFileSync(path.join(__dirname, 'fixtures/team-repo/review/agents/reviewer.md'), 'utf8') });
-  const m = await withAgent(t, converted.text);
-  let { row } = await rowOf(m);
-  assert.deepEqual([row.state, row.warnings.length], ['Outdated', 1], 'nothing says what it was made from: still used');
+  const old = { source: 'old', written: 'old' };
+  const m = await makeManager(t, {
+    [FILE]: converted.text,
+    'review/opencode/converted.json': openCodeLib.recordText({
+      agents: { 'reviewer.md': old, 'gone.mdc': old }, servers: { lint: old, gone: old },
+    }),
+  });
+  const { row } = await rowOf(m);
+  assert.deepEqual([row.state, row.warnings.length], ['Outdated', 1], 'the recorded Cursor input changed: still used');
   assert.equal(loaded(m).body, openCodeLib.parseAgent(converted.text).agent.body);
   assert.match((await m.mgr.getItemFile({ id: ID })).about, /^review\/opencode\/agents\/reviewer\.md$/);
   await update(m, {
     'review/opencode/agents/gone.md': agentText(RO),
     'review/opencode/mcp.json': JSON.stringify({ servers: { lint: { type: 'local', command: ['lint'] }, gone: { type: 'local', command: ['x'] } } }),
   });
-  ({ row } = await rowOf(m));
   const { plugin } = await rowOf(m);
   const states = Object.fromEntries(plugin.unsupported.filter((i) => i.kind !== 'rule').map((i) => [`${i.kind} ${i.name}`, i.state]));
   assert.deepEqual(states, {
@@ -287,7 +300,7 @@ test('the state of an agent and of a server, and an orphan, are on their rows; t
   });
   const lint = plugin.items.find((i) => i.name === 'lint');
   assert.deepEqual([lint.state, lint.paused.reason, lint.published], ['Outdated', 'added', false]);
-  assert.match((await m.mgr.getItemFile({ id: 'team-test:review/mcp/lint' })).about, /opencode\/mcp\.json$/);
+  assert.match((await m.mgr.getItemFile({ id: 'team-test:review/opencode/mcp/lint' })).about, /opencode\/mcp\.json$/);
   assert.equal(loadAll(m.mgr, m.root).active.agents.length, 1);
 });
 
@@ -299,12 +312,12 @@ test('marks follow the OpenCode version of an agent, and what was there before a
   assert.ok(read().kinds.includes('agent'));
   // a record of the version before: no kinds, no agent
   const { kinds: _kinds, items, ...rest } = read();
-  delete items['review/agents/reviewer.md'];
+  delete items['review/opencode/agents/reviewer.md'];
   fs.writeFileSync(seen, JSON.stringify({ ...rest, items }));
   const mgr = inProject(managerLib.createManager(m.options));
   const markOf = async () => (await mgr.getState()).plugins.flatMap((p) => p.items).find((i) => i.id === ID).mark;
   assert.equal(await markOf(), null);
-  assert.equal(read().items['review/agents/reviewer.md'].path, FILE);
+  assert.equal(read().items['review/opencode/agents/reviewer.md'].path, FILE);
   m.push({ 'review/agents/reviewer.md': '---\nname: reviewer\n---\nchanged in Cursor only\n' });
   await mgr.syncNow();
   assert.equal(await markOf(), null);

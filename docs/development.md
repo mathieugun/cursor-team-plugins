@@ -278,6 +278,12 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
     projects, preserving `teamPlugins.projectRepositories` branch pins, ignoring retired
     `teamPlugins.projectEnabled`/`projectDisabled`, never re-importing after **Default** is changed or emptied, and
     starting with an empty **Default** on fresh profiles.
+  - Scenario `upgrade-single` starts from the settings, clone and ticks of 0.4: the clone
+    is used where it is, and the choices move to **Default** with their repository's name.
+  - Scenario `neutral-cursor`: a neutral repository followed by URL and as a local clone. What Cursor registers, a partial selection, an agent
+    created in each copy, a branch switch with an unsent edit and a conflict, each at its path under `cursor/`.
+  - Scenario `neutral-authoring`: New plugin, agent and server in a neutral repository, a team preset for each host, a conversion beside a native file, a rename, and a
+    marketplace that is broken and then repaired.
 - **By hand** (`test/manual-remote-checks.md`): what needs a real server or the real ssh and credential manager, and
   the look of the view (icons, colours). `python scripts/live_check.py` helps there: `install` (package and install
   in the Cursor you use, or with `--host` on a Remote-SSH host), `status --since install` (installed files against
@@ -330,7 +336,13 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
 - Each repository has its own lock (`locks/<key>.lock`) and its own state file (`state/<key>.json`), so repositories
   sync in parallel and a long clone of one never blocks another. Local repositories have a lock too (the copies
   of their plugins are synced under it).
-- The names: a repository is named by the `name` of its `marketplace.json`, else the last part of its URL. The catalogs
+- The layout (`lib/layout.js`): a repository with `.team-plugins/marketplace.json` is neutral, any other is a Cursor repository. Its plugins keep
+  what only Cursor uses in `cursor/` (`agents/`, `hooks/`, `mcp.json` or `.mcp.json`) and what only OpenCode uses in `opencode/`. `marketplaceFile` gives the file or throws,
+  `readCatalog` returns that error as `error` (and `neutral`), and each host reads its own `view`. Both plugins and items carry `neutral` or `host` where it applies.
+  `cursorPath` and `publishedPath` translate between the plugin and its Cursor copy. In a neutral repository the ids below have the host's folder:
+  `<repository>:<plugin>/cursor/agents/<path>`, `/cursor/mcp/<server>`, `/cursor/hooks`. OpenCode's items are `/opencode/agents/<path>` and `/opencode/mcp/<server>`
+  in both layouts. The reasons are in `docs/code-shape.md`.
+- The names: a repository is named by the `name` of its marketplace, else the last part of its URL. The catalogs
   of the repositories that are loaded are merged (`mergeCatalogs`) into one: a plugin is `<repository>:<plugin>`, its
   items `<repository>:<plugin>/skills/<folder>`, `/rules/<file>`, `/commands/<relative file path>`, `/agents/<relative file path>` and
   `/mcp/<server>`, so the selection code works on the merged catalog unchanged (a new kind is just more children). Of
@@ -627,7 +639,10 @@ leaves out. The code-level reasons ("why the code is shaped this way") are in `c
   starts watching a folder created elsewhere at its next apply (`draftsWatched`, checked at the end of `doApply`), not
   at once.
 - Authoring (`lib/authoring.js`): the files are written in the repository's folder (`plugin.dir`), never in a plugin
-  copy (the copy follows through `syncCopy`), under that repository's lock inside the operation queue. `createPlugin`
+  copy (the copy follows through `syncCopy`), under that repository's lock inside the operation queue. In a neutral repository
+  agents, hooks and servers go to `cursor/`, a new plugin gets a `README.md` and no manifest, and Move translates the paths of a draft (one with custom
+  manifest fields or a `cursor/` folder of its own is refused). A plugin without anything for Cursor has no row, so the palette commands list it from
+  the `all` view (`authoringPlugins`). `createPlugin`
   and `movePlugin` add an entry to `marketplace.json` only when it has a `plugins` array (honouring
   `metadata.pluginRoot`), and refuse a folder or plugin name already taken. A new item is added to the selection
   (`enableNew`) only when it is not already included: a fully enabled plugin takes it by itself. A kind whose paths
@@ -968,6 +983,8 @@ They become irrelevant on release or host exit. The window's own entries live on
 
 ### Create team repository
 
+The repository it builds has the neutral layout. The scanned items are Cursor's, so an MCP server goes to `cursor/mcp.json`.
+
 `lib/newRepo.js` (pure) and, in `extension.js`, `createTeamRepositoryCommand` (the steps), `decideVariant` and
 `replaceOriginals`. Request 26 holds the decisions: a read-only Markdown preview, quick picks, Cursor's diff editor to
 compare and a scratch copy edited in a diff editor to merge by hand, and no webview (a webview would be a second
@@ -1260,9 +1277,11 @@ blobs with `git cat-file --batch` into an in-memory `fs` passed to `readCatalog`
 
 ### Convert to OpenCode
 
-- A plugin's OpenCode versions are in `<plugin>/opencode/`: `agents/<path>.md`, `mcp.json` (`{ "servers": { ... } }`, OpenCode's own structure) and
+- A plugin's OpenCode agents and servers are in `<plugin>/opencode/`: `agents/<path>.md`, `mcp.json` (`{ "servers": { ... } }`, OpenCode's own structure) and
   `converted.json`, which holds for each item a hash of the Cursor source it was made from and one of what was written. `lib/catalog.js` reads
   them through `lib/openCode.js`, so both extensions show the same state. A plugin without the folder gets no new field, row or problem.
+- Only an entry in `converted.json` makes a file or server the version of a Cursor item. Without one it is `Native`: a row of its own in OpenCode, none in Cursor.
+  Converting a plugin skips native items and never offers to delete them. Converting the Cursor item of the same name asks first.
 - Conversion is one way and explicit. Nothing is translated when OpenCode loads a plugin, and a source that changes makes its version "Outdated"
   until someone converts it again or marks it as up to date. OpenCode uses the outdated version meanwhile.
 - The command (`convertToOpenCodeCommand`) sends the waiting edits of the copies first, plans, asks, then applies: every file or none. It never
@@ -1454,11 +1473,13 @@ blobs with `git cat-file --batch` into an in-memory `fs` passed to `readCatalog`
 - An SSH host alias (`github.com-work` in `~/.ssh/config`) is an unknown host: only a printed URL is used.
 - The Azure DevOps page form (`pullrequestcreate?sourceRef=&targetRef=`) is not confirmed by Microsoft's docs
   (2026-11-26): check it on a real Azure DevOps repository.
-- Upgrades from before 1.0.19 are not handled (dropped 2026-12-24): the settings, clone and ids of 0.4, the clone
-  folders that 0.9.3 named otherwise (a URL with `@` in its password, a `<transport>::` prefix, an IPv6 or one-letter
-  host), and the copies of 1.0.18. Such a repository is cloned again and such a copy made again; the old folders stay on
-  disk, with any edit in them (`gcFiltered` never removes a copy that holds one).
-- Upgrade from 1.1.0/1.2.0 to v2.0.0 (`92-project-selection.md`): `teamPlugins.enabled` and `teamPlugins.excluded`
+- Upgrades are handled from the releases before 24 December 2026, up to 1.1.0 (request 107): the settings and ids of 0.4
+  (`importRepositories`, `setup.qualifyImportedIds`), its single clone, and the copies of 1.0.18 with the edits in them (`adoptSharedCopy`).
+  Exception: the clone folders that 0.9.3 named otherwise (a URL with `@` in its password, a `<transport>::` prefix, an IPv6 or one-letter
+  host). Such a repository is cloned again; the old folder stays on disk, with any edit in it.
+- The neutral layout needs 2.2.0 of the Cursor extension and 1.2.0 of the OpenCode plugin. An older one finds no
+  marketplace and shows no plugin. Nothing moves a repository from one layout to the other.
+- Upgrade from 1.1.0 to v2.0.0 (`92-project-selection.md`): `teamPlugins.enabled` and `teamPlugins.excluded`
   are imported once into the personal **Default** preset (left untouched with `deprecationMessage`). Retired
   `teamPlugins.projectEnabled`/`projectDisabled` are ignored without modifying workspace files, while
   `teamPlugins.projectRepositories` branch pins remain active. Emptying **Default** never triggers another import.
@@ -1489,13 +1510,14 @@ blobs with `git cat-file --batch` into an in-memory `fs` passed to `readCatalog`
 
 - Lives under `opencode/` with its own `opencode/package.json` (`@mathieugun/opencode-team-plugins`, version `1.1.0`,
   plain CommonJS, zero dependencies). Requires shared modules via `../lib/...` directly (`lib/` is never duplicated).
-- `node scripts/opencode-live-test.js [main | first | presets | setup | temporary | current] [--npm] [--keep]` (macOS, about 2.5 min: without a name, all scenarios at the
+- `node scripts/opencode-live-test.js [main | first | presets | setup | temporary | current | native] [--npm] [--keep]` (macOS, about 2.5 min: without a name, all scenarios at the
   same time, each in an app of its own; `presets` alone takes 20 s) runs the packed plugin in the real OpenCode Desktop
   (`OPENCODE_APP`, else `/Applications/OpenCode.app`, only read) with no window: a copy with its own home folder, in a
   sandbox without the window server, the Keychain, the internet or the user's OpenCode files. `presets`
   (`scripts/opencode-live-presets.js`) covers personal and team presets, `setup` (`scripts/opencode-live-setup.js`) My setup and Catalog in the panel,
   `temporary` (`scripts/opencode-live-temporary.js`) addition lifetime, overlap, confirmation and project isolation, and `current`
-  (`scripts/opencode-live-current.js`) the control above the message box and its estimate against what a model is sent. `first`
+  (`scripts/opencode-live-current.js`) the control above the message box and its estimate against what a model is sent. `native`
+  (`scripts/opencode-live-native.js`) a neutral repository without Cursor files: its agent and servers, an update that waits and a restart. `first`
   (`scripts/opencode-live-first.js`) is the journey of `opencode/README.md` on the demo of `scripts/make-demo.js`, from an OpenCode without any
   setup to two projects, a restart, a paused agent and the command line. It checks the README's numbers and leaves its pictures (`settings.png`,
   `control.png` and `panel.png`, copied by hand to `docs/media/opencode-*.png`) in the run's folder with `--keep`; `TMPDIR=/private/tmp` gives

@@ -1,6 +1,6 @@
 # @mathieugun/opencode-team-plugins
 
-Keeps a team's Cursor plugins (skills, `alwaysApply: true` rules, commands, agents and
+Keeps a team's plugins (skills, `alwaysApply: true` rules, commands, agents and
 MCP servers) in sync with team Git repositories
 inside OpenCode. Plain CommonJS, zero dependencies.
 
@@ -464,28 +464,66 @@ are used from there, where you edit them. `localRepositories` in `team-plugins.j
 
 ## What loads
 
-Nothing is translated from Cursor's syntax to OpenCode's, and nothing is written to the repository.
+For a new repository, write `.team-plugins/marketplace.json` and list the plugin folders.
 
-| Cursor item | Loaded? | Notes |
+```json
+{
+  "name": "team-agents",
+  "plugins": [{ "name": "engineering", "source": "./engineering" }],
+  "teamPresets": { "audit": { "enable": ["engineering/opencode/agents/auditor.md", "engineering/opencode/mcp/lint"] } }
+}
+```
+
+An OpenCode-only team can start with just these two files under `engineering/`. There is no need for a
+Cursor counterpart, a plugin manifest or a conversion record.
+
+**opencode/agents/auditor.md**
+
+```markdown
+---
+name: auditor
+description: Check a change against its requirements.
+mode: primary
+steps: 8
+permissions:
+  - { action: shell, resource: "*", effect: ask }
+---
+Read the requirements and report any gaps with file names and line numbers.
+```
+
+**opencode/mcp.json**
+
+```json
+{ "servers": { "lint": { "type": "local", "command": ["node", "${CURSOR_PLUGIN_ROOT}/scripts/lint.js"] } } }
+```
+
+For that server, include the program at `engineering/scripts/lint.js` or substitute your own command.
+Skills, commands, rules and helpers live at the plugin root. Cursor reads its agents, hooks and MCP files
+under `cursor/`. A preset can select `engineering/cursor/mcp/lint` separately or name `engineering` to
+take the whole plugin as each editor sees it. OpenCode leaves Cursor’s folder alone.
+
+This neutral layout needs version 1.2.0 of this plugin and Cursor Team plugins 2.2.0. Older versions show no
+plugins from such a repository. Existing Cursor repositories still
+use `.cursor-plugin/marketplace.json` or top-level plugins with `.cursor-plugin/plugin.json`, with agents,
+hooks and MCP files at the plugin root. Keep just one marketplace. Both layouts use the same `opencode/` files.
+
+| Item | Loaded? | Notes |
 | --- | --- | --- |
 | Skill (`skills/<name>/SKILL.md` or declared `skills`) | Yes | Registered from the snapshot with frontmatter-stripped body; supporting files preserved minus paused scripts. One with `disable-model-invocation: true` is registered too, but the model isn't offered it: its description stays out of the prompt. |
 | Rule with `alwaysApply: true` | Yes | Injected as `{ type: "text", text }` via the session context hook; updates apply on the next turn. |
 | Other rules (`globs`, `description`-only, manual) | No | Shown as a faint row. |
 | Command (`commands/*.md\|mdc\|markdown\|txt`) | Yes | Expands `$ARGUMENTS` and `$1..$N` (single-pass); appends args when no placeholder is present. Quotes group words; a backslash is kept, as in `C:\docs\a.md`, except before a quote or a space (`my\ file`). `` !`cmd` `` stays literal and is never executed. |
-| Agent (`agents/*.md\|mdc\|markdown`) | With an OpenCode version | See **Agents** below. Without one it is a faint row, "not converted". |
-| MCP servers (`.mcp.json` / `mcp.json`) | With an OpenCode version | See **MCP servers** below. Without one it is a faint row, "not converted". |
-| Hooks & `plugin.json`-declared `commands`/`agents`/`mcpServers` | No | Shown as a faint row. |
+| Agent (`opencode/agents/**/*.md`) | Yes | Can be native or converted. |
+| MCP servers (`opencode/mcp.json`) | Yes | Each entry in `servers` has its own tick and review. |
+| Cursor hooks and custom commands, agents and servers declared in `plugin.json` | No | Only the shared content and OpenCode items can run. |
 
 ## Agents
 
-Cursor's agent files don't work in OpenCode. A plugin's `opencode/agents/` folder holds an OpenCode version of each, in the
-same subfolder and with the same name as under `agents/`, always ending in `.md`. In Cursor, right-click the plugin or the agent in the Team Plugins view and
-choose **Convert to OpenCode** to write them; you review, edit and commit them.
-The plugin uses them as they are:
+Write native agents in `opencode/agents/`, including subfolders. The published file keeps the original
+instructions, mode, permissions and steps. OpenCode loads no executable, invalid, misnamed or disabled agent.
+For converted agents the output path matches the Cursor path below `agents/`, with a `.md` extension.
 
-- A version whose Cursor file changed since it was made is still used, and its row says "outdated".
-- An invalid one isn't loaded, nor an executable file, one whose name or folder has other capitals than its Cursor agent's, or one with `disabled: true`. The row says why, as it does for a version whose Cursor agent
-  is gone.
+- An outdated conversion remains usable. A recorded conversion whose source is gone stays off.
 - An agent of yours, of the project or of OpenCode with the same name wins: the team's is left out.
 - Your own settings come first and the agent's permissions after them, as for an agent file of yours: a team agent that may
   not run commands stays so, even if you allow them everywhere. `ask` still asks you, and `opencode --auto` answers yes in your place: use
@@ -494,9 +532,9 @@ The plugin uses them as they are:
 
 ## MCP servers
 
-OpenCode runs a team server from its OpenCode version: its entry in the plugin's `opencode/mcp.json`, which **Convert to OpenCode**
-writes in Cursor (right-click the plugin or the server). You review, edit and commit it. As for agents, an outdated version is still used,
-and an invalid one, one with `disabled: true` or one whose Cursor server is gone isn't loaded; its row says why.
+Write servers directly in the plugin’s `opencode/mcp.json` or convert them in Cursor. Invalid entries,
+entries with `disabled: true` and recorded conversions whose source is gone stay off. A changed entry
+waits for review independently of the other servers in the file.
 
 - **Variables** are filled in when a project loads the server, and are never written to a file: `${env:NAME}`, `${NAME}`,
   `${NAME:-default}` (the default when `NAME` is unset or empty), `${CURSOR_PLUGIN_ROOT}` (the plugin's folder), `${userHome}`,
@@ -531,6 +569,9 @@ and an invalid one, one with `disabled: true` or one whose Cursor server is gone
 
 Done once per item, by someone who writes the team's plugins, in the [Cursor extension](https://github.com/mathieugun/cursor-team-plugins#readme). You can
 also write the files of `opencode/` by hand; `converted.json` is then not needed.
+
+This example uses an existing Cursor repository. In a neutral repository the two Cursor inputs are
+under `review/cursor/`. The three outputs are the same in both layouts.
 
 A plugin `review` has a read-only agent in `review/agents/security/auditor.mdc`:
 
@@ -621,6 +662,13 @@ file, a shell command or a folder outside the project. Everything else is refuse
 **What to commit**: the three files, with the Cursor files they were made from. Teammates get them with their next sync, and whoever has the whole
 plugin ticked has to accept the agent and the server.
 
+**Independent items and deletion.** Only entries in `opencode/converted.json` link a file or server to
+Cursor. A whole-plugin conversion skips native items even if their names match. To replace one, select
+the individual Cursor item and confirm replacement. Renaming a Cursor source carries its recorded output.
+Deleting `agents/security/auditor.mdc` makes the recorded `opencode/agents/security/auditor.md` an orphan.
+It stops loading and Cursor offers to remove it on the next whole-plugin conversion. Without a record,
+the OpenCode agent remains independent. The same rule applies to each server name.
+
 ## Troubleshooting
 
 ### An item is missing
@@ -652,7 +700,7 @@ If the row is fine and a chat doesn't know the item, start a new chat, and resta
 - **`same name as …: not loaded`**: two repositories have the same name, and the first is used. **`replaced by your local clone`** is as
   intended.
 - **No plugins under the repository**: its layout, on the branch that you follow, isn't that of a
-  [team repository](https://github.com/mathieugun/cursor-team-plugins#the-team-repository). When its `.cursor-plugin/marketplace.json` lists plugins, only those are read.
+  [team repository](https://github.com/mathieugun/cursor-team-plugins#the-team-repository). When a marketplace lists plugins, only those are read.
 - **A command-line session has nothing of a repository**: look in `load-errors.log`, below.
 
 ### A branch switch fails

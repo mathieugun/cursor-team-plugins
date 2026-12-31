@@ -173,31 +173,45 @@ test('a hand edit is kept or replaced only on an answer', (t) => {
   assert.doesNotMatch(r.read(VERSION), /steps/);
 });
 
-test('a version with no entry in the record was written by hand', (t) => {
+test('whole-plugin conversion skips native files, even when identical, and only explicit replacement records them', (t) => {
   const r = fixture(t);
+  r.convert();
+  fs.rmSync(r.full(RECORD));
+  const before = r.snapshot();
+  const ids = [AGENT_ID, 'review/mcp/lint'];
+  assert.deepEqual(r.plan().items, []);
+  assert.deepEqual(r.convert({ replace: ids, removeOrphans: true }).files, []);
+  assert.deepEqual(r.mark(ids).files, []);
+  assert.deepEqual(r.snapshot(), before);
+
   const mine = '---\nmode: all\n---\nMine.\n';
   r.write(VERSION, mine);
-  assert.equal(r.plan().items[0].action, 'handEdit');
-  const kept = r.convert({ keep: [AGENT_ID] });
-  assert.deepEqual(names(kept.kept), ['reviewer']);
+  assert.deepEqual(r.plan(ids).items.map((i) => [i.action, i.native]), [['handEdit', true], ['handEdit', true]]);
+  assert.deepEqual(r.convert({ keep: ids }, ids).files, []);
   assert.equal(r.read(VERSION), mine);
+  assert.ok(!r.has(RECORD));
+  assert.deepEqual(names(r.convert({ replace: ids }, ids).written), ['reviewer', 'lint']);
   assert.equal(r.states()[AGENT_ID], 'Converted');
+  assert.deepEqual(Object.keys(r.record().servers), ['lint']);
   r.write('review/agents/reviewer.md', AGENT.replace('the diff', 'it'));
-  assert.equal(r.plan().items[0].action, 'handEdit');
-  // an invalid one too
   r.write(VERSION, 'no frontmatter\n');
   assert.equal(r.plan().items[0].action, 'handEdit');
 });
 
-test('a version that already is what would be written only gets its record', (t) => {
+test('a deleted .mdc still owns the .md output when another Cursor file reuses its stem', (t) => {
   const r = fixture(t);
+  fs.renameSync(r.full(AGENT_ID), r.full('review/agents/reviewer.mdc'));
   r.convert();
-  const version = r.read(VERSION);
-  fs.rmSync(r.full(RECORD));
-  const result = r.convert();
-  assert.deepEqual(result.files, [r.full(RECORD)]);
-  assert.equal(r.read(VERSION), version);
-  assert.equal(r.states()[AGENT_ID], 'Converted');
+  fs.rmSync(r.full('review/agents/reviewer.mdc'));
+  r.write(AGENT_ID, AGENT);
+  const before = r.snapshot();
+  assert.match(r.plan([AGENT_ID]).failed[0].error, /reviewer\.mdc/);
+  assert.deepEqual(names(r.plan().orphans), ['reviewer']);
+  r.convert({ replace: [AGENT_ID] });
+  assert.deepEqual(r.snapshot(), before);
+  r.convert({ removeOrphans: true });
+  assert.deepEqual(r.record().agents, {});
+  assert.ok(!r.has(VERSION));
 });
 
 test('nothing is written when a file changed since the plan', (t) => {

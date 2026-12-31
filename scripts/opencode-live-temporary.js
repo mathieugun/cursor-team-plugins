@@ -12,8 +12,8 @@ const SKILL = (name, text) => `---\nname: ${name}\ndescription: ${name} describe
 const REVIEW = 'team:review';
 const CODE = `${REVIEW}/skills/code-review`;
 const SECURITY = `${REVIEW}/skills/security-check`;
-const LINT = `${REVIEW}/mcp/lint`;
-const AGENT = `${REVIEW}/agents/reviewer.md`;
+const LINT = `${REVIEW}/opencode/mcp/lint`;
+const AGENT = `${REVIEW}/opencode/agents/reviewer.md`;
 const OTHER_CODE = 'other:review/skills/code-review';
 const TEAM_SKILLS = ['code-review', 'security-check', 'write-readme', 'profile', 'late'];
 

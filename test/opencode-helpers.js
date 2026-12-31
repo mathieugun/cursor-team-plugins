@@ -290,7 +290,7 @@ async function withServers(t, files = { [SERVERS_FILE]: serversText() }) {
 async function watching(t) {
   const m = await withServers(t);
   const server = (name, usesPluginRoot, project = PROJECT) =>
-    ({ repoKey: m.key, id: `team-test:review/mcp/${name}`, name, usesPluginRoot, project });
+    ({ repoKey: m.key, id: `team-test:review/opencode/mcp/${name}`, name, usesPluginRoot, project });
   const running = [];
   const mgr = inProject(managerLib.createManager({ ...m.options, runningServers: async () => running }));
   const state = path.join(mgr.paths.stateDir, `${m.key}.json`);

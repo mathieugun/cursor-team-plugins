@@ -184,9 +184,9 @@ test('parseServer refuses what OpenCode would not run as written', () => {
 
 test('the record: sorted, read back, refused when unknown', () => {
   const e = { source: 's', written: 'w' };
-  const text = oc.recordText({ agents: { b: e, a: e }, servers: {} });
-  assert.ok(text.indexOf('"a"') < text.indexOf('"b"'));
-  assert.deepEqual(oc.parseRecord(`\ufeff${text}`).record, { agents: { a: e, b: e }, servers: {} });
+  const text = oc.recordText({ agents: { 'b.md': e, 'a.md': e }, servers: {} });
+  assert.ok(text.indexOf('"a.md"') < text.indexOf('"b.md"'));
+  assert.deepEqual(oc.parseRecord(`\ufeff${text}`).record, { agents: { 'a.md': e, 'b.md': e }, servers: {} });
   for (const bad of ['{', '[]', '{"version":2,"agents":{},"servers":{}}', '{"version":1,"agents":{"a":{}},"servers":{}}', '{"version":1,"agents":{}}']) {
     assert.ok(oc.parseRecord(bad).error, bad);
   }
@@ -212,6 +212,11 @@ function converted(t) {
     agents: { 'a.md': { source: oc.textHash(agent), written: oc.textHash(text) }, 'sub/deep.md': { source: oc.textHash(deep), written: 'x' } },
     servers: { s: { source: oc.serverHash(server), written: oc.serverHash(entry) } },
   }));
+  const addRecord = ({ agents = {}, servers = {} }) => {
+    const file = 'p/opencode/converted.json';
+    const { record } = oc.parseRecord(fs.readFileSync(path.join(root, file), 'utf8'));
+    writeFile(root, file, oc.recordText({ agents: { ...record.agents, ...agents }, servers: { ...record.servers, ...servers } }));
+  };
   const read = () => {
     const catalog = readCatalog(root);
     const plugin = catalog.plugins[0];
@@ -222,7 +227,7 @@ function converted(t) {
       child: (id) => plugin.children.find((c) => c.id === id),
     };
   };
-  return { root, agent, server, read, write: (rel, text2) => writeFile(root, rel, text2) };
+  return { root, agent, server, read, addRecord, write: (rel, text2) => writeFile(root, rel, text2) };
 }
 
 test('states: Converted, without a problem, also with other line endings and another order of the JSON', (t) => {
@@ -234,7 +239,7 @@ test('states: Converted, without a problem, also with other line endings and ano
   const { states, problems, plugin, child } = f.read();
   assert.deepEqual(states, all);
   assert.deepEqual(problems, []);
-  assert.deepEqual(plugin.openCode, { orphans: [] });
+  assert.deepEqual(plugin.openCode, { orphans: [], unusable: [] });
   assert.equal(child('p/agents/sub/deep.md').openCode.agent.name, 'deep');
   assert.deepEqual(child('p/mcp/s').openCode.server.command, ['x']);
   assert.deepEqual(readPlugin(path.join(f.root, 'p')).children.map((c) => c.openCode.state), ['Converted', 'Converted', 'Converted']);
@@ -255,6 +260,8 @@ test('states: Not converted, Invalid and Orphan', (t) => {
   f.write('p/agents/new.md', f.agent);
   f.write('p/opencode/agents/a.md', file('readonly: true'));
   f.write('p/opencode/agents/gone.md', file('mode: all'));
+  const gone = { source: 'old', written: 'old' };
+  f.addRecord({ agents: { 'gone.mdc': gone }, servers: { old: gone } });
   f.write('p/opencode/mcp.json', JSON.stringify({ servers: { s: { type: 'local' }, old: { type: 'remote', url: 'x' } } }));
   const { states, problems, plugin, child } = f.read();
   assert.deepEqual(states, {
@@ -272,7 +279,9 @@ test('states: a damaged record or servers file is one error, which quotes nothin
   f.write('p/opencode/converted.json', '<<<<<<< secret');
   f.write('p/opencode/mcp.json', '{ "servers": secret');
   const { states, problems, plugin } = f.read();
-  assert.deepEqual(states, { 'p/agents/a.md': 'Outdated', 'p/agents/sub/deep.md': 'Outdated', 'p/mcp/s': 'Invalid' });
+  assert.deepEqual(states, { 'p/agents/a.md': 'Not converted', 'p/agents/sub/deep.md': 'Not converted', 'p/mcp/s': 'Invalid' });
+  const published = readCatalog(f.root, { view: 'opencode' }).plugins[0].children.filter((child) => child.host === 'opencode');
+  assert.deepEqual(published.map((c) => [c.openCode.state, c.openCode.agent]), [['Invalid', undefined], ['Invalid', undefined]]);
   assert.deepEqual(problems, ['error p/opencode/converted.json', 'error p/opencode/mcp.json']);
   assert.doesNotMatch(JSON.stringify(plugin), /secret/);
 });
@@ -281,16 +290,16 @@ test('states: two agents with the same OpenCode version have none', (t) => {
   const f = converted(t);
   f.write('p/agents/A.mdc', f.agent);
   const { states, child, plugin } = f.read();
-  assert.equal(states['p/agents/a.md'], 'Not converted');
+  assert.equal(states['p/agents/a.md'], 'Invalid');
   assert.equal(states['p/agents/A.mdc'], 'Not converted');
-  assert.match(child('p/agents/a.md').openCode.reason, /agents\/A\.mdc/);
+  assert.match(child('p/agents/a.md').openCode.reason, /agents\/A\.mdc/i);
   assert.deepEqual(plugin.openCode.orphans, []);
 });
 
 test('a plugin without an opencode folder, or whose paths are declared, gets nothing', (t) => {
   const f = converted(t);
   f.write('p/.cursor-plugin/plugin.json', '{"name":"p","agents":"./agents/","mcpServers":"./mcp.json"}');
-  assert.deepEqual(f.read().plugin.openCode, { orphans: [] });
+  assert.deepEqual(f.read().plugin.openCode, { orphans: [], unusable: [] });
   f.write('p/.cursor-plugin/plugin.json', '{"name":"p"}');
   fs.rmSync(path.join(f.root, 'p', 'opencode'), { recursive: true });
   const { plugin } = f.read();
@@ -325,6 +334,7 @@ test('an orphan is found however deep it is', (t) => {
   const f = converted(t);
   const deep = `${'d/'.repeat(14)}old`;
   f.write(`p/opencode/agents/${deep}.md`, file('mode: all'));
+  f.addRecord({ agents: { [`${deep}.mdc`]: { source: 'old', written: 'old' } } });
   assert.deepEqual(f.read().plugin.openCode.orphans.map((o) => o.name), [deep]);
 });
 
@@ -380,6 +390,7 @@ test('a version with another capital, or beside one, is Invalid and names the fi
   const f = converted(t);
   f.write('p/agents/venv/one.md', f.agent);
   f.write('p/opencode/agents/venv/One.md', file('name: found\nmode: all'));
+  f.addRecord({ agents: { 'venv/one.md': { source: 'x', written: 'x' } } });
   const dir = path.join(f.root, 'p/opencode/agents/venv');
   // as a case-sensitive disk lists both
   const both = { ...fs, readdirSync: (d, o) => (path.resolve(d) === dir
