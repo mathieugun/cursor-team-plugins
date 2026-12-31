@@ -88,8 +88,9 @@ workflow starting with 99-opencode-project-selection.md.
   Windows UI Automation (Windows only, a driver outside the repository's plain JavaScript, brittle). Revisit if Cursor
   allows the switch again.
 - One function for all the timers of the OpenCode plugin (E in 11-opencode-architecture.md): when a sixth timer is needed.
-- OpenCode-native authoring, pushing changes, hooks and translating glob-scoped rules (deferred by 12-opencode.md): the
-  first two overlap with what Cursor does, the others need a clear account of how their behaviour would carry over.
+- OpenCode-native authoring (new items, drafts, sharing, renaming), hooks and translating glob-scoped rules (deferred by
+  12-opencode.md): the first overlaps with what Cursor does, the others need a clear account of how their behaviour would
+  carry over. Editing and pushing are 108-opencode-edit-and-push.md.
 
 ## Dropped
 
