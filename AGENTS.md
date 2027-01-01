@@ -1,6 +1,6 @@
 # cursor-team-plugins: developer notes
 
-Cursor extension (2.2.2 in `package.json`). Plain JavaScript, CommonJS, no dependencies or build. `README.md` covers current usage
+Cursor extension (2.3.0 in `package.json`). Plain JavaScript, CommonJS, no dependencies or build. `README.md` covers current usage
 and installation only. Internals, platform limits and releases are in `docs/development.md`.
 
 ## Rules
