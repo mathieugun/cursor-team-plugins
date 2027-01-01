@@ -13,7 +13,7 @@ const rpcLib = require('../opencode/rpc');
 const sync = require('../lib/sync');
 const updatesLib = require('../lib/updates');
 const { writeFile, git } = require('./helpers');
-const { commitAs, makeBase, makeManager, openProject, ruleText, idsOf, inProject } = require('./opencode-helpers');
+const { commitAs, makeBase, makeManager, openProject, ruleText, idsOf, inProject, serversText, SERVERS_FILE } = require('./opencode-helpers');
 
 const SKILL = 'review/skills/code-review/SKILL.md';
 const skillText = (name, body) => `---\nname: ${name}\ndescription: ${name}\n---\n${body}\n`;
@@ -143,6 +143,63 @@ test('what OpenCode loads is marked and recorded, with who changed it, and nothi
   }) });
   await mgr.syncNow();
   assert.equal((await mgr.getState()).plugins.find((p) => p.name === 'extra').mark, 'new');
+});
+
+test('what is accepted counts as seen, and nothing else does', async (t) => {
+  const AGENT = 'review/opencode/agents/reviewer.md';
+  const COMMAND = 'review/commands/review-pr.md';
+  const agent = (body) => `---\nname: reviewer\nmode: subagent\n---\n${body}\n`;
+  const { work, push, mgr, key, clone } = await makeManager(t, { [AGENT]: agent('one'), 'review/skills/code-review/run.sh': 'echo 1\n' });
+  asMe(clone);
+  writeFile(work, COMMAND, '#!/bin/sh\n---\ndescription: d\n---\ntwo\n');
+  fs.chmodSync(path.join(work, COMMAND), 0o755); // a command that is a script too
+  git(['add', COMMAND], work);
+  git(['update-index', '--chmod=+x', COMMAND], work);
+  push({
+    [AGENT]: agent('two'),
+    [SERVERS_FILE]: serversText(),
+    [SKILL]: skillText('code-review', 'two'),
+    'review/skills/code-review/run.sh': 'echo 2\n',
+    'review/rules/fresh.mdc': ruleText(true, 'fresh'),
+  });
+  await mgr.syncNow();
+  const marks = { reviewer: 'updated', lint: 'new', tickets: 'new', 'review-pr': 'updated', 'code-review': 'updated', fresh: 'new' };
+  assert.deepEqual(marksOf(await mgr.getState()), marks);
+  const accept = async (...ids) => {
+    await mgr.acceptPaused({ ids: ids.map((id) => `team-test:review/${id}`) });
+    return marksOf(await mgr.getState());
+  };
+  delete marks.reviewer;
+  assert.deepEqual(await accept('opencode/agents/reviewer.md'), marks);
+  delete marks.lint;
+  assert.deepEqual(await accept('opencode/mcp/lint'), marks, 'the other server of the file is still new');
+  delete marks['review-pr'];
+  assert.deepEqual(await accept('script/commands/review-pr.md'), marks);
+  assert.deepEqual(await accept('script/skills/code-review/run.sh'), marks, 'the text of the skill changed too');
+  const left = await mgr.getItemChanges({ id: 'team-test:review/skills/code-review' });
+  assert.deepEqual(left.files.map((f) => f.path), ['code-review/SKILL.md']);
+  assert.deepEqual(countsOf(await mgr.getState(), key), { new: 2, updated: 1, removed: 0 });
+
+  // a skill of which only the script changed
+  await mgr.markSeen({ seen: shown(await mgr.getState()) });
+  push({ 'review/skills/code-review/run.sh': 'echo 3\n' });
+  await mgr.syncNow();
+  assert.deepEqual(marksOf(await mgr.getState()), { 'code-review': 'updated' });
+  assert.deepEqual(await accept('script/skills/code-review/run.sh'), {});
+});
+
+test('a mark that cannot be cleared does not stop an approval', async (t) => {
+  const AGENT = 'review/opencode/agents/reviewer.md';
+  const agent = (body) => `---\nname: reviewer\nmode: subagent\n---\n${body}\n`;
+  const { push, mgr, clone } = await makeManager(t, { [AGENT]: agent('one') });
+  asMe(clone);
+  push({ [AGENT]: agent('two') });
+  await mgr.syncNow();
+  t.mock.method(updatesLib, 'acknowledge', async () => { throw new Error('busy'); });
+  await mgr.acceptPaused({ ids: [`team-test:${AGENT}`] });
+  const state = await mgr.getState();
+  assert.deepEqual(marksOf(state), { reviewer: 'updated' });
+  assert.equal(state.plugins.flatMap((p) => p.items).find((i) => i.name === 'reviewer').paused, undefined);
 });
 
 test('a rule that starts to load is new', async (t) => {

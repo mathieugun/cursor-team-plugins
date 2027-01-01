@@ -157,6 +157,20 @@ function createMarks({ seenDir, run, log }) {
     }
   }
 
+  // What the user approved at `commit` counts as seen. approved: paused entries, prefix: that of their ids. A failure leaves
+  // the marks: the approval stands.
+  async function approve(desc, catalog, { commit, approved, prefix }) {
+    const summary = await read(desc, catalog, { expectedHead: commit, prompt: true });
+    const changes = summary ? updates.approvedChanges(summary, approved, prefix) : [];
+    if (changes.length > 0) {
+      try {
+        await updates.acknowledge({ run: runIn(desc), repoDir: desc.dir, seenFile: seenFile(desc.key), summary, changes });
+      } catch (err) {
+        log(`cannot mark what was accepted in ${desc.name} as seen: ${err.message}`);
+      }
+    }
+  }
+
   // What the message says of an update, or '' when the user made every commit of it. result: that of the sync;
   // enabled: the ticked ids, without the repository's name; paused: the scripts that the sync paused.
   async function notice(desc, summary, result, { enabled, paused }) {
@@ -186,7 +200,7 @@ function createMarks({ seenDir, run, log }) {
     }
   }
 
-  return { read, changes, acknowledge, notice, forget, last: (key) => summaries.get(key) || null };
+  return { read, changes, acknowledge, approve, notice, forget, last: (key) => summaries.get(key) || null };
 }
 
 // The text of a file as a window shows it.

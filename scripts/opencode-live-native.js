@@ -137,6 +137,7 @@ async function nativeScenario(tools) {
     await connected(['lint', 'tickets']);
     await until('the accepted native agent loads', async () => (await auditor())?.system.includes('AUDIT AFTER'));
     assert.equal(startsIn(startsFile).at(-1).version, 'v2');
+    assert.deepEqual((await rows()).items.filter((item) => item.mark), [], 'what was accepted counts as seen');
   });
 
   await step('a rename that waits keeps the name that runs in the lists, and the opened file says that it waits', async () => {

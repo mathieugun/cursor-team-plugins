@@ -972,7 +972,7 @@ const slimPaused = (p) => ({ id: p.id, kind: p.kind, name: p.name, pluginName: p
 // The managed repository of a merged id.
 const managedOfId = (id) => descs.find((x) => isManaged(x) && isActive(x) && x.name === repoOfId(id));
 
-// The user ticked paused rows (ids of d's paused items and scripts): those, and nothing else, are accepted.
+// The user ticked paused rows (ids of d's paused items and scripts): those, and nothing else, are accepted, and count as seen.
 async function acceptPaused(d, ids) {
   const s = stateOf(d.key);
   if (!s.code) {
@@ -987,8 +987,21 @@ async function acceptPaused(d, ids) {
     paused,
     ids,
   });
-  if (record) {
-    s.record = record;
+  if (!record) {
+    return;
+  }
+  s.record = record;
+  const u = s.updates;
+  if (u?.git.head !== s.code.commit) {
+    return; // the marks are of another commit than the one accepted
+  }
+  const changes = updates.approvedChanges(u, ids.flatMap((id) => paused.get(id) || []), `${d.name}:`);
+  if (changes.length > 0) {
+    try {
+      await updates.acknowledge({ run: gitIn(d), repoDir: d.dir, seenFile: seenFile(d), summary: u, changes });
+    } catch (err) {
+      log(`cannot mark what was accepted in ${labelOf(d)} as seen: ${err.message}`); // it is accepted all the same
+    }
   }
 }
 
@@ -1787,39 +1800,10 @@ async function markItemsSeen(d, u, entries) {
 // Acknowledge the files rels of an updated skill (u.files: the changed ones); the skill stays marked while any file of
 // it is unseen.
 async function markFilesSeen(d, u, item, rels) {
-  const changes = u.files?.get(item.id);
-  if (!changes || !rels.some((rel) => changes.has(rel))) {
-    return;
+  const changes = updates.seenFileChanges(u, item, rels);
+  if (changes.length > 0) {
+    await writeSeenChanges(d, u, changes);
   }
-  const previous = u.record.items[item.id];
-  const seen = previous && u.trees?.get(previous.oid);
-  await writeSeenChanges(d, u, [
-    seen
-      ? {
-          id: item.id,
-          previous,
-          seeFiles: {
-            item,
-            rels,
-            seen,
-            headFiles: updates.skillFiles(u.git.tree, u.git.modes, item.path),
-            headTree: u.fps.get(item.id),
-            head: u.git.head,
-          },
-        }
-      : {
-          id: item.id,
-          previous,
-          entry: updates.seeFiles({
-            entry: previous,
-            item,
-            rels,
-            changes,
-            headTree: u.fps.get(item.id),
-            head: u.git.head,
-          }),
-        },
-  ]);
 }
 
 // Writes seen-record changes ({ id, previous, entry }) if HEAD is still the one the summary was built on.

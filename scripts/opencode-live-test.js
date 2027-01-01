@@ -894,7 +894,7 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     await drive.click('Accept');
     await until('the accepted agent is loaded', async () => (await webfetch()) === 'deny' && (await prompt()).includes('UNSEEN PROMPT'));
     await until('the changes close', async () => !(await dialogOpen()));
-    await markAllSeen();
+    await gone('Mark all seen'); // what was accepted counts as seen
   });
 
   await step('an agent that a teammate disabled keeps its checkbox while its old version runs, and stops once unticked', async () => {
@@ -1087,7 +1087,7 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     assert.match(lint.warnings.join(), /NOT_SET_HERE isn't set/);
     assert.ok(!JSON.stringify(await service().rpc('getState', first)).includes(SECRET));
     assert.equal(spawnSync('/usr/bin/grep', ['-rl', SECRET, data, path.join(root, 'home')], { encoding: 'utf8' }).stdout, '', 'the secret is in no file');
-    await markAllSeen();
+    await gone('Mark all seen'); // what was accepted counts as seen
     await drive.screenshot(path.join(root, 'servers.png'));
   });
 
@@ -1127,7 +1127,7 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     await service().rpc('acceptPaused', first, { ids: ['team:review/opencode/mcp/lint'] });
     await connected(['lint', 'tickets']);
     assert.equal(starts().at(-1).version, 'v2');
-    await markAllSeen();
+    await gone('Mark all seen');
   });
 
   await step('a server that OpenCode refuses says so, and stops neither the others nor later changes', async () => {

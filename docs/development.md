@@ -1137,6 +1137,9 @@ interface to maintain for a one-off command).
   the files that differ (`changedFiles`; the seen side is read with tree ids as revisions): one file opens
   `vscode.diff` titled `<skill>/<file>` (just the skill for SKILL.md), none shows "No file of ... differs". **Show
   changes** on an unmarked file row shows the last commit that touched that file.
+  Accepting a paused row counts as seeing it, in both hosts (`approvedChanges`): an item's mark goes, and a script is
+  seen as one file of its skill, which stays marked while another file of it is unseen. Nothing else of the update is
+  acknowledged, and a mark that can't be written never stops the approval (it is logged).
   Acknowledgments use the entries and commit shown. Under the seen lock, they merge into the latest record when
   HEAD and the corresponding seen entries still match the snapshot.
 - Marks are file decorations too (`itemDecoration`): the badge holds at most two characters (`FileDecoration.validate`

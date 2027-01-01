@@ -1988,7 +1988,7 @@ function createManager({
 
       let acceptedCount = 0;
 
-      for (const { desc } of activeEntries) {
+      for (const { desc, catalog: cat } of activeEntries) {
         const repoPause = pauseByRepo.get(desc.key);
         if (!repoPause || !repoPause.commit || !repoPause.code) {
           continue;
@@ -2007,6 +2007,10 @@ function createManager({
           kinds: OPENCODE_PAUSING_KINDS,
         });
         acceptedCount += matching.length;
+        if (marksLib.canMark(desc, cat, readErrors)) {
+          const approved = matching.map((id) => repoPause.paused.get(id));
+          await marks.approve(desc, cat, { commit: repoPause.commit, approved, prefix: `${desc.name}:` });
+        }
       }
 
       const published = await rebuildAndPublish();

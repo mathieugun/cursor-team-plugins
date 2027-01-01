@@ -296,7 +296,12 @@ module.exports = {
 
     t.step('the changed server never started; its tick starts it');
     assert.ok(!started().includes('v2'), started());
+    assert.equal(hook.updates(key).marks['run/mcp/probe'], 'updated');
+    const unseen = { ...hook.updates(key).marks };
     await hook.check('item:acme:run/mcp/probe', true);
+    await t.idle();
+    delete unseen['run/mcp/probe'];
+    assert.deepEqual({ ...hook.updates(key).marks }, unseen, 'what was ticked counts as seen, and nothing else');
     await t.waitFor(() => started().includes('v2'), 'Cursor to start the accepted version', 60000);
     await t.idle();
 

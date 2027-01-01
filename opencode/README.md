@@ -183,7 +183,8 @@ a protection from a teammate who means harm: add only repositories whose authors
 | MCP server, any change in its entry of `opencode/mcp.json` | It is stopped, also in its earlier version. Only that entry is shown, not the program it starts |
 | Skill, rule, command | Nothing waits: the new text is used |
 
-- **Accept** takes what **Show changes** showed: if another update arrived meanwhile, look again.
+- **Accept** takes what **Show changes** showed: if another update arrived meanwhile, look again. What you accepted counts as seen: its **N** or
+  **M** goes away. A skill keeps it while another of its files has changes that you haven't seen.
 - An agent or a server that goes back to an earlier version, by a revert or on another branch, waits again. So does an agent that was deleted and
   comes back. A script goes back to a version you accepted without a question.
 
