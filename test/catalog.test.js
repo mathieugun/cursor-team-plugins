@@ -13,6 +13,7 @@ const {
   mcpServerNames,
   filterMcpJson,
 } = require('../lib/catalog');
+const { pushProblems } = require('../lib/checks');
 const { tmpDir, rmDir, writeFile, makePlugin } = require('./helpers');
 const { FIXTURE, SAMPLE_PRESETS } = require('../scripts/make-test-repo');
 
@@ -503,12 +504,11 @@ test('skills (and rules) of one plugin with the same name: the later ones get a 
   writeFile(root, 'p/skills/dup/SKILL.md', skill(''));
   const { plugins } = readCatalog(root);
   const by = (id) => plugins[0].children.find((c) => c.id === id);
-  assert.equal(by('p/skills/a-first').problems, undefined);
-  assert.deepEqual(by('p/skills/b-second').problems.map((p) => p.message), [
-    'Same name as a-first ("dup"), so Cursor loads only one of them',
+  const errors = (id) => (by(id).problems || []).filter((p) => p.severity === 'error');
+  assert.deepEqual(errors('p/skills/a-first'), []);
+  assert.deepEqual(errors('p/skills/b-second').map((p) => [p.line, p.message]), [
+    [1, 'Same name as a-first ("dup"), so Cursor loads only one of them'],
   ]);
-  assert.equal(by('p/skills/b-second').problems[0].line, 1);
-  assert.equal(by('p/skills/b-second').problems[0].severity, 'error');
   assert.deepEqual(by('p/skills/dup').problems.map((p) => p.message), [
     'Same name as a-first ("dup"), so Cursor loads only one of them',
   ]);
@@ -525,6 +525,35 @@ test('skills (and rules) of one plugin with the same name: the later ones get a 
   const mixed = fixture(t);
   makePlugin(mixed, 'p', { skills: ['x'], rules: ['x.mdc'] });
   assert.ok(readCatalog(mixed).plugins[0].children.every((c) => !c.problems));
+});
+
+test('a skill whose name differs from its folder has a warning that no push asks about', (t) => {
+  const root = fixture(t);
+  makePlugin(root, 'p', {});
+  const skill = (head) => `---\n${head}description: d\n---\nb\n`;
+  writeFile(root, 'p/skills/quick-review/SKILL.md', skill('# a note\nname: "Quick review" # shown\n'));
+  writeFile(root, 'p/skills/Cased/SKILL.md', skill('name: cased\n'));
+  writeFile(root, 'p/skills/same/SKILL.md', skill('name: " same "\n'));
+  writeFile(root, 'p/skills/none/SKILL.md', skill(''));
+  writeFile(root, 'p/skills/blank/SKILL.md', skill('name: "  "\n'));
+  writeFile(root, 'p/skills/broken/SKILL.md', '---\nname: Other\ndescription: a: b\n---\nb\n');
+  const declared = (dir, skills) => {
+    writeFile(root, `${dir}/.cursor-plugin/plugin.json`, JSON.stringify({ name: dir, skills }));
+    writeFile(root, `${dir}/SKILL.md`, skill('name: Root name\n'));
+  };
+  declared('single', ['.']); // its folder is the plugin's
+  writeFile(root, 'p/rules/r.mdc', '---\nname: other\nalwaysApply: true\n---\nb\n');
+  const catalog = readCatalog(root, { view: 'all' });
+  const found = catalog.plugins.flatMap((p) => p.children).flatMap((c) => (c.problems || []).map((p) => [c.id, p]));
+  const names = found.filter(([, p]) => p.message.includes('same name'));
+  assert.deepEqual(names.map(([id, p]) => [id, p.line, p.severity, p.message]).sort(), [
+    ['p/skills/Cased', 2, 'warning', 'The skill\'s name is "cased" and its folder "Cased". Cursor expects the same name.'],
+    ['p/skills/quick-review', 3, 'warning', 'The skill\'s name is "Quick review" and its folder "quick-review". Cursor expects the same name.'],
+  ]);
+  const asked = (changed, text) => pushProblems({ catalog, repoDir: root, changed, readFile: () => text }).map((p) => p.message);
+  const file = 'p/skills/quick-review/SKILL.md';
+  assert.deepEqual(asked([file], 'b').filter((m) => !m.startsWith('Frontmatter')), [], 'only the broken one is asked about');
+  assert.ok(asked([file], '<<<<<<< HEAD\n=======\n>>>>>>> x\n').some((m) => m.startsWith('Conflict markers')), 'the file is still checked');
 });
 
 test('an mcp.json with comments and a trailing comma gives its servers, no warning and no problem', (t) => {

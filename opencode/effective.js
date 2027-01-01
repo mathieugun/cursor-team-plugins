@@ -10,7 +10,7 @@ const convert = require('./convert');
 const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 // plugins: those of one repository. selection: plugin id -> its entry in `selection.effective`.
-// Returns them in order, as { plugin, items }. Each item, in order: id, kind, name, openCodeName, description, warnings, file,
+// Returns them in order, as { plugin, items }. Each item, in order: id, kind, name, openCodeName, label (of a skill), description, warnings, file,
 // `selected` (what the user ticked) and `supported`; one that OpenCode can't load has a `reason`, and maybe a `state`.
 // Reads the text of the items: wrap it in `readStrictly` when a failed read must be an error.
 function effectivePlugins({ plugins, selection }) {
@@ -25,6 +25,7 @@ function effectivePlugins({ plugins, selection }) {
           kind: info.kind,
           name: info.name,
           openCodeName: info.openCodeName,
+          ...(info.label ? { label: info.label } : {}),
           description: info.description,
           warnings: info.warnings,
           file: convert.itemFile(child),
@@ -67,22 +68,24 @@ function namingOrder(effectives, lasting, entries = []) {
 
 const nameKey = (item) => `${item.kind} ${item.openCodeName || item.name}`;
 
-// What a list calls an item. An agent's OpenCode version can name it otherwise than its file, and OpenCode lists it by that
-// name: both are shown then.
-const shownName = ({ kind, name, openCodeName }) =>
-  (kind === 'agent' && openCodeName && openCodeName !== name ? `${name} (${openCodeName})` : name);
+// What a list calls an item: both names where they differ. An agent's OpenCode version can name it otherwise than its file, and
+// OpenCode lists it by that name. A skill has its ID, and the label that its file gives it.
+function shownName({ kind, name, openCodeName, label }) {
+  const [first, second] = kind === 'skill' ? [openCodeName || name, label] : [name, kind === 'agent' && openCodeName];
+  return second && second !== first ? `${first} (${second})` : first;
+}
 
-// Agent id -> its shown name. The OpenCode name is that of the version that runs (published: as `runningNames` takes it), so
+// Agent or skill id -> its shown name. The OpenCode name is that of the version that runs (published: as `runningNames` takes it), so
 // that an update that waits doesn't rename it; for one without any, that of the clone when it can load. None while what
 // runs can't be told (`unread`).
 function shownNames({ published, effectives }) {
   const versions = new Map(published.flatMap(({ items }) => items.map((item) => [item.id, item])));
   const names = new Map();
-  for (const item of effectives.flatMap(({ items }) => items).filter((one) => one.kind === 'agent')) {
+  for (const item of effectives.flatMap(({ items }) => items).filter((one) => one.kind === 'agent' || one.kind === 'skill')) {
     const runs = versions.get(item.id);
-    const openCodeName = (runs?.supported && runs.openCodeName) || (item.supported && !runs?.unread && item.openCodeName);
-    if (openCodeName) {
-      names.set(item.id, shownName({ ...item, openCodeName }));
+    const named = (runs?.supported && runs) || (item.supported && !runs?.unread && item);
+    if (named) {
+      names.set(item.id, shownName({ ...item, openCodeName: named.openCodeName, label: named.label }));
     }
   }
   return names;

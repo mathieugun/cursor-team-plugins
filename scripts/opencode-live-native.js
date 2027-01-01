@@ -182,6 +182,29 @@ async function nativeScenario(tools) {
     await connected(['lint', 'tickets']);
   });
 
+  await step('a skill has its folder as ID and its name as label, in OpenCode and in the lists', async () => {
+    const SKILL = `team:${PLUGIN}/skills/git-release`;
+    const skills = async () => (await service().get('/api/skill', project)).map(({ id, name }) => [id, name]).filter(([id]) => /release/i.test(id));
+    put({ [`${PLUGIN}/skills/git-release/SKILL.md`]: '---\nname: Git Release\ndescription: Prepares a release\n---\nRELEASE\n' }, 'add a skill');
+    await rpc('syncNow');
+    await tick(SKILL);
+    await until('the skill is loaded', async () => JSON.stringify(await skills()) === '[["git-release","Git Release"]]');
+    await row(/^git-release \(Git Release\), skill/);
+    await shot('skill-names');
+    // the user's own, in a grouping folder and with another label: OpenCode would let the team's take its place
+    const own = path.join(project, '.opencode', 'skills', 'mine', 'git-release', 'SKILL.md');
+    fs.mkdirSync(path.dirname(own), { recursive: true });
+    fs.writeFileSync(own, '---\nname: My release\ndescription: Mine\n---\nOWN\n');
+    await rpc('syncNow');
+    await until('the user\'s skill is the one loaded', async () => {
+      await rpc('reload');
+      return JSON.stringify(await skills()) === '[["git-release","My release"]]';
+    });
+    assert.equal((await rows()).items.find((item) => item.id === SKILL).collision.winner, 'personal/project OpenCode item');
+    fs.rmSync(path.join(project, '.opencode'), { recursive: true });
+    await tick(SKILL, false);
+  });
+
   await step('a restart loads the accepted versions and a local checkout reflects uncommitted edits', async () => {
     await quit();
     killServer();

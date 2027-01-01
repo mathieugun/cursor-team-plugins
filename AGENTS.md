@@ -90,7 +90,7 @@ and installation only. Internals, platform limits and releases are in `docs/deve
   `codeVersions` (`keyOfDisk`, `codeOf`, `refusedLink` (no commit with a link is installed or pushed), `keyAt`, `readCode`, `isScript`: the code a commit holds, keys from content only), `pausing` (`ALL_KINDS`, `recordFile`,
   `updateRecord`, `baselineRecord`, `pausedItems`, `applyPauses` (`raw`, `held`), `componentsToAccept`, `keysOn`, `unreviewed`, `trustOwn`, `pausedBeyondOwn`, `commitOf`, `selfOf`, `codeAt`, `acceptedCommit`, `acceptedVersion`, `heldScripts`, `claimQuestion`, `loadPauses`, `acceptKeys`, `acceptPaused`, `acceptTurnedOn`, `pauseStateMatches`, the message texts: what an
   update changed that runs code stays paused until accepted; optional `kinds` filter defaults to `ALL_KINDS`), `teamLinks` (`SKIPPED`, `gitBlobOid`, `linkError`, `linkOnPath`, `linkOnDisk`, `linksInTree`, `inFolders`, `repoLink`:
-  symbolic links in team plugins, an error in both hosts), `gitCheck` (`checkGit`, `gitCheckMessage`: Check git's check and message), `context` (`itemContext`, `isHiddenSkill`,
+  symbolic links in team plugins, an error in both hosts), `gitCheck` (`checkGit`, `gitCheckMessage`: Check git's check and message), `context` (`itemContext`, `readKeys`,
   `splitGlobs`, `formatTokens`, `costOf`, `costLines`, `selectionCost`, `statusLines`, `perChat`, `itemLine`: the
   context cost estimate), `newRepo` (`scan`, `previewMarkdown`, `redactServer`, `stillSame`, `buildRepository`,
   `checkEmptyRemote`, `initAndCommit`, `pushNew`, `remoteBranchState`, `repositoryEntry`, `originalsOf`, `removeServers`,
@@ -139,7 +139,7 @@ and installation only. Internals, platform limits and releases are in `docs/deve
 - `biome.json`: read-only JavaScript correctness checks for `extension.js`, `lib/`, `opencode/`, `scripts/` and `test/`.
 - `opencode/`: standalone OpenCode plugin (`@mathieugun/opencode-team-plugins`, plain CommonJS, zero dependencies, shares
   `../lib/` directly): `package.json`, `index.js`, `paths.js`, `config.js` (and `setup.json`), `convert.js`, `collisions.js`, `agents.js`,
-  `effective.js` (what is active, for the publication and `getState`), `servers.js` (MCP variables), `connection.js` (server states), `snapshots.js`, `resolved.js`, `localClones.js` (the user's local clones, read in place by each session, never given to
+  `effective.js` (what is active, for the publication and `getState`), `skills.js` (ID, hidden), `servers.js` (MCP variables), `connection.js` (server states), `snapshots.js`, `resolved.js`, `localClones.js` (the user's local clones, read in place by each session, never given to
   git), `manager.js`, `marks.js` (update marks), `presets.js` (what each answer shows and each action writes), `additions.js` (temporary additions, in memory), `cost.js` (the estimate), `setupView.js` (My setup of a project), `rpc.js`,
   `README.md`, and self-contained Desktop GUI `gui/` (`plugin.toml`, `app.js`, `init.js`, `tree.js` and
   `setupRows.js`: the rows, `presets.js`, `presetDialog.js`, `temporaryDialog.js`, `currentSetup.js`).

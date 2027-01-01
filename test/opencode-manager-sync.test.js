@@ -270,7 +270,7 @@ test('a sync by another project during a publication never mixes two versions', 
 
   // after the files are copied
   const skill = 'review/skills/code-review/SKILL.md';
-  push({ [skill]: '---\nname: later-name\ndescription: d\n---\nlater\n' });
+  push({ [skill]: '---\nname: code-review\ndescription: later text\n---\nlater\n' });
   fs.appendFileSync(path.join(clone, 'review/commands/review-pr.md'), '\nmore\n');
   resolvedLib.writeResolved = (...args) => {
     pull();
@@ -278,10 +278,10 @@ test('a sync by another project during a publication never mixes two versions', 
   };
   await mgr.rebuildAndPublish();
   resolvedLib.writeResolved = writeResolved;
-  const published = () => resolvedLib.readResolved(mgr.paths.resolvedFile).items.find((i) => i.id.endsWith('/code-review')).openCodeName;
-  assert.equal(published(), 'code-review');
+  const published = () => resolvedLib.readResolved(mgr.paths.resolvedFile).items.find((i) => i.id.endsWith('/code-review')).description;
+  assert.notEqual(published(), 'later text');
   await mgr.rebuildAndPublish();
-  assert.equal(published(), 'later-name');
+  assert.equal(published(), 'later text');
 });
 
 test('the settings page ticks what the publication holds, in the same order', async (t) => {

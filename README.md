@@ -349,6 +349,7 @@ to `${CURSOR_PLUGIN_ROOT}/scripts/run.py`. Sibling folders such as `../shared/` 
 
 Before pushing, the extension checks changed plugins for issues Cursor silently drops (invalid YAML frontmatter,
 missing descriptions, invalid JSON, conflict markers) and reports them in the view, Problems panel and push dialog.
+A skill whose `name` isn't the name of its folder has a warning too, but not in the push dialog.
 
 Background updates keep your local changes on top of new team commits. If the same lines conflict, updates pause until
 you push to a new branch or discard. If you edit the same file differently in the copy and the repository before

@@ -6,7 +6,7 @@
 const { costOf, costLines, formatTokens, perChat } = require('../lib/context');
 
 const UNIT = 'in each request of a new chat';
-// The entry of a skill in the list that the model is given: these characters, its name twice and its description.
+// The entry of a skill in the list that the model is given: these characters, its ID, its label and its description.
 const SKILL_ENTRY = 85;
 // `- <name>: <description>` and its line end, for an agent that the model can start.
 const AGENT_LINE = 5;
@@ -22,7 +22,7 @@ function contextOf(item) {
   }
   const described = (chars) => ({ apply: 'description', chars: chars + String(item.description || '').length });
   if (item.kind === 'skill') {
-    return item.autoinvoke === false ? { apply: 'hidden', chars: 0 } : described(SKILL_ENTRY + 2 * item.openCodeName.length);
+    return item.autoinvoke === false ? { apply: 'hidden', chars: 0 } : described(SKILL_ENTRY + item.openCodeName.length + (item.label || item.openCodeName).length);
   }
   // without a mode an agent is `all`, which the model can start
   if (item.kind === 'agent' && item.agent.mode !== 'primary' && !item.agent.hidden) {

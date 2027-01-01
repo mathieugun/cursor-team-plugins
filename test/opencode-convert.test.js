@@ -75,7 +75,8 @@ test('classifyPlugin classifies supported items and reports unsupported items wi
   const { supported, unsupported } = convert.classifyPlugin(plugin);
 
   const supNames = supported.map(({ info }) => `${info.kind}:${info.openCodeName}`);
-  assert.ok(supNames.includes('skill:renamed-skill'));
+  assert.ok(supNames.includes('skill:my-skill'), 'the folder is the ID');
+  assert.equal(supported.find(({ info }) => info.kind === 'skill').info.label, 'renamed-skill');
   assert.ok(supNames.includes('rule:always'));
   assert.ok(!supported.some(({ info }) => info.kind === 'agent'), 'no agent is translated');
 
@@ -157,18 +158,70 @@ test('a published server whose file says "disabled: true", or can\'t be used, gi
   assert.deepEqual([read({ ...server, disabled: true }), read({ type: 'remote' }), convert.withContent(item, '{')], [null, null, null]);
 });
 
-test('disable-model-invocation hides a skill for the values that count in Cursor, and nothing else has it', () => {
-  const text = (line) => `---\nname: s\ndescription: d\n${line}\n---\nb\n`;
-  const read = (kind, raw) => convert.withContent({ kind, name: 's' }, raw).autoinvoke;
-  const values = { true: false, True: false, TRUE: false, 'true # why': false, false: undefined, '"true"': undefined, yes: undefined, tRUE: undefined, '': undefined };
-  for (const [value, expected] of Object.entries(values)) {
-    const raw = text(`disable-model-invocation: ${value}`);
-    assert.equal(read('skill', raw), expected, value);
-    assert.equal(itemContext('skill', raw).apply === 'hidden', expected === false, value);
+// Each as OpenCode 2.7.0 took it in a personal skill (request 109).
+test('the model is offered a skill as OpenCode would offer a personal one', () => {
+  const text = (lines) => `---\nname: s\ndescription: d\n${lines}\n---\nb\n`;
+  const read = (kind, raw) => convert.withContent({ id: 'r:p/skills/s', kind, name: 's' }, raw).autoinvoke;
+  const hidden = (lines, expected, why = lines) => assert.equal(read('skill', text(lines)), expected ? false : undefined, why);
+  const DISABLED = 'disable-model-invocation: true\n';
+  for (const value of ['true', 'True', 'tRue', 'yes', 'on', '1', '"true"', '"yes"', '\'1\'', 'true # why']) {
+    hidden(`disable-model-invocation: ${value}`, true);
+    hidden(`${DISABLED}metadata:\n  opencode/autoinvoke: ${value}`, false);
   }
-  assert.equal(read('skill', text('disable-model-invocation: true').replaceAll('\n', '\r\n')), false);
-  assert.equal(read('skill', 'disable-model-invocation: true\n'), undefined);
+  for (const value of ['false', 'False', 'fAlse', 'no', 'off', 'OFF', '0', '"no"', '\'false\'', '" false "', '  FALSE   # x']) {
+    hidden(`disable-model-invocation: ${value}`, false);
+    hidden(`metadata:\n  opencode/autoinvoke: ${value}`, true);
+  }
+  // neither: the other key decides
+  for (const value of ['', 'null', 'n', 'y', '2', 'junk']) {
+    hidden(`disable-model-invocation: ${value}`, false);
+    hidden(`metadata:\n  opencode/autoinvoke: ${value}`, false);
+    hidden(`${DISABLED}metadata:\n  opencode/autoinvoke: ${value}`, true);
+  }
+  for (const lines of [
+    'metadata:\n  "opencode/autoinvoke": false',
+    'metadata: # c\n  # d\n  other: x\n\n  opencode/autoinvoke: false',
+    'metadata: { opencode/autoinvoke: false }',
+    'metadata: {"opencode/autoinvoke": false, a: 1}',
+    'metadata: {"opencode/autoinvoke":false}',
+    'metadata: {a: [1, 2], opencode/autoinvoke: no}',
+    'metadata: {\n  opencode/autoinvoke: false\n  }',
+    'metadata: { note: "PR #42, a: {", opencode/autoinvoke: false } # why',
+    'metadata: {\n  a: 1, # b, opencode/autoinvoke: true\n  opencode/autoinvoke: false # no }\n  }',
+  ]) {
+    hidden(lines, true);
+  }
+  for (const lines of [
+    'opencode/autoinvoke: false',
+    'metadata: text',
+    'metadata:\n  opencode:\n    autoinvoke: false',
+    'metadata:\n    a:\n      opencode/autoinvoke: false',
+    'metadata: {a: {opencode/autoinvoke: false}}',
+    'metadata: [{ opencode/autoinvoke: false }]',
+    'metadata: { note: ", opencode/autoinvoke: false" }',
+  ]) {
+    hidden(lines, false);
+  }
+  assert.equal(read('skill', text('metadata:\n  opencode/autoinvoke: false').replaceAll('\n', '\r\n')), false);
+  assert.equal(read('skill', 'disable-model-invocation: true\n'), undefined, 'no frontmatter');
   // always in Cursor's context; OpenCode has no such skill, so the other key counts
-  assert.equal(read('skill', text('disable-model-invocation: true\nalwaysApply: true')), false);
+  hidden(`${DISABLED}alwaysApply: true`, true);
   assert.equal(read('command', text('disable-model-invocation: true')), undefined);
+});
+
+test('a hidden skill costs nothing in Cursor only for the value that Cursor takes', () => {
+  const apply = (value) => itemContext('skill', `---\nname: s\ndescription: d\ndisable-model-invocation: ${value}\n---\nb\n`).apply;
+  assert.deepEqual(['true', 'TRUE', 'true # why', 'yes', '"true"', 'false'].map(apply), ['hidden', 'hidden', 'hidden', 'description', 'description', 'description']);
+});
+
+test('the ID of a skill is its folder, and the plugin for one at the root', () => {
+  const named = (id, name, raw) => {
+    const { openCodeName, label } = convert.withContent({ id, kind: 'skill', name, openCodeName: 'Of an earlier version' }, raw);
+    return [openCodeName, label];
+  };
+  const labelled = '---\nname: Git Release\ndescription: d\n---\nb\n';
+  assert.deepEqual(named('team:tools/skills/git-release', 'git-release', labelled), ['git-release', 'Git Release']);
+  assert.deepEqual(named('team:tools/skills/a/same', 'same', 'b\n'), ['same', '']);
+  assert.deepEqual(named('team:single/skills/SKILL.md', 'Git Release', labelled), ['single', 'Git Release']);
+  assert.deepEqual(named('team:single/skills/SKILL.md', '.', 'b\n'), ['single', '']);
 });

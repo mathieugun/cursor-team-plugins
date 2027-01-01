@@ -40,6 +40,7 @@ test('what an item costs is what OpenCode sends for it', () => {
   const skill = (more) => ({ kind: 'skill', openCodeName: 'security-check', description: 'Check a change for secrets, injections and unsafe defaults.', ...more });
   assert.deepEqual(costLib.contextOf(skill()), { apply: 'description', chars: entryOf(skill().openCodeName, skill().description).length });
   assert.equal(costLib.contextOf(skill({ description: '' })).chars, entryOf('security-check', '').length);
+  assert.equal(costLib.contextOf(skill({ label: 'A check' })).chars, entryOf('security-check', skill().description).length - 'security-check'.length + 'A check'.length);
   assert.deepEqual(costLib.contextOf(skill({ autoinvoke: false })), { apply: 'hidden', chars: 0 });
   assert.deepEqual(costLib.contextOf({ kind: 'rule', body: '\n  Be kind.  \n' }), { apply: 'always', chars: 8 });
   const agent = (more) => ({ kind: 'agent', openCodeName: 'reviewer', description: 'Reviews a diff for the live test.', agent: more });

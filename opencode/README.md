@@ -264,7 +264,7 @@ Git, the folder that was opened, so that a subfolder of it is another project.
   you accept the new one, or it isn't used until you accept it. The same line is on a file opened from a preset or from **Active items**.
 - An agent whose OpenCode version names it otherwise than its file is shown with both names, such as `reviewer (trusted-audit)`: its
   file is `reviewer.md`, and OpenCode lists it as `trusted-audit`. Lists, previews and searches have both. While an update waits for
-  your review, the name is that of the version that runs.
+  your review, the name is that of the version that runs. A skill with a label of its own has both names too, its ID first.
 - The tree opens by itself at an item that needs attention (paused, new, updated, or with a warning). Fold it, and it stays folded until another does.
 - **Sync** and, on the settings page, **Remove** show when the pointer is on a repository, and in its right-click menu. A local clone has
   **Remove** only. Repositories are added and removed on the settings page (**Manage repositories…** under the panel's tree opens it).
@@ -515,13 +515,30 @@ hooks and MCP files at the plugin root. Keep just one marketplace. Both layouts 
 
 | Item | Loaded? | Notes |
 | --- | --- | --- |
-| Skill (`skills/<name>/SKILL.md` or declared `skills`) | Yes | Registered from the snapshot with frontmatter-stripped body; supporting files preserved minus paused scripts. One with `disable-model-invocation: true` is registered too, but the model isn't offered it: its description stays out of the prompt. |
+| Skill (`skills/<name>/SKILL.md` or declared `skills`) | Yes | Registered from the snapshot with frontmatter-stripped body; supporting files preserved minus paused scripts. Its ID is the name of its folder, see [The name of a skill](#the-name-of-a-skill). One with `opencode/autoinvoke: false` below `metadata:`, or `disable-model-invocation: true`, is registered too, but the model isn't offered it: its description stays out of the prompt. The first of the two wins. |
 | Rule with `alwaysApply: true` | Yes | Injected as `{ type: "text", text }` via the session context hook; updates apply on the next turn. |
 | Other rules (`globs`, `description`-only, manual) | No | Shown as a faint row. |
 | Command (`commands/*.md\|mdc\|markdown\|txt`) | Yes | Expands `$ARGUMENTS` and `$1..$N` (single-pass); appends args when no placeholder is present. Quotes group words; a backslash is kept, as in `C:\docs\a.md`, except before a quote or a space (`my\ file`). `` !`cmd` `` stays literal and is never executed. |
 | Agent (`opencode/agents/**/*.md`) | Yes | Can be native or converted. |
 | MCP servers (`opencode/mcp.json`) | Yes | Each entry in `servers` has its own tick and review. |
 | Cursor hooks and custom commands, agents and servers declared in `plugin.json` | No | Only the shared content and OpenCode items can run. |
+
+### The name of a skill
+
+As in OpenCode, the ID of a skill is the name of its folder, and `name:` in `SKILL.md` is only a label. `skills/git-release/SKILL.md` with
+`name: Git Release` is the skill `git-release`, which lists show as `git-release (Git Release)`. The ID is what an agent's permissions and
+`@git-release` in a message use:
+
+```yaml
+permissions:
+  - { action: skill, resource: "*", effect: deny }
+  - { action: skill, resource: "git-release", effect: allow }
+```
+
+A plugin that is itself a skill (`"skills": ["."]` in `plugin.json`) gives it the name of the plugin. A team skill with the ID of one of
+yours, or of OpenCode, isn't loaded, and its row says so. Labels can be the same.
+
+Up to version 1.2.0 the ID was `name:`. A permission or an instruction that uses such a name has to be changed to the folder's.
 
 ## Agents
 

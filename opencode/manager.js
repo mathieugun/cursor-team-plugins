@@ -40,6 +40,7 @@ const resolved = require('./resolved');
 const { setupView, loadedEntries } = require('./setupView');
 const costLib = require('./cost');
 const mcpServers = require('./servers');
+const { skillId } = require('./skills');
 const snapshots = require('./snapshots');
 
 // Scripts, agents and the servers of opencode/mcp.json. Not Cursor's `mcp`, which OpenCode doesn't run.
@@ -493,14 +494,18 @@ function createManager({
   }
 
   // What classifyText says of an item of the published list, by the file that it has in the snapshot.
-  function keptVersion(child, { kind, file, openCodeName }) {
+  function keptVersion(child, { id, kind, name, file, openCodeName }) {
     try {
       const text = fs.readFileSync(file, 'utf8');
       if (kind === 'agent') {
         return convert.classifyText(child, text);
       }
-      // the clone may have another name
-      return { ...(kind === 'mcp' ? {} : convert.classifyText(child, text)), supported: true, openCodeName };
+      // the clone may have another name; that of a skill may be from an earlier version of this plugin
+      return {
+        ...(kind === 'mcp' ? {} : convert.classifyText(child, text)),
+        supported: true,
+        openCodeName: kind === 'skill' ? skillId({ id, name }) : openCodeName,
+      };
     } catch {
       return { supported: false, unread: true };
     }

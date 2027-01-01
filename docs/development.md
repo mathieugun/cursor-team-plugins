@@ -848,8 +848,8 @@ before and after each change. Shared items only contribute to savings when the f
 In OpenCode every view of a project takes names from `runningNames` (`opencode/effective.js`), over the items of `asPublished`
 (`manager.js`): an update that waits has another name and other permissions than what runs. `getState` always asks for them: a plugin
 that nobody ticks lists no pause, and would still run the versions accepted before.
-An agent's `name:` can differ from its file, so `shownName` gives `file (name)`, `shownNames` the name of the version that runs for each
-agent (none while its repository can't be read), and `shownCatalog` a copy of the catalog with those, for the labels that `lib/` makes
+An agent's `name:` can differ from its file, and a skill's from its folder, which is its ID (`opencode/skills.js`). So `shownName` gives
+`file (name)` or `ID (label)`, `shownNames` the names of the version that runs for each agent and skill (none while its repository can't be read), and `shownCatalog` a copy of the catalog with those, for the labels that `lib/` makes
 from it. It is a copy, only to display: publication, classification and git keep the names of the files. **Active items** takes the
 name that the project loaded (`loadedOf` in `index.js`), which a failed reload leaves behind.
 
@@ -1218,6 +1218,8 @@ blobs with `git cat-file --batch` into an in-memory `fs` passed to `readCatalog`
   carries `problems` (frontmatter, description, agent body, conflict markers, same name as an earlier skill or rule), a
   plugin carries those of its `plugin.json` and MCP files, the catalog those of `marketplace.json` and of the warnings
   that are not about one loaded plugin. `warnings` keep their texts (they are logged).
+- A skill whose `name:` isn't its folder's name has a warning (`nameProblem`, in Cursor only), as Cursor's documentation wants them the same.
+  It has `push: false`, and `pushProblems` leaves it out: Cursor loads the skill, and two names are right in OpenCode.
 - `pushProblems` (before **Commit and push** and **Push to a new branch…**, `confirmChecks` in `extension.js`) keeps the
   repository-level problems, those of the plugins that contain a path the push carries (`sync.changedPaths`: the status
   files, and the files of the unpushed commits) and, for a changed file outside any item, a conflict marker check. The
@@ -1371,8 +1373,7 @@ blobs with `git cat-file --batch` into an in-memory `fs` passed to `readCatalog`
   `` ` ``, `%`, `!`, text after a closing quote or bracket, a quote or bracket never closed, a duplicate key, bad
   indentation) and may miss rarer errors (a plain value with a ` #` comment followed by an indented `key: value` line,
   errors inside nested maps beyond a plain `key: value`). A rule without a description that is neither `alwaysApply`
-  nor glob-attached and a command without a description are not flagged. A skill folder that differs from its `name`
-  and relative links to missing files are not checked. Hooks, scripts and other assets get only the conflict marker
+  nor glob-attached and a command without a description are not flagged. Relative links to missing files are not checked. Hooks, scripts and other assets get only the conflict marker
   check, and only in changed files at push time. Diagnostics and
   `ReadLints` were not probed in a Remote-SSH window. The problems of a repository that is not loaded (listed twice,
   hidden by name) are not shown or published.

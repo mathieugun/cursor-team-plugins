@@ -1369,6 +1369,8 @@ async function fakeModel() {
   const requests = [];
   // A request to read `file` gets a call of the read tool for it, in place of "OK".
   const readFile = { asked: '', file: '' };
+  // And a request with `asked` a call of the skill tool, for the skill `id`.
+  const loadSkill = { asked: '', id: '' };
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (chunk) => { body += chunk; });
@@ -1377,19 +1379,21 @@ async function fakeModel() {
       requests.push(request);
       const last = request.messages.at(-1);
       const read = request.tools?.map((t) => t.function).find((f) => f.name === 'read');
-      const call = read && readFile.asked && last.role === 'user' && JSON.stringify(last.content).includes(readFile.asked);
+      const asks = (text) => text && last.role === 'user' && JSON.stringify(last.content).includes(text);
+      const call = (read && asks(readFile.asked) && ['call_1', 'read', { [read.parameters.required[0]]: readFile.file }])
+        || (request.tools?.length > 0 && asks(loadSkill.asked) && ['call_2', 'skill', { id: loadSkill.id }]);
       const part = (delta, reason = null) => `data: ${JSON.stringify({
         id: 'x', object: 'chat.completion.chunk', created: 1, model: 'fake', choices: [{ index: 0, delta, finish_reason: reason }],
       })}\n\n`;
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       const answer = call
-        ? { role: 'assistant', tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: 'read', arguments: JSON.stringify({ [read.parameters.required[0]]: readFile.file }) } }] }
+        ? { role: 'assistant', tool_calls: [{ index: 0, id: call[0], type: 'function', function: { name: call[1], arguments: JSON.stringify(call[2]) } }] }
         : { role: 'assistant', content: 'OK' };
       res.end(`${part(answer)}${part({}, call ? 'tool_calls' : 'stop')}data: [DONE]\n\n`);
     });
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  return { requests, readFile, url: `http://127.0.0.1:${server.address().port}/v1`, close: () => server.close() };
+  return { requests, readFile, loadSkill, url: `http://127.0.0.1:${server.address().port}/v1`, close: () => server.close() };
 }
 
 // Names the model in OpenCode's settings.
@@ -1486,6 +1490,34 @@ async function commandLineScenario({ step, start, root, data, configDir, project
         assert.match(skill('hidden-note').content, /HIDDEN TEAM TEXT/);
       });
       fs.writeFileSync(localSkill, text);
+    });
+
+    await step('a skill has its folder as ID: an agent that may load only that one is offered it, and loads it', async () => {
+      const text = fs.readFileSync(localSkill, 'utf8');
+      fs.writeFileSync(localSkill, text.replace(/^name: .*$/m, 'name: A label (of) "mine"'));
+      const settings = path.join(configDir, 'opencode.json');
+      const before = fs.readFileSync(settings, 'utf8');
+      const only = (resource) => ({ description: 'x', mode: 'primary', permissions: [{ action: 'skill', resource: '*', effect: 'deny' }, { action: 'skill', resource, effect: 'allow' }] });
+      fs.writeFileSync(settings, JSON.stringify({ ...JSON.parse(before), agents: { limited: only('local-note') } }));
+      Object.assign(model.loadSkill, { asked: 'LOAD THE SKILL', id: 'local-note' });
+      try {
+        await serve(async ({ server, address, password }) => {
+          const skill = (await server.get('/api/skill', project)).find((s) => s.id === 'local-note');
+          assert.equal(skill?.name, 'A label (of) "mine"');
+          const from = model.requests.length;
+          const session = start(['run', '--server', address, '--model', 'fake/fake', '--agent', 'limited', '--format', 'json', 'LOAD THE SKILL'], { OPENCODE_PASSWORD: password });
+          await until('the session ends', () => session.ended(), 30000);
+          const sent = model.requests.slice(from);
+          const offered = JSON.stringify(sent).match(/<id>[^<]*<\/id>/g);
+          assert.deepEqual([...new Set(offered)], ['<id>local-note</id>'], 'the only skill that it is offered');
+          const result = sent.flatMap((r) => r.messages).find((m) => m.role === 'tool' && m.tool_call_id === 'call_2');
+          assert.match(JSON.stringify(result?.content) || '', /LOCAL EDITED TEXT/, session.output());
+        });
+      } finally {
+        model.loadSkill.asked = '';
+        fs.writeFileSync(settings, before);
+        fs.writeFileSync(localSkill, text);
+      }
     });
 
     await step('a command-line session runs the accepted MCP server and not the paused one', async () => {

@@ -1,7 +1,7 @@
 'use strict';
 
-// The two names of an agent whose OpenCode version names it otherwise than its file, and the line of an opened file that
-// waits for a review (request 106).
+// The two names of an agent or a skill whose file names it otherwise than its path (requests 106 and 109), and the line of an opened file that
+// waits for a review.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -136,13 +136,19 @@ test('a disabled update keeps the name that runs, a new agent has the one it wou
   assert.deepEqual([off.name, off.paused.reason], ['reviewer (trusted-audit)', 'changed']);
   const added = rowsIn(state).find((i) => i.id === `${REVIEW}/opencode/agents/team/auditor.md`);
   assert.deepEqual([added.name, added.paused.reason, added.published], ['team/auditor (auditor)', 'added', false]);
-  // what isn't an agent keeps its name, and no row has a second field for it
-  assert.ok(rowsIn(state).filter((i) => i.kind !== 'agent').every((i) => !i.name.includes('(')));
-  const quick = { repoKey: m.key, id: `${REVIEW}/skills/quick`, kind: 'skill', name: 'quick', openCodeName: 'Quick review' };
-  assert.equal(rowsIn(state).find((i) => i.id === quick.id).name, 'quick');
+  // the others keep their name, and no row has a second field for it
+  assert.ok(rowsIn(state).filter((i) => !['agent', 'skill'].includes(i.kind)).every((i) => !i.name.includes('(')));
+  // a skill: its ID and its label
+  const shown = 'quick (Quick review)';
+  assert.deepEqual(rowsIn(state).filter((i) => i.kind === 'skill').map((i) => i.name).sort(), ['code-review', shown, 'security-check', 'write-readme']);
+  const quick = { repoKey: m.key, id: `${REVIEW}/skills/quick`, kind: 'skill', name: 'quick', openCodeName: 'quick', label: 'Quick review' };
   for (const id of [quick.id, `${REVIEW}/skills/gone`]) {
-    assert.deepEqual(activeNames(await m.mgr.getState({ loadedItems: [{ ...quick, id }] })), ['quick'], 'a skill has one name');
+    assert.deepEqual(activeNames(await m.mgr.getState({ loadedItems: [{ ...quick, id }] })), [shown]);
   }
+  // a reload that failed leaves the label that was loaded
+  assert.deepEqual(activeNames(await m.mgr.getState({ loadedItems: [{ ...quick, label: 'Older' }] })), ['quick (Older)']);
+  const list = await picker(m);
+  assert.ok(drawn.picker(list, 'Quick review').includes(shown) && drawn.picker(list, 'quick').includes(shown));
   assert.ok(rowsIn(state).every((i) => !Object.hasOwn(i, 'openCodeName')));
 
   await m.mgr.acceptPaused({ ids: [AGENT] });

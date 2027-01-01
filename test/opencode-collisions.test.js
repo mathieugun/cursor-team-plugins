@@ -55,9 +55,10 @@ test('discoverLocalItems scans project ancestors, global XDG, compat dirs, and m
     managedDir: managed,
   });
 
-  for (const s of ['managed-skill', 'global-skill', 'claude-named', 'home-agent-skill', 'ws-skill', 'from-json', 'proj-claude', 'proj-agents']) {
+  for (const s of ['managed-skill', 'global-skill', 'claude-skill', 'home-agent-skill', 'ws-skill', 'from-json', 'proj-claude', 'proj-agents']) {
     assert.ok(local.skills.has(s), `missing skill ${s}`);
   }
+  assert.ok(!local.skills.has('claude-named'), 'the `name:` of a skill is no ID');
   for (const c of ['managed-cmd', 'sub/global-cmd', 'jsonc-cmd', 'ws-json-cmd', 'proj-cmd']) {
     assert.ok(local.commands.has(c), `missing command ${c}`);
   }
@@ -66,7 +67,39 @@ test('discoverLocalItems scans project ancestors, global XDG, compat dirs, and m
   }
 });
 
-test('resolveCollisions prioritizes built-ins > local > deterministic team order; rules never collide', () => {
+// The IDs that OpenCode 2.7.0 gave to these files (request 109).
+test('the skills of a source are found and named as OpenCode does', (t) => {
+  const home = tmpDir();
+  t.after(() => rmDir(home));
+  const skills = path.join(home, '.config/opencode/skills');
+  for (const file of [
+    'quick-review/SKILL.md', 'teams/release/SKILL.md', 'flat.md', '1/2/3/4/5/six/SKILL.md',
+    // none of these is one
+    'quick-review/inner/SKILL.md', 'teams/loose.md', 'upper.MD', '1/2/3/4/5/6/seven/SKILL.md', '.hidden/SKILL.md', 'node_modules/nm/SKILL.md', 'low/skill.md',
+  ]) {
+    writeFile(skills, file, '---\nname: Some label\n---\nx\n');
+  }
+  const project = path.join(home, 'project');
+  writeFile(project, '.claude/skills/SKILL.md', 'x'); // the folder is itself a skill
+  writeFile(project, '.claude/skills/below/SKILL.md', 'x');
+  // a file named in the settings, in both forms of the list
+  for (const [file, list] of [['opencode.json', ['./one/SKILL.md']], ['opencode.jsonc', { paths: ['./two/SKILL.md'] }]]) {
+    writeFile(project, file, JSON.stringify({ skills: list }));
+  }
+  for (const name of ['one', 'two']) {
+    writeFile(project, `${name}/SKILL.md`, '---\nname: Some label\n---\nx\n');
+  }
+  const found = collisions.discoverLocalItems({ projectDir: project, env: {}, home, platform: 'linux', managedDir: path.join(home, 'managed') }).skills;
+  assert.deepEqual([...found].sort(), ['flat', 'one', 'quick-review', 'release', 'six', 'skills', 'two']);
+});
+
+test('a name of the user\'s is theirs, also when OpenCode lists it beside its own', () => {
+  const items = [{ id: 'r:p/skills/mine', kind: 'skill', name: 'mine', openCodeName: 'mine' }];
+  const { collisions: found } = collisions.resolveCollisions({ items, builtins: { skills: ['mine'] }, local: { skills: ['mine'] } });
+  assert.equal(found.get(items[0].id).winner, 'personal/project OpenCode item');
+});
+
+test('resolveCollisions prioritizes local > built-ins > deterministic team order; rules never collide', () => {
   const items = [
     { id: 'r1:p1/skills/s-builtin', kind: 'skill', name: 's-builtin', openCodeName: 's-builtin' },
     { id: 'r1:p1/skills/s-local', kind: 'skill', name: 's-local', openCodeName: 's-local' },

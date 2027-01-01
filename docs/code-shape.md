@@ -765,7 +765,7 @@
   - `ctx.session.hook('context', ...)` pushes `{ type: 'text', text }` objects into `input.system`; plain strings are
     ignored.
   - `opencode.config.{agent,command,skill}` run after user plugins, so `editor.list()` inside transforms contains
-    built-ins only; `opencode/collisions.js` scans OpenCode's discovery paths (project ancestors, global XDG/compat
+    built-ins only (in 2.7.0 that of the skills has the user's and the project's too, see request 109); `opencode/collisions.js` scans OpenCode's discovery paths (project ancestors, global XDG/compat
     dirs, managed dir) at load time.
   - `ctx.rpc.register` validates every method `input`, `output`, `errors[type]`, and `events[name].schema` using
     Standard Schema (`'~standard' in schema`), collapses undeclared error types to `rpc.internal`, and `rpcCtx.error(code, message)`
@@ -1122,9 +1122,14 @@
     - The text of the rules and the skill list is in every request to the model, also after a tool call, but not in the one for the title.
       In an open chat a rule goes at the next message, while the skill list stays and a `<system-update>` message names what changed.
       A description of 3,500 characters wasn't cut. `editor.add` takes `autoinvoke: false`, which keeps a skill out of that list;
-      OpenCode sets it itself for a skill file with `disable-model-invocation: true`. A team skill goes through `editor.add`, so the plugin
-      reads the key (`isHiddenSkill` in `lib/context.js`, the values that count in Cursor). With `alwaysApply: true` as well, Cursor puts the
+      OpenCode sets it itself for a skill file with `disable-model-invocation: true`, or `opencode/autoinvoke: false` below `metadata:`, which
+      wins. A team skill goes through `editor.add`, so the plugin reads both (`isHidden` in `opencode/skills.js`), with the values that OpenCode
+      takes: `true`, `yes`, `on`, `1` and `false`, `no`, `off`, `0`, in any case, also quoted (2.7.0, request 109). With `alwaysApply: true` as well, Cursor puts the
       skill in every chat; OpenCode has no such skill, and it is hidden there.
+    - Skills (2.7.0, request 109): the ID is the folder's name and `name:` a label. Permissions and `@` take the ID only, and the model is given both.
+      `editor.add` with an ID that is there replaces that skill without an error, also the user's: `resolveCollisions` is what protects it. So
+      `namesFromList` takes the IDs of skills and not their labels, and the user's names are looked up before OpenCode's own, whose list has both.
+      `withContent` works the ID out from the item's path, as a list published by 1.2.0 or older holds the `name:`.
     - A composer pill's `show` is called on `Refresh()`, a change of chat, a reconnection and any activity of the plugin (a timer,
       an answer), and not in 5 idle seconds. In an unsent chat it gets a `directory` and an empty `sessionId`. OpenCode opens such
       a chat in the home folder. The pill shows in a window of 420 points; a panel without a `mobile` view goes below 768.

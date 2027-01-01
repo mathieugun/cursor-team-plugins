@@ -4,11 +4,12 @@
 // shared files. The catalog reads agents and servers from the plugin's `opencode/` folder (lib/openCode.js).
 
 const fs = require('fs');
-const { isHiddenSkill, itemContext } = require('../lib/context');
+const { itemContext } = require('../lib/context');
 const { frontmatterFieldFromLines, splitFrontmatter } = require('../lib/frontmatter');
 const { STATES, parseAgent, parseServer, serverIn } = require('../lib/openCode');
 const { noteReadError } = require('../lib/strictRead');
 const { contextOf } = require('./cost');
+const { isHidden, skillId } = require('./skills');
 
 // The state shown for an item that has no OpenCode version.
 const NOT_CONVERTED = STATES.notConverted;
@@ -198,15 +199,10 @@ function classifyChild(_plugin, child) {
   const description = base.description || (lines ? frontmatterFieldFromLines(lines, 'description').trim() : '');
 
   if (child.kind === 'skill') {
-    const fmName = lines ? frontmatterFieldFromLines(lines, 'name').trim() : '';
-    const info = {
-      ...base,
-      supported: true,
-      openCodeName: fmName || child.name,
-      description,
-    };
+    const info = { ...base, supported: true, description };
+    const given = withContent(info, raw);
     // never child.context, which is what Cursor sends: that of the item as a session gives it
-    return { ...info, context: contextOf(withContent(info, raw)) };
+    return { ...info, openCodeName: given.openCodeName, label: given.label, context: contextOf(given) };
   }
 
   if (child.kind === 'rule') {
@@ -307,8 +303,18 @@ function classifyText(child, raw) {
   return loaded ? { supported: true, openCodeName: loaded.openCodeName, context: contextOf(loaded), permissions: loaded.agent.permissions } : { supported: false };
 }
 
+// label: the skill's `name:`, or '' without one. OpenCode then shows its ID.
+function skillContent(item, lines, raw) {
+  return {
+    openCodeName: skillId(item),
+    label: lines ? frontmatterFieldFromLines(lines, 'name').trim() : '',
+    ...(isHidden(raw) ? { autoinvoke: false } : {}),
+  };
+}
+
 // A published item with its text: what a session gives to OpenCode. raw: the content of its file. null for an agent or a
 // server whose file can't be used: it must not load with other permissions, or run something else, than what is written.
+// A skill's ID never comes from the list, where an earlier version wrote its `name:`.
 function withContent(item, raw) {
   if (item.kind === 'mcp') {
     const { server } = parseServer(serverIn(raw, item.name));
@@ -327,7 +333,7 @@ function withContent(item, raw) {
     description: description || item.description || '',
     body: fm.body.trim(),
     ...(item.kind === 'command' ? { hasShellBang: SHELL_BANG_RE.test(fm.body) } : {}),
-    ...(item.kind === 'skill' && isHiddenSkill(raw) ? { autoinvoke: false } : {}),
+    ...(item.kind === 'skill' ? skillContent(item, lines, raw) : {}),
   };
 }
 

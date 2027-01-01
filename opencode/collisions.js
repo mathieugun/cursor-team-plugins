@@ -105,42 +105,35 @@ function walkMarkdownFiles(base, maxDepth = 16) {
   return out;
 }
 
-function addSkillFromFile(skills, skillFile, fallbackName) {
-  const text = readText(skillFile);
-  if (text === null) {
-    return;
-  }
-  const fmName = frontmatterField(text, 'name').trim();
-  const name = fmName || fallbackName;
-  if (name) {
-    skills.add(name);
-  }
-}
+const SKILL_DEPTH = 6;
 
-function scanSkillsDir(skills, dir) {
-  if (!isDir(dir)) {
-    return;
-  }
-  const rootSkill = path.join(dir, 'SKILL.md');
-  if (isFile(rootSkill)) {
-    addSkillFromFile(skills, rootSkill, path.basename(dir));
-  }
-  let entries;
-  try {
-    entries = fs.readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return;
-  }
-  for (const e of entries) {
-    const sub = path.join(dir, e.name);
-    if (!isDir(sub)) {
-      continue;
+// The IDs of the skills of a source, found as OpenCode does: a folder with SKILL.md is one skill, named after the folder and not
+// by `name:`, and isn't searched further. Others are grouping folders. An `.md` file counts at the top of the source only.
+function scanSkillsDir(skills, source) {
+  const visit = (dir, depth) => {
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
     }
-    const file = path.join(sub, 'SKILL.md');
-    if (isFile(file)) {
-      addSkillFromFile(skills, file, e.name);
+    // by the listed name: Windows and macOS also open `skill.md` as SKILL.md
+    if (entries.some((e) => e.name === 'SKILL.md') && isFile(path.join(dir, 'SKILL.md'))) {
+      skills.add(path.basename(dir));
+      return;
     }
-  }
+    for (const { name } of entries.filter((e) => !e.name.startsWith('.') && e.name !== 'node_modules')) {
+      const full = path.join(dir, name);
+      if (isDir(full)) {
+        if (depth < SKILL_DEPTH) {
+          visit(full, depth + 1);
+        }
+      } else if (depth === 0 && name.endsWith('.md') && isFile(full)) {
+        skills.add(name.slice(0, -'.md'.length));
+      }
+    }
+  };
+  visit(source, 0);
 }
 
 function scanOpenCodeConfigDir(result, dir, { includeCommandsAndAgents = true } = {}) {
@@ -220,7 +213,7 @@ function scanConfigFile(result, file) {
       }
       const target = path.isAbsolute(rawPath) ? rawPath : path.resolve(baseDir, rawPath);
       if (isFile(target) && path.basename(target).toLowerCase() === 'skill.md') {
-        addSkillFromFile(result.skills, target, path.basename(path.dirname(target)));
+        result.skills.add(path.basename(path.dirname(target)));
       } else if (isDir(target)) {
         scanSkillsDir(result.skills, target);
       }
@@ -233,7 +226,7 @@ function scanConfigFile(result, file) {
         }
         const target = path.isAbsolute(rawPath) ? rawPath : path.resolve(baseDir, rawPath);
         if (isFile(target) && path.basename(target).toLowerCase() === 'skill.md') {
-          addSkillFromFile(result.skills, target, path.basename(path.dirname(target)));
+          result.skills.add(path.basename(path.dirname(target)));
         } else if (isDir(target)) {
           scanSkillsDir(result.skills, target);
         }
@@ -364,13 +357,13 @@ function resolveCollisions({ items = [], builtins = {}, local = {} } = {}) {
       continue;
     }
     const name = item.openCodeName || item.name;
-    // OpenCode has no server of its own: the names in its editor are those of the user and the project
-    if (builtinSets[plural].has(name) && plural !== 'servers') {
-      collisions.set(item.id, { kind: 'builtin', name, winner: 'OpenCode built-in' });
-      continue;
-    }
+    // The user's first: OpenCode's editor lists theirs beside the built-in ones, and has no server of its own.
     if (localSets[plural].has(name) || (plural === 'servers' && builtinSets[plural].has(name))) {
       collisions.set(item.id, { kind: 'local', name, winner: 'personal/project OpenCode item' });
+      continue;
+    }
+    if (builtinSets[plural].has(name)) {
+      collisions.set(item.id, { kind: 'builtin', name, winner: 'OpenCode built-in' });
       continue;
     }
     const prev = teamWinners[plural].get(name);

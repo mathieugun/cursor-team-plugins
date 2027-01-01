@@ -1,7 +1,7 @@
 'use strict';
 
 // A skill whose frontmatter Cursor can't parse shows as a problem in the view and as a diagnostic (on the clone file and
-// on its registered copy). Either push command asks before continuing if the check fails. A failed queued write is reported.
+// on its registered copy). One whose name isn't its folder's has a warning, which no push asks about. Either push command asks before continuing if the check fails. A failed queued write is reported.
 
 const fs = require('fs');
 const path = require('path');
@@ -36,6 +36,18 @@ module.exports = {
     const clone = t.cloneDir();
     const skill = path.join(clone, 'review', 'skills', 'code-review', 'SKILL.md');
     const key = hook.states()[0].key;
+
+    t.step('a name that is not the folder\'s is a warning, and a push goes on to the commit message');
+    fs.writeFileSync(skill, FIXED.replace('name: code-review', 'name: Code review'));
+    await t.waitFor(() => t.find(ITEM)?.icon === 'warning', 'the code-review row to show a warning');
+    const [naming] = await t.waitFor(() => diagnosticsOf(skill), 'a diagnostic of the name');
+    assert.deepEqual([naming.severity, naming.line, naming.message],
+      ['warning', 2, 'The skill\'s name is "Code review" and its folder "code-review". Cursor expects the same name.']);
+    hook.clearCalls();
+    hook.respond(() => undefined);
+    await vscode.commands.executeCommand('teamPlugins.commitAndPush', { repo: key });
+    assert.deepEqual(t.messages('showWarningMessage'), []);
+    assert.equal(t.messages('showInputBox').length, 1, 'the commit message is asked');
 
     t.step('break the skill: unquoted description with ": "');
     fs.writeFileSync(skill, BROKEN);

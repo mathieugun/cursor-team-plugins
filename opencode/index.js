@@ -149,7 +149,8 @@ function realPath(folder) {
   }
 }
 
-function namesFromList(list) {
+// idsOnly: for skills, whose label is no name that another can take.
+function namesFromList(list, { idsOnly = false } = {}) {
   const out = new Set();
   if (!Array.isArray(list)) {
     return out;
@@ -159,7 +160,7 @@ function namesFromList(list) {
     if (typeof item === 'string' && item) {
       out.add(item);
     } else if (item && typeof item === 'object') {
-      if (typeof item.name === 'string' && item.name) {
+      if (typeof item.name === 'string' && item.name && !(idsOnly && item.id)) {
         out.add(item.name);
       }
       if (typeof item.id === 'string' && item.id) {
@@ -248,14 +249,14 @@ async function setup(ctx, options = {}) {
   // With what names it: the catalog may not have it any more while it still runs. `context`: what this version adds to each
   // request.
   const loadedOf = (item) => {
-    const { repoKey, id, kind, name, openCodeName, repoName, pluginId, pluginName } = item;
-    return { repoKey, id, kind, name, openCodeName, repoName, pluginId, pluginName, context: contextOf(item) };
+    const { repoKey, id, kind, name, openCodeName, label, repoName, pluginId, pluginName } = item;
+    return { repoKey, id, kind, name, openCodeName, ...(label ? { label } : {}), repoName, pluginId, pluginName, context: contextOf(item) };
   };
 
   // The path counts: a skill moved with the same text would lose its other files. So does the order. A server is as it is
   // written, without the values of its variables.
   const textOf = (items) => items
-    .map((item) => [item.repoKey, item.id, item.kind, item.openCodeName, item.description, item.body, item.file, item.agent, item.server, item.autoinvoke]);
+    .map((item) => [item.repoKey, item.id, item.kind, item.openCodeName, item.label, item.description, item.body, item.file, item.agent, item.server, item.autoinvoke]);
   // What a kind should have now. The rules of an agent also name the folders.
   const keyOf = (kind) => JSON.stringify([kind === 'agents' ? state.folders : null, textOf(state.active[kind])]);
   // What else the windows show of a project: also an item that isn't ticked, or a clone that can't be loaded any more.
@@ -696,7 +697,7 @@ async function setup(ctx, options = {}) {
       return;
     }
     try {
-      builtins[kind] = namesFromList(editor.list());
+      builtins[kind] = namesFromList(editor.list(), { idsOnly: kind === 'skills' });
       refreshLocalState();
     } catch {
       options.log?.(`cannot read the ${KINDS[kind].name}s of OpenCode`); // the state stays as it was: the next check looks again
@@ -727,7 +728,7 @@ async function setup(ctx, options = {}) {
       giveItems('skills', (skill) => {
         editor.add({
           id: skill.openCodeName,
-          name: skill.openCodeName,
+          name: skill.label || skill.openCodeName,
           description: skill.description,
           content: skill.body,
           path: path.resolve(skill.file),

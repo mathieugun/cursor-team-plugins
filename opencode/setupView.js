@@ -69,7 +69,7 @@ function activeItem(key, { found, ref }, { preset, choices, pausedScripts, suppl
   return {
     key, id: item.id, kind: item.kind, repo: plugin.repoName, plugin: plugin.displayName,
     // the name that was loaded: a reload that failed leaves another than Catalog's
-    name: ref.kind === 'agent' && ref.openCodeName ? shownName(ref) : item.name,
+    name: ['agent', 'skill'].includes(ref.kind) && ref.openCodeName ? shownName(ref) : item.name,
     note: [temporarily, ...warnings].filter(Boolean).join(' · '),
     // being temporary is nothing to warn about
     ...(temporarily ? { temporary: from.map((entry) => entry.id), quiet: warnings.length === 0, unusable } : {}),

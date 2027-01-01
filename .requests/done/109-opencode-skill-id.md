@@ -79,3 +79,43 @@ No alias for the old ID: OpenCode would list the skill twice.
 3. A skill with two names has the warning in the Cursor view and in OpenCode, and can be pushed. One without `name:` has none.
 4. What was ticked, and the presets, are the same after the update.
 5. `opencode/README.md` ("What loads") says which name is the ID, and the release notes say what to correct.
+
+## Measured before the plan (2027-01-01, OpenCode 2.7.0 on macOS, an isolated server and Desktop)
+
+- The ID is the name of the folder that has `SKILL.md`, also below grouping folders (`teams/release/SKILL.md` is `release`), and for a source
+  that is itself a skill (`extra/SKILL.md` is `extra`). A file `flat.md` at the root of `skills` is `flat`. `name:` is only the label.
+- `editor.add` takes an ID and a label that differ, and a label with spaces, brackets and quotes. It refuses a skill without a label.
+- A permission matches the ID only. With a rule for the label, the skill isn't offered and can't be loaded.
+- The model is given both: `<id>team-review</id>` and `<name>Team review label</name>`. Desktop's list after `@` shows and inserts the ID.
+- **`editor.add` with an ID that is there already replaces that skill, without an error**, also a personal one. So the search for names that are
+  taken is what protects the user's skills.
+- In a transform, `editor.list()` has the personal and project skills too, nested and flat ones included, and not only the built-in ones
+  that `docs/code-shape.md` names for 2.6.7. Two effects with version 1.2.0:
+  - A personal skill `other` with `name: labelled` keeps the team's `labelled` out, as `namesFromList` takes IDs and labels.
+  - For a personal skill in a grouping folder, or a flat file, the team's row names "OpenCode built-in" as the winner.
+- A root `SKILL.md` is a skill of the catalog only when `plugin.json` declares `skills: ["."]`. Without `name:`, it is called `.` today, in lists
+  and as the ID.
+- Two skills `a/same` and `b/same` of one plugin with different `name:` both load today. With the folder as the ID, `resolveCollisions` leaves out
+  the second and names the first.
+- A team skill in the folder `report` with another `name:` loads today. It then has the ID of a built-in skill, and is left out.
+- The published list (`resolved.json`) holds the folder's name beside the old ID, so the new ID can be taken from a list that an earlier
+  version wrote.
+- Before a push from Cursor, `confirmChecks` asks for every problem of a plugin that the push touches, also for a warning.
+- `opencode/autoinvoke: false` below `metadata:` hides a personal skill from the model, and a team skill is still offered: version 1.2.0 reads only
+  `disable-model-invocation`, and of that only a plain `true`. OpenCode reads `true`, `yes`, `on` and `1` as true, and `false`, `no`, `off` and
+  `0` as false, in any case and also in quotes, for both settings. `opencode/autoinvoke` wins when it has one of these values. It counts
+  only directly below `metadata:`, also as `{ ... }` and with a quoted key.
+- Baseline (878af1a, macOS, Node 24): 1968 tests, 1956 pass, 12 skipped, 0 fail, 47 s.
+
+## Decided with the user (2027-01-01)
+
+Reviewer: agy.
+
+- The warning shows in Cursor only: a skill with two names is valid in OpenCode, whose lists show both, as `git-release (Git Release)`. This
+  replaces "both editors" above, in the third point of the proposal and of the acceptance.
+- No question about it before a push.
+- The ID of a skill at the root of a plugin is the plugin's name.
+- Only IDs are compared with the user's own skills, never labels. Those in a grouping folder, and flat files, count as the user's in the text
+  of the row.
+- Also in this request: whether the model is offered a team skill follows both settings of OpenCode, read as OpenCode reads them.
+- The new ID and the setting work from a list that an earlier version published. Nothing else has to be carried over.
