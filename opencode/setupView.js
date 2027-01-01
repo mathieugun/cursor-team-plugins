@@ -9,6 +9,7 @@ const { buildCustomizationsNode, groupItems, isEmptySetup, scriptLine } = requir
 const statusBar = require('../lib/statusBar');
 const { onlyFrom, temporaryMembers } = require('../lib/temporary');
 const costLib = require('./cost');
+const { shownName } = require('./effective');
 const { ACCEPT_SCOPE, connectionNote, difference, wanted } = require('./gui/tree');
 
 const GONE = 'It is no longer in the repository. It stops when the repository can be published again.';
@@ -48,7 +49,7 @@ const suppliersText = (suppliers) =>
 function activeItem(key, { found, ref }, { preset, choices, pausedScripts, suppliers }) {
   if (!found) {
     return {
-      key, id: ref.id, kind: ref.kind, name: ref.name || ref.id, repo: ref.repoName || '', plugin: ref.pluginName || '',
+      key, id: ref.id, kind: ref.kind, name: (ref.name && shownName(ref)) || ref.id, repo: ref.repoName || '', plugin: ref.pluginName || '',
       note: '', checked: false, openable: false, gone: true,
       help: lines(ref.pluginName && `Plugin: ${ref.pluginName}`, ref.repoName && `Repository: ${ref.repoName}`, GONE,
         costLib.itemHelp(ref.kind, ref.context)),
@@ -66,7 +67,9 @@ function activeItem(key, { found, ref }, { preset, choices, pausedScripts, suppl
     scripts.length > 0 && `${count(scripts.length, 'script')} paused`,
   ].filter(Boolean);
   return {
-    key, id: item.id, kind: item.kind, name: item.name, repo: plugin.repoName, plugin: plugin.displayName,
+    key, id: item.id, kind: item.kind, repo: plugin.repoName, plugin: plugin.displayName,
+    // the name that was loaded: a reload that failed leaves another than Catalog's
+    name: ref.kind === 'agent' && ref.openCodeName ? shownName(ref) : item.name,
     note: [temporarily, ...warnings].filter(Boolean).join(' · '),
     // being temporary is nothing to warn about
     ...(temporarily ? { temporary: from.map((entry) => entry.id), quiet: warnings.length === 0, unusable } : {}),

@@ -846,7 +846,12 @@ loaded is blocked, never active. `lib/orderedPick.js` is Cursor's list. The esti
 and removal estimates use the active inventory. `costDifference` rounds the two context buckets separately
 before and after each change. Shared items only contribute to savings when the final supplier goes away.
 In OpenCode every view of a project takes names from `runningNames` (`opencode/effective.js`), over the items of `asPublished`
-(`manager.js`): an update that waits has another name and other permissions than what runs. `getState` asks for them only when something waits.
+(`manager.js`): an update that waits has another name and other permissions than what runs. `getState` always asks for them: a plugin
+that nobody ticks lists no pause, and would still run the versions accepted before.
+An agent's `name:` can differ from its file, so `shownName` gives `file (name)`, `shownNames` the name of the version that runs for each
+agent (none while its repository can't be read), and `shownCatalog` a copy of the catalog with those, for the labels that `lib/` makes
+from it. It is a copy, only to display: publication, classification and git keep the names of the files. **Active items** takes the
+name that the project loaded (`loadedOf` in `index.js`), which a failed reload leaves behind.
 
 `presetSession` checks the preview again under the setup lock. Adding leaves the stored setup untouched.
 `selectionChanges` supplies the same executable confirmation as switching presets. Keep writes a single
@@ -1518,7 +1523,7 @@ blobs with `git cat-file --batch` into an in-memory `fs` passed to `readCatalog`
   (`scripts/opencode-live-presets.js`) covers personal and team presets, `setup` (`scripts/opencode-live-setup.js`) My setup and Catalog in the panel,
   `temporary` (`scripts/opencode-live-temporary.js`) addition lifetime, overlap, confirmation and project isolation, and `current`
   (`scripts/opencode-live-current.js`) the control above the message box and its estimate against what a model is sent. `native`
-  (`scripts/opencode-live-native.js`) a neutral repository without Cursor files: its agent and servers, an update that waits and a restart. `first`
+  (`scripts/opencode-live-native.js`) a neutral repository without Cursor files: its agent and servers, an update that waits, a rename that waits and a restart. `first`
   (`scripts/opencode-live-first.js`) is the journey of `opencode/README.md` on the demo of `scripts/make-demo.js`, from an OpenCode without any
   setup to two projects, a restart, a paused agent and the command line. It checks the README's numbers and leaves its pictures (`settings.png`,
   `control.png` and `panel.png`, copied by hand to `docs/media/opencode-*.png`) in the run's folder with `--keep`; `TMPDIR=/private/tmp` gives

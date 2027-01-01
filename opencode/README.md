@@ -258,7 +258,12 @@ Git, the folder that was opened, so that a subfolder of it is another project.
   item that OpenCode refuses probably has to be corrected in the repository; **Sync now** gives it once more, automatic syncs don't.
 - Click a marked item to see what changed since you last looked: every changed file of a skill, or the whole text of a new one. The item then
   counts as seen. Its **Show last change** button keeps the last change within reach. Click any other item to read its file, also
-  one that OpenCode can't load. Files open for reading only.
+  one that OpenCode can't load. Files open for reading only, with the text of the repository. While an agent, an MCP server or an
+  executable command waits for your review, a line under its title says so: either the version that you accepted before is used until
+  you accept the new one, or it isn't used until you accept it. The same line is on a file opened from a preset or from **Active items**.
+- An agent whose OpenCode version names it otherwise than its file is shown with both names, such as `reviewer (trusted-audit)`: its
+  file is `reviewer.md`, and OpenCode lists it as `trusted-audit`. Lists, previews and searches have both. While an update waits for
+  your review, the name is that of the version that runs.
 - The tree opens by itself at an item that needs attention (paused, new, updated, or with a warning). Fold it, and it stays folded until another does.
 - **Sync** and, on the settings page, **Remove** show when the pointer is on a repository, and in its right-click menu. A local clone has
   **Remove** only. Repositories are added and removed on the settings page (**Manage repositories…** under the panel's tree opens it).

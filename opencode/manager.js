@@ -44,6 +44,10 @@ const snapshots = require('./snapshots');
 
 // Scripts, agents and the servers of opencode/mcp.json. Not Cursor's `mcp`, which OpenCode doesn't run.
 const OPENCODE_PAUSING_KINDS = Object.freeze(['script', 'agent', 'openCodeServer']);
+// What an opened file says while it waits for a review.
+const USED_BEFORE = 'This version waits for your review. Until then, the version you accepted before is used.';
+const NOT_USED_YET = 'This version waits for your review. It isn\'t used until you accept it.';
+const WAITING_UNKNOWN = 'Whether this version waits for a review can\'t be told now.';
 const MAX_REBUILD_ATTEMPTS = 3;
 const NO_CATALOG = Object.freeze({
   name: '', plugins: [], folders: [], renamed: {}, presets: [], missing: true, warnings: [], problems: [],
@@ -118,6 +122,13 @@ function localChoices({ preset, project }, clones, merged) {
 // What accepting a paused entry takes. The window shows it, so an update that arrives meanwhile is not accepted with it.
 function viewKey(entry) {
   return entry?.components?.[0]?.key || '';
+}
+
+// The path in its plugin, as git spells it, of a file that is held as a script, else null: an agent that waits is listed as
+// paused instead. lookup: snapshots.buildHeldLookup of what `pause` holds of the plugin.
+function heldScript(lookup, pause, plugin, file) {
+  const rel = lookup?.(path.relative(plugin.dir, file).split(path.sep).join('/')) ?? null;
+  return rel === null || pause.agents.get(plugin.name)?.has(rel) ? null : rel;
 }
 
 const isPausedEntry = (p) => p.kind === 'script' || p.kind === 'agent' || p.kind === 'mcp';
@@ -874,12 +885,13 @@ function createManager({
     const local = settings ? [] : collisions.discoverLocalItems({ projectDir, env, home, platform });
     const summaries = await readMarks({ activeEntries, pauseByRepo, readErrors, checkouts });
     const effectives = effectiveInRepositoryOrder(activeEntries, merged, view.eff);
-    // with nothing that waits, what runs is what the clones have
-    const differs = [...pauseByRepo.values()].some((p) => !p.locked && (!p.commit || !p.code || !p.record || p.paused.size > 0 || p.agents.size > 0));
-    const running = !settings && differs ? await asPublished({ activeEntries, merged, effectives, pauseByRepo, plugins: merged.plugins }) : effectives;
+    // also when no pause is listed: a plugin that nobody ticks would run the versions accepted before
+    const running = await asPublished({ activeEntries, merged, effectives, pauseByRepo, plugins: merged.plugins });
+    const names = effective.shownNames({ published: running, effectives });
+    const shownCatalog = effective.shownCatalog(merged, names);
     // read after the last wait: an addition that was removed meanwhile isn't shown
     const records = settings ? [] : additions.of(projectKey);
-    const layer = temporary.overlay(merged, view.eff, records.map((record) => record.entry));
+    const layer = temporary.overlay(shownCatalog, view.eff, records.map((record) => record.entry));
     const suppliedBy = (id) => (layer.suppliers.has(id) ? { temporary: layer.suppliers.get(id).map((entry) => entry.id) } : {});
     // whether an item should run here: ticked, or added temporarily
     const wanted = (item) => item.selected || layer.suppliers.has(item.id);
@@ -1005,12 +1017,9 @@ function createManager({
       const heldLookup = snapshots.buildHeldLookup(repoPause?.held.get(plugin.name), keyOfDisk(plugin.dir));
       const relIn = (dir, file) => path.relative(dir, file).split(path.sep).join('/');
       const heldOf = (item) => {
-        if (!heldLookup) {
+        const rel = heldScript(heldLookup, repoPause, plugin, item.file);
+        if (rel === null) {
           return { held: false };
-        }
-        const rel = heldLookup(relIn(plugin.dir, item.file));
-        if (rel === null || repoPause.agents.get(plugin.name)?.has(rel)) {
-          return { held: false }; // an agent that waits says so by `paused`
         }
         if (pluginPaused.some((s) => s.rel === rel)) {
           return { held: true };
@@ -1046,8 +1055,7 @@ function createManager({
         mark: summary?.marks.get(localId(item.id)) || null,
         last: marksLib.lastOf(summary, localId(item.id)),
         kind: item.kind,
-        name: item.name,
-        openCodeName: item.openCodeName,
+        name: names.get(item.id) || item.name,
         description: item.description,
         ...statesOf(item),
         ...suppliedBy(item.id),
@@ -1066,7 +1074,7 @@ function createManager({
       const unsupported = all.filter((item) => !item.supported).map((item) => ({
         id: item.id,
         kind: item.kind,
-        name: item.name,
+        name: names.get(item.id) || item.name,
         ...statesOf(item),
         ...suppliedBy(item.id),
         ...(item.state ? { state: item.state } : {}),
@@ -1133,7 +1141,7 @@ function createManager({
       const nothing = [chosen.preset, ...Object.values(data.projects)].every(isEmpty) && additions.all().length === 0;
       state.start = (repositories.length === 0 && 'repository') || (nothing ? 'choose' : '');
     } else {
-      const offered = setup.offeredUndo(lastUndo, { key: projectKey, setup: chosen, catalog: merged });
+      const offered = setup.offeredUndo(lastUndo, { key: projectKey, setup: chosen, catalog: shownCatalog });
       if (lastUndo && !offered && undos.get(projectKey) === lastUndo) {
         undos.delete(projectKey);
       }
@@ -1145,7 +1153,7 @@ function createManager({
       const panel = setupView({
         onlyPreset: data.presets.length === 1,
         state,
-        merged,
+        merged: shownCatalog,
         preset: { id: chosen.preset.id, name: chosen.preset.name, ...view.user },
         followsDefault: state.project.followsDefault,
         choices: view.project,
@@ -1194,15 +1202,39 @@ function createManager({
       const child = plugin.children.find((c) => c.id === id);
       const entry = child && loaded.activeEntries.find(({ desc }) => desc.key === plugin.repoKey);
       if (entry) {
-        return { ...loaded, ...entry, child, title: `${entry.desc.name} / ${plugin.pluginName}: ${child.name}` };
+        return { ...loaded, ...entry, plugin, child, title: `${entry.desc.name} / ${plugin.pluginName}: ${child.name}` };
       }
     }
     throw codedError('not_found', `Not found: ${id}. It may have been removed since.`);
   }
 
+  // What to say under the title of an opened file while it waits for a review, else ''. Of its repository alone.
+  // found: of findItem.
+  async function waitingNote({ desc, plugin, child, merged, rawEff, readErrors, checkouts }) {
+    if (!repos.isManaged(desc)) {
+      return '';
+    }
+    const activeEntries = [{ desc }];
+    const pauseByRepo = await evaluatePauses({ activeEntries, merged, rawEff, readErrors, checkouts });
+    const pause = pauseByRepo.get(desc.key);
+    if (pause.locked || pause.error || !pause.code || !pause.record) {
+      return WAITING_UNKNOWN;
+    }
+    const lookup = snapshots.buildHeldLookup(pause.held.get(plugin.name), keyOfDisk(plugin.dir));
+    // a script of a skill that nobody ticks is held, and there is nothing to review
+    const script = heldScript(lookup, pause, plugin, convert.itemFile(child));
+    if (!pause.paused.has(child.id) && (script === null || !pause.paused.has(`${plugin.name}/script/${script}`))) {
+      return '';
+    }
+    const effectives = effective.effectivePlugins({ plugins: [plugin], selection: rawEff });
+    const [{ items }] = await asPublished({ activeEntries, merged, effectives, pauseByRepo, plugins: [plugin] });
+    return items.find((item) => item.id === child.id).supported ? USED_BEFORE : NOT_USED_YET;
+  }
+
   // The file of an item, as it is on disk. Like getItemChanges, not queued: it opens during a sync too.
   async function getItemFile({ id } = {}) {
-    const { desc, child, title } = await findItem(id);
+    const found = await findItem(id);
+    const { desc, child, title } = found;
     const file = convert.itemFile(child);
     if (!file) {
       throw codedError('not_found', `${child.name} has no file`);
@@ -1213,7 +1245,8 @@ function createManager({
     } catch (err) {
       throw codedError('not_found', `Cannot read ${child.name}: ${err.message}`);
     }
-    return { title, about: path.relative(desc.dir, file).split(path.sep).join('/'), text: marksLib.shownText(blob) };
+    const note = await waitingNote(found);
+    return { title, about: path.relative(desc.dir, file).split(path.sep).join('/'), text: marksLib.shownText(blob), ...(note ? { note } : {}) };
   }
 
   // What changed in an item: since the user last looked, else its last change. seen: what markSeen takes once it is on
@@ -1285,6 +1318,15 @@ function createManager({
     }
   }
 
+  // effective.shownNames of one repository. now: pausesNow().
+  async function shownNamesOf(entry, { merged, rawEff, pauseByRepo }) {
+    const activeEntries = [entry];
+    const effectives = effectiveInRepositoryOrder(activeEntries, merged, rawEff);
+    return effective.shownNames({
+      effectives, published: await asPublished({ activeEntries, merged, effectives, pauseByRepo, plugins: merged.plugins }),
+    });
+  }
+
   // The message of each repository that the sync updated: [{ repoKey, text }]. before: pausesNow from before it.
   async function noticesOf(targets, synced, before) {
     const updated = targets.filter((d) => synced.get(d.key)?.kind === 'updated');
@@ -1307,7 +1349,10 @@ function createManager({
         const paused = old && !old.error && !old.locked
           ? pausedOf(now.pauseByRepo.get(desc.key)).filter((p) => !known.has(p.id))
           : [];
-        const text = await marks.notice(named, summary, synced.get(desc.key), { enabled, paused });
+        const names = await shownNamesOf(entry, now);
+        const nameIn = (one, id) => ({ ...one, name: names.get(id) || one.name });
+        const shown = summary && { ...summary, items: summary.items.map((item) => nameIn(item, `${named.name}:${item.id}`)) };
+        const text = await marks.notice(named, shown, synced.get(desc.key), { enabled, paused: paused.map((p) => nameIn(p, p.id)) });
         if (text) {
           notices.push({ repoKey: desc.key, text });
         }
@@ -1746,12 +1791,14 @@ function createManager({
       currentIds: idsNow({ activeEntries: loaded.activeEntries, merged: loaded.merged, effectives }),
     }) : null;
     const published = await asPublished({ ...loaded, effectives, pauseByRepo, plugins: loaded.merged.plugins });
+    const names = effective.shownNames({ published, effectives });
     return {
       loaded: given,
       published,
       contexts: costLib.contextsOf(effectives),
       data: loaded.setup,
-      merged: loaded.merged,
+      names,
+      merged: effective.shownCatalog(loaded.merged, names), // only labels are made from its names
       entries: loaded.activeEntries,
       effectives,
       usable: presetsLib.usableIn(effectives), // what can be chosen

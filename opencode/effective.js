@@ -67,6 +67,34 @@ function namingOrder(effectives, lasting, entries = []) {
 
 const nameKey = (item) => `${item.kind} ${item.openCodeName || item.name}`;
 
+// What a list calls an item. An agent's OpenCode version can name it otherwise than its file, and OpenCode lists it by that
+// name: both are shown then.
+const shownName = ({ kind, name, openCodeName }) =>
+  (kind === 'agent' && openCodeName && openCodeName !== name ? `${name} (${openCodeName})` : name);
+
+// Agent id -> its shown name. The OpenCode name is that of the version that runs (published: as `runningNames` takes it), so
+// that an update that waits doesn't rename it; for one without any, that of the clone when it can load. None while what
+// runs can't be told (`unread`).
+function shownNames({ published, effectives }) {
+  const versions = new Map(published.flatMap(({ items }) => items.map((item) => [item.id, item])));
+  const names = new Map();
+  for (const item of effectives.flatMap(({ items }) => items).filter((one) => one.kind === 'agent')) {
+    const runs = versions.get(item.id);
+    const openCodeName = (runs?.supported && runs.openCodeName) || (item.supported && !runs?.unread && item.openCodeName);
+    if (openCodeName) {
+      names.set(item.id, shownName({ ...item, openCodeName }));
+    }
+  }
+  return names;
+}
+
+// The catalog with those names, for the labels that lib/ makes from it. A copy, only to display: what is published, classified
+// or given to git keeps the names of the files.
+function shownCatalog(merged, names) {
+  const renamed = (child) => (names.has(child.id) ? { ...child, name: names.get(child.id) } : child);
+  return { ...merged, plugins: merged.plugins.map((plugin) => ({ ...plugin, children: plugin.children.map(renamed) })) };
+}
+
 // The names of the versions that a publication would load, which every view of a project uses: while an update waits for a
 // review, its name and permissions aren't those that run. published: the items of manager.js `asPublished`; effectives: those
 // of the clones; own: { builtins, local } of the project. Returns:
@@ -129,6 +157,9 @@ module.exports = {
   itemsToLoad,
   namingOrder,
   nameKey,
+  shownName,
+  shownNames,
+  shownCatalog,
   runningNames,
   publishedItems,
 };

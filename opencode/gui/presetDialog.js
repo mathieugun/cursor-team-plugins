@@ -92,7 +92,8 @@ function drawTeam(ui, view, on) {
 function drawFile(ui, view, on) {
   const { heading, note, button } = helpers(ui);
   const data = view.data;
-  return frame(ui, view, data ? [heading(data.title), note(data.about)] : [], data
+  const head = data ? [heading(data.title), note(data.about), ...(data.note ? [note(data.note, { color: 'status-warning' })] : [])] : [];
+  return frame(ui, view, head, data
     ? [ui.code({ content: data.text, language: on.languageOf(data.about), wrap: true, lineNumbers: true, w: 'full' })]
     : [], [button('preset-back', 'Back', on.back)]);
 }

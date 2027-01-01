@@ -1216,6 +1216,20 @@ test('the tree opens at new and updated rows, not again once folded, again when 
   win.ctrl.dispose();
 });
 
+test('a file opened from Catalog says that it waits under its title', async () => {
+  const note = 'This version waits for your review. Until then, the version you accepted before is used.';
+  const win = openWindow(async (method) => ({
+    getState: { repositories: [repository()], plugins: [plugin({ items: [item('m', { mark: 'updated' }), item('u', { openable: true })] })] }, // a marked one opens the tree
+    getItemFile: { title: 'T', about: 'review/opencode/agents/reviewer.md', text: 'content', note },
+  }[method] || {}));
+  await win.ctrl.loadState();
+  await byKey(win.settings(), 'item:team:p/skills/u').props.onPress();
+  const drawn = allNodes(win.dialog.render({}, {})).filter((n) => n.type === 'text');
+  assert.deepEqual(drawn.map((n) => n.props.content), ['T', 'review/opencode/agents/reviewer.md', note]);
+  assert.equal(drawn[2].props.color, 'status-warning');
+  win.ctrl.dispose();
+});
+
 test('a click on a row opens its changes when it is marked, else its file; the changes stay within reach', async () => {
   const last = { author: 'Alice', date: '2026-01-02T10:00:00Z', subject: 'x' };
   const files = [{ path: 'm/SKILL.md', before: 'a', after: 'b', status: 'modified' }];

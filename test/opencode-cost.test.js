@@ -181,7 +181,7 @@ test('the control names the preset, cut at 18 characters, and the title has it i
 const costOfItems = (answer, ids, more = 0) => {
   const items = answer.plugins.flatMap((p) => p.items).filter((i) => ids.includes(i.id));
   assert.equal(items.length, ids.length);
-  return tokens(items.reduce((n, i) => n + entryOf(i.openCodeName, i.description).length, 0)) + more;
+  return tokens(items.reduce((n, i) => n + entryOf(i.name, i.description).length, 0)) + more;
 };
 const RULE_TEXT = { [RULE]: ruleText(true, 'r'.repeat(400)) };
 

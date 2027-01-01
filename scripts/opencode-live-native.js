@@ -24,10 +24,11 @@ ${body}
 async function nativeScenario(tools) {
   const {
     step, drive, root, data, project, work, team, service, serverText, serversOf, serversFile, startsIn,
-    commitAndPush, until, run, quit, launch, killServer,
+    commitAndPush, until, delay, run, quit, launch, killServer,
   } = tools;
   const agentDir = path.posix.dirname(AGENT);
   const old = agentText('AUDIT BEFORE');
+  const renamed = agentText('AUDIT RENAMED').replace('name: auditor', 'name: gatekeeper');
   const next = agentText('AUDIT AFTER');
   const startsFile = path.join(root, 'lint-starts.jsonl');
   const otherFile = path.join(root, 'tickets-starts.jsonl');
@@ -46,7 +47,9 @@ async function nativeScenario(tools) {
   fs.writeFileSync(path.join(work, agentDir, 'executable.md'), agentText('NEVER RUN').replace('auditor', 'executable'));
   fs.chmodSync(path.join(work, agentDir, 'executable.md'), 0o755);
   put({
-    '.team-plugins/marketplace.json': JSON.stringify({ name: 'team', plugins: [{ name: PLUGIN, source: `./${PLUGIN}` }] }),
+    '.team-plugins/marketplace.json': JSON.stringify({
+      name: 'team', plugins: [{ name: PLUGIN, source: `./${PLUGIN}` }], teamPresets: { audit: { enable: [AGENT] } },
+    }),
     [AGENT]: old,
     [`${agentDir}/invalid.md`]: agentText('NEVER RUN').replace('mode: primary', 'readonly: true'),
     [`${agentDir}/misnamed.MD`]: agentText('NEVER RUN').replace('auditor', 'misnamed'),
@@ -70,6 +73,24 @@ async function nativeScenario(tools) {
     await until('OpenCode is ready', () => service().get('/api/agent', project).catch(() => null), 30000);
     await service().post('/api/session', { title: 'Native auditor', location: { directory: project } });
     await until('the team plugins panel is ready', () => state().catch(() => null), 30000);
+  };
+  const labels = async () => (await drive.nodes()).map((n) => n.label || '');
+  const row = (pattern) => until(`a row ${pattern}`, async () => (await labels()).find((l) => pattern.test(l)));
+  const shot = (name) => drive.screenshot(path.join(root, `${name}.png`));
+  const openSettings = async () => {
+    await until('the settings open', async () => {
+      await drive.press(',', { super: true });
+      await delay(500);
+      return (await drive.nodes()).some((n) => n.role === 'tab' && n.label === 'About');
+    });
+    await drive.click('Team Plugins', { role: 'tab' });
+    await drive.see('Update interval');
+  };
+  // The agent's file, opened from the team preset in the settings.
+  const openFromPreset = async (text) => {
+    await drive.click(await row(/^audit, /));
+    await drive.click(await row(/^team\/auditor.* · agent$/));
+    await drive.see(text); // `Back` is there before the file, and a click meanwhile is lost
   };
   const manifest = () => JSON.parse(fs.readFileSync(path.join(data, 'resolved.json'), 'utf8'));
 
@@ -116,6 +137,48 @@ async function nativeScenario(tools) {
     await connected(['lint', 'tickets']);
     await until('the accepted native agent loads', async () => (await auditor())?.system.includes('AUDIT AFTER'));
     assert.equal(startsIn(startsFile).at(-1).version, 'v2');
+  });
+
+  await step('a rename that waits keeps the name that runs in the lists, and the opened file says that it waits', async () => {
+    const WAITS = 'This version waits for your review.';
+    const named = async () => (await agents()).map((agent) => agent.id || agent.name).filter((name) => ['auditor', 'gatekeeper'].includes(name));
+    await openSettings();
+    await openFromPreset('AUDIT AFTER');
+    assert.ok(!(await labels()).some((l) => l.includes(WAITS)), 'an accepted version says nothing');
+    await drive.click('Back');
+    await drive.click('Close');
+
+    put({ [AGENT]: renamed, [MCP]: servers('v3') }, 'rename the auditor');
+    await rpc('syncNow');
+    await until('the rename waits', async () => (await rows()).items.find((item) => item.id === AGENT_ID).paused);
+    assert.deepEqual(await named(), ['auditor']);
+    await row(/^team\/auditor \(auditor\), agent · paused/);
+    await shot('rename-settings');
+    await openFromPreset('AUDIT RENAMED');
+    await drive.see(`${WAITS} Until then, the version you accepted before is used.`);
+    await shot('rename-file');
+    await drive.click('Back');
+    await drive.click('Close');
+    assert.equal((await rpc('getItemFile', { id: LINT_ID })).note, `${WAITS} It isn't used until you accept it.`);
+
+    await drive.press('escape');
+    await drive.click('Home');
+    await drive.click('Native auditor');
+    await openSettings();
+    await drive.click('Open as panel');
+    await row(/^team\/auditor \(auditor\), agent · paused/);
+    await shot('rename-panel');
+    await rpc('acceptPaused', { ids: [AGENT_ID, LINT_ID] });
+    await until('the new name runs', async () => (await named()).join() === 'gatekeeper');
+    await row(/^team\/auditor \(gatekeeper\), /);
+    assert.ok((await state()).setup.active.groups.flatMap((group) => group.items).some((item) => item.name === 'team/auditor (gatekeeper)'));
+    await shot('rename-accepted');
+
+    put({ [AGENT]: next, [MCP]: servers('v2') }, 'name it auditor again');
+    await rpc('syncNow');
+    await rpc('acceptPaused', { ids: [AGENT_ID, LINT_ID] });
+    await until('the auditor is back', async () => (await named()).join() === 'auditor');
+    await connected(['lint', 'tickets']);
   });
 
   await step('a restart loads the accepted versions and a local checkout reflects uncommitted edits', async () => {

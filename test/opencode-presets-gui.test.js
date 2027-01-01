@@ -379,6 +379,20 @@ test('Esc and Back change nothing', async () => {
   assert.equal(win.sent('savePreset').length, 0);
 });
 
+test('a file opened from a team preset says that it waits, and one that doesn\'t says nothing', async () => {
+  let note = 'This version waits for your review. It isn\'t used until you accept it.';
+  const answers = looking({ getPreset: () => TEAM_PRESET, getItemFile: () => ({ title: 'a', about: 'p/a.md', text: 'x', ...(note ? { note } : {}) }) });
+  const win = openWindow({ answers, selects: ['team:0'] });
+  const lines = () => all(win.shown()).filter((n) => n.type === 'text').map((n) => [n.props.content, n.props.color]);
+  await win.click('/a', 'preset');
+  await win.press('preset-item:team:p/skills/a');
+  assert.deepEqual(lines().slice(0, 3), [['a', undefined], ['p/a.md', 'text-weak'], [note, 'status-warning']]);
+  await win.press('preset-back');
+  note = '';
+  await win.press('preset-item:team:p/skills/a');
+  assert.deepEqual(lines().map(([content]) => content), ['a', 'p/a.md']);
+});
+
 test('a late answer of a view that is gone is ignored', async () => {
   let release;
   const win = openWindow({

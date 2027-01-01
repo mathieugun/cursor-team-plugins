@@ -248,8 +248,8 @@ async function setup(ctx, options = {}) {
   // With what names it: the catalog may not have it any more while it still runs. `context`: what this version adds to each
   // request.
   const loadedOf = (item) => {
-    const { repoKey, id, kind, name, repoName, pluginId, pluginName } = item;
-    return { repoKey, id, kind, name, repoName, pluginId, pluginName, context: contextOf(item) };
+    const { repoKey, id, kind, name, openCodeName, repoName, pluginId, pluginName } = item;
+    return { repoKey, id, kind, name, openCodeName, repoName, pluginId, pluginName, context: contextOf(item) };
   };
 
   // The path counts: a skill moved with the same text would lose its other files. So does the order. A server is as it is

@@ -305,7 +305,7 @@ test('the settings page ticks what the publication holds, in the same order', as
     assert.deepEqual(pausedScripts, []);
     const items = plugins.flatMap((p) => p.items);
     const published = resolvedLib.readResolved(mgr.paths.resolvedFile).items;
-    const same = (list) => list.map(({ id, kind, name, openCodeName, description }) => ({ id, kind, name, openCodeName, description }));
+    const same = (list) => list.map(({ id, kind, name, description }) => ({ id, kind, name, description }));
     assert.deepEqual(same(items.filter((i) => i.selected)), same(published));
     assert.deepEqual(items.filter((i) => i.published), items.filter((i) => i.selected));
     return published.map((i) => i.id);

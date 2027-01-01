@@ -39,15 +39,15 @@ function usableIn(effectives) {
   return (child) => ids.has(child.id);
 }
 
-// Item id -> what a row or a line says of it.
-function indexOf(effectives) {
+// Item id -> what a row or a line says of it. names: effective.shownNames, as child.name is that of the file.
+function indexOf({ effectives, names }) {
   const index = new Map();
   for (const { plugin, items } of effectives) {
     const said = new Map(items.map((item) => [item.id, item]));
     for (const child of plugin.children) {
       const item = said.get(child.id);
       index.set(child.id, {
-        id: child.id, name: child.name, kind: child.kind, plugin, child, item,
+        id: child.id, name: names.get(child.id) || child.name, kind: child.kind, plugin, child, item,
         usable: Boolean(item?.supported), reason: item?.reason || '', openable: Boolean(child.file),
       });
     }
@@ -134,7 +134,7 @@ const localNote = (desc) => `Changes in ${desc.source} take effect without a rev
 
 // The editor's answer, or a team preset's.
 function answer(ctx, { id, team } = {}) {
-  const index = indexOf(ctx.effectives);
+  const index = indexOf(ctx);
   if (team) {
     const { desc, declared } = teamPreset(ctx, team);
     const { eff } = selectionOf({ catalog: ctx.merged, user: teamValue(desc, declared) });
@@ -448,7 +448,7 @@ const ACTIONS = {
     const team = teamValue(desc, declared);
     const snapshot = (follow) => personal.teamCopy(ctx.merged, team, follow, { usable: ctx.usable });
     const value = snapshot(Boolean(action.follow));
-    const index = indexOf(ctx.effectives);
+    const index = indexOf(ctx);
     const follow = followChoice(ctx, snapshot);
     const write = { repoKey: desc.key, declared, name, value, project: action.use ? ctx.project : null };
     const change = { type: 'create', name, value, use: Boolean(action.use) };
@@ -488,7 +488,7 @@ const ACTIONS = {
       cost: estimateOf(ctx, value),
       view: view(`Save the current setup as ${name}`, 'Save', {
         about: [`This project stays on ${preset.name}.`],
-        sections: contents(ctx, indexOf(ctx.effectives), value, source),
+        sections: contents(ctx, indexOf(ctx), value, source),
         follow: followChoice(ctx, snapshot),
       }),
     };
@@ -502,7 +502,7 @@ const ACTIONS = {
     const value = edited(ctx, preset, action);
     // the presets themselves are compared: this project's exclusions hide nothing
     const data = presetActions.previewData(ctx.merged, preset, value, null, { usable: ctx.runs });
-    const shown = comparison(ctx, indexOf(ctx.effectives), data);
+    const shown = comparison(ctx, indexOf(ctx), data);
     shown.about.unshift(...followers(ctx.data, preset.id), 'Each project keeps its customizations.');
     return {
       write: { id: preset.id, value },
@@ -519,7 +519,7 @@ const ACTIONS = {
     }
     const value = personal.snapshot(ctx.merged, preset, project, true, { usable: ctx.usable });
     const data = presetActions.previewData(ctx.merged, preset, value, null, { usable: ctx.runs });
-    const shown = comparison(ctx, indexOf(ctx.effectives), data);
+    const shown = comparison(ctx, indexOf(ctx), data);
     shown.about.unshift(
       ...followers(ctx.data, preset.id),
       'The customizations of this project are saved into the preset and cleared here, redundant ones included. Other projects keep theirs.',
@@ -536,7 +536,7 @@ const ACTIONS = {
     const preset = presetById(ctx.data, action.id);
     const old = presetById(ctx.data, ctx.data.defaultId);
     const data = presetActions.previewData(ctx.merged, old, preset, null, { usable: ctx.runs });
-    const shown = comparison(ctx, indexOf(ctx.effectives), data);
+    const shown = comparison(ctx, indexOf(ctx), data);
     const kept = Object.values(ctx.data.projects).filter((p) => p.presetId).length;
     shown.about.unshift(
       `Every project that didn't choose a preset switches from ${old.name} to ${preset.name}, also one that you open later or on the command line.`,
@@ -569,7 +569,7 @@ const ACTIONS = {
         throw invalid('Choose a different preset to replace this one.');
       }
       const data = presetActions.previewData(ctx.merged, preset, replacement, null, { usable: ctx.runs });
-      shown = comparison(ctx, indexOf(ctx.effectives), data);
+      shown = comparison(ctx, indexOf(ctx), data);
       cost = presetsText(ctx, data);
       shown.about.unshift(
         ...(used.isDefault ? [`${replacement.name} becomes the default, for every project that follows it.`] : []),
@@ -592,7 +592,7 @@ const ACTIONS = {
     }
     const target = presetById(ctx.data, action.id ?? ctx.data.defaultId);
     const data = presetActions.previewData(ctx.merged, current.preset, target, current.project, { usable: ctx.runs });
-    const shown = comparison(ctx, indexOf(ctx.effectives), data, { here: true });
+    const shown = comparison(ctx, indexOf(ctx), data, { here: true });
     shown.about.unshift(action.id === null
       ? 'This project follows your default preset again. Its customizations stay in place.'
       : 'Your project customizations stay in place.');
@@ -647,7 +647,7 @@ function chosen(ctx, source) {
 // taken are worked out once, and each row asks for its own items alone, so that hundreds of rows stay fast.
 function temporaryList(ctx) {
   const { merged, usable } = ctx;
-  const index = indexOf(ctx.effectives);
+  const index = indexOf(ctx);
   const { lasting, layer } = projectLayer(ctx);
   const own = ownNames(ctx);
   const { versions, unread, position, waiting } = runningNames({ published: ctx.published, effectives: ctx.effectives, own });
@@ -679,7 +679,7 @@ function temporaryList(ctx) {
       detail: entry.source,
       items: loading.length,
       tokens: tokensOf(loading),
-      names: loading.map((item) => item.name),
+      names: loading.map((item) => index.get(item.id).name),
       note: [entry.ids.length === 0 && temporary.NOTHING, entry.unavailable > 0 && `${entry.unavailable} unavailable`].filter(Boolean).join(' · '),
       // why: a few words for the row. what: the name to say after them, else they are only counted
       skipped: [
@@ -729,7 +729,7 @@ function temporaryAddition(ctx, source) {
   if (entry.ids.length === 0) {
     throw invalid(`${entry.label} has no item that OpenCode can load.`);
   }
-  const index = indexOf(ctx.effectives);
+  const index = indexOf(ctx);
   const after = temporary.overlay(merged, lasting, [...entriesOf(ctx), entry]);
   const none = { added: [], removed: [] };
   const data = {
