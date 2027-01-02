@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   classify,
+  shortCause,
   remoteHost,
   describeRemote,
   remoteResult,
@@ -383,4 +384,16 @@ test('hasCredentials: a password, a user name of an HTTP URL, but not the user n
   ]) {
     assert.equal(hasCredentials(url), false, url);
   }
+});
+
+test('shortCause has a few words for what a sync answered, whatever its message', () => {
+  const cause = (stderr) => shortCause(remoteResult({ stderr }, { url: 'https://github.com/acme/team.git' }, 'boom'));
+  assert.equal(cause('fatal: Authentication failed for https://github.com/acme/team.git'), 'sign-in needed');
+  assert.equal(cause('fatal: could not read Username for https://github.com: terminal prompts disabled'), 'sign-in needed');
+  assert.equal(cause(CHANGED_KEY), 'SSH host key');
+  assert.equal(cause('remote: Repository not found.'), 'not found');
+  assert.equal(cause('fatal: something nobody has seen'), 'sync failed');
+  assert.equal(shortCause({ kind: 'conflict' }), 'sync conflict');
+  assert.equal(shortCause({ kind: 'error', reason: 'localChanges', message: 'long' }), 'sync failed');
+  assert.equal(shortCause(null), 'sync failed');
 });

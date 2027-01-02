@@ -153,7 +153,7 @@ async function nativeScenario(tools) {
     await rpc('syncNow');
     await until('the rename waits', async () => (await rows()).items.find((item) => item.id === AGENT_ID).paused);
     assert.deepEqual(await named(), ['auditor']);
-    await row(/^team\/auditor \(auditor\), agent · paused/);
+    await row(/^team\/auditor \(auditor\), paused · agent/);
     await shot('rename-settings');
     await openFromPreset('AUDIT RENAMED');
     await drive.see(`${WAITS} Until then, the version you accepted before is used.`);
@@ -167,7 +167,7 @@ async function nativeScenario(tools) {
     await drive.click('Native auditor');
     await openSettings();
     await drive.click('Open as panel');
-    await row(/^team\/auditor \(auditor\), agent · paused/);
+    await row(/^team\/auditor \(auditor\), paused · agent/);
     await shot('rename-panel');
     await rpc('acceptPaused', { ids: [AGENT_ID, LINT_ID] });
     await until('the new name runs', async () => (await named()).join() === 'gatekeeper');

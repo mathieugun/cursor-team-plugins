@@ -1194,6 +1194,25 @@
   - An address with a mistake is kept, as a sign-in that git can't do yet fails the same way: after it, **Sync now** is enough. So
     the message says that the repository was added and can't be used yet, with the reason, and offers no team preset. The reason is that
     of its row: git can clone a repository that can't be read or whose name is taken, and a conflict's result has no message.
+- One design for the panel and the settings page (request 110, OpenCode Desktop 2.7.0, probed 2027-01-02):
+  - `frame` with `wrap: true` doesn't help a row in a narrow panel: the text ran under the button. A row is put on several lines instead, by the width
+    that `PanelProps.width` gives. The settings page is given no width, so it goes by `Layout.Narrow()`. A `gap` also parts the lines that wrap.
+  - `rowsToOpen` (`opencode/marks.js`) goes by the `depth` of the rows of `treeRows`. Headings and lines are added around those rows, in `setupRows.js`.
+  - The tint of **Needs attention** is a pinned box behind each row, at half its strength in a dark theme, so that the row keeps its hover color.
+  - A menu opened with `anchorKey` drops from its button, and gives it the focus back when it is dismissed. An icon name that doesn't exist
+    draws a folder, without an error.
+  - An action can take away the button that had the focus, and the focus is then nowhere. `landing` in `init.js` keeps the row and the order of the rows
+    from before, and uses them once the new state is drawn. Only what the user did sets it, and not while they are in the chat.
+  - A repository's `cause` and `again` come from its last sync, apart from its state, which a running sync replaces: the row of **Needs attention** would
+    go and come back with each sync.
+    A button that became an entry of the row's menu counts as gone: **Sync again** does once the sync works.
+    The settings page can be open over any panel, so a panel that is drawn meanwhile only forgets the row that another project's panel looks for.
+  - **Clear all** sends the ids that were shown: another window can have added one meanwhile. Each addition has an id of its own (`additions.js`), as
+    that window can also have removed one and added the same thing again. `currentId` says what it was made from.
+  - Two plugins of a repository can choose one displayed name. `mergeCatalogs` then adds the folder name to it, so every row, picker and message of both
+    editors has its own, and no view needs a rule for it.
+- Cursor's `workspace.name` is the folder's name, `team (Workspace)` for a workspace file and undefined without a folder (probe of 3.36.19), so
+  `scopeName` (`lib/setupTree.js`) works it out from the file and the folders, in the order of `projectKey`.
 - Convert to OpenCode (request 73, `lib/openCode.js`, `lib/openCodeConvert.js`):
   - The frontmatter of an OpenCode agent is read by a strict parser of our own, and what isn't surely read is an error. OpenCode reads a file with an
     unknown key and none of its new ones in its old format: the agent then has every tool (probe, OpenCode 2.6.7: `readonly: true` restricted nothing).

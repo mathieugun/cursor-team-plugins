@@ -53,7 +53,7 @@ module.exports = {
     fs.writeFileSync(skill, BROKEN);
     await t.waitFor(() => {
       const n = t.find(ITEM);
-      return n && n.icon === 'error' && n.description.endsWith(' · problem');
+      return n && n.icon === 'error' && n.description.startsWith('problem · skill');
     }, 'the code-review row to show a problem');
     await t.waitFor(() => (t.find(PLUGIN) || { description: '' }).description.includes('1 problem'), 'the plugin row to count 1 problem');
 

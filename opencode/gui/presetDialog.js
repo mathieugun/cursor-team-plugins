@@ -35,12 +35,12 @@ function frame(ui, view, head, body, buttons) {
       ...(view.message ? [text(view.message, { color: 'status-danger' })] : []),
     ]),
     ui.col({ key: 'body', grow: 1, minH: 0, w: 'full', gap: 4, scrollY: true }, view.loading && !view.data ? [note('Loading…')] : body),
-    ui.row({ gap: 8 }, buttons),
+    ui.row({ w: 'full', gap: 8, wrap: true }, buttons),
   ]);
 }
 
 function drawTeams(ui, view, on) {
-  const { heading, button, note } = helpers(ui);
+  const { heading, button, note, text } = helpers(ui);
   return frame(ui, view, [heading(view.title)], view.presets.map((preset) => ui.frame({
     key: `team-preset:${preset.name}`,
     direction: 'col',
@@ -52,7 +52,7 @@ function drawTeams(ui, view, on) {
     role: 'button',
     label: preset.name,
     onPress: () => on.openTeam(view, preset),
-  }, [ui.text(preset.name, {}), note([`${preset.items} item${preset.items === 1 ? '' : 's'}`, preset.cost, preset.description].filter(Boolean).join(' · '))])),
+  }, [text(preset.name), note([`${preset.items} item${preset.items === 1 ? '' : 's'}`, preset.cost, preset.description].filter(Boolean).join(' · '))])),
   [button('preset-skip', 'Skip', on.close)]);
 }
 
@@ -70,7 +70,7 @@ function drawTeam(ui, view, on) {
       hover: 'surface-hover', focusable: true, role: 'button', onPress: () => on.openFile(view, item.id),
     } : { role: 'listitem' }),
     label: `${item.name} · ${kindName(item.kind)}`,
-  }, [ui.text(`${item.name} · ${kindName(item.kind)} · ${item.plugin}`, props), ...(detail ? [note(detail)] : [])]);
+  }, [text(`${item.name} · ${kindName(item.kind)} · ${item.plugin}`, props), ...(detail ? [note(detail)] : [])]);
   const part = (title, rows) => (rows.length > 0 ? [heading(title, { size: 12 }), ...rows] : []);
   const body = data ? [
     ...(data.local ? [text(data.local, { color: 'status-warning' })] : []),
@@ -167,7 +167,7 @@ function drawLook(ui, view, on) {
   const shown = view.data?.view;
   const body = shown ? [
     ...shown.about.map((line) => text(line)),
-    ...(shown.cost ? [text(shown.cost)] : []),
+    ...(shown.cost ? [note(shown.cost)] : []),
     ...(shown.follow ? [
       ui.radio({
         key: 'preset-today', text: 'Only the items of today', checked: !view.action.follow, onChange: () => on.follow(view, false),
@@ -181,7 +181,7 @@ function drawLook(ui, view, on) {
     ] : []),
     ...shown.sections.flatMap(({ title, items, tone }) => [
       heading(title, { mt: 8, ...(tone === 'warning' ? { color: 'status-warning' } : {}) }),
-      ...items.map((item) => note(item, { pl: 12, color: 'text-strong' })),
+      ...items.map((item) => note(item, { pl: 12, color: tone === 'warning' ? 'status-warning' : 'text-strong' })),
     ]),
   ] : [];
   return frame(ui, view, [heading(shown?.title || '')], body, [

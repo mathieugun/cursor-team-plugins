@@ -183,6 +183,7 @@ async function temporaryScenario(tools) {
     await add(A, { kind: 'team', repoKey: await repoKey('team'), name: 'performance' });
     await hasSkills(A, ['code-review', 'security-check', 'write-readme', 'profile']);
     await row(/^Temporary, 2/);
+    await row(/^Clear all temporary additions$/); // from two additions on
     const [debugging] = await entries(A);
     await drive.pointer(`temporary:${debugging.id}`, 'right');
     await delay(500);
@@ -191,7 +192,7 @@ async function temporaryScenario(tools) {
     await hasSkills(A, ['code-review', 'write-readme', 'profile']);
     nothingSaved();
     await send(A, 'keepTemporary', { id: 'team:docs/skills/profile' });
-    await drive.click('Clear all');
+    await click(/^Remove temporary addition /); // the button of the only one that is left
     await hasSkills(A, ['code-review', 'profile']);
     assert.ok((await state(A)).project.choices.excluded.includes(SECURITY), 'its exclusion stays');
     await row(/^Add temporarily…/);

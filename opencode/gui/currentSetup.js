@@ -41,6 +41,23 @@ const note = (key, text, more) => ({ key: `current:${key}`, text, ...more });
 const button = (key, text, icon, id, more) => ({ key: `current:${key}`, text, icon, action: { id }, ...more });
 const settings = () => button('settings', 'Team Plugins settings', 'settings-gear', 'settings');
 const retry = () => button('retry', 'Try again', 'refresh', 'retry');
+const divider = (key) => ({ key: `current:${key}`, divider: true });
+
+// The additions of the menu, and from two of them the entry that removes them all, apart: one Remove does the same. The
+// ids: those shown.
+function additionRows(additions) {
+  const remove = additions.map((entry) => button(`remove:${entry.id}`, `Remove ${entry.label}`, 'close', 'remove', {
+    second: [entry.source, entry.saves].filter(Boolean).join(' · '),
+    action: { id: 'remove', entry: entry.id },
+  }));
+  if (additions.length < 2) {
+    return remove;
+  }
+  const clear = button('clear', `Clear all ${additions.length} temporary additions`, 'trash', 'clear', {
+    action: { id: 'clear', ids: additions.map((entry) => entry.id) },
+  });
+  return [...remove, divider('before-clear'), clear];
+}
 
 function setupRows(state, chat) {
   const { project, setup, presets } = state;
@@ -53,12 +70,9 @@ function setupRows(state, chat) {
     note('heading', `${folderName(project.directory)} · ${project.preset.name} · ${items}`, { heading: true }),
     note('cost', cost ? cost.line : 'Estimate: loading…', cost ? { help: cost.lines.join('\n') } : {}),
     ...(additions.length > 0 ? [note('scope', `Temporary for all chats in this project on this server. ${OPEN_CHAT}`)] : []),
+    divider('before-actions'), // above: what there is; below: what can be done
     button('add', 'Add temporarily…', 'plus', 'add', { help: temporary.scope }),
-    ...additions.map((entry) => button(`remove:${entry.id}`, `Remove ${entry.label}`, 'close', 'remove', {
-      second: [entry.source, entry.saves].filter(Boolean).join(' · '),
-      action: { id: 'remove', entry: entry.id },
-    })),
-    ...(additions.length > 0 ? [button('clear', 'Clear all temporary additions', 'trash', 'clear')] : []),
+    ...additionRows(additions),
     ...(presets ? [button('switch', 'Switch preset…', 'selector', 'switch')] : []),
     chat.sessionId
       ? button('panel', panel, 'cube', 'panel', attention)
@@ -67,7 +81,8 @@ function setupRows(state, chat) {
   ];
 }
 
-// The rows of the menu: { key, text, heading?, second?, end?, icon?, help?, action? }. One without an action is only read.
+// The rows of the menu: { key, text, heading?, second?, end?, icon?, help?, action? }, or { key, divider }. One without an action
+// is only read.
 function menuOf(view, chat) {
   const { state, error } = view;
   if (!chat.directory) {
@@ -103,6 +118,9 @@ function drawMenu(ui, rows, act) {
   // a long path has no other place to wrap, and would leave the menu
   const text = (content, props) => ui.text(content.replace(/[\\/]/g, '$&\u200b'), { wrap: true, w: 'full', ...props });
   const drawRow = (row) => {
+    if (row.divider) {
+      return ui.col({ key: row.key, w: 'full', py: 4 }, [ui.divider({ color: 'border-weak' })]);
+    }
     const lines = [
       text(row.text, row.heading ? { weight: 'semibold' } : row.action ? {} : { size: 12, color: 'text-weak' }),
       ...(row.second ? [text(row.second, { size: 12, color: 'text-weak' })] : []),

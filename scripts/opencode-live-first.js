@@ -96,11 +96,11 @@ async function firstScenario(tools) {
       return (await drive.nodes()).some((n) => n.role === 'tab' && n.label === 'About');
     });
     await drive.click('Team Plugins', { role: 'tab' });
-    await drive.see('Update interval');
+    await drive.see('Open as panel'); // there is no interval without a repository
   };
   const closeSettings = async () => {
     await drive.press('escape');
-    await gone(/^Update interval/);
+    await gone(/^Open as panel/);
   };
   const openChat = async (title) => {
     await drive.click('Home');
@@ -204,7 +204,7 @@ async function firstScenario(tools) {
     assert.ok(!(await labels()).some((l) => /^(Catalog|Active items|Add temporarily|Default)/.test(l)));
     await shot('panel-no-repository');
     await clickRow(/^Add a repository in Settings…/);
-    await drive.see('Update interval');
+    await drive.see('Open as panel');
   });
 
   await step('an address with a mistake says why, stays in the list, and is removed there', async () => {
@@ -274,7 +274,7 @@ async function firstScenario(tools) {
     await focused('item:acme:review/skills/code-review');
     await drive.element('active:acme:review/skills/code-review:box');
     await drive.pointer('active:acme:review/skills/code-review:box', 'left');
-    await clickRow(/^Undo: code-review removed/);
+    await clickRow(/^code-review removed/);
     await has(web, ['code-review']);
     assert.equal(read('setup.json'), setup);
     await focused('active:acme:review/skills/code-review');
@@ -304,7 +304,7 @@ async function firstScenario(tools) {
     const { id } = (await state(api)).presets.mine.find((p) => p.name === 'Nothing');
     await save({ type: 'use', id });
     await openPanel(API);
-    await row(/^Nothing, preset/);
+    await row(/^Switch preset, Nothing,/);
     await row(/^Active items, 0/);
     assert.deepEqual((await given(api)).skill, []);
     const { defaultId } = JSON.parse(read('setup.json'));
@@ -392,7 +392,7 @@ async function firstScenario(tools) {
     await drive.click('Keep in this project', { role: 'menuitem' });
     await until('it is kept', async () => (await state(api)).project.choices.enabled.length === 1);
     await openChat(API);
-    await fromControl(/^Clear all temporary additions/);
+    await fromControl(/^Remove debugging/); // one addition: no Clear all
     await until('nothing temporary', async () => (await state(api)).setup.temporary.entries.length === 0);
     await drive.press('escape');
     await has(api, [...BACKEND, 'trace-requests']);
@@ -418,7 +418,7 @@ async function firstScenario(tools) {
     await clickRow(CONTROL);
     await menuRow(/2 need attention/);
     await drive.press('escape');
-    await clickRow(/^My setup, folded/);
+    await clickRow(/^My setup, .*folded$/);
     await clickRow(/^Catalog, folded/);
     await until('the previous version runs', async () => (await given(web)).agent.join() === 'reviewer');
   });

@@ -68,7 +68,7 @@ async function setupScenario(tools) {
       return (await nodes()).some((n) => n.role === 'tab' && n.label === 'About');
     });
     await drive.click('Team Plugins', { role: 'tab' });
-    await drive.see('Update interval');
+    await drive.see('Open as panel');
   };
   const openChat = async (title) => {
     await drive.click('Home');
@@ -89,7 +89,13 @@ async function setupScenario(tools) {
     await drive.click('Enable');
     await openSettings();
     for (const url of [team, other]) {
-      await drive.click('Add repository');
+      const add = await until('a way to add a repository', async () => (
+        (await drive.nodes()).find((n) => n.role === 'button' && ['Add repository', 'Add a repository'].includes(n.label))
+      ));
+      await drive.call('ui.click', { target: add.element, x: 4, y: 4 });
+      if (add.label === 'Add a repository') {
+        await drive.click('Team repository…', { role: 'menuitem' });
+      }
       await drive.answer('Add team repository', url);
       await drive.answer('Branch (optional)', '');
       await row(new RegExp(`^${path.basename(url, '.git')}, up to date.*, folded$`));
@@ -107,7 +113,7 @@ async function setupScenario(tools) {
     }
     await row(/^team, 0\/\d+, folded$/);
     assert.equal((await service().rpc('getState', A, { settings: true })).setup, undefined);
-    assert.ok(!(await labels()).some((l) => ['Add repository', 'Add local clone', 'Remove'].includes(l)));
+    assert.ok(!(await labels()).some((l) => ['Add repository', 'Add a repository', 'Add local clone', 'Remove'].includes(l)));
     await shot('empty');
   });
 
@@ -175,20 +181,20 @@ async function setupScenario(tools) {
     await drive.press('tab');
     await focused('active:team:docs/skills/many-29:box');
     await drive.press('space');
-    await row(/^Undo: many-29 removed/);
+    await row(/^many-29 removed/);
     await gone(/^many-29, team/);
     await until('the focus stays in the list', async () => (await drive.call('ui.state')).elements.some((e) => e.focused && /^(active|undo|section|attention|customizations|repo)/.test(e.id)));
     await shot('undo');
     // another chat and back: still there, and never in the other project
     await openChat('Chat B');
     await row(new RegExp(`${path.basename(B)}$`));
-    assert.ok(!(await labels()).some((l) => l.startsWith('Undo:')));
+    assert.ok(!(await labels()).some((l) => l.startsWith('Undo removing ')));
     await openChat('Chat A');
-    await click(/^Undo: many-29 removed/);
+    await click(/^many-29 removed/);
     await focused('active:team:docs/skills/many-29');
     assert.equal(fs.readFileSync(setupFile, 'utf8'), before);
     assert.equal(accepted(), had);
-    await gone(/^Undo:/);
+    await gone(/^Undo removing /);
   });
 
   await step('a change of chat never shows the numbers of the other project', async () => {
@@ -208,7 +214,7 @@ async function setupScenario(tools) {
       while (Date.now() < end) {
         const all = await labels();
         const active = all.find((l) => l.startsWith('Active items'));
-        if (all.includes(dir) && active) {
+        if (all.includes(`${path.basename(dir)}, ${dir}`) && active) { // the row of the project
           seen++;
           assert.ok(active.startsWith(`Active items, ${wanted}`) || active.includes('loading'), `${dir}: ${active}`);
         }
@@ -257,7 +263,7 @@ async function setupScenario(tools) {
 
   await step('one customization is removed and the others reset, in this project only', async () => {
     const inB = await choices(B);
-    await click(/^team, \d+\/\d+.*, open$/); // the row in focus scrolled the list, and the pointer needs these rows in view
+    await click(/^team, (.* · )?\d+\/\d+.*, open$/); // the row in focus scrolled the list, and the pointer needs these rows in view
     await click(/^Project customizations, \+\d+ −\d+.*folded$/);
     await drive.pointer('choice:other:review', 'right');
     await delay(500);

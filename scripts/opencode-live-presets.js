@@ -60,7 +60,13 @@ async function presetScenario(tools) {
   commitAndPush(otherWork, { 'review/rules/always.mdc': '---\nalwaysApply: true\n---\nOTHER RULE\n' }, 'an always-applied rule');
 
   const addRepository = async (url) => {
-    await drive.click('Add repository');
+    const add = await until('a way to add a repository', async () => (
+      (await drive.nodes()).find((n) => n.role === 'button' && ['Add repository', 'Add a repository'].includes(n.label))
+    ));
+    await drive.call('ui.click', { target: add.element, x: 4, y: 4 });
+    if (add.label === 'Add a repository') {
+      await drive.click('Team repository…', { role: 'menuitem' });
+    }
     await drive.answer('Add team repository', url);
     await drive.answer('Branch (optional)', '');
   };
@@ -71,7 +77,7 @@ async function presetScenario(tools) {
       return (await nodes()).some((n) => n.role === 'tab' && n.label === 'About');
     });
     await drive.click('Team Plugins', { role: 'tab' });
-    await drive.see('Update interval');
+    await drive.see('Open as panel');
   };
   const closeSettings = async () => {
     await drive.press('escape');
@@ -216,8 +222,9 @@ async function presetScenario(tools) {
     const toggle = async (dir, id, checked) => service().rpc('toggleItem', dir, { project: (await state(dir)).project.key, id, checked });
     await toggle(A, 'team:docs/skills/write-readme', true);
     await toggle(B, 'team:review/skills/security-check', false);
-    await until('its button', () => seen('Save customizations to backend…'));
-    await drive.click('Save customizations to backend…');
+    await drive.pointer('project:name', 'right');
+    await delay(500); // the menu slides in
+    await drive.click('Save customizations to backend…', { role: 'menuitem' });
     await drive.see('Turns on');
     await shot('absorb');
     await drive.click('Save');

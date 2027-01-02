@@ -19,6 +19,8 @@ const ui = {
     return node('text', { ...props, content });
   },
   icon: (name, props) => node('icon', { ...props, name }),
+  box: (props, children) => node('box', props, children),
+  divider: (props) => node('divider', props),
   virtualList: (props) => node('virtualList', props, rowsOfList(props)),
   ...Object.fromEntries(['iconButton', 'button', 'checkbox', 'radio', 'field', 'select', 'code', 'diffView']
     .map((type) => [type, (props) => node(type, props)])),
@@ -81,7 +83,7 @@ test('the menu: its rows in each situation', () => {
   const home = stateFor('/h', { project: { ...stateFor('/h').project, home: true } });
   assert.deepEqual(keys(home, chat('/h', '')), ['message', 'settings']);
   assert.deepEqual(keys(stateFor('/a', {}, { entry: { state: 'unconfigured' } })), ['message', 'settings']);
-  const usual = ['heading', 'cost', 'add', 'switch', 'panel', 'settings'];
+  const usual = ['heading', 'cost', 'before-actions', 'add', 'switch', 'panel', 'settings'];
   assert.deepEqual(keys(stateFor('/a')), usual);
   assert.deepEqual(keys(stateFor('/a'), chat(), 'x'), ['error', 'retry', ...usual]);
 });
@@ -222,7 +224,7 @@ test('a removal names the addition and the project of the drawn menu, once, and 
   release({});
   await settled();
   await win.press(win.menu(), 'clear');
-  assert.equal(win.sent('removeTemporary')[1].input.ids, null);
+  assert.deepEqual(win.sent('removeTemporary')[1].input.ids, ['one', 'two'], 'those that the menu showed');
   assert.deepEqual([win.dialogs, win.layout, win.composer], [[], [], 0]);
 });
 
@@ -347,7 +349,7 @@ test('the same flows from the panel leave the focus, also after a flow of the co
   byKey(draw(), 'add-temporary').props.onPress();
   await settled();
   presets().onDismiss();
-  byKey(draw(), 'preset').props.onPress();
+  byKey(draw(), 'project:preset-pick').props.onPress();
   await settled();
   assert.equal(win.composer, 1);
 });
@@ -399,7 +401,9 @@ test('the picker of temporary additions says what a row would add', async (t) =>
   const win = openWindow(t, { answers: { listTemporary: () => ({ scope: 'scope', rows: [row] }) } });
   await win.press(await win.open(), 'add');
   const shown = win.specs.find((s) => s.id === 'presets').render();
-  assert.ok(texts(shown).includes('+3 items · ~+120 tokens · Source'), JSON.stringify(texts(shown)));
+  // what it adds and where it is from, each on a line of its own
+  const lines = texts(shown);
+  assert.deepEqual(lines.slice(lines.indexOf('Choice')), ['Choice', '+3 items · ~+120 tokens', 'Source']);
 });
 
 test('a flow that ends by itself, as an addition that runs no code, ends at the message box too', async (t) => {

@@ -70,7 +70,8 @@ function activeItem(key, { found, ref }, { preset, choices, pausedScripts, suppl
     key, id: item.id, kind: item.kind, repo: plugin.repoName, plugin: plugin.displayName,
     // the name that was loaded: a reload that failed leaves another than Catalog's
     name: ['agent', 'skill'].includes(ref.kind) && ref.openCodeName ? shownName(ref) : item.name,
-    note: [temporarily, ...warnings].filter(Boolean).join(' · '),
+    // what is wrong comes first: a narrow row cuts its end
+    note: [...warnings, temporarily].filter(Boolean).join(' · '),
     // being temporary is nothing to warn about
     ...(temporarily ? { temporary: from.map((entry) => entry.id), quiet: warnings.length === 0, unusable } : {}),
     checked: item.selected,
@@ -135,10 +136,15 @@ function countsOf({ plugins, repositories, entries }) {
   return { repos, plugins: byPlugin };
 }
 
-// source: the repository, as two of them can have the same item. '' for the row of a repository.
-const problem = (key, name, text, help, { repo = null, plugin = null, item = null, source = '' } = {}, retry = null) =>
-  ({ key, name, text, source, help, reveal: { repo, plugin, item }, retry });
-const placeOf = (plugin, item) => ({ repo: plugin.repoKey, plugin: plugin.id, item: `item:${item.id}`, source: plugin.repoName });
+// source: the repository, as two of them can have the same item. '' for the row of a repository. pluginName, path: what else
+// tells two rows of one name apart. button: what repairs it (gui/setupRows.js): `paused`, `retry`, `sync` with a repository
+// key or `syncAll`. reveal: null for a row without a place in Catalog.
+const problem = (key, name, text, help, { repo = null, plugin = null, item = null, source = '', pluginName = '', path = '' } = {}, button = {}) =>
+  ({ key, name, text, source, pluginName, path, help, reveal: repo ? { repo, plugin, item } : null, ...button });
+const placeOf = (plugin, item) => ({
+  repo: plugin.repoKey, plugin: plugin.id, item: `item:${item.id}`, source: plugin.repoName,
+  pluginName: plugin.displayName, path: item.id.slice(item.id.indexOf('/') + 1),
+});
 
 const KIND_NAMES = { mcp: 'MCP server' };
 
@@ -152,23 +158,26 @@ function reviews({ plugins, pausedScripts, entries }) {
   const scripts = pausedScripts.map((s) => {
     const plugin = plugins.find((p) => p.id === s.pluginId) || { id: null, repoKey: s.repoKey, displayName: s.pluginName, repoName: s.repoName };
     return problem(`script:${s.id}`, s.rel, s.reason === 'added' ? 'waits for your review' : 'previous version in use',
-      help('script', plugin, s.reason), { repo: s.repoKey, plugin: plugin.id, item: `script:${s.id}`, source: plugin.repoName });
+      help('script', plugin, s.reason),
+      { repo: s.repoKey, plugin: plugin.id, item: `script:${s.id}`, source: plugin.repoName, pluginName: plugin.displayName, path: s.rel },
+      { paused: { id: s.id, componentKey: s.componentKey } });
   });
   const items = plugins.flatMap((plugin) => [...plugin.items, ...plugin.unsupported].filter((item) => item.paused).map((item) =>
     problem(`review:${item.id}`, item.name, entries.has(item.id) ? 'previous version in use' : 'waits for your review',
-      help(KIND_NAMES[item.kind] || item.kind, plugin, item.paused.reason), placeOf(plugin, item))));
+      help(KIND_NAMES[item.kind] || item.kind, plugin, item.paused.reason), placeOf(plugin, item),
+      { paused: { id: item.paused.id, componentKey: item.paused.componentKey } })));
   return [...scripts, ...items];
 }
 
-// The repositories with an error: { rows, keys }. A failure of the whole list is one row.
+// The repositories with an error: { rows, keys }. A failure of the whole list is one row. By `cause`, which stays while a
+// repository is synced.
 function failures(repositories, failedRepos) {
   const all = failedRepos.find((f) => f.repoKey === '');
-  const failing = repositories.filter((r) => r.problem); // also one that isn't loaded because of its name
-  const says = { conflict: 'sync conflict', error: 'error' };
+  const failing = repositories.filter((r) => r.cause); // also one that isn't loaded because of its name
   const shared = (repo) => all && repo.error.includes(redactUrls(all.message));
-  const rows = all ? [problem('all', 'All repositories', 'error', redactUrls(all.message))] : [];
+  const rows = all ? [problem('all', 'All repositories', 'error', redactUrls(all.message), {}, { syncAll: true })] : [];
   rows.push(...failing.filter((r) => !shared(r)).map((r) =>
-    problem(`repo:${r.key}`, r.name, says[r.kind] || r.text, r.error || r.text, { repo: r.key })));
+    problem(`repo:${r.key}`, r.name, r.cause, r.error || r.text, { repo: r.key }, r.syncFailed ? { sync: r.key } : {})));
   return { rows, keys: new Set(failing.map((r) => r.key)) };
 }
 
@@ -185,7 +194,7 @@ function itemProblems({ plugins, repositories, pausedScripts, failed, waiting, d
       const differs = unusable ? null : difference(item, repo);
       const note = !differs && wanted(item) && item.loaded ? connectionNote(item) : null;
       if (note?.retry) {
-        servers.push(problem(`server:${item.id}`, item.name, note.text, note.why, placeOf(plugin, item), item.connection.ref));
+        servers.push(problem(`server:${item.id}`, item.name, note.text, note.why, placeOf(plugin, item), { retry: item.connection.ref }));
       }
       if (!wanted(item)) {
         continue;
@@ -222,7 +231,7 @@ function itemProblems({ plugins, repositories, pausedScripts, failed, waiting, d
   if (reload.length > 0) {
     const [{ plugin, item, why }] = reload;
     unloaded.push(problem('reload', reload.length === 1 ? item.name : count(reload.length, 'item'), 'not loaded in this project', why,
-      { ...placeOf(plugin, item), source: reload.length === 1 ? plugin.repoName : '' }));
+      { ...placeOf(plugin, item), ...(reload.length === 1 ? {} : { source: '', pluginName: '', path: '' }) }));
   }
   return [...taken, ...unloaded, ...servers];
 }
@@ -256,6 +265,7 @@ function temporaryOf({ merged, index, temporary }) {
           id: key,
           name: item?.name || key,
           kind: item?.kind || '',
+          plugin: plugin?.displayName || '',
           state,
           detail: [state, location].filter(Boolean).join(' · '),
           help: lines(state === 'name already used' && `${found.item.collision.winner} has the same name.`,

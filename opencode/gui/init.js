@@ -6,7 +6,7 @@
 const { drawMenu, menuOf, pillOf } = require('./currentSetup');
 const { createPresetFlows } = require('./presets');
 const { ACCEPT_SCOPE, countsText, treeRows } = require('./tree');
-const { panelRows } = require('./setupRows');
+const { panelRows, settingsRows } = require('./setupRows');
 
 const RPC_ID = 'team-plugins';
 const PANEL_ID = 'tree';
@@ -18,6 +18,22 @@ const START_RETRIES = 20;
 const FRONT_WAIT_MS = 300; // the head start of the window that had the focus last
 const FOCUS_WAIT_MS = 80; // from the drawing that scrolls to a row until that row can take the focus
 const SEEK_MS = 2000; // how long a row that is to be focused is waited for
+const STEP = 12; // the indent of a level, in points
+const NAME_AT = 26; // where the name of a top row starts, after its arrow
+const MORE_WIDTH = 24; // of a small icon button, which … is
+const NARROW = 440; // a narrower panel puts a long row on several lines
+const TWO_NAMES = /\S \([^()]+\)$/; // `reviewer (trusted-audit)`: an agent under its own name and the team's
+// The actions of a row that can take their own button or entry away, after which the focus has to go somewhere. The others
+// open a dialog or another place, which takes it, or scroll to a row of their own (reveal, undo).
+const MOVES = new Set(['sync', 'retry', 'accept', 'temporary-keep', 'temporary-remove', 'temporary-clear', 'reset', 'reset-all', 'remove', 'sync-all']);
+
+// The row that takes the place of the one of `key`: itself while it is there, else the next of those that were shown, else
+// the one before.
+function nearestRow(rows, order, key) {
+  const there = new Set(rows.filter((row) => !row.draw && !row.gap && !row.wrapped).map((row) => row.key));
+  const at = order.indexOf(key);
+  return [key, ...order.slice(at + 1), ...order.slice(0, Math.max(at, 0)).reverse()].find((one) => there.has(one)) || null;
+}
 const INTERVALS = [
   [0, 'Off'], [5, '5 minutes'], [15, '15 minutes'], [30, '30 minutes'], [60, '1 hour'], [240, '4 hours'],
   [1440, '1 day'], [10080, '1 week'],
@@ -65,6 +81,7 @@ function createWindowController(ctx, ui) {
   };
   const Tabs = optional('Tabs');
   const Composer = optional('Composer');
+  const Theme = optional('Theme');
 
   // What each location says: '' is the app's own (the settings page), else a project's folder (the panel of its session). They
   // differ in what the project loaded. A stale one is asked again when it is next drawn, so one that isn't on screen costs nothing.
@@ -82,6 +99,11 @@ function createWindowController(ctx, ui) {
   // focus: only for what the user just did, never at a refresh, which would take the keyboard from the chat.
   let sought = null;
   let acts = 0; // what the user did so far
+  // The row and the button of the last action that may take them away: { location, row, button, order, done, dialog }.
+  // Once it is done and the new state is drawn, the focus goes to the row if the button is gone. Only after what the user
+  // did: a refresh never moves it.
+  let landing = null;
+  let diffFrom = null; // the same, of the button that opened the changes in the dialog
   let viewer = null; // what the dialog shows: { title, about, note, doc, text, accept }
   let disposed = false;
   // Shared by the app half and every window (the host's Store). Without them there is no message.
@@ -474,6 +496,7 @@ function createWindowController(ctx, ui) {
   // undo: an untick in Active items, which can be undone.
   async function handleToggleItem(id, checked, { directory = '', project = '' } = {}, { undo = false } = {}) {
     userActed();
+    landing = null;
     try {
       await rpc('toggleItem', { id, checked: Boolean(checked), project, ...(undo && !checked ? { undo: true } : {}) },
         directory ? { directory } : undefined);
@@ -676,7 +699,7 @@ function createWindowController(ctx, ui) {
       case 'remove':
         return removeFromMenu([action.entry], target);
       case 'clear':
-        return removeFromMenu(null, target);
+        return removeFromMenu(action.ids, target); // those that the menu showed
       case 'add':
         replace();
         return presets.openTemporary(flow());
@@ -790,8 +813,13 @@ function createWindowController(ctx, ui) {
             text: 'Accept',
             variant: 'primary',
             onPress: async () => {
+              const from = diffFrom;
               await handleAcceptPaused([accept.id], accept.componentKey ? { [accept.id]: accept.componentKey } : undefined);
               close();
+              if (from) {
+                landing = { ...from, done: true, dialog: true };
+                refreshViews();
+              }
             },
           })] : []),
           ui.button({ text: 'Close', onPress: close }),
@@ -817,12 +845,12 @@ function createWindowController(ctx, ui) {
     reset: ({ choice }, target) => handleReset(choice, target),
     'reset-all': ({ preset }, target) => handleReset(null, target, preset),
     'sync-all': () => handleSync(),
+    add: (_action, target) => openAddMenu(target),
     settings: () => Layout.OpenSettings(SETTINGS_PAGE_ID),
     accept: ({ script }) => handleAcceptPaused([script.id], script.componentKey ? { [script.id]: script.componentKey } : undefined),
     'preset-pick': ({ state }, target) => presets.pick(flowOf(target, state), state),
     'preset-save': ({ state }, target) => presets.saveSetup(flowOf(target, state)),
     'preset-absorb': ({ state }, target) => presets.saveCustomizations(flowOf(target, state)),
-    'preset-manage': () => Layout.OpenSettings(SETTINGS_PAGE_ID),
     'preset-new': (_action, target) => presets.create(flowOf(target)),
     'preset-edit': ({ preset }, target) => presets.edit(flowOf(target), preset.id, preset.name),
     'preset-duplicate': ({ preset }, target) => presets.duplicate(flowOf(target), preset),
@@ -832,30 +860,57 @@ function createWindowController(ctx, ui) {
     'team-open': ({ preset }, target) => presets.openTeam(flowOf(target), preset),
     'temporary-add': ({ source, label }, target) => (source ? presets.choose(flowOf(target), source, label) : presets.openTemporary(flowOf(target))),
     'temporary-remove': ({ suppliers }, target) => handleRemoveTemporary(suppliers, target),
-    'temporary-clear': (_action, target) => handleTemporary('removeTemporary', { ids: null }, target),
+    'temporary-clear': ({ ids }, target) => handleTemporary('removeTemporary', { ids }, target),
     'temporary-keep': ({ item }, target) => handleTemporary('keepTemporary', { id: item }, target),
   };
 
-  function act(action, target) {
+  // from: { row, rows } of the drawing whose button or menu this is, for the focus afterwards.
+  async function act(action, target, from) {
     userActed();
-    return ACTIONS[action.id](action, target);
+    const place = from && { location: target.directory, row: from.row, button: `${from.row}:${action.id}`, words: Boolean(action.words), order: from.rows.map((r) => r.key) };
+    const here = place && MOVES.has(action.id) ? { ...place, done: false } : null;
+    if (action.id === 'diff') {
+      diffFrom = place || null;
+    }
+    const running = ACTIONS[action.id](action, target);
+    landing = here;
+    await running;
+    if (here && landing === here) {
+      here.done = true;
+      refreshViews();
+    }
   }
 
-  async function openMenu(row, { x, y }, target) {
+  // items: the actions of the menu. where: a point, or the button that it drops from.
+  async function openMenu(row, where, target, from, items = row.actions) {
     const picked = await Menu.OpenAsync({
-      x,
-      y,
+      ...where,
       label: row.name,
-      items: row.actions.map((a) => ({ id: a.id, title: a.title, icon: a.icon, danger: a.danger, enabled: !a.disabled })),
+      items: items.map((a) => ({ id: a.id, title: a.title, icon: a.icon, danger: a.danger, enabled: !a.disabled })),
     });
-    const action = row.actions.find((a) => a.id === picked);
+    const action = items.find((a) => a.id === picked);
     if (action) {
-      await act(action, target);
+      await act(action, target, from);
+    }
+  }
+
+  // The two ways to add a repository, under the heading of them on the settings page.
+  async function openAddMenu(target) {
+    const flow = () => flowOf(targetOf(target.directory), viewOf(target.directory).state);
+    const picked = await Menu.OpenAsync({
+      anchorKey: 'repositories:add',
+      align: 'end',
+      label: 'Add a repository',
+      items: [{ id: 'repository', title: 'Team repository…', icon: 'plus' }, { id: 'clone', title: 'Local clone…', icon: 'folder' }],
+    });
+    if (picked) {
+      await (picked === 'clone' ? handleAddLocalClone(flow()) : handleAddRepository(flow()));
     }
   }
 
   function setOpen(key, open) {
     userActed();
+    landing = null;
     folds.set(key, open);
     refreshViews();
   }
@@ -863,15 +918,101 @@ function createWindowController(ctx, ui) {
   const NAME_COLORS = { paused: 'status-info', danger: 'text-strong', faint: 'text-weaker' };
   const DETAIL_COLORS = { paused: 'status-info', warning: 'status-warning', danger: 'status-danger', faint: 'text-weaker' };
   const ICON_COLORS = { paused: 'status-info', danger: 'status-danger', faint: 'icon-weaker' };
+  const slot = (child) => ui.row({ w: 16, h: 16, center: true, shrink: false }, child ? [child] : []);
+  const about = (name, source) => [name, source].filter(Boolean).join(', ');
+  const moreButton = (key, label, onPress) => ui.iconButton({ key, icon: 'dot-grid', label, size: 'small', menuTrigger: true, onPress });
 
-  // target: where the row's box sends its change (handleToggleItem).
-  function drawRow(row, target) {
+  // The secondary text, as the texts of one line: the word of a mark has its color.
+  function detailTexts(row, props) {
+    const parts = (row.detail || '').split(' · ');
+    const at = row.word ? parts.lastIndexOf(row.word.text) : -1;
+    if (at < 0) {
+      return [ui.text(row.detail || '', { ...props, grow: 1, minW: row.detail ? 32 : 0 })];
+    }
+    const before = parts.slice(0, at);
+    const after = parts.slice(at + 1);
+    return [
+      ...(before.length > 0 ? [ui.text(`${before.join(' · ')} ·`, { ...props, shrink: true, minW: 0 })] : []),
+      ui.text(row.word.text, { ...props, color: row.word.color, shrink: false }),
+      ...(after.length > 0 ? [ui.text(`· ${after.join(' · ')}`, { ...props, shrink: true, minW: 0 })] : []),
+    ];
+  }
+
+  // The name and the secondary text: one line cut at its end, or on lines of their own, whole.
+  function rowText(row, stacked) {
+    const alert = row.alert && row.open !== undefined; // the heading of Needs attention
+    const name = {
+      color: NAME_COLORS[row.tone] && !alert ? NAME_COLORS[row.tone] : alert ? 'status-warning' : row.nameColor || 'text-strong',
+      ...(row.heading || alert ? { weight: 'semibold' } : row.alert ? { weight: 'medium' } : {}),
+    };
+    const detail = { size: 12, color: row.alert ? 'text-base' : DETAIL_COLORS[row.tone] || 'text-weak' };
+    if (stacked) {
+      return [ui.col({ grow: 1, minW: 0, py: 3 }, [
+        ui.text(row.name, { ...name, wrap: true, w: 'full' }),
+        row.word
+          ? ui.row({ w: 'full', wrap: true }, detailTexts(row, { ...detail, wrap: true, pr: 4 })) // a gap would also part the lines
+          : row.detail && ui.text(row.detail, { ...detail, wrap: true, w: 'full' }),
+      ].filter(Boolean))];
+    }
+    return [ui.row({ grow: 1, minW: 0, gap: 6, align: 'center' }, [
+      ui.text(row.name, { ...name, truncate: true, shrink: true, minW: 0 }),
+      ui.row({ grow: 1, minW: row.detail ? 32 : 0, gap: 4, align: 'center' }, detailTexts(row, { ...detail, truncate: true })),
+    ])];
+  }
+
+  // The first row of My setup. Its two buttons go to a second line, together, when the name leaves them no room.
+  function drawProject(row, target, from) {
+    const pick = row.actions.find((a) => a.id === 'preset-pick');
+    const said = pick && `${pick.say}, ${pick.followsDefault ? 'default preset' : 'chosen for this project'}`;
+    const menu = (where, items) => openMenu(row, where, target, from, items);
+    return ui.row({ key: row.key, w: 'full', gap: 6, align: 'center', wrap: true, pl: 26 + row.depth * STEP, pr: 6, pb: 4 }, [
+      ui.frame({
+        key: `${row.key}:name`, direction: 'row', align: 'center', minH: 28, minW: 120, grow: 1, shrink: true, focusable: true,
+        role: 'group', label: `${row.name}, ${row.path}`, help: row.path,
+        onContextMenu: ({ x, y }) => menu({ x, y }, row.actions),
+      }, [ui.text(row.name, { truncate: true, shrink: true, minW: 0, size: 15, weight: 'semibold', color: 'text-strong' })]),
+      ui.row({ gap: 4, shrink: false, align: 'center' }, [
+        // a frame, as a button has no icon after its text, and doesn't cut a long name
+        ...(pick ? [ui.frame({
+          key: `${row.key}:preset-pick`, direction: 'row', align: 'center', gap: 6, px: 8, h: 26, maxW: 200, radius: 6,
+          border: 'border-base', fill: 'surface-1', hover: 'surface-hover', focusable: true, role: 'button',
+          label: said, help: said, onPress: () => act(pick, target, from),
+        }, [
+          ui.icon('sliders', { size: 14, color: 'icon-base' }),
+          ui.text(pick.words, { truncate: true, shrink: true, minW: 0, weight: 'medium' }),
+          ui.icon('chevron-down', { size: 14, color: 'icon-weak' }),
+        ])] : []),
+        moreButton(`${row.key}:more`, `More actions for ${about(row.name, row.path)}`,
+          () => menu({ anchorKey: `${row.key}:more`, align: 'end' }, row.actions.filter((a) => a !== pick))),
+      ]),
+    ]);
+  }
+
+  // The tint of Needs attention, behind a row of it: rounded where the block starts and ends.
+  function tint(corners) {
+    const opacity = Theme?.IsDark?.() === false ? 1 : 0.5;
+    return ui.box({ pin: { top: 0, right: 0, bottom: 0, left: 0 }, opacity, fill: 'status-warning-bg', corners }, []);
+  }
+
+  // target: where the row's box sends its change (handleToggleItem). rows, index: the list that the row is in.
+  function drawRow(row, target, { rows, index, narrow }) {
+    const from = { row: row.key, rows };
+    if (row.gap) {
+      return ui.col({ key: row.key, w: 'full', pt: 12, pb: 8 }, [ui.divider({ color: 'border-weak' })]);
+    }
+    if (row.project) {
+      return drawProject(row, target, from);
+    }
     if (row.wrapped) {
-      return longText(row.name, { key: row.key, pl: 24 + row.depth * 18, pr: 6, pb: 4, size: 12, color: 'text-weak' });
+      return longText(row.name, { key: row.key, pl: 26 + row.depth * STEP, pr: 6, pb: 4, size: 12, color: 'text-weak' });
     }
     const foldable = row.open !== undefined;
     const press = row.actions.find((a) => a.id === row.press);
-    const slot = (child) => ui.row({ w: 16, h: 16, center: true, shrink: false }, child ? [child] : []);
+    const buttons = row.plain ? [] : row.actions.filter((a) => a.words);
+    const others = row.plain ? [] : row.actions.filter((a) => !a.words);
+    // oneLine: a heading, which has only its count beside its name
+    const stacked = narrow && !row.oneLine && !row.heading
+      && (buttons.length > 0 || row.tone === 'warning' || row.tone === 'danger' || TWO_NAMES.test(row.name) || Boolean(row.same));
     const children = [slot(foldable && ui.icon(row.open ? 'chevron-down' : 'chevron-right', { size: 14, color: 'icon-weak' }))];
     if (row.depth > 0 && !row.noBox) {
       children.push(slot(row.clock ? ui.icon('clock', { size: 14, color: 'icon-weak' }) : row.box && ui.checkbox({
@@ -886,28 +1027,32 @@ function createWindowController(ctx, ui) {
         onChange: () => handleToggleItem(row.box.id, !row.box.checked, target, { undo: Boolean(row.box.undo) }),
       })));
     }
-    children.push(
-      ...(row.heading ? [] : [slot(row.icon && ui.icon(row.icon, { size: 16, color: ICON_COLORS[row.tone] || 'icon-base' }))]),
-      ui.text(row.name, {
-        truncate: true, shrink: true, minW: 0, color: NAME_COLORS[row.tone] || row.letterColor || 'text-strong',
-        ...(row.heading ? { weight: 'semibold' } : {}),
-      }),
-      ui.text(row.detail || '', { truncate: true, grow: 1, minW: row.detail ? 32 : 0, size: 12, color: DETAIL_COLORS[row.tone] || 'text-weak' }),
-    );
-    if (row.actions.length > 0) {
-      children.push(ui.row({ gap: 2, shrink: false, revealOnHover: !row.alwaysShowActions }, row.actions.map((action) => ui.iconButton({
+    if (row.icon) {
+      children.push(slot(ui.icon(row.icon, { size: 16, color: row.alert ? 'status-warning' : ICON_COLORS[row.tone] || 'icon-base' })));
+    }
+    children.push(...rowText(row, stacked));
+    for (const action of buttons) {
+      children.push(ui.button({
         key: `${row.key}:${action.id}`,
-        icon: action.icon,
-        label: action.title,
-        help: action.help || action.title,
+        text: action.words,
+        label: action.say || `${action.words} for ${about(row.name, row.source)}`,
+        help: action.help || (action.title !== action.words ? action.title : undefined),
+        ...(action.showIcon ? { icon: action.icon } : {}),
+        variant: row.heading || action.quiet ? 'ghost-muted' : 'neutral',
         size: 'small',
+        shrink: false,
         disabled: Boolean(action.disabled),
-        onPress: () => act(action, target),
-      }))));
+        onPress: () => act(action, target, from),
+      }));
     }
-    if (row.letter) {
-      children.push(ui.text(row.letter, { w: 12, shrink: false, textAlign: 'center', weight: 'semibold', size: 12, color: row.letterColor }));
+    if (others.length > 0) {
+      const key = `${row.key}:more`;
+      children.push(ui.row({ shrink: false, revealOnHover: true }, [moreButton(key, `More actions for ${about(row.name, row.source)}`,
+        () => openMenu(row, { anchorKey: key, align: 'end' }, target, from, others))]));
+    } else if (buttons.length > 0 && !row.heading) {
+      children.push(ui.row({ w: MORE_WIDTH, shrink: false }, [])); // the buttons of all rows end at the same place
     }
+    const corners = row.alert && [...Array(2).fill(foldable ? 8 : 0), ...Array(2).fill(rows[index + 1]?.alert ? 0 : 8)];
     const line = ui.frame({
       key: row.key,
       direction: 'row',
@@ -915,26 +1060,28 @@ function createWindowController(ctx, ui) {
       gap: 6,
       w: 'full',
       minH: 28,
-      pl: 4 + row.depth * 18,
+      pl: 4 + row.depth * STEP,
       pr: 6,
-      radius: 6,
+      ...(row.alert ? { corners } : { radius: 6 }),
       hover: 'surface-hover',
       hoverGroup: true,
       focusable: true,
       role: foldable || press ? 'button' : 'listitem',
-      label: [row.name, [row.detail, row.mark].filter(Boolean).join(' · '), foldable && (row.open ? 'open' : 'folded')].filter(Boolean).join(', '),
+      label: [row.name, row.detail, foldable && (row.open ? 'open' : 'folded')].filter(Boolean).join(', '),
       help: [[row.name, row.detail].filter(Boolean).join(' · '), row.help].filter(Boolean).join('\n'), // a narrow panel shortens both
       ...(foldable ? {
         onPress: () => setOpen(row.key, !row.open),
         keys: ['ArrowLeft', 'ArrowRight'],
         onKey: (event) => setOpen(row.key, event.keyName === 'ArrowRight'),
       } : {}),
-      ...(press ? { onPress: () => act(press, target) } : {}),
-      ...(row.actions.length > 0 ? { onContextMenu: (event) => openMenu(row, event, target) } : {}),
-    }, children);
-    return row.error
-      ? ui.col({ key: `${row.key}:with-error`, w: 'full' }, [line, longText(row.error, { pl: 48, pr: 6, pb: 4, size: 12, color: 'status-danger' })])
-      : line;
+      ...(press ? { onPress: () => act(press, target, from) } : {}),
+      ...(row.actions.length > 0 ? { onContextMenu: ({ x, y }) => openMenu(row, { x, y }, target, from) } : {}),
+    }, row.alert && !row.error ? [tint(corners), ...children] : children);
+    if (!row.error) {
+      return line;
+    }
+    const reason = longText(row.error, { pl: 48, pr: 6, pb: 4, size: 12, color: 'status-danger' });
+    return ui.col({ key: `${row.key}:with-error`, w: 'full' }, [...(row.alert ? [tint(corners)] : []), line, reason]);
   }
 
   function button(id, text, onPress, props) {
@@ -951,10 +1098,6 @@ function createWindowController(ctx, ui) {
     ];
   }
 
-  function drawActions(location) {
-    return [button('sync-now', 'Sync now', () => handleSync(), { loading: syncing.has('*') }), ...addButtons(location)];
-  }
-
   // The first row of the settings page while there is nothing to use, or nothing is chosen anywhere (state.start).
   function startRow(location, start) {
     if (start === 'repository') {
@@ -969,7 +1112,7 @@ function createWindowController(ctx, ui) {
   }
 
   function drawInterval(minutes) {
-    return ui.row({ w: 'full', gap: 8, align: 'center' }, [
+    return ui.row({ w: 'full', gap: 8, align: 'center', pl: NAME_AT }, [
       ui.text('Update interval', { color: 'text-weak' }),
       ui.select({
         key: 'interval',
@@ -983,7 +1126,7 @@ function createWindowController(ctx, ui) {
 
   // What updates brought in every repository, and the button that marks it all as seen; nothing when there is none. It
   // is where removed items show.
-  function drawBanner(repositories) {
+  function drawBanner(repositories, from = null) {
     const total = { new: 0, updated: 0, removed: 0 };
     const seen = {};
     for (const { key, updates } of repositories || []) {
@@ -995,15 +1138,45 @@ function createWindowController(ctx, ui) {
       }
     }
     const text = countsText(total);
-    return text && ui.row({ w: 'full', gap: 8, align: 'center' }, [
-      ui.col({ grow: 1, minW: 0 }, [longText(text)]),
-      button('mark-seen', 'Mark all seen', () => handleMarkSeen(seen)),
+    return text && ui.row({ w: 'full', gap: 8, align: 'center', pl: NAME_AT, pr: 6 }, [
+      ui.col({ grow: 1, minW: 0 }, [longText(text, { color: 'text-weak' })]),
+      button('mark-seen', 'Mark all seen', async () => {
+        const here = from && { location: from.location, row: 'updates', button: 'updates:mark-seen', order: from.rows.map((r) => r.key), done: false };
+        const running = handleMarkSeen(seen);
+        landing = here;
+        await running;
+        if (here && landing === here) {
+          here.done = true;
+          refreshViews();
+        }
+      }),
     ]);
   }
 
   // One list for all the rows, so that a row can be scrolled to. renderRow runs later than the drawing that made it, and
   // again for the same row: it only uses the rows and the target of that drawing, and OpenCode refuses a node made before.
-  function drawList(rows, target) {
+  // After an action of a row, once the new state is drawn: where its button is gone, the row that has or takes its place
+  // is to be focused. fresh: the rows are of the state after the action.
+  function land(rows, location, { fresh, beside }) {
+    if (!landing?.done || landing.location !== location || !fresh) {
+      return;
+    }
+    const { row, button: key, words, order, dialog } = landing;
+    landing = null;
+    const stays = rows.some((r) => (r.draw ? r.key === row : r.actions.some((a) => `${r.key}:${a.id}` === key && Boolean(a.words) === words))); // one that went into the menu is gone too
+    // not while the user is in the chat beside the panel
+    if (stays || (beside && !dialog && Layout.RegionFocused?.() === false)) {
+      return;
+    }
+    const next = nearestRow(rows, order, row);
+    if (next && Layout.Focus) {
+      forgetSought();
+      sought = { location, key: next, expiry: setTimeout(forgetSought, SEEK_MS) };
+    }
+  }
+
+  function drawList(rows, target, { narrow = false, fresh = false, beside = false } = {}) {
+    land(rows, target.directory, { fresh, beside });
     const at = sought?.location === target.directory ? rows.findIndex((row) => row.key === sought.key) : -1;
     if (at >= 0 && !sought.focusing) {
       const found = sought;
@@ -1019,20 +1192,21 @@ function createWindowController(ctx, ui) {
       ui.virtualList({
         key: 'list', w: 'full', scrollY: false, count: rows.length, estimatedRowHeight: 28, version: ++drawings,
         rowKey: (i) => rows[i].key,
-        renderRow: (i) => (rows[i].draw ? rows[i].draw() : drawRow(rows[i], target)),
+        renderRow: (i) => (rows[i].draw ? rows[i].draw(rows) : drawRow(rows[i], target, { rows, index: i, narrow })),
         ...(at < 0 ? {} : { scrollToIndex: at }),
       }),
     ]);
   }
 
-  // The settings page shows the tree, and has the interval; a panel also has My setup, above Catalog.
-  function drawTree(location, { beside = false } = {}) {
+  // The settings page has the presets and the repositories, a panel My setup and Catalog (gui/setupRows.js). width: of the
+  // panel; the settings page isn't told its own, only whether the window is narrow.
+  function drawTree(location, { beside = false, width } = {}) {
     const view = viewOf(location);
     if (view.stale && !view.loading) {
       load(location);
     }
-    if (beside && sought && sought.location !== location) {
-      forgetSought(); // another project is drawn
+    if (beside && sought?.location && sought.location !== location) {
+      forgetSought(); // another project is drawn: the settings page can be open over any
     }
     const { state, error } = view;
     const children = [];
@@ -1053,26 +1227,25 @@ function createWindowController(ctx, ui) {
         isOpen: (key, byDefault) => folds.get(key) ?? byDefault,
         isSyncing: (key) => syncing.has('*') || syncing.has(key),
       };
-      if (!beside) {
-        children.push(drawInterval(state.updateIntervalMinutes));
+      const place = { location };
+      const banner = drawBanner(state.repositories)
+        ? { key: 'updates', draw: (rows) => drawBanner(state.repositories, { ...place, rows }) }
+        : null;
+      const shared = { ...options, banner, syncing: syncing.has('*') };
+      let rows;
+      if (beside && state.project) {
+        rows = panelRows(state, shared);
+      } else if (beside) {
+        rows = [banner, ...treeRows(state, options)].filter(Boolean);
+      } else {
+        const interval = { key: 'interval', draw: () => drawInterval(state.updateIntervalMinutes) };
+        rows = settingsRows(state, { ...shared, interval, start: startRow(location, state.start) });
       }
-      // whose choices the boxes change
-      if (state.project) {
-        children.push(ui.row({ w: 'full', gap: 8, align: 'center' }, [
-          // text wraps at a space or a hyphen only: the zero-width space lets a path wrap after each folder too
-          ui.col({ grow: 1, minW: 0 }, [longText(state.project.directory.replace(/[\\/]/g, '$&\u200b'), { size: 12, color: 'text-weak' })]),
-          ui.iconButton({
-            key: 'settings', icon: 'settings-gear', label: 'Team Plugins settings', help: 'Team Plugins settings', size: 'small',
-            onPress: () => act({ id: 'settings' }),
-          }),
-        ]));
-      }
-      const banner = drawBanner(state.repositories) ? { key: 'updates', draw: () => drawBanner(state.repositories) } : null;
-      const rows = beside && state.project
-        ? panelRows(state, { ...options, banner, syncing: syncing.has('*') })
-        : [!beside && startRow(location, state.start), banner, ...treeRows(state, options)].filter(Boolean);
       if (rows.length > 0) {
-        children.push(drawList(rows, { directory: location, project: state.project?.key }));
+        const narrow = beside ? width < NARROW : Boolean(Layout.Narrow?.());
+        children.push(drawList(rows, { directory: location, project: state.project?.key }, {
+          narrow, beside, fresh: !view.stale && !view.loading,
+        }));
       }
     } else if (!error) {
       children.push(ui.text('Loading…', { color: 'text-weak' }));
@@ -1083,10 +1256,10 @@ function createWindowController(ctx, ui) {
   settingsPage = ctx.AddSettingsPage({
     id: SETTINGS_PAGE_ID,
     title: 'Team Plugins',
-    description: 'Team plugin repositories. Choose what a project uses in the Team Plugins panel beside its chat.',
+    description: 'Your team\'s repositories and presets. Each project chooses its own in the panel.',
     icon: 'cube',
     render: () => drawTree(''),
-    renderActions: () => ui.row({ gap: 8 }, [...drawActions(''), button('open-panel', 'Open as panel', openPanel)]),
+    renderActions: () => ui.row({ gap: 8 }, [button('open-panel', 'Open as panel', openPanel, { variant: 'ghost-muted', icon: 'layout-right' })]),
   });
 
   panel = ctx.AddPanel({
@@ -1096,8 +1269,8 @@ function createWindowController(ctx, ui) {
     icon: 'cube',
     // a window narrower than 768 points offers only the panels that say so: as an entry of its More… menu
     mobile: { title: 'Team Plugins', order: 50, kind: 'menu', icon: 'cube' },
-    render: (_view, { directory = '' }) => ui.col({ w: 'full', h: 'full', scrollY: true, pad: 12, gap: 12 }, [
-      drawTree(directory, { beside: true }),
+    render: (_view, { directory = '', width }) => ui.col({ w: 'full', h: 'full', scrollY: true, pad: 12, gap: 12 }, [
+      drawTree(directory, { beside: true, width }),
     ]),
   });
 

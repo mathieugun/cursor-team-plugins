@@ -4,13 +4,15 @@
 // server ends. Never written anywhere. One store for each data folder, on globalThis, as each instance runs its own copy of
 // index.js with its own manager, and a location reload replaces them all.
 
+const { randomUUID } = require('crypto');
 const path = require('path');
 
 const STORES_KEY = Symbol.for('opencode.teamPlugins.additions');
 
 // Records, { entry, items, local }, by project key, in the order they were added. entry: as lib/temporary.js made it. items
 // and local: what the last publication worked out for it. A record owns that result: a publication that is late writes into
-// a record that is gone, which nobody reads, so records are never copied.
+// a record that is gone, which nobody reads, so records are never copied. Each has an id of its own: a window that still shows
+// an addition can't remove the one that replaced it. `currentId` says what it was made from, for lib/temporary.js.
 function create() {
   const projects = new Map();
   const of = (projectKey) => [...(projects.get(projectKey) || [])];
@@ -18,7 +20,7 @@ function create() {
     of,
     all: () => [...projects.values()].flat(),
     add(projectKey, entry) {
-      projects.set(projectKey, [...of(projectKey), { entry, items: [], local: [] }]);
+      projects.set(projectKey, [...of(projectKey), { entry: { ...entry, id: randomUUID(), currentId: entry.id }, items: [], local: [] }]);
     },
     // ids: those of the entries that go, null for all
     remove(projectKey, ids) {

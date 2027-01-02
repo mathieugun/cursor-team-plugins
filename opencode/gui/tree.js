@@ -15,7 +15,16 @@ const KIND_ICONS = {
 };
 
 const ACCEPT_SCOPE = 'Accepting it counts for every project that uses it.';
-const ACCEPT = { id: 'accept', title: 'Accept', icon: 'check', help: `Accept. ${ACCEPT_SCOPE}` };
+// A menu entry has no tooltip: one that reaches further than its row says so in its title.
+const ACCEPT = { id: 'accept', title: 'Accept for all projects', icon: 'check', help: `Accept. ${ACCEPT_SCOPE}` };
+const ADD_TITLE = 'Add temporarily for all chats of this project on this server';
+
+// An action with `words` is drawn as the row's button, every other one is in the row's menu (init.js). A row has one such
+// button at most, except a heading.
+const withWords = (words, action) => ({ ...action, words });
+const diffAction = (script) => withWords('Show changes', { id: 'diff', title: 'Show changes', icon: 'eye', script });
+const retryAction = (ref) => withWords('Try again', { id: 'retry', title: 'Try again in every open project', icon: 'refresh', help: RETRY_HELP, ref });
+const syncAgain = (repo, disabled) => withWords('Sync again', { id: 'sync', title: 'Sync again', icon: 'refresh', repo, disabled });
 
 const RETRY_HELP = 'Try again. Starts it in every open project where it isn\'t connected.';
 
@@ -57,7 +66,7 @@ function temporaryActions(item, additions) {
 }
 
 // Whether the panel offers to add a plugin or an item: one that OpenCode can load and that isn't on.
-const addAction = (source, label, scope) => ({ id: 'temporary-add', title: 'Add temporarily…', icon: 'plus', source, label, help: scope });
+const addAction = (source, label, scope) => ({ id: 'temporary-add', title: ADD_TITLE, icon: 'plus', source, label, help: scope });
 
 // What differs between what should run and what does, as { text, why }; null when nothing does.
 function difference(item, repo) {
@@ -154,13 +163,44 @@ function pluginBox(plugin) {
   };
 }
 
-const MARK_LETTERS = { new: 'N', updated: 'M' };
-// As in Cursor (package.json, teamPlugins.*ItemForeground): green, the yellow of a modified file, and blue. A warning has
-// the same yellow, but on the detail: the name and the letter only tell the mark.
-const LETTER_COLORS = { N: 'status-success', M: 'status-warning', P: 'status-info' };
+// As in Cursor (package.json, teamPlugins.*ItemForeground): green, and the yellow of a modified file. A warning has the
+// same yellow, but on the secondary text: the name and the word only tell the mark.
+const MARK_COLORS = { new: 'status-success', updated: 'status-warning' };
 const MARK_LINES = { new: 'New since you last looked', updated: 'Updated since you last looked' };
 
-const letterOf = (letter) => (letter ? { letter, letterColor: LETTER_COLORS[letter] } : {});
+// The mark of a row as a word of its secondary text, in its color; the name has the color too.
+const markWord = (mark) => (mark ? { word: { text: mark, color: MARK_COLORS[mark] }, nameColor: MARK_COLORS[mark] } : {});
+
+// The end of each path or URL that tells it from the others, for repositories of one name.
+function differingEnds(places) {
+  const parts = places.map((place) => String(place).split(/[\\/:]+/).filter(Boolean));
+  return parts.map((own, i) => {
+    let n = 1;
+    while (n < own.length && parts.some((other, j) => j !== i && places[j] !== places[i] && other.slice(-n).join('/') === own.slice(-n).join('/'))) {
+      n++;
+    }
+    return own.slice(-n).join('/');
+  });
+}
+
+// What tells each row of a group from the others of its name: the repository, else the plugin, else the path inside the
+// plugin, as many of them as it takes. apart: those three of a row, in this order. [] for a name that is there once.
+function tellApart(rows) {
+  return rows.map((row) => {
+    let rest = rows.filter((other) => other !== row && other.name === row.name);
+    const parts = [];
+    for (const [i, part] of row.apart.entries()) {
+      if (rest.some((other) => other.apart[i] !== part)) {
+        parts.push(part);
+        rest = rest.filter((other) => other.apart[i] === part);
+      }
+    }
+    return parts.filter(Boolean);
+  });
+}
+
+// The path of an item inside its plugin, from its id.
+const pathOf = (id) => id.slice(id.indexOf('/') + 1);
 
 // A day or a time of day, not an age, which would be wrong by the next drawing.
 function dayText(at, now) {
@@ -194,7 +234,6 @@ function openActions(item) {
   const changed = item.mark || item.last;
   return {
     press: item.mark ? 'changes' : 'file',
-    alwaysShowActions: Boolean(item.mark),
     actions: [
       ...(changed ? [{ id: 'changes', title: item.mark ? 'Show changes' : 'Show last change', icon: 'eye', item }] : []),
       ...(item.openable ? [{ id: 'file', title: 'Open file', icon: 'file-document', item }] : []),
@@ -207,18 +246,16 @@ function openActions(item) {
 function pausedRow(item) {
   const added = item.paused.reason === 'added';
   return {
-    detail: `${kindName(item.kind)} · paused`,
+    detail: joined('paused', kindName(item.kind), item.mark),
     tone: 'paused',
-    ...letterOf('P'),
     help: lines(
       `It was ${added ? 'added' : 'changed'} by an update: ${item.published ? 'the version accepted before is used' : 'it is left out'} until you accept it.`,
       item.collision && `${item.collision.winner} has the same name.`,
       ...(item.warnings || []),
     ),
-    alwaysShowActions: true,
     press: 'diff',
     actions: [
-      { id: 'diff', title: 'Show changes', icon: 'eye', script: item.paused },
+      diffAction(item.paused),
       { ...ACCEPT, script: item.paused },
       ...(item.openable ? [{ id: 'file', title: 'Open file', icon: 'file-document', item }] : []),
     ],
@@ -256,16 +293,21 @@ function itemRow(item, repo, now) {
     icon: KIND_ICONS[item.kind],
     name: item.name,
     mark: item.mark || '',
-    ...letterOf(MARK_LETTERS[item.mark]),
-    detail: joined(kindName(item.kind), differs?.text, server?.text, item.collision && differs?.text !== 'name already used' && 'name already used', state || (warnings.length > 0 && server?.tone !== 'warning' && 'warning')),
+    ...markWord(item.mark),
+    // what is wrong comes first: a narrow row cuts its end
+    detail: joined(
+      differs?.text,
+      server?.text,
+      item.collision && differs?.text !== 'name already used' && 'name already used',
+      state || (warnings.length > 0 && server?.tone !== 'warning' && 'warning'),
+      kindName(item.kind),
+      item.mark,
+    ),
     tone: differs || item.collision || warnings.length > 0 ? 'warning' : server?.tone || '',
     // A tooltip is plain text, with no bold: what to do comes first.
     help: lines(differs?.why, item.collision && differs?.text !== 'name already used' && `${item.collision.winner} has the same name.`, ...warnings, server?.why, markHelp(item, now), item.description),
     ...open,
-    ...(server?.retry ? {
-      alwaysShowActions: true,
-      actions: [{ id: 'retry', title: 'Try again', icon: 'refresh', help: RETRY_HELP, ref: item.connection.ref }, ...open.actions],
-    } : {}),
+    ...(server?.retry ? { actions: [retryAction(item.connection.ref), ...open.actions] } : {}),
   };
   return item.paused ? { ...row, ...pausedRow(item) } : row;
 }
@@ -308,14 +350,12 @@ function scriptRow(script) {
     depth: 2,
     icon: 'code',
     name: script.rel,
-    detail: 'script · paused',
+    detail: 'paused · script',
     tone: 'paused',
-    ...letterOf('P'),
     help: `${script.reason === 'added' ? 'Added' : 'Changed'} by an update: ${script.reason === 'added' ? 'it is left out' : 'the version accepted before is used'} until you accept it.`,
-    alwaysShowActions: true,
     press: 'diff',
     actions: [
-      { id: 'diff', title: 'Show changes', icon: 'eye', script },
+      diffAction(script),
       { ...ACCEPT, script },
     ],
   };
@@ -333,32 +373,31 @@ const ESTIMATE_HELP = 'Estimate for a new chat, from the repositories as they ar
 // The library of presets, above the repositories of the settings page. A click on a preset opens it.
 function libraryRows({ mine, team }, isOpen) {
   const section = (key, name, actions) => ({
-    key, depth: 0, open: isOpen(key, true), icon: 'sliders', name, detail: '', tone: '', help: '', actions,
+    key, depth: 0, open: isOpen(key, true), heading: true, name, detail: '', tone: '', help: '', actions,
   });
   const action = (id, title, icon, preset, more) => ({ id, title, icon, preset, ...more });
-  const rows = [section('presets:mine', 'My presets', [{ id: 'preset-new', title: 'New preset…', icon: 'plus' }])];
+  const preset = (one) => ({ depth: 1, noBox: true, tone: '', name: one.name });
+  const rows = [section('presets:mine', 'My presets', [withWords('New preset', { id: 'preset-new', title: 'New preset…', icon: 'plus', showIcon: true, say: 'New preset' })])];
   if (rows[0].open) {
-    rows.push(...mine.map((preset) => ({
-      key: `preset:${preset.id}`,
-      depth: 1,
-      icon: 'checklist',
-      name: preset.name,
+    rows.push(...mine.map((one) => ({
+      ...preset(one),
+      key: `preset:${one.id}`,
+      source: 'personal',
       detail: joined(
-        preset.isDefault && 'default',
-        `${itemsText(preset.items)}${preset.unused ? `, ${preset.unused} not used in OpenCode` : ''}`,
-        preset.cost,
-        preset.projects > 0 && `${preset.projects} project${preset.projects === 1 ? '' : 's'}`,
-        preset.unavailable > 0 && `${preset.unavailable} unavailable`,
+        one.isDefault && 'default',
+        `${itemsText(one.items)}${one.unused ? `, ${one.unused} not used in OpenCode` : ''}`,
+        one.cost,
+        one.projects > 0 && `${one.projects} project${one.projects === 1 ? '' : 's'}`,
+        one.unavailable > 0 && `${one.unavailable} unavailable`,
       ),
-      tone: '',
-      help: preset.cost ? ESTIMATE_HELP : '',
+      help: one.cost ? ESTIMATE_HELP : '',
       press: 'preset-edit',
       actions: [
-        action('preset-edit', 'Edit…', 'edit', preset),
-        action('preset-duplicate', 'Duplicate…', 'copy', preset),
-        action('preset-rename', 'Rename…', 'pencil-line', preset),
-        ...(preset.isDefault ? [] : [action('preset-default', 'Make default', 'check', preset)]),
-        action('preset-delete', 'Delete…', 'trash', preset, { danger: true }),
+        action('preset-edit', 'Edit…', 'edit', one),
+        action('preset-duplicate', 'Duplicate…', 'copy', one),
+        action('preset-rename', 'Rename…', 'pencil-line', one),
+        ...(one.isDefault ? [] : [action('preset-default', 'Make default', 'check', one)]),
+        action('preset-delete', 'Delete…', 'trash', one, { danger: true }),
       ],
     })));
   }
@@ -368,47 +407,71 @@ function libraryRows({ mine, team }, isOpen) {
   const header = section('presets:team', 'Team presets', []);
   rows.push(header);
   if (header.open) {
-    rows.push(...team.map((preset) => ({
-      key: `team-preset:${preset.repoKey}:${preset.name}`,
-      depth: 1,
-      icon: 'checklist',
-      name: preset.name,
-      detail: joined(preset.repoName, itemsText(preset.items), preset.cost),
-      tone: '',
-      help: lines(preset.description, preset.cost && ESTIMATE_HELP),
+    rows.push(...team.map((one) => ({
+      ...preset(one),
+      ...(team.some((other) => other !== one && other.name === one.name) ? { same: true } : {}), // their repositories tell them apart
+      key: `team-preset:${one.repoKey}:${one.name}`,
+      source: one.repoName,
+      detail: joined(one.repoName, itemsText(one.items), one.cost),
+      help: lines(one.description, one.cost && ESTIMATE_HELP),
       press: 'team-open',
-      actions: [action('team-open', 'Open', 'eye', preset)],
+      actions: [action('team-open', 'Open', 'eye', one)],
     })));
   }
   return rows;
 }
 
-// The row of a panel that names the preset of its project, and opens the picker.
+// The preset of a panel's project: its button, which opens the picker, and what else its setup offers, for the menu of the
+// project's row (setupRows.js).
 function presetRow(state) {
   if (!state.project || !state.presets) {
     return null;
   }
   const { enabled, excluded } = state.project.choices;
+  const { name } = state.project.preset;
   return {
-    key: 'preset',
-    depth: 0,
-    icon: 'sliders',
-    name: state.project.preset.name,
+    name,
     detail: state.project.followsDefault ? 'default preset' : 'preset',
-    tone: '',
-    help: 'Choose the preset of this project',
-    alwaysShowActions: true,
-    press: 'preset-pick',
-    // not in the picker, which shows four entries at a time
     actions: [
-      { id: 'preset-pick', title: 'Choose a preset', icon: 'selector', state },
+      withWords(name, {
+        id: 'preset-pick', title: 'Choose a preset', icon: 'selector', state, say: `Switch preset, ${name}`,
+        followsDefault: state.project.followsDefault,
+      }),
+      // not in the picker, which shows four entries at a time
       { id: 'preset-save', title: 'Save current setup as…', icon: 'plus', state },
       ...(enabled.length + excluded.length > 0
-        ? [{ id: 'preset-absorb', title: `Save customizations to ${state.project.preset.name}…`, icon: 'arrow-up', state }]
+        ? [{ id: 'preset-absorb', title: `Save customizations to ${name}…`, icon: 'arrow-up', state }]
         : []),
-      { id: 'preset-manage', title: 'Manage presets…', icon: 'settings-gear' },
     ],
   };
+}
+
+// The names that more than one item of a repository has: their rows say the plugin too.
+function repeatedNames(plugins) {
+  const seen = new Set();
+  const repeated = new Set();
+  for (const plugin of plugins) {
+    for (const item of [...(plugin.items || []), ...(plugin.unsupported || [])]) {
+      (seen.has(item.name) ? repeated : seen).add(item.name);
+    }
+  }
+  return repeated;
+}
+
+// The rows of one plugin, with what tells two of a name apart: in the secondary text, and in what its buttons are called.
+function toldApart(rows, plugin, repo, repeated) {
+  const group = rows.map((row) => ({ name: row.name, apart: [row.kind, row.path] }));
+  const apart = tellApart(group);
+  return rows.map(({ kind: _kind, path, ...row }, i) => {
+    const twin = group.filter((one) => one.name === row.name).length > 1;
+    // the kind is there already: only the path is added, and only where the kind is the same too
+    const extra = apart[i].includes(path) ? path : '';
+    return {
+      ...row,
+      ...(twin ? { same: true, detail: joined(row.detail, extra), help: lines(row.help, `${repo.name} · ${plugin.displayName} · ${path}`) } : {}),
+      source: joined(repo.name, repeated.has(row.name) && plugin.displayName, extra),
+    };
+  });
 }
 
 // state: the answer of getState. isOpen(key, byDefault): whether a row is unfolded. isSyncing(repository key): a sync that this
@@ -419,27 +482,33 @@ function treeRows(state, { isOpen, isSyncing = () => false, now = new Date() }) 
   const panel = Boolean(state.project); // beside a chat: how much of each is loaded, and no action that Settings has
   const temporary = panel ? state.setup?.temporary : null;
   const additions = new Map((temporary?.entries || []).map((entry) => [entry.id, entry]));
-  // the settings page stands beside no project, and has the library
-  if (state.project === null && state.presets) {
-    rows.push(...libraryRows(state.presets, isOpen));
-  }
-  for (const repo of state.repositories || []) {
+  const repositories = state.repositories || [];
+  const places = repositories.map((repo) => (repo.local ? repo.path : repo.url) || '');
+  const ends = differingEnds(places);
+  for (const [at, repo] of repositories.entries()) {
     const plugins = (state.plugins || []).filter((p) => p.repoKey === repo.key);
     const paused = plugins.reduce((n, p) => n + (p.pausedScripts || []).length + pausedItems(p), 0);
-    const syncing = !repo.local && (isSyncing(repo.key) || repo.kind === 'syncing');
+    const syncing = !repo.local && (isSyncing(repo.key) || repo.kind === 'syncing' || Boolean(repo.syncing));
+    const status = syncing ? 'updating…' : !(panel && repo.text === 'up to date') && repo.text;
+    const trouble = !syncing && (Boolean(repo.cause) || ['error', 'conflict', 'offline'].includes(repo.kind));
+    const twin = repositories.some((other) => other !== repo && other.name === repo.name);
     const repoRow = {
       key: `repo:${repo.key}`,
       depth: 0,
       open: isOpen(`repo:${repo.key}`, false),
       icon: 'folder',
       name: repo.name,
+      source: places[at],
+      ...(twin ? { same: true } : {}),
       detail: joined(
-        panel && countText(repo.counts),
-        syncing ? 'updating…' : !(panel && repo.text === 'up to date') && repo.text,
-        repo.onBranch ? `${repo.onBranch} (${repo.requestedBranch} requested)` : repo.branch,
-        !panel && !repo.local && !syncing && syncedText(repo.syncedAt, now),
+        trouble && status,
         paused > 0 && `${paused} paused`,
         countsText(repo.updates),
+        panel && countText(repo.counts),
+        !trouble && status,
+        repo.onBranch ? `${repo.onBranch} (${repo.requestedBranch} requested)` : repo.branch,
+        !panel && !repo.local && !syncing && syncedText(repo.syncedAt, now),
+        twin && ends[at],
       ),
       tone: !syncing && (repo.kind === 'error' || repo.kind === 'conflict') ? 'danger' : '',
       help: lines(
@@ -448,7 +517,7 @@ function treeRows(state, { isOpen, isSyncing = () => false, now = new Date() }) 
       ),
       error: repo.error || '',
       actions: [
-        ...(repo.local ? [] : [{ id: 'sync', title: 'Sync', icon: 'refresh', repo, disabled: syncing }]),
+        ...(repo.local ? [] : [repo.again ? syncAgain(repo, syncing) : { id: 'sync', title: 'Sync', icon: 'refresh', repo, disabled: syncing }]),
         ...(panel ? [] : [{ id: 'remove', title: 'Remove', icon: 'trash', repo, danger: true }]),
       ],
     };
@@ -457,8 +526,8 @@ function treeRows(state, { isOpen, isSyncing = () => false, now = new Date() }) 
       continue;
     }
     const nameOf = (plugin) => plugin.displayName || plugin.name;
+    const repeated = repeatedNames(plugins);
     for (const plugin of plugins) {
-      const sameName = plugins.some((p) => p !== plugin && nameOf(p) === nameOf(plugin));
       const scripts = plugin.pausedScripts || [];
       const items = plugin.items || [];
       const waits = scripts.length + pausedItems(plugin) > 0;
@@ -470,10 +539,16 @@ function treeRows(state, { isOpen, isSyncing = () => false, now = new Date() }) 
         box: pluginBox(plugin),
         icon: 'cube',
         name: nameOf(plugin),
-        detail: joined(sameName && plugin.name, panel && countText(plugin.counts)),
+        source: repo.name,
+        // a pause covers the mark
+        detail: joined(
+          waits && `${scripts.length + pausedItems(plugin)} paused`,
+          !waits && plugin.mark,
+          panel && countText(plugin.counts),
+        ),
         tone: waits ? 'paused' : '',
         mark: plugin.mark || '',
-        ...letterOf(waits ? 'P' : MARK_LETTERS[plugin.mark]),
+        ...markWord(waits ? '' : plugin.mark),
         help: lines(plugin.id, panel && countHelp(plugin.counts), plugin.description, counted(scripts.length, 'script'), counted(pausedItems(plugin, 'agent'), 'agent'), counted(pausedItems(plugin, 'mcp'), 'MCP server'), markHelp(plugin, now)),
         actions: temporary && items.some((i) => !wanted(i))
           ? [addAction({ kind: 'plugin', repoKey: plugin.repoKey, id: plugin.id }, nameOf(plugin), temporary.scope)] : [],
@@ -484,17 +559,25 @@ function treeRows(state, { isOpen, isSyncing = () => false, now = new Date() }) 
           const one = itemRow(item, repo, now);
           const add = temporary && !wanted(item)
             ? [addAction({ kind: 'item', repoKey: plugin.repoKey, id: item.id }, item.name, temporary.scope)] : [];
-          return temporaryRow({ ...one, actions: [...one.actions, ...add] }, item, additions);
+          return { ...temporaryRow({ ...one, actions: [...one.actions, ...add] }, item, additions), kind: item.kind, path: pathOf(item.id) };
         };
-        rows.push(...scripts.map(scriptRow), ...items.map(itemOf),
-          ...(plugin.unsupported || []).map((item) => temporaryRow(unloadedRow(item), { ...item, unusable: true }, additions)));
+        const unloaded = (item) => ({
+          ...temporaryRow(unloadedRow(item), { ...item, unusable: true }, additions), kind: item.kind, path: pathOf(item.id),
+        });
+        const own = [
+          ...scripts.map((script) => ({ ...scriptRow(script), kind: 'script', path: script.rel })),
+          ...items.map(itemOf),
+          ...(plugin.unsupported || []).map(unloaded),
+        ];
+        rows.push(...toldApart(own, plugin, repo, repeated));
       }
     }
   }
   // The settings page stands beside no project: it has no box to tick.
-  return state.project === null ? rows.map(({ box: _box, ...row }) => row) : rows;
+  return state.project === null ? rows.map(({ box: _box, ...row }) => ({ ...row, noBox: true })) : rows;
 }
 
 module.exports = {
-  ACCEPT_SCOPE, COVERED_HELP, KIND_ICONS, RETRY_HELP, treeRows, presetRow, countsText, difference, connectionNote, wanted, temporaryActions,
+  ACCEPT_SCOPE, ADD_TITLE, COVERED_HELP, KIND_ICONS, treeRows, libraryRows, presetRow, countsText, difference, connectionNote, wanted,
+  temporaryActions, tellApart, differingEnds, pathOf, diffAction, retryAction, syncAgain, withWords,
 };

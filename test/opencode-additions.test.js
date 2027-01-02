@@ -51,10 +51,16 @@ test('there is one store for each data folder, and each project has its own addi
   const own = additionsLib.create();
   own.add('a', { id: '1' });
   own.add('b', { id: '2' });
-  assert.deepEqual([own.of('a').map((r) => r.entry.id), own.all().length], [['1'], 2]);
+  const [{ entry: first }] = own.of('a');
+  assert.deepEqual([first.currentId, own.all().length], ['1', 2]);
   own.remove('a', ['other']);
   assert.equal(own.of('a').length, 1);
-  own.remove('a', ['1']);
+  own.remove('a', [first.id]);
+  // the same thing added again is another addition: who still shows the first can't remove it
+  own.add('a', { id: '1' });
+  own.remove('a', [first.id]);
+  assert.deepEqual(own.of('a').map(({ entry }) => entry.currentId), ['1']);
+  own.remove('a', null);
   own.remove('b', null);
   assert.deepEqual(own.all(), []);
 });

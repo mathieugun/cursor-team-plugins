@@ -46,6 +46,8 @@ function makeMockUi() {
     diffView: (props) => node('diffView', props),
     code: (props) => node('code', props),
     select: (props) => node('select', props),
+    box: (props, children) => node('box', props, children),
+    divider: (props) => node('divider', props),
     virtualList: (props) => node('virtualList', props, rowsOfList(props)),
   };
 }
@@ -56,7 +58,9 @@ function allNodes(tree) {
 }
 
 const byKey = (tree, key) => allNodes(tree).find((n) => n.props.key === key);
-const rowLabels = (tree) => byKey(tree, 'list').children.map((n) => (n.type === 'frame' ? n : n.children[0])?.props.label).filter(Boolean);
+// those of the rows of repositories and below: the heading above them on the settings page has one too
+const rowLabels = (tree) => byKey(tree, 'list').children.map((n) => (n.type === 'frame' ? n : n.children[0])?.props.label)
+  .filter((label) => label && label !== 'Repositories');
 // The rows to open are the server's: it adds them to every state, as manager.js does.
 const served = (method, input, output) => (method === 'getState' && !output?.configError
   ? { ...output, ...rowsToOpen(output, input?.shown) }
@@ -302,6 +306,7 @@ test('init.js registers settings page, command, dialog and drives RPC actions', 
   let diffDialog = null;
   let openedSettingsId = null;
   let branchAnswer = 'main';
+  const menus = [];
 
   const sampleState = {
     generation: 1,
@@ -416,7 +421,7 @@ test('init.js registers settings page, command, dialog and drives RPC actions', 
         return { Error: () => {}, Success: () => {} };
       }
       if (name === 'Menu') {
-        return {};
+        return { OpenAsync: async (spec) => { menus.push(spec); return null; } };
       }
       if (name === 'Tabs') {
         return { List: () => [{ id: 't1', directory: '/proj/alpha' }, { id: 't2', directory: '/proj/beta' }] };
@@ -443,7 +448,7 @@ test('init.js registers settings page, command, dialog and drives RPC actions', 
   assert.equal(tree.type, 'col');
   // The script is under its plugin and its repository, open without a click; the dialog names all three.
   assert.deepEqual(rowLabels(tree).slice(0, 4), [
-    'team, up to date · main · 1 paused, open', 'Review, open', 'scripts/a.sh, script · paused', 'code-review, skill · not published yet',
+    'team, 1 paused · up to date · main, open', 'Review, 1 paused, open', 'scripts/a.sh, paused · script', 'code-review, not published yet · skill',
   ]);
   assert.ok(rowLabels(tree).includes('reviewer, agent · not converted'));
 
@@ -464,7 +469,9 @@ test('init.js registers settings page, command, dialog and drives RPC actions', 
   const acceptBtn = actionsRow.children.find((c) => c.props.text === 'Accept');
   const SCOPE = 'Accepting it counts for every project that uses it.';
   assert.ok(allNodes(diffTree).some((n) => n.props.content === SCOPE));
-  assert.ok(allNodes(tree).find((n) => n.type === 'iconButton' && n.props.label === 'Accept').props.help.includes(SCOPE));
+  // in the row's menu, which has no tooltips: its title says how far it reaches
+  byKey(tree, 'script:r1:review/script/scripts/a.sh:more').props.onPress();
+  assert.deepEqual(menus.at(-1).items.map((item) => item.title), ['Accept for all projects']);
   await acceptBtn.props.onPress();
   const acceptCall = rpcCalls.find((c) => c.method === 'acceptPaused');
   assert.deepEqual(acceptCall.input, {
@@ -652,8 +659,8 @@ test('init.js wraps long errors, and keeps a long reason in the tooltip', async 
   answer.configError = { file: `/${long}`, message: 'bad JSON' };
   await win.ctrl.loadState();
   assert.deepEqual(wrapped().map((p) => [p.wrap, p.w]), [[true, 'full']]);
-  const add = byKey(win.page.renderActions(), 'add-repository');
-  assert.equal(add.props.disabled, true, 'a broken team-plugins.json blocks changes');
+  const keys = allNodes(win.settings()).map((n) => n.props.key);
+  assert.ok(!keys.some((key) => /add|sync/.test(key || '')), 'a broken team-plugins.json blocks changes: nothing offers one');
   win.ctrl.dispose();
 });
 
@@ -676,28 +683,28 @@ test('the rows: repository, plugin, paused scripts, items, then what is not load
     ],
   };
   const rows = treeRows(state, { isOpen: (key) => key.startsWith('repo:') || key === 'plugin:team:p' });
-  assert.deepEqual(rows.map((r) => [r.depth, r.name, r.detail, r.tone, r.letter || '', Boolean(r.box)]), [
-    [0, 'team', 'up to date · main · 1 paused', '', '', false],
-    [1, 'P', '', 'paused', 'P', true],
-    [2, 'scripts/a.sh', 'script · paused', 'paused', 'P', false],
-    [2, 'one', 'skill', '', '', true],
-    [2, 'reviewer', 'agent · not converted', 'faint', '', false],
-    [2, 'lint', 'MCP server · not supported', 'faint', '', false],
-    [2, 'style', 'rule · not always applied', 'faint', '', false],
-    [2, 'was', 'rule · its previous version is loaded', 'faint', '', true],
-    [2, 'shadowed', 'rule · not always applied', 'faint', '', true],
-    [0, 'other', 'error', 'danger', '', false],
-    [1, 'Q', '', '', '', true],
+  assert.deepEqual(rows.map((r) => [r.depth, r.name, r.detail, r.tone, Boolean(r.box)]), [
+    [0, 'team', '1 paused · up to date · main', '', false],
+    [1, 'P', '1 paused', 'paused', true],
+    [2, 'scripts/a.sh', 'paused · script', 'paused', false],
+    [2, 'one', 'skill', '', true],
+    [2, 'reviewer', 'agent · not converted', 'faint', false],
+    [2, 'lint', 'MCP server · not supported', 'faint', false],
+    [2, 'style', 'rule · not always applied', 'faint', false],
+    [2, 'was', 'rule · its previous version is loaded', 'faint', true],
+    [2, 'shadowed', 'rule · not always applied', 'faint', true],
+    [0, 'other', 'error', 'danger', false],
+    [1, 'Q', '', '', true],
   ]);
   assert.equal(rows[0].help, 'https://example.com/team.git');
   assert.equal(rows[3].help, 'First.');
   assert.equal(rows[4].help, 'Not converted. Needs an OpenCode version');
   assert.equal(rows[9].error, 'no access');
   assert.deepEqual(rows.filter((r) => r.actions.length > 0).map((r) => [r.name, r.actions.map((a) => a.title)]), [
-    ['team', ['Sync', 'Remove']], ['scripts/a.sh', ['Show changes', 'Accept']], ['other', ['Sync', 'Remove']],
+    ['team', ['Sync', 'Remove']], ['scripts/a.sh', ['Show changes', 'Accept for all projects']], ['other', ['Sync', 'Remove']],
   ]);
   const folded = treeRows(state, { isOpen: () => false, isSyncing: (key) => key === 'r2' });
-  assert.deepEqual(folded.map((r) => r.detail), ['up to date · main · 1 paused', 'updating…']);
+  assert.deepEqual(folded.map((r) => r.detail), ['1 paused · up to date · main', 'updating…']);
 });
 
 test('the rows of repositories: when a managed one was synced, and a local clone with Remove only', () => {
@@ -706,8 +713,8 @@ test('the rows of repositories: when a managed one was synced, and a local clone
   const rows = treeRows({
     repositories: [
       repository({ syncedAt: at(11, 24, 9, 5) }),
-      repository({ key: 'r2', kind: 'offline', text: 'offline', syncedAt: at(10, 3, 9, 5), error: 'no network' }),
-      repository({ key: 'r3', local: true, url: undefined, path: '/home/me/team', kind: 'local', text: 'local clone' }),
+      repository({ key: 'r2', name: 'b', kind: 'offline', text: 'offline', syncedAt: at(10, 3, 9, 5), error: 'no network' }),
+      repository({ key: 'r3', name: 'c', local: true, url: undefined, path: '/home/me/team', kind: 'local', text: 'local clone' }),
     ],
     plugins: [],
   }, { isOpen: () => false, now });
@@ -719,13 +726,13 @@ test('the rows of repositories: when a managed one was synced, and a local clone
 });
 
 test('the row of a repository whose clone is not on the requested branch names both', () => {
-  const elsewhere = (key, kind, text, more) => repository({ key, kind, text, onBranch: 'main', requestedBranch: 'topic', ...more });
+  const elsewhere = (key, kind, text, more) => repository({ key, name: key, kind, text, onBranch: 'main', requestedBranch: 'topic', ...more });
   const rows = treeRows({
     repositories: [
       elsewhere('r1', 'pending', 'waiting to switch', { branch: 'topic' }),
       elsewhere('r2', 'error', 'error', { branch: 'topic', error: 'no such branch' }),
       elsewhere('r3', 'waiting', 'Update available'),
-      repository({ key: 'r4', branch: 'topic' }),
+      repository({ key: 'r4', name: 'r4', branch: 'topic' }),
     ],
     plugins: [],
   }, { isOpen: () => false });
@@ -763,12 +770,19 @@ test('init.js adds a local clone with the folder picker, says a removal keeps th
   assert.equal(select().options.length, 8, 'the usual choices alone');
 
   const added = () => win.calls.filter((c) => c.method === 'addLocalRepository').map((c) => c.input);
-  const add = byKey(win.page.renderActions(), 'add-local-clone');
+  const add = async () => {
+    win.menuAnswer = 'clone';
+    await byKey(win.settings(), 'repositories:add').props.onPress();
+    await settled();
+    win.settings();
+    await settled();
+  };
   win.picked = null;
-  await add.props.onPress();
+  await add();
+  assert.deepEqual(win.menus.at(-1).items.map((item) => item.title), ['Team repository…', 'Local clone…']);
   assert.deepEqual(added(), [], 'cancelled');
   win.picked = '/home/me/other';
-  await add.props.onPress();
+  await add();
   assert.deepEqual(added(), [{ path: '/home/me/other' }]);
   assert.deepEqual(win.pickers, ['Add local clone', 'Add local clone']);
 
@@ -777,7 +791,7 @@ test('init.js adds a local clone with the folder picker, says a removal keeps th
 
   answer.configError = { file: 'f', message: 'bad' };
   await win.ctrl.loadState();
-  assert.equal(byKey(win.page.renderActions(), 'add-local-clone').props.disabled, true);
+  assert.equal(byKey(win.settings(), 'repositories:add'), undefined, 'a broken team-plugins.json blocks changes');
   win.ctrl.dispose();
 });
 
@@ -785,9 +799,9 @@ test('a local clone is never being updated, and a conflict is as visible as an e
   const rows = treeRows({
     repositories: [
       repository({ key: 'r1', local: true, path: '/home/me/team', kind: 'local', text: 'local clone' }),
-      repository({ key: 'r2', kind: 'conflict', text: 'updates paused: conflict' }),
-      repository({ key: 'r3', kind: 'error', text: 'error' }),
-      repository({ key: 'r4', kind: 'hidden', text: 'same name: not loaded', problem: true }),
+      repository({ key: 'r2', name: 'b', kind: 'conflict', text: 'updates paused: conflict' }),
+      repository({ key: 'r3', name: 'c', kind: 'error', text: 'error' }),
+      repository({ key: 'r4', name: 'd', kind: 'hidden', text: 'same name: not loaded', problem: true }),
     ],
     plugins: [],
   }, { isOpen: () => false, isSyncing: (key) => key === 'r1' });
@@ -799,19 +813,19 @@ test('a local clone is never being updated, and a conflict is as visible as an e
 test('a row says when what is ticked is not what runs', () => {
   const cases = [
     [{}, 'skill', /^$/],
-    [{ published: false, loaded: false }, 'skill · not published yet', /Not published yet: cannot fetch/],
-    [{ loaded: false, collision: { winner: 'other:p' } }, 'skill · name already used', /other:p has the same name/],
-    [{ collision: { winner: 'other:p' } }, 'skill · name already used', /^Still loaded, until other:p takes its name/],
-    [{ published: false, loaded: false, collision: { winner: 'other:p' } }, 'skill · not published yet · name already used', /cannot fetch\nother:p has the same name/],
-    [{ published: false, loaded: false, held: true }, 'skill · script to accept', /^Accept its paused script first\.$/],
-    [{ published: false, loaded: false, held: true, heldSkill: 'lint' }, 'skill · script to accept', /^Tick “lint”, the skill its script belongs to\.$/],
-    [{ loaded: false, description: 'What it does.' }, 'skill · not loaded in this project', /tries again\.\nWhat it does\.$/],
+    [{ published: false, loaded: false }, 'not published yet · skill', /Not published yet: cannot fetch/],
+    [{ loaded: false, collision: { winner: 'other:p' } }, 'name already used · skill', /other:p has the same name/],
+    [{ collision: { winner: 'other:p' } }, 'name already used · skill', /^Still loaded, until other:p takes its name/],
+    [{ published: false, loaded: false, collision: { winner: 'other:p' } }, 'not published yet · name already used · skill', /cannot fetch\nother:p has the same name/],
+    [{ published: false, loaded: false, held: true }, 'script to accept · skill', /^Accept its paused script first\.$/],
+    [{ published: false, loaded: false, held: true, heldSkill: 'lint' }, 'script to accept · skill', /^Tick “lint”, the skill its script belongs to\.$/],
+    [{ loaded: false, description: 'What it does.' }, 'not loaded in this project · skill', /tries again\.\nWhat it does\.$/],
     [{ held: true }, 'skill', /^$/],
-    [{ loaded: false }, 'skill · not loaded in this project', /reload failed/],
-    [{ selected: false }, 'skill · still loaded', /Not chosen any more/],
+    [{ loaded: false }, 'not loaded in this project · skill', /reload failed/],
+    [{ selected: false }, 'still loaded · skill', /Not chosen any more/],
     [{ selected: false, loaded: false }, 'skill', /^$/],
     [{ selected: false, published: false, loaded: false }, 'skill', /^$/],
-    [{ warnings: ['Shell syntax'] }, 'skill · warning', /^Shell syntax$/],
+    [{ warnings: ['Shell syntax'] }, 'warning · skill', /^Shell syntax$/],
   ];
   for (const [more, detail, help] of cases) {
     const state = { repositories: [repository({ error: 'cannot fetch' })], plugins: [plugin({ items: [item('one', more)] })] };
@@ -1011,25 +1025,34 @@ test('the buttons of a row, its right-click menu, and the sync of one repository
   await win.ctrl.loadState();
   const tree = win.settings();
   const shown = (key) => allNodes(tree).find((n) => n.type === 'row' && n.children.some((c) => c?.props.key === key)).props.revealOnHover;
-  assert.equal(shown('repo:r1:sync'), true);
-  assert.equal(shown('script:s:accept'), false, 'those of a paused script always show');
+  assert.equal(shown('repo:r1:more'), true);
+  assert.equal(shown('script:s:more'), true);
+  assert.equal(byKey(tree, 'script:s:diff').props.text, 'Show changes', 'its button always shows');
+  assert.equal(byKey(tree, 'script:s:accept'), undefined, 'in the menu');
   assert.equal(byKey(tree, 'repo:r1').props.hoverGroup, true);
   assert.equal(byKey(tree, 'plugin:team:p').props.onContextMenu, undefined);
 
   win.menuAnswer = 'accept';
   await byKey(tree, 'script:s').props.onContextMenu({ x: 5, y: 6 });
-  assert.deepEqual([win.menus[0].x, win.menus[0].y, win.menus[0].items.map((i) => i.title)], [5, 6, ['Show changes', 'Accept']]);
+  assert.deepEqual([win.menus[0].x, win.menus[0].y, win.menus[0].items.map((i) => i.title)], [5, 6, ['Show changes', 'Accept for all projects']]);
   assert.deepEqual(win.calls.find((c) => c.method === 'acceptPaused').input, { ids: ['s'], expectedKeys: { s: 'k' } });
 
   await win.ctrl.loadState();
-  const syncing = byKey(win.settings(), 'repo:r1:sync').props.onPress();
-  assert.deepEqual(rowLabels(win.settings())[0], 'team, updating… · 1 paused, open');
-  assert.equal(byKey(win.settings(), 'repo:r1:sync').props.disabled, true);
+  const menuOfRepo = async () => {
+    byKey(win.settings(), 'repo:r1:more').props.onPress();
+    await settled();
+    return win.menus.at(-1).items;
+  };
+  win.menuAnswer = 'sync';
+  await menuOfRepo();
+  assert.deepEqual(rowLabels(win.settings())[0], 'team, 1 paused · updating…, open');
+  win.menuAnswer = null;
+  assert.equal((await menuOfRepo()).find((item) => item.id === 'sync').enabled, false);
   finish();
-  await syncing;
+  await settled();
   assert.deepEqual(win.calls.find((c) => c.method === 'syncNow').input, { repoKeys: ['r1'] });
   await win.ctrl.loadState();
-  assert.equal(rowLabels(win.settings())[0], 'team, up to date · 1 paused, open');
+  assert.equal(rowLabels(win.settings())[0], 'team, 1 paused · up to date, open');
   win.ctrl.dispose();
 });
 
@@ -1075,12 +1098,6 @@ test('the panel of a project that was just opened waits for its plugin instead o
   win.ctrl.dispose();
 });
 
-test('two plugins shown with the same name can be told apart', () => {
-  const two = [plugin(), plugin({ id: 'team:q', name: 'q', indeterminate: true, items: [item('one')] }), plugin({ id: 'team:z', name: 'z', displayName: 'Z' })];
-  const rows = treeRows({ repositories: [repository()], plugins: two }, { isOpen: (key, byDefault) => byDefault || key.startsWith('repo:') }).slice(1);
-  assert.deepEqual(rows.map((r) => [r.name, r.detail, r.help]), [['P', 'p', 'team:p'], ['P', 'q', 'team:q'], ['Z', '', 'team:z']]);
-});
-
 test('a panel that cannot be read again does not block changes once team-plugins.json is fixed', async () => {
   let broken = true;
   const win = openWindow(async (method, _input, options) => {
@@ -1111,7 +1128,7 @@ test('a panel that cannot be read again does not block changes once team-plugins
   const side = win.side('/proj');
   assert.match(JSON.stringify(side), /no answer/);
   assert.doesNotMatch(JSON.stringify(side), /Invalid configuration/);
-  assert.equal(byKey(win.page.renderActions(), 'add-repository').props.disabled, false);
+  assert.equal(byKey(win.settings(), 'repositories:add').props.disabled, false);
   win.ctrl.dispose();
 });
 
@@ -1147,7 +1164,7 @@ const marked = (name, mark, more) => item(name, {
 });
 const updates = (counts, head = 'a'.repeat(40)) => ({ new: 0, updated: 0, removed: 0, head, ...counts });
 
-test('a marked row has a letter with its color, says who changed it, and keeps what a warning says; a pause wins', () => {
+test('a marked row has a word and its color, says who changed it, and keeps what a warning says; a pause wins', () => {
   const rows = treeRows({
     repositories: [repository()],
     plugins: [plugin({
@@ -1159,10 +1176,11 @@ test('a marked row has a letter with its color, says who changed it, and keeps w
   }, { isOpen: () => true, now: new Date() });
   const row = (key) => rows.find((r) => r.key === key);
   assert.deepEqual(['plugin:team:p', 'script:s', 'item:team:p/skills/n', 'item:team:p/skills/m', 'item:team:p/skills/plain']
-    .map((key) => [row(key).letter || '', row(key).letterColor]), [
-    ['P', 'status-info'], ['P', 'status-info'], ['N', 'status-success'], ['M', 'status-warning'], ['', undefined],
+    .map((key) => [row(key).tone, row(key).word?.text || '', row(key).word?.color, row(key).nameColor]), [
+    ['paused', '', undefined, undefined], ['paused', '', undefined, undefined], ['', 'new', 'status-success', 'status-success'],
+    ['warning', 'updated', 'status-warning', 'status-warning'], ['', '', undefined, undefined],
   ]);
-  assert.deepEqual([row('item:team:p/skills/m').tone, row('item:team:p/skills/m').detail], ['warning', 'skill · warning']);
+  assert.equal(row('item:team:p/skills/m').detail, 'warning · skill · updated');
   assert.match(row('item:team:p/skills/n').help, /New since you last looked\nLast changed by Alice, \d\d:\d\d: the subject/);
   assert.match(row('plugin:team:p').help, /Updated since you last looked\nLast changed by Bob, Jan 2: all of it/);
   assert.doesNotMatch(row('item:team:p/skills/plain').help, /last/i);
@@ -1182,7 +1200,7 @@ test('the tree opens at new and updated rows, not again once folded, again when 
   await win.ctrl.loadState();
   assert.equal(isOpen(), true);
   assert.ok(rowLabels(win.settings()).includes('a, skill · new'), 'the label ends with the mark');
-  assert.equal(rowLabels(win.settings())[0], 'team, up to date · 1 new, open');
+  assert.equal(rowLabels(win.settings())[0], 'team, 1 new · up to date, open');
   const colorOf = (name) => allNodes(win.settings()).find((n) => n.type === 'text' && n.props.content === name).props.color;
   assert.deepEqual([colorOf('a'), colorOf('b')], ['status-success', 'text-strong'], 'the name has the color of its mark, as in Cursor');
   assert.equal(banner(), '1 new');
@@ -1252,13 +1270,25 @@ test('a click on a row opens its changes when it is marked, else its file; the c
   });
   await win.ctrl.loadState();
   const row = (name) => byKey(win.settings(), `item:team:p/${name}`);
-  const actions = (name) => allNodes(row(name)).filter((n) => n.type === 'iconButton').map((n) => n.props.label);
+  const actions = async (name) => {
+    const more = byKey(win.settings(), `item:team:p/${name}:more`);
+    if (!more) {
+      return [];
+    }
+    more.props.onPress();
+    await settled();
+    return win.menus.at(-1).items.map((item) => item.title);
+  };
   const done = (method) => win.calls.filter((c) => c.method === method).map((c) => c.input);
-  assert.deepEqual(['skills/m', 'skills/s', 'skills/u', 'agents/r', 'hooks'].map(actions), [
+  const offered = [];
+  for (const name of ['skills/m', 'skills/s', 'skills/u', 'agents/r', 'hooks']) {
+    offered.push(await actions(name));
+  }
+  assert.deepEqual(offered, [
     ['Show changes', 'Open file'], ['Show last change', 'Open file'], ['Open file'], ['Open file'], [],
   ]);
   const hidden = (name) => allNodes(row(name)).find((n) => 'revealOnHover' in n.props).props.revealOnHover;
-  assert.deepEqual([hidden('skills/m'), hidden('skills/s')], [false, true]);
+  assert.deepEqual([hidden('skills/m'), hidden('skills/s')], [true, true]);
   assert.deepEqual([row('skills/m').props.role, row('hooks').props.role, row('hooks').props.onPress], ['button', 'listitem', undefined]);
 
   await row('skills/m').props.onPress();
@@ -1414,11 +1444,11 @@ test('a paused agent is a row like a paused script, and counts as one', () => {
     repositories: [repository()],
     plugins: [plugin({ items: [agent, item('c', { kind: 'agent', state: 'Outdated', warnings: ['Outdated: old'] })], unsupported: [added] })],
   }, { isOpen: () => true });
-  assert.equal(rows[0].detail, 'up to date · 2 paused');
-  assert.deepEqual([rows[1].tone, rows[1].letter], ['paused', 'P']);
+  assert.equal(rows[0].detail, '2 paused · up to date');
+  assert.deepEqual([rows[1].tone, rows[1].detail], ['paused', '2 paused']);
   assert.match(rows[1].help, /2 paused agents/);
   assert.deepEqual(rows.slice(2).map((r) => [r.name, r.detail, r.tone, Boolean(r.box)]), [
-    ['a', 'agent · paused', 'paused', true], ['c', 'agent · outdated', 'warning', true], ['b', 'agent · paused', 'paused', false],
+    ['a', 'paused · agent', 'paused', true], ['c', 'outdated · agent', 'warning', true], ['b', 'paused · agent', 'paused', false],
   ]);
   assert.deepEqual(rows[2].actions.map((a) => [a.id, a.script]).slice(0, 2), [['diff', paused], ['accept', paused]]);
   assert.match(rows[2].help, /changed by an update: the version accepted before is used/);
@@ -1436,7 +1466,7 @@ test('a paused server is a row that says what it is, and a waiting update names 
   assert.equal(rows[0].help, 'Updating restarts lint, tickets. Sync installs it.\nu');
   assert.match(rows[1].help, /1 paused MCP server(?!s)/);
   assert.doesNotMatch(rows[1].help, /paused agent/);
-  assert.deepEqual([rows[2].detail, rows[2].tone, rows[2].actions.map((a) => a.id).slice(0, 2)], ['MCP server · paused', 'paused', ['diff', 'accept']]);
+  assert.deepEqual([rows[2].detail, rows[2].tone, rows[2].actions.map((a) => a.id).slice(0, 2)], ['paused · MCP server', 'paused', ['diff', 'accept']]);
   assert.match(rows[2].help, /added by an update: it is left out/);
   assert.match(rows[3].help, /a variable that it needs isn't set/);
 });
@@ -1477,7 +1507,7 @@ test('an item that can\'t load has a checkbox only while a version from before i
   }
   const waiting = rowsOf({ published: true, loaded: true, paused: { id: 'team:p/x', reason: 'changed' } });
   assert.equal(waiting.box.checked, true);
-  assert.equal(waiting.detail, 'agent · paused');
+  assert.equal(waiting.detail, 'paused · agent');
   assert.match(waiting.help, /the version accepted before is used until you accept it\.\nThe new version can't be loaded: It is off/);
   assert.deepEqual(waiting.actions.map((a) => a.id), ['diff', 'accept']);
 });
@@ -1487,9 +1517,9 @@ test('an item that OpenCode refused says so', () => {
     repositories: [{ key: 'r1', name: 'team', text: '' }],
     plugins: [plugin({ items: [{ id: 'team:p/mcp/x', name: 'x', kind: 'mcp', selected: true, published: true, loaded: false, ...more }] })],
   }, { isOpen: () => true }).at(-1);
-  assert.equal(rowOf({ refused: true }).detail, 'MCP server · refused by OpenCode');
+  assert.equal(rowOf({ refused: true }).detail, 'refused by OpenCode · MCP server');
   assert.match(rowOf({ refused: true }).help, /corrected in the repository\. Sync now tries again/);
-  assert.equal(rowOf({}).detail, 'MCP server · not loaded in this project');
+  assert.equal(rowOf({}).detail, 'not loaded in this project · MCP server');
   assert.match(rowOf({}).help, /a variable that it needs isn't set/);
 });
 
@@ -1505,9 +1535,9 @@ test('a row says whether a loaded server works, and why not', () => {
   const rowOf = (connection, more) => serverRows({ connection, ...more });
   for (const [connection, detail, tone, help] of [
     [{ status: 'connected', ref }, 'MCP server', '', ''],
-    [{ status: 'pending', ref }, 'MCP server · starting', '', 'OpenCode is starting it.'],
-    [{ status: 'needs_auth', ref }, 'MCP server · needs a sign-in', 'warning', 'Its server asks for a sign-in or a valid token. Sign in from a chat of this project, under Session details, MCP, or check its token.'],
-    [{ status: 'disabled', ref }, 'MCP server · turned off in OpenCode', '', 'Turn it on again in a chat of this project, under Session details, MCP.'],
+    [{ status: 'pending', ref }, 'starting · MCP server', '', 'OpenCode is starting it.'],
+    [{ status: 'needs_auth', ref }, 'needs a sign-in · MCP server', 'warning', 'Its server asks for a sign-in or a valid token. Sign in from a chat of this project, under Session details, MCP, or check its token.'],
+    [{ status: 'disabled', ref }, 'turned off in OpenCode · MCP server', '', 'Turn it on again in a chat of this project, under Session details, MCP.'],
     ...[
       [['no-program'], 'Its program wasn\'t found on this computer.'],
       [['not-allowed'], 'This computer doesn\'t let its program run.'],
@@ -1518,22 +1548,22 @@ test('a row says whether a loaded server works, and why not', () => {
       [['unreachable'], 'Its address can\'t be reached.'],
       [['http', 500], 'Its server answered with an error (HTTP 500).'],
       [['other'], 'OpenCode couldn\'t connect to it.'],
-    ].map(([[reason, code], text]) => [failure(reason, code), 'MCP server · not connected', 'warning', `${text}\n${FULL}`]),
+    ].map(([[reason, code], text]) => [failure(reason, code), 'not connected · MCP server', 'warning', `${text}\n${FULL}`]),
   ]) {
     const row = rowOf(connection);
     assert.deepEqual([row.detail, row.tone, row.help], [detail, tone, help]);
     const retry = connection.status === 'failed' || connection.status === 'needs_auth';
     assert.deepEqual(row.actions.map((a) => a.id), retry ? ['retry'] : [], detail);
-    assert.equal(row.alwaysShowActions, retry);
+    assert.equal(row.actions.some((a) => a.words === 'Try again'), retry);
     assert.equal(row.press, 'file');
   }
 
   const unset = { warnings: ['KEY isn\'t set where OpenCode runs'], openable: true, description: 'Lints.' };
   const down = rowOf(failure('ended', 1), unset);
-  assert.equal(down.detail, 'MCP server · not connected', 'no `warning` beside it');
+  assert.equal(down.detail, 'not connected · MCP server', 'no `warning` beside it');
   assert.equal(down.help, `KEY isn't set where OpenCode runs\nIts program ended with code 1.\n${FULL}\nLints.`);
   assert.deepEqual(down.actions.map((a) => a.id), ['retry', 'file']);
-  assert.deepEqual([rowOf({ status: 'pending', ref }, unset).detail, rowOf({ status: 'pending', ref }, unset).tone], ['MCP server · starting · warning', 'warning']);
+  assert.deepEqual([rowOf({ status: 'pending', ref }, unset).detail, rowOf({ status: 'pending', ref }, unset).tone], ['starting · warning · MCP server', 'warning']);
 
   // not when something else differs, nor for a paused one
   for (const more of [{ selected: false }, { loaded: false }, { collision: { winner: 'x' } }, { paused: { id: 'p', reason: 'changed' } }]) {
@@ -1555,7 +1585,7 @@ test('Try again on the row asks for the server it was given, shows an error, and
   });
   await win.ctrl.loadState();
   const button = () => byKey(win.settings(), `item:${ref.id}:retry`); // a warning opens the plugin's rows
-  assert.deepEqual([button().props.label, button().props.icon], ['Try again', 'refresh']);
+  assert.deepEqual([button().props.text, button().props.label], ['Try again', 'Try again for lint, team']);
   win.calls.length = 0;
   await button().props.onPress();
   win.settings(); // a stale view is asked again when it is drawn

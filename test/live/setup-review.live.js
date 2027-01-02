@@ -392,7 +392,8 @@ module.exports = {
     await t.idle();
     const paused = problem(`problem:paused:${REVIEW_LINT2}`);
     assert.ok(paused, JSON.stringify(t.find('needs-attention')));
-    assert.match(paused.description, /^paused: (added|changed) by update$/, paused.description);
+    assert.equal(paused.description, 'Paused · Show in Catalog');
+    assert.match(paused.tooltip, /An update (added this item|changed code this item runs)/);
     assert.equal(t.find(`active:${REVIEW_LINT2}`), undefined, 'paused server must not appear in Active items');
     assert.deepEqual(serversOf(REVIEW), [], 'paused server must not be in registered mcp.json');
 
@@ -439,7 +440,8 @@ module.exports = {
       assert.ok(pairPlugin.description.startsWith('1/2'), pairPlugin.description);
       assert.match(pairPlugin.description, /~\d+ tokens/, pairPlugin.description);
       assert.equal(pairPlugin.checked, true, 'checkbox reflects full selection independently of stale copy');
-      assert.equal(problem(`problem:plugin:${PAIR}`).description, 'not up to date');
+      assert.equal(problem(`problem:plugin:${PAIR}`).description, 'Not up to date · Show log');
+      assert.equal(problem(`problem:plugin:${PAIR}`).command, 'Show log');
     } finally {
       fs.rmSync(blockTwo, { force: true });
     }
@@ -466,7 +468,7 @@ module.exports = {
       assert.doesNotMatch(pairPlugin.tooltip, /In every chat:/, pairPlugin.tooltip);
       assert.equal(pairPlugin.checked, false);
       assert.equal(pairPlugin.icon, 'pie-chart');
-      assert.equal(problem(`problem:plugin:${PAIR}`).description, 'not loaded');
+      assert.equal(problem(`problem:plugin:${PAIR}`).description, 'Not loaded · Show log');
     } finally {
       fs.rmSync(skillsDir, { force: true });
     }

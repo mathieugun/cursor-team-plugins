@@ -60,6 +60,10 @@ module.exports = {
     await t.idle();
     hook.clearCalls();
 
+    t.step('My setup names the folder beside its title');
+    assert.equal(vscode.workspace.workspaceFile, undefined);
+    assert.equal(hook.setupDescription(), vscode.workspace.workspaceFolders[0].name);
+
     t.step('Active items and the counts are what Cursor received');
     assert.deepEqual(skillsOf(REVIEW), ['code-review', 'security-check']);
     assert.deepEqual(skillsOf(OTHER), ['code-review']);
@@ -163,7 +167,8 @@ module.exports = {
     fs.writeFileSync(path.join(registered(OTHER), file), `${EDIT}copy\n`);
     const conflict = await t.waitFor(() => problem('problem:conflict:'), 'the conflict in Needs attention', 30000);
     assert.equal(conflict.label, 'SKILL.md');
-    assert.equal(conflict.description, 'conflict · Review (test)');
+    assert.equal(conflict.description, 'Conflict · Review (test) · Show in Catalog');
+    assert.equal(conflict.command, 'Show in Catalog');
     await t.idle();
     await vscode.commands.executeCommand(COLLAPSE_CATALOG);
     await hook.open(conflict.id);
@@ -192,7 +197,9 @@ module.exports = {
     assert.ok(!rowIds().includes(`active:${LINT}`));
     const paused = problem(`problem:paused:${LINT}`);
     assert.ok(paused, JSON.stringify(t.find('needs-attention')));
-    assert.equal(paused.description, 'paused: changed by update');
+    assert.equal(paused.description, 'Paused · Show in Catalog');
+    assert.equal(paused.command, 'Show in Catalog');
+    assert.ok(paused.tooltip.includes('An update changed code'), paused.tooltip);
     const order = hook.setupTree().map((n) => n.id);
     assert.ok(order.indexOf('needs-attention') < order.indexOf('project-customizations'), order.join());
     // the server is ticked and paused: neither row counts it

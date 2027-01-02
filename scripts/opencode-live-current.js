@@ -122,10 +122,10 @@ async function currentScenario(tools) {
     await row(/^No repository is configured yet/);
     await shot('no-repository');
     await click(/^Team Plugins settings/);
-    await drive.see('Update interval');
+    await drive.see('Open as panel'); // there is no interval without a repository
     await menuCloses();
     await drive.press('escape');
-    await gone(/^Update interval/);
+    await gone(/^Open as panel/);
   });
 
   await step('the first repository: the control follows, though no panel was ever open', async () => {
@@ -198,14 +198,13 @@ async function currentScenario(tools) {
     const before = (await cost(A)).total;
     await openMenu();
     const label = await row(/^Remove debugging/);
-    await row(/^Clear all temporary additions/);
+    assert.ok(!(await labels()).some((l) => /^Clear all/.test(l)), 'one addition: its Remove does the same');
     await shot('menu-addition');
     await click(/^Remove debugging/);
     await gone(/^Remove debugging/);
     assert.equal(await isOpen(), true);
     const saved = before - (await cost(A)).total;
     assert.match(label, new RegExp(`Saves ~${saved < 100 ? saved : Math.round(saved / 10) * 10} tokens`));
-    await gone(/^Clear all temporary additions/);
     await drive.press('escape');
     await menuCloses();
   });

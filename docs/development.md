@@ -1560,6 +1560,9 @@ blobs with `git cat-file --batch` into an in-memory `fs` passed to `readCatalog`
   from `getContextInfo`). The grouping, the list of customizations and the Undo rules are those of Cursor (`lib/setupTree.js`,
   `lib/setup.js`). RPC: `toggleItem` takes `undo: true`, `undoUntick` takes back that untick, `resetChoices` removes customizations. Tests:
   `test/opencode-setup-view.test.js` (server) and `test/opencode-setup-gui.test.js` (window).
+- Rows (request 110): an action with `words` is the button of its row, all others are behind **…** (`withWords` in `gui/tree.js`). `panelRows` and
+  `settingsRows` (`gui/setupRows.js`) give the rows of the two pages. What a failed sync is called in a few words (`shortCause` in
+  `lib/remoteErrors.js`, `repoCause` and `canSyncAgain` in `lib/treeModel.js`) is shared with Cursor. Tests: `test/opencode-rows.test.js`.
 - Temporary additions (request 102): `opencode/additions.js` holds records by project in server memory. `lib/temporary.js` captures membership,
   follows renames within the supplying repository, and computes overlap. The manager publishes snapshots for the union of lasting and temporary
   choices; individual temporary items and local clone entries stay in their records, outside `resolved.json`. The session reads that project's

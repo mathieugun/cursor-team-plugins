@@ -47,7 +47,7 @@ and installation only. Internals, platform limits and releases are in `docs/deve
   (takes the `drafts` folder), `assignNames`, `mergeCatalogs`, `normalizeIds`, `followRenames`, `rememberNames`,
   `originUrl`, `withProjectBranch`, `projectBranchOf`, `followsDefault`, `withBranch`, `isAbsolutePath`), `hooks` (plugin hook configuration discovery, `normalizeDeclaredPath`,
   `matchesDeclaredComponent`, `manifestFromEntries`, `manifestOptions`, event validation and manifest filtering), `selection` (selection model, on the merged catalog, including `customize`, `combinedSelection`, `anyOf` and `preserveAliases`), `treeModel` (`isActive`, `isEmptyDrafts`, `buildTree`,
-  `buildRepositoryTree`, `buildChangesNode`, `buildConflictsNode`, `repoStatus`, `buildRepoNode`, `itemDecoration`, `rowsToShow`, `rowsNotShown`), `setupTree` (My setup: `activeItems`, `groupItems`, `problems`, `isEmptySetup`, `buildSetupTree`, `buildCustomizationsNode`, `nextAfterUntick`), `statusBar` (`entryState`, `entry`, `headLines`, `picker`: the status bar), `configured` (`readExistingClones`, `rememberRepoNames`, `nameAndMerge`, `selectionOf`, `selectionOfAll`, `mergedWith`, `selectionWith`: the
+  `buildRepositoryTree`, `buildChangesNode`, `buildConflictsNode`, `repoStatus`, `repoCause`, `canSyncAgain`, `buildRepoNode`, `itemDecoration`, `rowsToShow`, `rowsNotShown`), `setupTree` (My setup: `activeItems`, `groupItems`, `problems`, `isEmptySetup`, `buildSetupTree`, `buildCustomizationsNode`, `nextAfterUntick`, `scopeName`), `statusBar` (`entryState`, `entry`, `headLines`, `picker`: the status bar), `configured` (`readExistingClones`, `rememberRepoNames`, `nameAndMerge`, `selectionOf`, `selectionOfAll`, `mergedWith`, `selectionWith`: the
   steps from the settings to the merged catalog and selection, used by both extensions), `materialize`
   (`holderName`, `adoptSharedCopy`, `copyRootOf`, `syncCopy`, `markCopySynced`, `resolveConflict`, `conflictVersions`, `readCopyConflicts`, `unsentEdits`, `gcFiltered`, `isTempBuildName`, `hashCache`, `createCopyRetry`, `flushCopyEntries`, `flushBlockMessage`: the plugin copies, kept
   in sync both ways), `copyState` (`keepsCopy`, `catalogKey`: copy registration and catalog checks),
@@ -62,9 +62,9 @@ and installation only. Internals, platform limits and releases are in `docs/deve
   `computeMarks`, `markSeen`, `readSummary`,
   `changedFiles` and more: the update summary), `contribute` (`commitAndPush`, `branchNameError`, `createBranch`, `resetPushedCheckout`, `mergeDefault`, `defaultBranchName`, `commitAll`, `IDENTITY_MESSAGE`), `pullRequest` (`parseRemote`,
   `pullRequestPage`: the hosting service's new pull request page of a pushed branch), `cursorApi`,
-  `registrar`, `remoteErrors` (`classify`, `remoteHost`, `describeRemote`, `remoteResult`, `projectBranchResult`, `openCodeResult`, `withoutCredentials`, `hasCredentials`, `redactUrls`,
-  `redactingUi`: classified git failures with a message and the actions to offer, and the credentials of URLs removed
-  from settings, the log, messages and notifications), `strictRead` (`noteReadError`,
+  `registrar`, `remoteErrors` (`classify`, `remoteHost`, `describeRemote`, `shortCause`, `remoteResult`, `projectBranchResult`, `openCodeResult`, `withoutCredentials`, `hasCredentials`, `redactUrls`,
+  `redactingUi`: git failures with a message and actions, and the credentials of URLs removed
+  from all that is shown), `strictRead` (`noteReadError`,
   `readStrictly`: a failed read is an error for a publication, not a missing file), `gitUrl` (`TRANSPORT`, `parseScp`,
   `parseGitUrl`: the parts of a Git URL, no dependency; which URLs are accepted stays each caller's rule), `names` (`nameError`, `serverNameError`, `NAME_RULE`,
   `SERVER_RULE`: the name rules), `authoring` (scaffolds and drafts: `itemNameError`, `itemIds`, `oldNameError`, `yamlScalar`,

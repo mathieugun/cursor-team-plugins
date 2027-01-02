@@ -2922,7 +2922,7 @@ class RowTree {
     if (node.kind === 'preset') {
       item.command = { command: 'teamPlugins.usePersonalPreset', title: 'Choose or manage presets' };
     } else if (node.kind === 'problem') {
-      item.command = { command: 'teamPlugins.showProblem', title: 'Show', arguments: [node] };
+      item.command = { command: 'teamPlugins.showProblem', title: node.cue, arguments: [node] };
     } else if (node.kind === 'undo') {
       item.command = { command: 'teamPlugins.undoUntick', title: 'Undo' };
     } else if (node.kind === 'addTemporary') {
@@ -3106,6 +3106,11 @@ class SetupTree extends RowTree {
     this._keep(roots);
     return roots;
   }
+}
+
+// Beside the title of My setup: the project whose choices it shows.
+function showScope() {
+  setupView.description = setupTree.scopeName(vscode.workspace);
 }
 
 function refreshViews() {
@@ -8616,6 +8621,7 @@ function testTree(provider) {
         icon: (item.iconPath && item.iconPath.id) || null,
         checked: box === undefined || box === null ? null : state === vscode.TreeItemCheckboxState.Checked,
         contextValue: item.contextValue,
+        command: item.command?.title,
         temporaryId: node.temporaryId,
         temporarySuppliers: node.temporarySuppliers,
         children: snapshot(node.children),
@@ -8650,6 +8656,7 @@ function testHook(context, uriHandler) {
     toggles: () => [...testToggles],
     viewVisible: () => treeView.visible,
     viewMessage: () => setupView.message,
+    setupDescription: () => setupView.description,
     selection: () => treeView.selection.map((n) => n.id),
     setupVisible: () => setupView.visible,
     onSetupRefresh: (fn) => setupProvider.onDidChangeTreeData(fn),
@@ -8875,6 +8882,7 @@ async function activate(context) {
     treeDataProvider: setupProvider,
     manageCheckboxStateManually: true,
   });
+  showScope();
   context.subscriptions.push(
     setupView,
     setupView.onDidChangeCheckboxState((e) => {
@@ -8978,6 +8986,7 @@ async function activate(context) {
       }
     }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
+      showScope();
       outsideProvider.refresh();
       if (!syncChangedSources(false)) {
         apply();

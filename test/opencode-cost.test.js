@@ -156,7 +156,7 @@ const controlFor = ({ state, ...more } = {}) => setupView({
 test('the state of the control is the first that applies', () => {
   const repo = (kind, more) => ({ key: kind, name: kind, kind, text: kind, error: '', ...more });
   const stateOf = (repositories) => controlFor({ state: { repositories } }).entry.state;
-  const failing = repo('error', { problem: true });
+  const failing = repo('error', { problem: true, cause: 'sync failed' }); // cause: as manager.js names it
   assert.equal(stateOf([]), 'unconfigured');
   assert.equal(stateOf([repo('syncing'), failing, repo('offline')]), 'syncing');
   assert.equal(stateOf([failing, repo('offline')]), 'warning');

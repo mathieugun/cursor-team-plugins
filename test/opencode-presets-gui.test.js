@@ -6,7 +6,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const initMod = require('../opencode/gui/init');
 const { rowsOfList } = require('./opencode-helpers');
-const { treeRows, presetRow } = require('../opencode/gui/tree');
+const { presetRow, treeRows } = require('../opencode/gui/tree');
+const { settingsRows } = require('../opencode/gui/setupRows');
 
 const settled = () => new Promise((resolve) => setTimeout(resolve, 10));
 
@@ -33,6 +34,8 @@ const ui = {
   icon: (name, props) => node('icon', { ...props, name }),
   ...Object.fromEntries(['iconButton', 'button', 'checkbox', 'radio', 'field', 'code', 'select', 'diffView']
     .map((type) => [type, (props) => node(type, props)])),
+  box: (props, children) => node('box', props, children),
+  divider: (props) => node('divider', props),
   virtualList: (props) => node('virtualList', props, rowsOfList(props)),
 };
 
@@ -104,7 +107,8 @@ function openWindow({ answers = {}, state = stateFor, prompts = [], selects = []
     },
     Layout: { OpenSettings: (id) => win.opened.push(`settings:${id}`), OpenPanel: () => {} },
     Toast: { Error: (text) => win.toasts.push(text), Success: (text) => win.successes.push(text), Show: () => ({ Dismiss: () => {} }) },
-    Menu: { OpenAsync: async () => null },
+    // what the user picks from the next menu that opens
+    Menu: { OpenAsync: async () => win.pick },
     Diff: { FromFiles: () => ({ Close: () => {} }) },
     Workspace: { PickDirectoryAsync: async () => '/clone' },
   };
@@ -147,31 +151,38 @@ function openWindow({ answers = {}, state = stateFor, prompts = [], selects = []
     await settled();
     return render();
   };
-  // a click on a row, or on one of its actions
+  // a click on a row, or on one of its actions: its button, else its entry in the row's menu
   win.click = async (location, key, action) => {
     const tree = await win.draw(location);
-    const target = action ? byKey(tree, `${key}:${action}`) : byKey(tree, key);
-    assert.ok(target, `no ${key}`);
+    let target = action ? byKey(tree, `${key}:${action}`) : byKey(tree, key);
+    if (!target && action && byKey(tree, `${key}:more`)) {
+      win.pick = action;
+      target = byKey(tree, `${key}:more`);
+    }
+    assert.ok(target, `no ${key} ${action || ''}`);
     target.props.onPress(); // not waited for: a flow ends when the server answers, which a test may hold back
     await settled();
+    win.pick = null;
   };
   return win;
 }
 
 test('the settings page lists my presets and the team\'s above the repositories', async () => {
-  const rows = treeRows(stateFor(''), { isOpen: (_key, byDefault) => byDefault });
-  assert.deepEqual(rows.map((r) => [r.depth, r.name, r.detail]), [
+  const rows = settingsRows(stateFor(''), { isOpen: (_key, byDefault) => byDefault });
+  assert.deepEqual(rows.map((r) => [r.depth, r.name || '', r.detail]), [
     [0, 'My presets', ''],
     [1, 'Default', 'default · 3 items · 2 projects'],
     [1, 'Backend', '1 item, 2 not used in OpenCode · 1 project · 1 unavailable'],
     [0, 'Team presets', ''],
     [1, 'backend', 'team · 3 items'],
+    [0, '', ''], // the line above Repositories
+    [0, 'Repositories', ''],
     [0, 'team', 'up to date'],
   ]);
   assert.deepEqual(rows[0].actions.map((a) => a.title), ['New preset…']);
   assert.deepEqual(rows[1].actions.map((a) => a.title), ['Edit…', 'Duplicate…', 'Rename…', 'Delete…']);
   assert.deepEqual(rows[2].actions.map((a) => a.title), ['Edit…', 'Duplicate…', 'Rename…', 'Make default', 'Delete…']);
-  assert.equal(treeRows(stateFor('', { presets: { mine: MINE, team: [] } }), { isOpen: () => true }).filter((r) => r.name === 'Team presets').length, 0);
+  assert.equal(settingsRows(stateFor('', { presets: { mine: MINE, team: [] } }), { isOpen: () => true }).filter((r) => r.name === 'Team presets').length, 0);
   assert.equal(treeRows(stateFor('/a'), { isOpen: () => true })[0].name, 'team', 'a panel has no library');
   assert.equal(presetRow(stateFor('')), null);
   assert.deepEqual([presetRow(stateFor('/a')).name, presetRow(stateFor('/a')).detail], ['Default', 'default preset']);
@@ -183,7 +194,7 @@ test('the picker of a panel offers its presets and the team\'s, and its row the 
   const win = openWindow({
     state: (location) => stateFor(location, location ? { project: project(location, { choices: { enabled: ['x'], excluded: [] } }) } : {}),
   });
-  await win.click('/work/app', 'preset');
+  await win.click('/work/app', 'project', 'preset-pick');
   const [spec] = win.selected;
   assert.equal(spec.title, 'Preset for app');
   assert.deepEqual(spec.options.map((o) => [o.group, o.label, o.description]), [
@@ -193,12 +204,12 @@ test('the picker of a panel offers its presets and the team\'s, and its row the 
     ['Team presets', 'backend', 'team · 3 items'],
     ['This setup', 'Add temporarily…', 'Keep this setup and add tools to it'],
   ]);
-  await win.click('/work/app', 'preset', 'preset-manage');
+  await win.click('/work/app', 'project', 'settings');
   assert.deepEqual([win.opened, win.methods()], [['settings:team-plugins'], []]);
-  await win.click('/work/app', 'preset', 'preset-absorb');
+  await win.click('/work/app', 'project', 'preset-absorb');
   assert.deepEqual(win.sent('previewPreset'), [{ project: 'key-of-/work/app', action: { type: 'absorb' } }]);
   const titles = (state) => presetRow(state).actions.map((a) => a.title);
-  assert.deepEqual(titles(stateFor('/a')), ['Choose a preset', 'Save current setup as…', 'Manage presets…']);
+  assert.deepEqual(titles(stateFor('/a')), ['Choose a preset', 'Save current setup as…']);
 });
 
 const looking = (more) => ({ previewPreset: () => ({ view: VIEW, token: 't1' }), ...more });
@@ -264,9 +275,9 @@ test('the temporary picker has a heading for each section that a search leaves, 
   });
   await win.click('/a', 'add-temporary');
   assert.deepEqual(texts(win.shown()).filter((text) => text !== SCOPE).slice(1), [
-    'Available to add', 'alpha', '+1 item · ~+0 tokens · Source', 'alpha', '1 not used in OpenCode · Name already used: beta · Waiting for your review: lint',
+    'Available to add', 'alpha', '+1 item · ~+0 tokens', 'Source', 'alpha', '1 not used in OpenCode · Name already used: beta · Waiting for your review: lint',
     'Can\'t come on now', 'beta', 'Source', 'Same name as team:q/skills/beta', 'empty', 'Source', 'No available items',
-    'Already active', 'gamma', 'Already active · Source', '1 unavailable',
+    'Already active', 'gamma', 'Already active', 'Source', '1 unavailable',
   ]);
   win.editors[0].SetText('lint');
   assert.deepEqual(texts(win.shown()).slice(2, 4), ['Available to add', 'alpha'], 'what a row says is blocked is found too');
@@ -342,15 +353,29 @@ test('a team preset offers a temporary addition from the project picker', async 
     state: temporaryState, selects: ['team:0'],
     answers: { getPreset: () => TEAM_PRESET, previewTemporary: () => ({ view: { about: [SCOPE] }, token: 'team', runsCode: false }) },
   });
-  await win.click('/a', 'preset');
+  await win.click('/a', 'project', 'preset-pick');
   assert.equal(byKey(win.shown(), 'preset-temporary').props.help, SCOPE);
   await win.press('preset-temporary');
   assert.deepEqual(win.sent('addTemporary'), [{ project: 'key-of-/a', source: { kind: 'team', repoKey: 'r1', name: 'backend' }, token: 'team' }]);
 });
 
+test('the last look has its warnings in the color of one, and the cost as secondary text', async () => {
+  const sections = [...VIEW.sections, { title: 'Removes', items: ['skill a'] }];
+  const win = openWindow({ answers: { previewPreset: () => ({ token: 't', view: { ...VIEW, cost: '~10 tokens more', sections } }) }, selects: ['mine:back'] });
+  await win.click('/a', 'project', 'preset-pick');
+  const dialog = win.shown();
+  const styleOf = (content) => {
+    const { size, color } = all(dialog).find((n) => n.type === 'text' && n.props.content === content).props;
+    return [size, color];
+  };
+  assert.deepEqual(styleOf('MCP server lint · team:p'), [12, 'status-warning']);
+  assert.deepEqual(styleOf('skill a'), [12, 'text-strong']);
+  assert.deepEqual(styleOf('~10 tokens more'), [12, 'text-weak']);
+});
+
 test('a switch keeps the project it started in, and is saved with what was shown', async () => {
   const win = openWindow({ answers: looking(), selects: ['mine:back'] });
-  await win.click('/a', 'preset');
+  await win.click('/a', 'project', 'preset-pick');
   await win.draw('/b'); // another tab is in front by now
   assert.deepEqual(texts(win.shown()), ['Use Backend?', 'Your project customizations stay in place.', 'Turns on', 'MCP server lint · team:p']);
   assert.equal(byKey(win.shown(), 'preset-confirm').props.text, 'Use in this project');
@@ -366,11 +391,11 @@ test('a switch keeps the project it started in, and is saved with what was shown
 
 test('Esc and Back change nothing', async () => {
   const win = openWindow({ answers: looking({ getPreset: () => TEAM_PRESET, getItemFile: () => ({ title: 'a', about: 'p/a.md', text: 'x' }) }), selects: ['default', 'team:0'] });
-  await win.click('/a', 'preset');
+  await win.click('/a', 'project', 'preset-pick');
   assert.deepEqual(win.sent('previewPreset'), [{ project: 'key-of-/a', action: { type: 'use', id: null } }]);
   win.presets().onDismiss();
   assert.deepEqual(texts(win.shown()), []);
-  await win.click('/a', 'preset');
+  await win.click('/a', 'project', 'preset-pick');
   await win.press('preset-item:team:p/skills/a');
   assert.equal(all(win.shown()).find((n) => n.type === 'code').props.content, 'x');
   await win.press('preset-back');
@@ -384,7 +409,7 @@ test('a file opened from a team preset says that it waits, and one that doesn\'t
   const answers = looking({ getPreset: () => TEAM_PRESET, getItemFile: () => ({ title: 'a', about: 'p/a.md', text: 'x', ...(note ? { note } : {}) }) });
   const win = openWindow({ answers, selects: ['team:0'] });
   const lines = () => all(win.shown()).filter((n) => n.type === 'text').map((n) => [n.props.content, n.props.color]);
-  await win.click('/a', 'preset');
+  await win.click('/a', 'project', 'preset-pick');
   await win.press('preset-item:team:p/skills/a');
   assert.deepEqual(lines().slice(0, 3), [['a', undefined], ['p/a.md', 'text-weak'], [note, 'status-warning']]);
   await win.press('preset-back');
@@ -402,10 +427,10 @@ test('a late answer of a view that is gone is ignored', async () => {
     }),
     selects: ['mine:back', 'team:0'],
   });
-  await win.click('/a', 'preset');
+  await win.click('/a', 'project', 'preset-pick');
   const late = release;
   win.presets().onDismiss();
-  await win.click('/a', 'preset'); // the team's preset, whose own answer is still to come
+  await win.click('/a', 'project', 'preset-pick'); // the team's preset, whose own answer is still to come
   late({ view: VIEW, token: 't' });
   await settled();
   assert.ok(!texts(win.shown()).includes('Use Backend?'));
@@ -422,7 +447,7 @@ test('only the answer to the last choice of what to follow counts, and a double 
     prompts: ['Now'],
   });
   const view = (follow) => ({ view: { ...VIEW, title: `follow ${follow}`, confirm: 'Save', follow: { plugins: ['team:p'] } }, token: `t-${follow}` });
-  await win.click('/a', 'preset', 'preset-save');
+  await win.click('/a', 'project', 'preset-save');
   waiting[0].resolve(view(false));
   await settled();
   assert.deepEqual(all(win.shown()).filter((n) => n.type === 'radio').map((n) => [n.props.text, n.props.checked]), [
@@ -513,7 +538,7 @@ test('a save that is refused shows why, and the last look is asked again', async
     },
     selects: ['mine:back'],
   });
-  await win.click('/a', 'preset');
+  await win.click('/a', 'project', 'preset-pick');
   await win.press('preset-confirm');
   assert.ok(texts(win.shown()).includes('Read it again.'));
   await win.press('preset-confirm');
@@ -578,7 +603,7 @@ test('a team preset is copied from the settings page, and copied and used from a
   await win.press('preset-copy');
   assert.equal(win.prompted[0].initial, 'backend');
   await win.press('preset-confirm');
-  await win.click('/a', 'preset');
+  await win.click('/a', 'project', 'preset-pick');
   await win.press('preset-copy-use');
   await win.press('preset-confirm');
   const copy = { type: 'copy', team: { repoKey: 'r1', name: 'backend' }, name: 'Mine', follow: false };
@@ -724,7 +749,7 @@ test('a preset saved from the settings says where it is chosen, one saved from a
   await win.click('', 'team-preset:r1:backend');
   await win.press('preset-copy');
   await win.press('preset-confirm');
-  await win.click('/a', 'preset');
+  await win.click('/a', 'project', 'preset-pick');
   await win.press('preset-copy-use');
   await win.press('preset-confirm');
   assert.deepEqual(win.successes, [

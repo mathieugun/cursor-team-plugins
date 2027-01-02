@@ -505,7 +505,7 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
   const syncNow = async () => {
     const stateFiles = () => fs.readdirSync(path.join(data, 'state')).filter((f) => f.endsWith('.json')).map((f) => fs.readFileSync(path.join(data, 'state', f), 'utf8')).join();
     const before = stateFiles();
-    await drive.click('Sync now');
+    await drive.click('Sync now, all repositories');
     await until('the sync ends', () => stateFiles() !== before);
     await delay(1500); // publishing and drawing
   };
@@ -521,6 +521,11 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
   const closeSettings = async () => {
     await drive.press('escape');
     await gone('Update interval');
+  };
+  // The way to add a repository while there is one: the menu of the heading of them.
+  const addFromHeading = async () => {
+    await drive.click('Add a repository');
+    await drive.click('Team repository…', { role: 'menuitem' });
   };
   const configured = () => JSON.parse(fs.readFileSync(configFile, 'utf8'));
   const labels = async () => (await drive.nodes()).map((n) => n.label || '');
@@ -560,13 +565,13 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
   });
 
   await step('cancelling the branch prompt adds nothing, a blank branch adds the repository', async () => {
-    await drive.click('Add repository');
+    await addFromHeading();
     await drive.answer('Add team repository', other);
     await until('the branch prompt', async () => (await drive.nodes()).some((n) => n.role === 'textbox' && n.label === 'Branch (optional)'));
     await drive.click('Cancel');
     await delay(1500);
     assert.deepEqual(configured().repositories, [team]);
-    await drive.click('Add repository');
+    await addFromHeading();
     await drive.answer('Add team repository', other);
     await drive.answer('Branch (optional)', '');
     await drive.see('other, up to date, folded');
@@ -575,7 +580,7 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
 
   const reviewer = async () => (await api('/api/agent')).find((a) => (a.id || a.name) === 'reviewer');
   await step('a password in an added URL is refused in the page and not saved', async () => {
-    await drive.click('Add repository');
+    await addFromHeading();
     await drive.answer('Add team repository', `https://someone:${SECRET}@host.invalid/team.git`);
     await drive.answer('Branch (optional)', '');
     await drive.see('has a user name or a password');
@@ -635,7 +640,7 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     await drive.see('team, 6/7, open');
     await drive.click('Review (test), 6/6, folded');
     await drive.see('reviewer, agent');
-    assert.ok(!(await drive.nodes()).some((n) => (n.label || '').startsWith('reviewer, agent ·')), 'converted: nothing to say about it');
+    assert.ok(!(await drive.nodes()).some((n) => (n.label || '').startsWith('reviewer, ') && (n.label || '').includes(' · ')), 'converted: nothing to say about it');
   });
 
   await step('a plugin with an item left out has a dash, and a click on it chooses the whole plugin', async () => {
@@ -695,7 +700,7 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     await drive.click('Remove');
     await gone('other, up to date, folded');
     assert.deepEqual(configured().repositories, [team]);
-    await drive.click('Add repository');
+    await addFromHeading();
     await drive.answer('Add team repository', other);
     await drive.answer('Branch (optional)', '');
     await drive.see('other, up to date, folded');
@@ -703,7 +708,8 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     const synced = () => JSON.parse(fs.readFileSync(path.join(data, 'state', fs.readdirSync(path.join(data, 'state')).find((n) => n.startsWith('other') && n.endsWith('.json'))), 'utf8')).at;
     const before = synced();
     await drive.pointer('repo:other');
-    await drive.click('Sync'); // the only one shown: the pointer is on this row
+    await openMenu(); // a repository that can be synced as usual has no button
+    await drive.click('Sync', { role: 'menuitem' });
     await until('other is synced', () => synced() !== before);
   });
 
@@ -825,7 +831,7 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
       await drive.pointer(box, 'left');
       await until(`triage ${wanted ? 'ticked' : 'unticked'}`, async () => (await ticked()) === wanted);
       await delay(700);
-      assert.ok((await labels()).includes('Sync now'), 'the viewer did not open');
+      assert.ok((await labels()).includes('Sync now, all repositories'), 'the viewer did not open');
     }
     await drive.pointer('item:team:docs/skills/triage', 'left');
     await drive.see('docs/skills/triage/SKILL.md');
@@ -847,14 +853,14 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
       ({ state, loaded }) => state.pausedScripts.length === 1 && loaded.text.some((text) => text.includes('UPDATED BODY')),
       syncNow,
     )}`);
-    await drive.see('scripts/check.sh, script · paused');
-    await until('the row of the repository', async () => (await labels()).some((l) => /^team, \d+\/\d+ · 1 paused · 1 updated, open$/.test(l)));
+    await drive.see('scripts/check.sh, paused · script');
+    await until('the row of the repository', async () => (await labels()).some((l) => /^team, 1 paused · 1 updated · \d+\/\d+, open$/.test(l)));
     assert.equal(script(), 'echo 1\n');
     await markAllSeen(); // accepts nothing
-    await drive.see('scripts/check.sh, script · paused');
+    await drive.see('scripts/check.sh, paused · script');
     assert.equal((await service().rpc('getState', first)).pausedScripts.length, 1);
     assert.equal(script(), 'echo 1\n');
-    await drive.click('Show changes');
+    await drive.click('Show changes for scripts/check.sh, team');
     const dialogOpen = async () => (await drive.nodes()).some((n) => n.role === 'button' && n.label === 'Close');
     await until('the changes open', dialogOpen); // while it is open, only its elements are listed
     await drive.see('Removed, line 1: echo 1');
@@ -874,9 +880,9 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     const dialogOpen = async () => (await drive.nodes()).some((n) => n.role === 'button' && n.label === 'Close');
     commitAndPush(work, { [REVIEWER]: changed }, 'change the permissions of the reviewer');
     await syncNow();
-    await drive.see('reviewer, agent · paused');
+    await drive.see('reviewer, paused · agent');
     assert.deepEqual([await webfetch(), Boolean(await paused())], ['allow', true]);
-    await drive.click('Show changes');
+    await drive.click('Show changes for reviewer, team');
     await until('the changes open', dialogOpen);
     await drive.see('webfetch');
     commitAndPush(work, { [REVIEWER]: changed.replace('REVIEWER PROMPT', 'UNSEEN PROMPT') }, 'change its text');
@@ -888,7 +894,7 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     await delay(1500);
     assert.ok(await paused(), 'still paused');
     assert.deepEqual([await webfetch(), (await prompt()).includes('UNSEEN PROMPT')], ['allow', false]);
-    await drive.click('Show changes');
+    await drive.click('Show changes for reviewer, team');
     await until('the changes open again', dialogOpen);
     await drive.see('UNSEEN PROMPT');
     await drive.click('Accept');
@@ -903,7 +909,7 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     const { skills } = await teamItems(first);
     commitAndPush(work, { [REVIEWER]: text.replace('mode: all', 'mode: all\ndisabled: true') }, 'disable the reviewer');
     await syncNow();
-    await drive.see('reviewer, agent · paused');
+    await drive.see('reviewer, paused · agent');
     assert.ok((await reviewer()).system.includes('UNSEEN PROMPT'), 'its old version runs');
     await drive.click('reviewer', { role: 'checkbox' });
     const runsIn = async (dir) => (await service().get('/api/agent', dir)).some((a) => (a.id || a.name) === 'reviewer');
@@ -944,9 +950,9 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     await drive.click('Own command');
     await openSettings();
     await drive.see('review-pr, command');
-    assert.ok(!(await labels()).includes('review-pr, command · name already used'));
+    assert.ok(!(await labels()).includes('review-pr, name already used · command'));
     await drive.click('Open as panel');
-    await drive.see('review-pr, command · name already used');
+    await drive.see('review-pr, name already used · command');
     await drive.see(own);
     await drive.screenshot(path.join(root, 'own.png'));
     await drive.click('Home');
@@ -1013,7 +1019,9 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     fs.mkdirSync(path.dirname(localSkill), { recursive: true });
     fs.writeFileSync(localSkill, noteSkill('LOCAL FIRST TEXT'));
     await openSettings();
-    await drive.see('Add local clone');
+    await drive.click('Add a repository');
+    await drive.see('Local clone…');
+    await drive.press('escape');
     await closeSettings();
     await service().rpc('addLocalRepository', first, { path: localDir });
     await until('its row', async () => (await labels()).some((l) => /^mine, 0\/\d+ · local clone, folded$/.test(l)));
@@ -1064,12 +1072,12 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
       'review/opencode/converted.json': convertedRecord(work, ['lint', 'tickets']),
     }, 'convert the servers');
     await syncNow();
-    await drive.see('lint, MCP server · paused');
-    await drive.see('tickets, MCP server · paused');
+    await drive.see('lint, paused · MCP server');
+    await drive.see('tickets, paused · MCP server');
     await drive.screenshot(path.join(root, 'servers-paused.png'));
     assert.deepEqual(await serversOf(service(), first), {});
     assert.deepEqual([starts(), remote.tokens], [[], []], 'nothing ran');
-    await drive.click('Show changes', { index: 1 }); // after the script's
+    await drive.click('Show changes for lint, team');
     await until('the entry opens', dialogOpen);
     await drive.see('${env:NOT_SET_HERE}');
     assert.ok(!(await labels()).some((l) => l.includes('x-token')), 'only its own entry');
@@ -1117,7 +1125,7 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     const asked = remote.tokens.length;
     commitAndPush(work, { 'review/opencode/mcp.json': teamServers('v2') }, 'change a server');
     await syncNow();
-    await drive.see('lint, MCP server · paused');
+    await drive.see('lint, paused · MCP server');
     await until('it is gone and its processes ended', async () => (
       (await Promise.all(projects.map((dir) => serversOf(service(), dir)))).every((all) => !('lint' in all) && all.tickets === 'connected') && !before.some(isAlive)
     ));
@@ -1137,10 +1145,10 @@ async function scenario({ step, note, drive, root, configFile, data, team, other
     commitAndPush(work, { 'review/opencode/mcp.json': serversFile(file.servers) }, 'an unknown protocol');
     await syncNow();
     await service().rpc('acceptPaused', first, { ids: ['team:review/opencode/mcp/lint'] });
-    await drive.see('lint, MCP server · refused by OpenCode');
+    await drive.see('lint, refused by OpenCode · warning · MCP server');
     assert.deepEqual(await serversOf(service(), first), { tickets: 'connected' });
     await syncNow();
-    await drive.see('lint, MCP server · refused by OpenCode');
+    await drive.see('lint, refused by OpenCode · warning · MCP server');
     await drive.screenshot(path.join(root, 'server-refused.png'));
     commitAndPush(work, { 'review/opencode/mcp.json': text }, 'correct the protocol');
     await syncNow();
@@ -1180,16 +1188,16 @@ ${SERVER_TEXT}`);
     await all({ status: 'failed', reason: 'ended', code: 3 });
     const raw = (await service().get('/api/mcp', first)).find((s) => s.name === 'lint').status.error;
     assert.ok(raw.includes(SECRET), 'OpenCode\'s own error has the token');
-    await drive.see('lint, MCP server · not connected');
+    await drive.see('lint, not connected · MCP server');
     await drive.screenshot(path.join(root, 'server-failed.png'));
     await noSecret();
 
     const asked = remote.tokens.length;
     fs.writeFileSync(repaired, '');
-    await drive.click('Try again');
+    await drive.click('Try again for lint, team');
     await connected(['lint', 'tickets']);
     await all({ status: 'connected' });
-    await until('the row is as before', async () => !(await labels()).some((l) => l.startsWith('lint, MCP server · not connected')));
+    await until('the row is as before', async () => !(await labels()).some((l) => l.startsWith('lint, not connected · MCP server')));
     assert.equal(remote.tokens.length, asked, 'the other server was left alone');
 
     // killed, nothing is clicked: the open page follows. Turned off in one project, it stays off there.
@@ -1198,9 +1206,9 @@ ${SERVER_TEXT}`);
     for (const one of starts().filter((s) => s.version === 'repaired' && isAlive(s))) {
       process.kill(one.pid, 'SIGKILL');
     }
-    await drive.see('lint, MCP server · not connected');
+    await drive.see('lint, not connected · MCP server');
     assert.deepEqual(await connectionIn(first), { status: 'failed', reason: 'ended' });
-    await drive.click('Try again');
+    await drive.click('Try again for lint, team');
     await until('it runs again in the first project', async () => (await serversOf(service(), first)).lint === 'connected');
     await delay(500);
     assert.equal((await serversOf(service(), second)).lint, 'disabled');

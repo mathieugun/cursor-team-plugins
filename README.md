@@ -196,6 +196,9 @@ tick items directly under **Catalog**, and your choices stay active the next tim
 selection you choose deliberately stays empty (explicitly choosing an empty personal preset keeps its preset row
 visible).
 
+Beside its title, **My setup** names the folder or workspace whose choices it shows (`Windows with no folder` in a window
+without one).
+
 Once you have a selection, a customization, a temporary addition, a paused item, a problem to review or an **Undo**
 row, **My setup** shows its rows (even when nothing is active):
 
@@ -203,8 +206,9 @@ row, **My setup** shows its rows (even when nothing is active):
   action (also in its right-click menu) to save your current setup as a reusable personal preset. When this project has
   customizations, the right-click menu also offers **Save customizations to preset…**.
 - **Needs attention** appears when something needs you: paused code, conflicts, a repository with an error, a plugin
-  that is not loaded or not up to date, local changes that can't be read. Click a paused row or a conflict to go to its
-  row in Catalog, and any other row to open the log.
+  that is not loaded or not up to date, local changes that can't be read. Each row says why in a few words and where a
+  click leads: `Paused · Show in Catalog`, `Sign-in needed · Show log`. The tooltip has the whole reason. When two rows
+  have the same name, they also say their repository, plugin or path, here and in the other groups and **Catalog**.
 - **Project customizations** shows how many items this project adds and excludes (`+3 −2`).
 - **Add temporarily…** makes extra tools available to all chats in this window.
 - **Active items** lists what Cursor received, by kind, with its repository: selected, not paused, and in a registered

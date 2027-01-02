@@ -22,9 +22,9 @@ function leftOut({ group, source, skipped, note }) {
 }
 
 function drawRow(ui, view, on, row) {
-  const { note } = helpers(ui);
+  const { note, text } = helpers(ui);
   const gain = { available: [`+${counted(row.items, 'item')}`, row.tokens], active: ['Already active'] }[row.group] || [];
-  const second = [...gain, row.detail].filter(Boolean).join(' · ');
+  const second = [gain.filter(Boolean).join(' · '), row.detail].filter(Boolean); // what it adds, and where it is from
   const left = leftOut(row);
   return ui.frame({
     key: `temporary-row:${keyOf(row.source)}`,
@@ -37,11 +37,11 @@ function drawRow(ui, view, on, row) {
     focusable: true,
     role: 'button',
     onPress: () => on.choose(view, row),
-    label: [row.label, second, left].filter(Boolean).join(', '),
+    label: [row.label, second.join(' · '), left].filter(Boolean).join(', '),
     ...(row.skipped.length > 0 ? { help: row.skipped.map((one) => `${one.name}: ${one.reason}`).join('\n') } : {}),
   }, [
-    ui.text(row.label, {}),
-    note(second),
+    text(row.label),
+    ...second.map((line) => note(line)),
     ...(row.names.length > 0 ? [note(row.names.join(', '))] : []),
     ...(left ? [note(left, { color: 'status-warning' })] : []),
   ]);

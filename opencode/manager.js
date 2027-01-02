@@ -24,7 +24,7 @@ const { findOwner } = require('../lib/selection');
 const setup = require('../lib/setup');
 const sync = require('../lib/sync');
 const temporary = require('../lib/temporary');
-const { repoStatus } = require('../lib/treeModel');
+const { canSyncAgain, repoCause, repoStatus, syncFailed } = require('../lib/treeModel');
 const updates = require('../lib/updates');
 const { readStrictly } = require('../lib/strictRead');
 const additionsLib = require('./additions');
@@ -946,11 +946,10 @@ function createManager({
         // A failure without a repository is that of the whole list.
         const readError = pause?.locked ? '' : pause?.error || readErrors.get(d.key) || manifest.errors?.[d.key]
           || (settings ? [] : failedRepos).filter((f) => f.repoKey === d.key || f.repoKey === '').map((f) => `Not loaded in this project: ${f.message}`)[0] || '';
-        const status = repoStatus(d, {
-          syncing: syncing.has(d.key),
-          link: readError ? { message: readError } : null, // said as that of a link: the row keeps the sync's failure too
-          lastResult: busy ? { kind: 'busy' } : lastResult,
-        });
+        const link = readError ? { message: readError } : null; // said as that of a link: the row keeps the sync's failure too
+        const status = repoStatus(d, { syncing: syncing.has(d.key), link, lastResult: busy ? { kind: 'busy' } : lastResult });
+        // what the last sync said, which a running one doesn't take away: a row of Needs attention goes by it
+        const cause = repoCause(d, { link, lastResult });
         const { on, requested } = repos.isManaged(d) ? branchesOf(d, lastResult) : {};
         const elsewhere = Boolean(on && requested && on !== requested);
         return {
@@ -965,7 +964,11 @@ function createManager({
             ? { kind: 'pending', text: 'waiting to switch' }
             : { kind: status.kind, text: status.kind === 'error' ? 'error' : status.text }),
           problem: status.problem,
-          error: errorText(status, lastResult),
+          error: errorText(cause ? repoStatus(d, { link, lastResult }) : status, lastResult),
+          cause,
+          again: canSyncAgain(d, lastResult),
+          syncFailed: syncFailed(d, lastResult),
+          syncing: syncing.has(d.key),
           syncedAt: sync.syncedAtOf(lastResult) || null,
           ...(status.kind === 'waiting' && lastResult.items ? { restarts: lastResult.items.map((i) => i.name) } : {}),
           pluginCount: pluginCountsByRepo.get(d.key) || 0,

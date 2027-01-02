@@ -103,8 +103,8 @@ chat of the shared command line too; acme-web doesn't.
 
 ![The control above the message box, with its menu](https://raw.githubusercontent.com/mathieugun/cursor-team-plugins/main/docs/media/opencode-control.png)
 
-**5. Keep one, clear the rest.** In the panel, unfold **Temporary** and `debugging`, and choose **Keep in this project** on `trace-requests`. Then
-**Clear all**. The control says `backend · ~220`: the skill stayed and the long rule went.
+**5. Keep one, clear the rest.** In the panel, unfold **Temporary** and `debugging`, and choose **Keep** on `trace-requests`. Then
+**Remove** on `debugging`. The control says `backend · ~220`: the skill stayed and the long rule went.
 
 **6. Go on from the command line.** `opencode` in each folder has that folder's setup. You didn't configure it there, and no file was written
 in the projects.
@@ -113,7 +113,7 @@ in the projects.
 
 ![My setup and Catalog beside a chat of acme-web](https://raw.githubusercontent.com/mathieugun/cursor-team-plugins/main/docs/media/opencode-panel.png)
 
-- `reviewer`, `previous version in use`: the update changed this agent. The version that you accepted runs until you choose **Accept**.
+- `reviewer`, `previous version in use`: the update changed this agent. The version that you accepted runs until you choose **Show changes**, then **Accept**.
 - `changelog`, `rule · not always applied`, faint: OpenCode can't load it, and it isn't counted.
 - `lint`, `not connected`: the server was loaded, but its program isn't on this computer. Install it, then **Try again**.
 
@@ -122,8 +122,8 @@ in the projects.
 | Action | Whom it changes | Until |
 | --- | --- | --- |
 | A tick, an untick, **Choose a preset…**, **Reset** | This project, in every chat and on the command line | You change it |
-| **Add temporarily…**, **Clear all** | Every chat of this project on this server, command line included. Not a server of its own (`--standalone`, `serve`) | You clear it, or the server restarts. Closing a chat or quitting Desktop doesn't end it |
-| **Keep in this project** | This project: one tick | You change it |
+| **Add temporarily…**, **Remove** and **Clear all** under **Temporary** | Every chat of this project on this server, command line included. Not a server of its own (`--standalone`, `serve`) | You clear it, or the server restarts. Closing a chat or quitting Desktop doesn't end it |
+| **Keep** (**Keep in this project**) | This project: one tick | You change it |
 | **Edit…** and **Delete…** of a preset, **Save customizations to …** | Every project that uses the preset. You are shown how many | You change it |
 | **Make default** | Every project that didn't choose a preset, also one that you open later | You change it |
 | **Make a personal copy…**, **Save current setup as…** | No project, unless you choose **Copy and use in this project…** | |
@@ -174,7 +174,7 @@ a protection from a teammate who means harm: add only repositories whose authors
 - **A ticked plugin** gets its future items by itself. New skills, rules and commands are active at once; new scripts, agents and MCP servers wait
   for **Accept**. Tick single items instead, and nothing is added.
 
-**What waits after an update**, until you choose **Show changes** and **Accept** on its row
+**What waits after an update**, until you choose **Show changes** on its row, then **Accept**
 
 | Changed or added by someone else | Meanwhile |
 | --- | --- |
@@ -183,8 +183,8 @@ a protection from a teammate who means harm: add only repositories whose authors
 | MCP server, any change in its entry of `opencode/mcp.json` | It is stopped, also in its earlier version. Only that entry is shown, not the program it starts |
 | Skill, rule, command | Nothing waits: the new text is used |
 
-- **Accept** takes what **Show changes** showed: if another update arrived meanwhile, look again. What you accepted counts as seen: its **N** or
-  **M** goes away. A skill keeps it while another of its files has changes that you haven't seen.
+- **Accept** takes what **Show changes** showed: if another update arrived meanwhile, look again. What you accepted counts as seen: its `new` or
+  `updated` goes away. A skill keeps it while another of its files has changes that you haven't seen.
 - An agent or a server that goes back to an earlier version, by a revert or on another branch, waits again. So does an agent that was deleted and
   comes back. A script goes back to a version you accepted without a question.
 
@@ -239,17 +239,21 @@ team items of the same kind and name, the first wins: by repository order, then 
 Only the panel has checkboxes, as a choice belongs to a project. The panel needs a chat that was sent. The settings page stands beside no
 project: it says nothing of what is loaded. In a window narrower than 768 points, the panel is in the **More…** menu.
 
+**A row** has one button with words at most, for what it needs: **Show changes**, **Try again**, **Sync again**, **Remove**, **Keep** or **Undo**. Its
+other actions are in its **…** menu, which shows when the pointer or the focus is on the row, and all of them are in its right-click menu. Secondary text
+starts with what is wrong. In a narrow panel a row with a button or a problem takes several lines, and the tooltip always has the whole text.
+
 **What a project is.** Its folder, as OpenCode names it: the root of a Git repository (each worktree is a project of its own), or, outside
 Git, the folder that was opened, so that a subfolder of it is another project.
 
 - **A plugin's checkbox** is ticked when you chose the whole plugin: its future items come on by themselves. A dash means that
   you left some items out, or ticked items one by one; its tooltip says whether new items will come on. Click a dash to choose the
   whole plugin.
-- **P**, in blue: an update changed a script, an agent or an MCP server, which is paused. **Show changes** and **Accept**
-  are on its row. See [What runs, and what waits](#what-runs-and-what-waits).
-- **N** (new, green) and **M** (updated, yellow): what others added or changed since you last looked, ticked or not, their name in the color of the letter. The tooltip says who and when. The
-  line above the tree (in the panel, under **Catalog**) counts them, with what was removed, and **Mark all seen** clears them. It accepts nothing that is paused. When
-  a plugin has something paused, its row shows **P** instead. Your own commits aren't marked, nor is what is there when you add a repository.
+- `paused`, in blue: an update changed a script, an agent or an MCP server, which waits for you. **Show changes** is on its row, with **Accept** under
+  the changes; **Accept for all projects** is also in the row's **…** menu. See [What runs, and what waits](#what-runs-and-what-waits).
+- `new`, in green, and `updated`, in yellow: what others added or changed since you last looked, ticked or not, their name in the same color. The tooltip says who and when. The
+  line under **Repositories** (in the panel, under **Catalog**) counts them, with what was removed, and **Mark all seen** clears them. It accepts nothing that is paused. When
+  a plugin has something paused, its row says that instead. Your own commits aren't marked, nor is what is there when you add a repository.
 - When an update comes by itself, a message says what changed, in the window you used last. It stays until you close it or the next one
   comes.
 - **Faint rows** aren't loaded in OpenCode. The tooltip says why. One has a checkbox while an earlier version of it still runs, as when
@@ -258,7 +262,7 @@ Git, the folder that was opened, so that a subfolder of it is another project.
 - A row also says when what you ticked isn't what runs: not published yet, not loaded in this project, or refused by OpenCode. An
   item that OpenCode refuses probably has to be corrected in the repository; **Sync now** gives it once more, automatic syncs don't.
 - Click a marked item to see what changed since you last looked: every changed file of a skill, or the whole text of a new one. The item then
-  counts as seen. Its **Show last change** button keeps the last change within reach. Click any other item to read its file, also
+  counts as seen. **Show last change** in its **…** menu keeps the last change within reach. Click any other item to read its file, also
   one that OpenCode can't load. Files open for reading only, with the text of the repository. While an agent, an MCP server or an
   executable command waits for your review, a line under its title says so: either the version that you accepted before is used until
   you accept the new one, or it isn't used until you accept it. The same line is on a file opened from a preset or from **Active items**.
@@ -266,19 +270,22 @@ Git, the folder that was opened, so that a subfolder of it is another project.
   file is `reviewer.md`, and OpenCode lists it as `trusted-audit`. Lists, previews and searches have both. While an update waits for
   your review, the name is that of the version that runs. A skill with a label of its own has both names too, its ID first.
 - The tree opens by itself at an item that needs attention (paused, new, updated, or with a warning). Fold it, and it stays folded until another does.
-- **Sync** and, on the settings page, **Remove** show when the pointer is on a repository, and in its right-click menu. A local clone has
-  **Remove** only. Repositories are added and removed on the settings page (**Manage repositories…** under the panel's tree opens it).
+- **Sync** and, on the settings page, **Remove** are in the **…** menu of a repository. One whose last sync failed has the button **Sync again**, with the
+  reason below its row. A local clone has **Remove** only. Repositories are added (**Add**, beside **Repositories**) and removed on the settings page
+  (**Manage repositories…** under the panel's tree opens it).
+- Two rows of one name say what tells them apart: the repository, the plugin or the path. For two repositories it is the end of their URL or path.
+  Two plugins of a repository that chose one displayed name have their folder name after it, such as `Review (backend-review)`.
 - On the settings page a repository's row says whether it is up to date, offline or in error, and when it was last synced. In the panel it
   starts with its count, such as `8/74`, and names a state only when it isn't up to date. While its clone isn't on the
   branch that you want (the one in the settings, else the server's default), it names both, as in `main (topic requested)`.
-- **Update interval**, above the tree in the settings page (the panel doesn't have it): how often repositories are synced while OpenCode Desktop runs, from 5 minutes to a week, or
+- **Update interval**, under **Repositories** on the settings page (the panel doesn't have it): how often repositories are synced while OpenCode Desktop runs, from 5 minutes to a week, or
   off. A shorter or longer interval takes effect within 5 minutes; off takes effect at once.
 - **Keyboard**: Up and Down move between rows, Left and Right fold them, Tab goes to the checkbox and the buttons of a row, and
   Space presses them.
 
 ## The panel
 
-The panel has the project's folder at the top, with a button that opens the settings page, and two parts that fold.
+The panel has two parts that fold, **My setup** and **Catalog**. Folded, **My setup** still names the project and its preset.
 
 Without a repository, it only leads to the settings. While nothing is chosen for the project, **My setup** has three ways to start, **Choose a
 preset…**, **Browse catalog** and **Add temporarily…**, in place of the list below. A preset without anything in it that you chose yourself is shown by its name:
@@ -286,10 +293,10 @@ the panel never fills it.
 
 **My setup** is what this project has:
 
-- the preset (see [Presets](#presets)).
+- the project's name, with its path in the tooltip, a button with its preset (see [Presets](#presets)), and a **…** menu that also opens the settings.
 - **Needs attention**, only when there is something: what waits for your review, repositories with an error, names already taken, items
-  that OpenCode refused or that couldn't be loaded, and servers that failed or need a sign-in. A click goes to the row in **Catalog**, where
-  **Show changes** and **Accept** are. **Accept** counts for every project that uses the item.
+  that OpenCode refused or that couldn't be loaded, and servers that failed or need a sign-in. Each has the button that repairs it, where there is one, and a click goes to its row in
+  **Catalog**. **Accept**, under **Show changes**, counts for every project that uses the item.
 - **Project customizations**, only when there are some: `+3 −2` says how many additions and exclusions this project has over its preset.
   Each can be removed (**Remove customization**), or all at once (**Reset project customizations…**), and the project then follows its
   preset again.
@@ -348,14 +355,14 @@ deletion changes what the projects that use the preset have.
 | **Delete…** | If projects use it, you choose another preset for them. Your only preset can't be deleted |
 | **Make a personal copy…** (on a team preset) | A preset of yours with its items. Nothing is turned on |
 
-**In the panel**, the first row of **My setup** names the preset of this project (`default preset` when it follows your default). A click on it chooses another, and
-its buttons, also in its right-click menu, do the rest:
+**In the panel**, the button beside the project's name has the preset of this project; its tooltip says whether the project follows your default. It opens the
+list to choose another, and the **…** menu beside it has the rest:
 
-- **Choose a preset**, or **Use default** to follow your default again. The project keeps its own ticks.
+- Choose a preset, or **Use default** to follow your default again. The project keeps its own ticks.
 - **Copy and use in this project…** on a team preset.
 - **Save current setup as…**: a new preset of what this project has. The project stays on its preset.
 - **Save customizations to …**: your ticks of this project go into its preset, for every project that uses it, and are cleared here.
-- **Manage presets…** opens the settings page.
+- **Team Plugins settings** opens the settings page, where presets are made and edited.
 
 Before a change is saved you are shown what it turns on and off, with what each agent may do without asking, and [the
 estimate](#the-estimate) before and after. If anything changed
@@ -383,8 +390,8 @@ The addition captures the supported items available when you choose it. Later pr
 addition can bring back a project exclusion temporarily. If a name is taken, the tool already in the project keeps it and **Temporary** shows why
 the added tool was skipped.
 
-A clock marks a temporary-only item. **Keep in this project** saves that one choice. **Remove temporary addition** removes one supplier, and
-**Clear all** removes every temporary supplier in this project. Each entry says what removing it
+A clock marks a temporary-only item. **Keep** saves that one choice for this project. **Remove** removes one addition, and with two or more,
+**Clear all** removes those that are shown. Each entry says what removing it
 saves. A tool stays if a lasting choice or another addition supplies it. Removing a tool
 doesn't take back what a chat has already been told. If a tool still shows `still loaded`, **Sync now** retries the unload.
 
@@ -457,7 +464,7 @@ are used from there, where you edit them. `localRepositories` in `team-plugins.j
 
 - A local clone replaces the configured repository of the same name (its row says "replaced by your local clone").
 - The folder is yours: the plugin never syncs it, or writes or deletes a file there. **Remove** only forgets the path.
-- OpenCode Desktop reads its git history to mark what you pulled from others (**N** and **M**). What you haven't committed has no
+- OpenCode Desktop reads its git history to mark what you pulled from others (`new` and `updated`). What you haven't committed has no
   mark. Switching to another branch there marks the differences too. There are no marks without git, or when the folder is only a part of a larger repository. Command-line sessions never run git.
 - **Its scripts are never paused**: what is in the folder is what runs.
 - An edit is loaded by the open sessions of OpenCode Desktop without a sync. If that doesn't happen, **Sync now** looks again.

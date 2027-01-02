@@ -24,6 +24,9 @@ module.exports = {
     const files = vscode.workspace.workspaceFolders.map((f) => path.join(f.uri.fsPath, '.vscode', 'settings.json'));
     files.push(vscode.workspace.workspaceFile.fsPath);
     const before = files.map((file) => fs.readFileSync(file, 'utf8'));
+    // the workspace file names the scope, not its first folder
+    assert.equal(hook.setupDescription(), path.basename(vscode.workspace.workspaceFile.fsPath, '.code-workspace'));
+    assert.notEqual(hook.setupDescription(), vscode.workspace.workspaceFolders[0].name);
     await t.waitFor(() => hook.registrations()['team-test:review'], 'review registered', 60000);
     assert.ok(!hook.registrations()['team-test:docs']);
     await hook.check('plugin:team-test:docs', true);

@@ -142,10 +142,10 @@ module.exports = {
     await t.waitFor(() => hook.selection().join() === `item:${FULL}/mcp/alpha`, 'Show to select the paused server');
     const alpha = row('mcp/alpha');
     assert.equal(alpha.checked, false);
-    assert.ok(alpha.description.endsWith('Paused: changed by update'), alpha.description);
+    assert.ok(alpha.description.startsWith('Paused: changed by update · MCP server'), alpha.description);
     assert.equal(alpha.icon, 'debug-pause');
     assert.equal(alpha.contextValue, 'child.convertible.paused');
-    assert.ok(row('mcp/extra').description.endsWith('Paused: added by update'), row('mcp/extra').description);
+    assert.ok(row('mcp/extra').description.startsWith('Paused: added by update · MCP server'), row('mcp/extra').description);
     assert.equal(t.find('item:acme:text/hooks').contextValue, 'hooks.paused');
     const tool = t.find(TOOL_ROW);
     assert.equal(tool.label, 'tool.py');
@@ -153,7 +153,7 @@ module.exports = {
     assert.equal(tool.checked, false);
     assert.equal(tool.icon, 'debug-pause');
     assert.equal(tool.contextValue, 'script.paused');
-    assert.equal(t.find(CHECK_ROW).description, 'updated · Paused: changed by update');
+    assert.equal(t.find(CHECK_ROW).description, 'Paused: changed by update · updated');
     assert.deepEqual(rowIds(), filesBefore, 'a pause adds no row');
     // the colour of a pause wins over the one of an update, also on what holds a paused script
     for (const id of [TOOL_ROW, CHECK_ROW, `folder:${FULL}:scripts`, `item:${FULL}/skills/check`, `item:${FULL}/mcp/alpha`, 'plugin:acme:decl']) {

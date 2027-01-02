@@ -11,6 +11,8 @@ const {
   buildChangesNode,
   buildConflictsNode,
   repoStatus,
+  repoCause,
+  canSyncAgain,
   buildRepoNode,
   itemDecoration,
   rowsToShow,
@@ -126,7 +128,7 @@ test('Catalog preserves review checkboxes for temporary-only executable items', 
   for (const row of node.children) {
     assert.equal(row.checked, false);
     assert.match(row.checkboxTooltip, /tick to accept/i);
-    assert.match(row.description, /Paused: added by update.*temporary/);
+    assert.match(row.description, /^Paused: added by update · temporary · /);
     assert.equal(row.paused.reason, 'added');
   }
 });
@@ -672,11 +674,11 @@ test('an item with problems says so and has a worst severity', () => {
   const [p] = buildTree(cat, effective(cat, { enabled: ['P'], excluded: [] }, []));
   const [a, b, c] = p.children;
   assert.equal(a.problem, 'error');
-  assert.equal(a.description, 'skill · problem');
+  assert.equal(a.description, 'problem · skill');
   assert.ok(a.tooltip.includes('Problem (line 3): broken'), a.tooltip);
   assert.deepEqual(a.problems, [problem('error', 3, 'broken')]);
   assert.equal(b.problem, 'warning');
-  assert.equal(b.description, 'skill · 2 problems');
+  assert.equal(b.description, '2 problems · skill');
   assert.ok(b.tooltip.includes('Problem (line 1): w1\nProblem: w2'), b.tooltip);
   assert.equal(c.problem, null);
   assert.equal(c.description, 'skill');
@@ -1251,10 +1253,10 @@ test('paused rows: unticked, marked and not counted, and the plugin stays ticked
   assert.equal(p1.contextValue, 'plugin');
   assert.equal(p1.children[0].checked, false);
   assert.equal(p1.children[0].contextValue, 'child.paused');
-  assert.match(p1.children[0].description, /Paused: changed by update$/);
+  assert.match(p1.children[0].description, /^Paused: changed by update · /);
   assert.match(p1.children[0].tooltip, /An update changed code/);
   assert.deepEqual(p1.children[0].paused, { reason: 'changed', whole: false });
-  assert.match(p1.children[2].description, /Paused: added by update$/);
+  assert.match(p1.children[2].description, /^Paused: added by update · /);
   assert.equal(p1.children[2].contextValue, 'child.paused');
   assert.equal(p1.children[1].checked, true);
   assert.equal(p1.children[1].paused, null);
@@ -1332,7 +1334,7 @@ test('a paused script is paused on the row its file always has', () => {
   }
   const skill = rows.get('item:P/skills/s');
   assert.equal(skill.checked, true);
-  assert.equal(skill.description, 'skill · 1 script paused');
+  assert.equal(skill.description, '1 script paused · skill');
   assert.equal(skill.contextValue, 'child');
   assert.equal(rows.get('file:P/skills/s:notes.md').checked, undefined);
 });
@@ -1370,6 +1372,19 @@ test('a paused script shows on the row that lists its file, whatever skill the c
   assert.match(root.description, /2 paused/);
 });
 
+test('an item says its pause and its problem first, then temporary, the kind, always and the mark', () => {
+  const rule = { ...child('P/rules/r.mdc', 'rule'), context: { apply: 'always', chars: 4 }, problems: [{ severity: 'error', message: 'x' }] };
+  const server = child('P/mcp/lint', 'mcp');
+  const cat = { plugins: [{ name: 'P', displayName: 'P', version: '', description: '', dir: '/repo/P', children: [rule, server] }] };
+  const paused = new Map([[server.id, { id: server.id, kind: 'mcp', plugin: 'P', reason: 'changed' }]]);
+  const eff = applyPauses(effective(cat, { enabled: ['P'] }), paused);
+  const updates = { marks: new Map([[rule.id, 'new'], [server.id, 'updated']]), last: new Map(), now: new Date() };
+  const suppliers = new Map([[rule.id, [{ id: 't', label: 'T' }]], [server.id, [{ id: 't', label: 'T' }]]]);
+  const [{ children: [r, s] }] = buildTree(cat, eff, { paused, updates, temporary: { suppliers, lasting: effective(cat, { enabled: [] }) } });
+  assert.equal(r.description, 'problem · temporary · rule · always · new');
+  assert.equal(s.description, 'Paused: changed by update · temporary · MCP server · updated');
+});
+
 test('rowsToShow: the paused and marked rows with what is above them; only what is new is shown again', () => {
   const updates = {
     marks: new Map([['P/skills/s', 'updated']]),
@@ -1391,10 +1406,10 @@ test('rowsToShow: the paused and marked rows with what is above them; only what 
   assert.deepEqual(rowsNotShown(marked, shown), []);
 
   const { root, rows } = scriptTree(['skills/s/lib/run.sh'], { updates });
-  assert.equal(rows.get(run).description, 'updated · Paused: changed by update');
+  assert.equal(rows.get(run).description, 'Paused: changed by update · updated');
   assert.equal(rows.get(run).mark, 'updated');
-  assert.equal(rows.get('folder:P/skills/s:lib').description, 'updated · 1 paused');
-  assert.equal(rows.get(skill).description, 'skill · updated · 1 script paused');
+  assert.equal(rows.get('folder:P/skills/s:lib').description, '1 paused · updated');
+  assert.equal(rows.get(skill).description, '1 script paused · skill · updated');
   const paused = rowsToShow([root]);
   assert.equal(paused.get(run).state, 'paused');
   assert.deepEqual(rowsNotShown(paused, shown), [run], 'a row that became paused is shown again');
@@ -1630,4 +1645,47 @@ test('rowsToShow: the first local change or conflict opens its repository once, 
   assert.deepEqual(notShown([changes]), ['changes:k'], 'gone, then back');
   const unreadable = buildChangesNode({ files: [], ahead: 0, error: 'boom' }, 'k');
   assert.equal(rowsToShow(tree([unreadable])).size, 0, 'Needs attention says it');
+});
+
+test('the short cause of a repository problem, also while a sync runs, and whether another sync can repair it', () => {
+  const hidden = { ...MANAGED, hiddenBy: { key: 'o', source: 'https://h/o.git', reason: 'name' } };
+  const link = { message: 'a symbolic link in p' };
+  const authFailed = { kind: 'error', reason: 'authFailed', message: 'h refused your credentials. Open a terminal.' };
+  const cases = [
+    [MANAGED, { lastResult: authFailed }, 'sign-in needed', true],
+    [MANAGED, { lastResult: authFailed, syncing: true }, 'sign-in needed', true],
+    [MANAGED, { lastResult: authFailed, link }, 'sign-in needed', true],
+    [MANAGED, { lastResult: { kind: 'upToDate' }, link }, 'cannot be loaded', false],
+    [MANAGED, { lastResult: { kind: 'conflict' } }, 'sync conflict', true],
+    [MANAGED, { lastResult: { kind: 'offline' } }, '', true],
+    [MANAGED, { lastResult: { kind: 'offline', reason: 'unreachable' }, link }, 'cannot be loaded', true],
+    [MANAGED, { lastResult: { kind: 'upToDate' } }, '', false],
+    [MANAGED, { lastResult: null }, '', false],
+    [LOCAL, { link }, 'cannot be loaded', false],
+    [hidden, { lastResult: authFailed }, 'name already used', false],
+    [{ ...MANAGED, duplicateOf: 'o' }, {}, 'listed twice', false],
+  ];
+  for (const [desc, state, cause, again] of cases) {
+    assert.deepEqual([repoCause(desc, state), canSyncAgain(desc, state.lastResult)], [cause, again], JSON.stringify(state));
+  }
+});
+
+test('Catalog: two items of one name say their kind, or their path when that is the same too, and two repositories where they are', () => {
+  const named = (id, kind) => ({ ...child(id, kind), name: 'check' });
+  const cat = { plugins: [{
+    name: 'team:p', displayName: 'P', repo: 'team', version: '', description: '', dir: '/repo/p',
+    children: [named('team:p/commands/check.md', 'command'), named('team:p/commands/check.txt', 'command'), named('team:p/skills/check', 'skill'), child('team:p/skills/s', 'skill')],
+  }] };
+  const [{ children }] = buildTree(cat, effective(cat, { enabled: ['team:p'], excluded: [] }, []));
+  assert.deepEqual(children.map((r) => r.description), ['command · commands/check.md', 'command · commands/check.txt', 'skill', 'skill']);
+  assert.ok(children[1].tooltip.endsWith('\nteam · P · commands/check.txt'), children[1].tooltip);
+  assert.ok(children[2].tooltip.endsWith('\nteam · P · skills/check'), children[2].tooltip);
+  assert.ok(!children[3].tooltip.includes('team · P'));
+
+  const at = (key, source) => ({ ...MANAGED, key, name: 'team', source });
+  const { roots } = buildRepositoryTree({ descs: [at('a', 'https://me:secret@h/one/team.git'), at('b', 'https://h/two/team.git'), { ...at('c', 'https://h/x.git'), name: 'x' }] });
+  assert.deepEqual(roots.slice(0, 3).map((r) => r.description.split(' · ').at(-1)).map((d) => d.replace(/^(?!.*team).*$/, '')), ['one/team.git', 'two/team.git', '']);
+  // where only the host differs, it is said without the credentials in front of it
+  const hosts = buildRepositoryTree({ descs: [at('a', 'https://me:secret@h/team.git'), at('b', 'https://g/team.git')] }).roots;
+  assert.deepEqual(hosts.slice(0, 2).map((r) => r.description.split(' · ').at(-1)), ['h/team.git', 'g/team.git']);
 });

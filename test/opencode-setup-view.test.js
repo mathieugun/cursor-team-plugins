@@ -141,6 +141,17 @@ test('an active item says whether the project or its preset has it on', async (t
   assert.match(help(`${DOCS}/skills/write-readme`, answer), /\nAdded in this project$/);
 });
 
+test('a repository that cannot be read while offline says that, without a sync that would repair nothing', async (t) => {
+  const m = await makeManager(t);
+  t.mock.method(require('../lib/sync'), 'syncManaged', async () => ({ kind: 'offline', reason: 'unreachable', message: 'no network', at: new Date().toISOString() }));
+  await m.mgr.syncNow();
+  assert.deepEqual(problems(await state(m)), [], 'being offline alone is no problem');
+  const answer = await state(m, { failedRepos: [{ repoKey: m.key, message: 'broken' }] });
+  assert.deepEqual(problems(answer), [['team-test', 'cannot be loaded']]);
+  assert.equal(answer.setup.problems[0].sync, undefined);
+  assert.equal(answer.repositories[0].again, true, 'its row in Catalog still offers it');
+});
+
 test('a paused script of a loaded skill marks it, and an unticked item says still loaded', async (t) => {
   const m = await makeManager(t, FILES);
   m.push({ 'review/skills/code-review/run.sh': 'echo 2\n' });
@@ -228,10 +239,12 @@ test('a repository that cannot be read has one row, however many of its items ar
   assert.deepEqual(problems(whole), [['All repositories', 'error']]);
   fs.renameSync(path.join(m.clone, '.git'), path.join(m.clone, '.git-gone'));
   const answer = await state(m, loaded);
-  assert.deepEqual(problems(answer), [['team-test', 'error']]);
+  // it synced well before it could not be read: a sync is not what repairs it
+  assert.deepEqual(problems(answer), [['team-test', 'cannot be loaded']]);
+  assert.equal(answer.setup.problems[0].sync, undefined);
   assert.deepEqual(answer.setup.problems[0].reveal, { repo: m.key, plugin: null, item: null });
   assert.equal(answer.setup.problems[0].source, '');
-  assert.deepEqual(problems(await state(m, { loadedItems: [] })), [['team-test', 'error']]);
+  assert.deepEqual(problems(await state(m, { loadedItems: [] })), [['team-test', 'cannot be loaded']]);
 });
 
 test('a repository that isn\'t loaded because another has its name is a problem, one replaced by a local clone is not', async (t) => {
@@ -239,7 +252,8 @@ test('a repository that isn\'t loaded because another has its name is a problem,
   await m.mgr.addRepository({ url: cachedTestRepo(path.join(m.root, 'other.git')) });
   const answer = await state(m);
   assert.equal(answer.setup.problems.length, 1);
-  assert.match(answer.setup.problems[0].text, /^same name as .*: not loaded$/);
+  assert.equal(answer.setup.problems[0].text, 'name already used');
+  assert.match(answer.setup.problems[0].help, /^same name as .*: not loaded$/);
   assert.equal(answer.setup.problems[0].reveal.repo, answer.repositories[1].key);
   assert.deepEqual(rowsOf({ repo: { kind: 'hidden', text: 'replaced by your local clone', problem: false } }), []);
 });
@@ -262,7 +276,11 @@ test('Settings has no panel of its own, and nothing of a server but its name is 
 
 // setupView alone, with the rows that getState makes: which causes are a problem.
 function viewOf({ items = [], repo = {}, delivered = true, loadedItems = [], waiting = [], failedRepos = [], unsupported = [], scripts = [], ...more }) {
-  const repository = { key: 'r', name: 'team', kind: 'ok', error: '', text: 'up to date', problem: ['error', 'conflict'].includes(repo.kind), ...repo };
+  const repository = {
+    key: 'r', name: 'team', kind: 'ok', error: '', text: 'up to date', problem: ['error', 'conflict'].includes(repo.kind),
+    cause: { error: 'sync failed', conflict: 'sync conflict' }[repo.kind] || '', // as manager.js names it
+    ...repo,
+  };
   const plugin = { id: 'team:p', name: 'p', displayName: 'P', repoKey: 'r', repoName: 'team', items, unsupported };
   return setupView({
     state: { plugins: [plugin], repositories: [repository], pausedScripts: scripts }, merged: { plugins: [] }, preset: { name: 'Default', enabled: [], excluded: [] },
